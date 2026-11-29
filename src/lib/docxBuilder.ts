@@ -184,8 +184,9 @@ function buildParagraphXml(opts: {
   text: string;
   format: DocumentFormatConfig;
   role: 'title' | 'h1' | 'h2' | 'h3' | 'body' | 'bullet' | 'numbered' | 'reference';
+  pageBreakBefore?: boolean;
 }): string {
-  const { text, format, role } = opts;
+  const { text, format, role, pageBreakBefore } = opts;
   const font = format.fontFamily;
   const baseHalfPt = Math.round(format.fontSizePt * 2);
   const lineTwips = Math.round(format.lineSpacing * 240);
@@ -231,8 +232,9 @@ function buildParagraphXml(opts: {
   } else if (role === 'bullet' || role === 'numbered') {
     indentXml = '<w:ind w:left="720" w:hanging="360"/>';
   } else if (role === 'reference') {
-    // Hanging indent 0.5 inch (720 twips) standard for APA/MLA/Harvard references
+    // Hanging indent 0.5 inch (720 twips) standard for APA/MLA/Harvard references; always left-aligned so long DOIs don't stretch
     indentXml = '<w:ind w:left="720" w:hanging="720"/>';
+    jc = 'left';
   } else if (role === 'body' && format.firstLineIndent) {
     // First-line indent 0.5 inch = 720 twips
     indentXml = '<w:ind w:firstLine="720"/>';
@@ -247,6 +249,7 @@ function buildParagraphXml(opts: {
     <w:pPr>
       ${pStyle}
       ${outlineLvlXml}
+      ${pageBreakBefore ? '<w:pageBreakBefore/>' : ''}
       <w:spacing w:before="${beforeTwips}" w:after="${afterTwips}" w:line="${lineTwips}" w:lineRule="auto"/>
       ${indentXml}
       <w:jc w:val="${jc}"/>
@@ -310,7 +313,7 @@ function buildTableOfContentsXml(opts: {
           </w:rPr>`;
 
     const fieldBeginXml = isFirst
-      ? `<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>
+      ? `<w:r><w:fldChar w:fldCharType="begin"/></w:r>
         <w:r><w:instrText xml:space="preserve"> TOC \\o &quot;1-3&quot; \\h \\z \\u </w:instrText></w:r>
         <w:r><w:fldChar w:fldCharType="separate"/></w:r>`
       : '';
@@ -325,7 +328,7 @@ function buildTableOfContentsXml(opts: {
           <w:tabs>
             <w:tab w:val="right" w:leader="dot" w:pos="${rightTabPosTwips}"/>
           </w:tabs>
-          ${leftIndentTwips > 0 ? `<w:ind w:left="${leftIndentTwips}"/>` : ''}
+          ${leftIndentTwips > 0 ? `<w:ind w:left="${leftIndentTwips}" w:right="480"/>` : '<w:ind w:right="480"/>'}
           <w:spacing w:before="60" w:after="60" w:line="276" w:lineRule="auto"/>
           <w:jc w:val="left"/>
         </w:pPr>
@@ -347,6 +350,9 @@ function buildTableOfContentsXml(opts: {
   });
 
   const pageBreakParagraph = `<w:p>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>
+      </w:pPr>
       <w:r>
         <w:br w:type="page"/>
       </w:r>
@@ -460,8 +466,8 @@ function buildCoverPageXml(session: WriterSession): string {
         sizeHalfPt: baseHalfPt + 4,
         bold: true,
         color: isModern ? '12489B' : undefined,
-        beforeTwips: 960,
-        afterTwips: 200,
+        beforeTwips: 680,
+        afterTwips: 180,
       })
     );
   }
@@ -472,8 +478,8 @@ function buildCoverPageXml(session: WriterSession): string {
         text: normalizeCoverTitleSpacing(session.topic),
         sizeHalfPt: baseHalfPt + 10,
         bold: true,
-        beforeTwips: 200,
-        afterTwips: 960,
+        beforeTwips: 160,
+        afterTwips: 680,
       })
     );
   }
@@ -564,7 +570,12 @@ function buildCoverPageXml(session: WriterSession): string {
     );
   }
 
-  const pageBreakParagraph = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
+  const pageBreakParagraph = `<w:p>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>
+      </w:pPr>
+      <w:r><w:br w:type="page"/></w:r>
+    </w:p>`;
 
   if (!cover.showBorder) {
     return `${innerParagraphs.join('\n    ')}\n    ${pageBreakParagraph}`;
@@ -587,14 +598,14 @@ function buildCoverPageXml(session: WriterSession): string {
           <w:right w:val="${borderVal}" w:sz="${borderSz}" w:space="0" w:color="${borderColor}"/>
         </w:tblBorders>
         <w:tblCellMar>
-          <w:top w:w="480" w:type="dxa"/>
-          <w:left w:w="480" w:type="dxa"/>
-          <w:bottom w:w="480" w:type="dxa"/>
-          <w:right w:w="480" w:type="dxa"/>
+          <w:top w:w="400" w:type="dxa"/>
+          <w:left w:w="400" w:type="dxa"/>
+          <w:bottom w:w="400" w:type="dxa"/>
+          <w:right w:w="400" w:type="dxa"/>
         </w:tblCellMar>
       </w:tblPr>
       <w:tr>
-        <w:trPr><w:trHeight w:val="13200" w:hRule="atLeast"/></w:trPr>
+        <w:trPr><w:trHeight w:val="12000" w:hRule="atLeast"/></w:trPr>
         <w:tc>
           <w:tcPr>
             <w:tcW w:w="${contentWidthTwips}" w:type="dxa"/>
@@ -858,6 +869,12 @@ export async function buildFormattedDocxFromSession(
         );
       if (sec.title.trim()) {
         const headingLevel = sec.headingLevel || 'h1';
+        const needsPageBreakBefore =
+          isRefSection && format.preset === 'APA7' && bodyParagraphsXml.length > 0;
+        if (needsPageBreakBefore && cumulativeWords % wordsPerPage > 0) {
+          cumulativeWords =
+            (Math.floor(cumulativeWords / wordsPerPage) + 1) * wordsPerPage;
+        }
         const currentPage =
           startPageOffset + Math.floor(cumulativeWords / wordsPerPage);
         collectedHeadings.push({
@@ -870,6 +887,7 @@ export async function buildFormattedDocxFromSession(
             text: sec.title.trim(),
             format,
             role: headingLevel,
+            pageBreakBefore: needsPageBreakBefore,
           })
         );
       }
@@ -914,6 +932,7 @@ export async function buildFormattedDocxFromSession(
 
   // Page size A4 (11906 x 16838 twips) and margins (1 inch = 1440 twips)
   const marginTwips = Math.round((format.marginInch || 1.0) * 1440);
+  const tocRightTabTwips = Math.max(6000, 11906 - marginTwips * 2);
   const escapedFont = escapeXml(format.fontFamily);
   const baseHalfPt = Math.round(format.fontSizePt * 2);
   const lineTwips = Math.round(format.lineSpacing * 240);
@@ -924,6 +943,7 @@ export async function buildFormattedDocxFromSession(
     ${allParagraphsXml.join('\n    ')}
     <w:sectPr>
       ${format.includePageNumbers ? '<w:footerReference w:type="default" r:id="rId3"/>' : ''}
+      ${hasCoverPage ? '<w:titlePg/>' : ''}
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="${marginTwips}" w:right="${marginTwips}" w:bottom="${marginTwips}" w:left="${marginTwips}" w:header="720" w:footer="720" w:gutter="0"/>
     </w:sectPr>
@@ -1002,22 +1022,42 @@ export async function buildFormattedDocxFromSession(
     <w:name w:val="toc 1"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
+    <w:pPr>
+      <w:tabs>
+        <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
+      </w:tabs>
+      <w:ind w:right="480"/>
+      <w:spacing w:before="60" w:after="60" w:line="276" w:lineRule="auto"/>
+    </w:pPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="TOC2">
     <w:name w:val="toc 2"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
+    <w:pPr>
+      <w:tabs>
+        <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
+      </w:tabs>
+      <w:ind w:left="240" w:right="480"/>
+      <w:spacing w:before="40" w:after="40" w:line="276" w:lineRule="auto"/>
+    </w:pPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="TOC3">
     <w:name w:val="toc 3"/>
     <w:basedOn w:val="Normal"/>
     <w:next w:val="Normal"/>
+    <w:pPr>
+      <w:tabs>
+        <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
+      </w:tabs>
+      <w:ind w:left="480" w:right="480"/>
+      <w:spacing w:before="40" w:after="40" w:line="276" w:lineRule="auto"/>
+    </w:pPr>
   </w:style>
 </w:styles>`;
 
   const settingsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:updateFields w:val="true"/>
 </w:settings>`;
 
   const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

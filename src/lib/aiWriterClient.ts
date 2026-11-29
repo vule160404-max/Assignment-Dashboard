@@ -2032,7 +2032,10 @@ function applyBrandCasingToText(text: string): string {
  * and proper geographical/language nouns capitalized.
  */
 export function toApaSentenceCase(rawTitle: string): string {
-  const clean = cleanCrossrefText(rawTitle);
+  const clean = cleanCrossrefText(rawTitle).replace(
+    /\b([A-Za-zÀ-ỹ]{3,})[1-9]([.?!]?)$/g,
+    '$1$2'
+  );
   if (!clean) return clean;
   const alphaOnly = clean.replace(/[^A-Za-z]/g, '');
   const wholeTitleAllCaps =
@@ -2086,6 +2089,10 @@ export function toApaSentenceCase(rawTitle: string): string {
           new RegExp(stripped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
           BRAND_CASING_MAP[lowerStripped]
         );
+      } else if (!wholeTitleAllCaps && /^[A-Z]\.$/.test(tok.trim())) {
+        out = tok.toUpperCase();
+        capitalizeNext = true;
+        return out;
       } else if (/^(?:COVID-19|K-12|e-Learning)$/i.test(stripped)) {
         const canonical = /^covid-19$/i.test(stripped)
           ? 'COVID-19'
