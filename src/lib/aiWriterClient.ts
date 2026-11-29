@@ -1929,6 +1929,12 @@ async function searchCrossrefWorkForCitation(
           : contextOverlap >= minContextNeeded;
       if (!passesSemanticGate) continue;
 
+      const isMetaReplyOrErratum =
+        /^(?:comments?\s+on\b|reply\s+to\b|rejoinder\s+to\b|response\s+to\b|book\s+review\b|erratum\b|corrigendum\b)/i.test(
+          title
+        ) || /:\s*the\s+author\s+replies\b/i.test(title);
+      const metaReplyPenalty = isMetaReplyOrErratum ? -8 : 0;
+
       candidates.push({
         meta: {
           doi: it.DOI,
@@ -1945,7 +1951,8 @@ async function searchCrossrefWorkForCitation(
         score:
           (yearDiff === 0 ? 10 : 0) +
           draftOverlap * 5 +
-          contextOverlap * 3,
+          contextOverlap * 3 +
+          metaReplyPenalty,
       });
     }
 
@@ -3168,6 +3175,39 @@ function stripInlineAiMetaNotes(text: string): string {
     .trim();
 }
 
+function ensureCompleteTrailingSentence(text: string): string {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return trimmed;
+  const lines = trimmed.split(/\r?\n/);
+  const lastLine = lines[lines.length - 1]?.trim() || '';
+  if (!lastLine) return trimmed;
+  // Leave headings, bullets, and tables untouched
+  if (
+    /^#{1,6}\s+/.test(lastLine) ||
+    /^\d+(?:\.\d+)+\s+/.test(lastLine) ||
+    /^[-*•|]\s*/.test(lastLine)
+  ) {
+    return trimmed;
+  }
+  // Already ends cleanly with sentence-ending punctuation
+  if (/[.!?…]["'”’)\]]*$/.test(lastLine)) {
+    return trimmed;
+  }
+  // Find the last complete sentence boundary in the last paragraph
+  const sentenceMatches = Array.from(
+    lastLine.matchAll(/[.!?]["'”’)\]]*(?=\s|$)/g)
+  );
+  if (sentenceMatches.length > 0) {
+    const lastMatch = sentenceMatches[sentenceMatches.length - 1];
+    const cutIdx = (lastMatch.index ?? 0) + lastMatch[0].length;
+    if (cutIdx >= 40) {
+      lines[lines.length - 1] = lastLine.slice(0, cutIdx).trim();
+      return lines.join('\n').trim();
+    }
+  }
+  return trimmed;
+}
+
 export async function generateSectionWithAi(
   session: WriterSession,
   targetSectionId: string,
@@ -3668,9 +3708,11 @@ MANDATORY RULES:
     enableWebSearch,
     signal,
   });
-  return stripDuplicateLeadingHeading(
-    stripMarkdownHashesFromText(raw),
-    targetSection.title
+  return ensureCompleteTrailingSentence(
+    stripDuplicateLeadingHeading(
+      stripMarkdownHashesFromText(raw),
+      targetSection.title
+    )
   );
 }
 
