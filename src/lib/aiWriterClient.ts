@@ -1905,10 +1905,16 @@ async function searchCrossrefWorkForCitation(
       if (key.expectedAuthorCount === 'exact2' && authors.length !== 2) continue;
       if (key.expectedAuthorCount === '3plus' && authors.length < 3) continue;
 
-      // If the in-text citation names 2+ authors, every named co-author must exist in Crossref's author list
+      // If the in-text citation names 2+ authors, every named co-author must match a distinct subsequent author in Crossref (so "Creswell & Creswell" never matches "Creswell & Plano Clark")
       const coAuthorsOk = key.surnames
         .slice(1)
-        .every((s) => authors.some((a) => surnameMatches(s, a.family || a.name || '')));
+        .every((s, idx) => {
+          const targetAuthor = authors[idx + 1];
+          if (targetAuthor && surnameMatches(s, targetAuthor.family || targetAuthor.name || '')) {
+            return true;
+          }
+          return authors.slice(1).some((a) => surnameMatches(s, a.family || a.name || ''));
+        });
       if (!coAuthorsOk) continue;
 
       const yearDiff = Math.abs(itemYear - y);
@@ -2314,6 +2320,8 @@ export function normalizeReferenceEntryFormatting(
   }
   return out
     .replace(/\s*,\s*\./g, '.')
+    .replace(/\?\./g, '?')
+    .replace(/!\./g, '!')
     .replace(/\.{2,}/g, '.')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -2791,6 +2799,10 @@ export async function buildCrossrefVerifiedReferences(
   };
 
   const topicHint = (session.topic || session.title || '').slice(0, 120);
+  const quotedTopicMatch = (session.topic || session.title || '').match(
+    /["“‘']([^"”’']{10,120})["”’']/
+  );
+  const quotedFocalTitle = quotedTopicMatch ? quotedTopicMatch[1].trim() : '';
   const preVerifiedSources = parsePreVerifiedCrossrefSources(
     session.researchedSources,
     session.citationStyle
@@ -2870,6 +2882,15 @@ export async function buildCrossrefVerifiedReferences(
           draftTitleTokens,
           signal
         );
+        if (!work && quotedFocalTitle) {
+          work = await searchCrossrefWorkForCitation(
+            key,
+            quotedFocalTitle,
+            contextTokens,
+            extractMeaningfulTokens(quotedFocalTitle),
+            signal
+          );
+        }
         if (!work && hint !== topicHint) {
           work = await searchCrossrefWorkForCitation(
             key,
