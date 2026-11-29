@@ -312,13 +312,38 @@ export function saveGlobalSkillLibrary(skills: SkillDocument[]): void {
   }
 }
 
-export function stripMarkdownHashesFromText(text: string): string {
+export function stripAnachronisticSecondaryCitations(text: string): string {
   if (!text) return '';
   return text
-    // Replace leading markdown hashes at the beginning of each line (e.g. "## 1.1 " -> "1.1 ")
-    .replace(/^[ \t]*#{1,6}[ \t]*/gm, '')
-    // Also clean any bold wrapper around leading hashes (e.g. "**## 1.1" -> "**1.1")
-    .replace(/^[ \t]*\*\*[ \t]*#{1,6}[ \t]*/gm, '**');
+    // 1. Parenthetical or inline: "Riazi & Candlin, 2014, as cited in Male, 2011" where 2014 > 2011
+    .replace(
+      /([A-ZÀ-Ỹ][^();,\n]{1,80}?(?:,\s*[A-ZÀ-Ỹ][^();,\n]{1,50}?)*,\s*((?:19|20)\d{2})[a-z]?)\s*,\s*(?:as\s+)?cited\s+in\s+[A-ZÀ-Ỹ][^();,\n]{1,60}?,\s*((?:19|20)\d{2})[a-z]?(?:,\s*pp?\.\s*\d+(?:[–-]\d+)?)?/g,
+      (full, primaryPart: string, yearA: string, yearB: string) =>
+        Number(yearA) > Number(yearB) ? primaryPart : full
+    )
+    // 2. Narrative with year-only parenthetical: "Riazi and Candlin (2014, as cited in Male, 2011)" where 2014 > 2011
+    .replace(
+      /(\(((?:19|20)\d{2})[a-z]?)\s*,\s*(?:as\s+)?cited\s+in\s+[A-ZÀ-Ỹ][^();,\n]{1,60}?,\s*((?:19|20)\d{2})[a-z]?(?:,\s*pp?\.\s*\d+(?:[–-]\d+)?)?(\))/g,
+      (full, openYear: string, yearA: string, yearB: string, closeParen: string) =>
+        Number(yearA) > Number(yearB) ? `${openYear}${closeParen}` : full
+    )
+    // 3. Full narrative: "Riazi and Candlin (2014), as cited in Male (2011)" where 2014 > 2011
+    .replace(
+      /(\b[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+(?:\s+(?:&|and|và)\s+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+|\s+et\s+al\.?)?(?:['’]s)?\s*\(((?:19|20)\d{2})[a-z]?\))\s*,?\s*(?:as\s+)?cited\s+in\s+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+(?:\s+(?:&|and|và)\s+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+|\s+et\s+al\.?)?\s*\(((?:19|20)\d{2})[a-z]?(?:,\s*pp?\.\s*\d+(?:[–-]\d+)?)?\)/g,
+      (full, authorACite: string, yearA: string, yearB: string) =>
+        Number(yearA) > Number(yearB) ? authorACite : full
+    );
+}
+
+export function stripMarkdownHashesFromText(text: string): string {
+  if (!text) return '';
+  return stripAnachronisticSecondaryCitations(
+    text
+      // Replace leading markdown hashes at the beginning of each line (e.g. "## 1.1 " -> "1.1 ")
+      .replace(/^[ \t]*#{1,6}[ \t]*/gm, '')
+      // Also clean any bold wrapper around leading hashes (e.g. "**## 1.1" -> "**1.1")
+      .replace(/^[ \t]*\*\*[ \t]*#{1,6}[ \t]*/gm, '**')
+  );
 }
 
 function normalizeHeadingForCompare(raw: string): string {
@@ -382,8 +407,14 @@ export function stripDuplicateLeadingHeading(
 
 export function sanitizeWriterSession(session: WriterSession): WriterSession {
   if (!session) return session;
+  const cleanQuoteSpacing = (s?: string) =>
+    typeof s === 'string'
+      ? s.replace(/([A-Za-zÀ-ỹ0-9])([“"])(?=[A-Za-zÀ-ỹ0-9])/g, '$1 $2')
+      : s || '';
   return {
     ...session,
+    title: cleanQuoteSpacing(session.title),
+    topic: cleanQuoteSpacing(session.topic),
     outline: (session.outline || []).map((sec) => ({
       ...sec,
       content: stripDuplicateLeadingHeading(
@@ -1375,12 +1406,14 @@ function cleanNarrativeAuthorMatch(raw: string): string {
       /^(?:According to|Following|As|In|See|By|From|With|For|Like|Unlike|While|Whereas|Although|However|Moreover|Furthermore|Similarly|Meanwhile|Specifically|Conversely|Notably|Consequently|Therefore|Additionally|Subsequently|Nevertheless|Nonetheless|Modelled by|Documented by|Synthesized by|Attributed to),?\s+/i,
       ''
     )
+    .replace(/(\bet\s+al\.?)['’]s\b/gi, '$1')
     .replace(/['’]s(?=\s*(?:\(|,|&|\band\b|\bvà\b|\bet\b))/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function analyzeInTextCitations(text: string): CitationAnalysisResult {
+  const cleanedText = stripAnachronisticSecondaryCitations(text || '');
   const primaryFound = new Map<string, string>();
   const secondaryFound = new Map<string, string>();
   const secondaryKeySet = new Set<string>();
@@ -1393,12 +1426,35 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
   };
 
   // 1. Parenthetical citations: (Smith, 2024), (Fredricks, Blumenfeld & Paris, 2004; Hiver et al., 2024)
-  //    For secondary citations like (Creswell, 2013, as cited in Kusumawati & Arifin, 2024),
+  //    For secondary citations like (Creswell, 2013, as cited in Kusumawati & Arifin, 2024)
+  //    or multi-source secondary parentheticals like (Long, 1983; Rutherford & Smith, 1988, as cited in Male, 2011),
   //    APA/Harvard rules require ONLY the primary read source (right of "cited in") in References.
   const parenRegex = /\(([^()]{2,160}(?:19|20)\d{2}[a-z]?[^()]{0,60})\)/g;
   let m: RegExpExecArray | null;
-  while ((m = parenRegex.exec(text)) !== null) {
-    const parts = m[1].split(';').map((p) => p.trim()).filter(Boolean);
+  while ((m = parenRegex.exec(cleanedText)) !== null) {
+    const rawParen = m[1].trim();
+    // Check if the entire parenthetical ends with ", as cited in <PrimarySource>"
+    const trailingCitedInMatch = rawParen.match(
+      /^([\s\S]+?),\s*(?:(?:both|all)\s+)?(?:as\s+)?cited\s+in\s+([^;()]+)$/i
+    );
+    if (trailingCitedInMatch) {
+      const secondaryBlob = trailingCitedInMatch[1].trim();
+      const primaryPart = trailingCitedInMatch[2].trim();
+      const secParts = secondaryBlob.split(';').map((p) => p.trim()).filter(Boolean);
+      for (const secRaw of secParts) {
+        if (/(?:19|20)\d{2}/.test(secRaw) && /[A-Za-zÀ-ỹ]{2,}/.test(secRaw)) {
+          addTo(secondaryFound, `(${secRaw})`);
+          const sid = citationKeyIdFromText(secRaw);
+          if (sid) secondaryKeySet.add(sid);
+        }
+      }
+      if (/(?:19|20)\d{2}/.test(primaryPart) && /[A-Za-zÀ-ỹ]{2,}/.test(primaryPart)) {
+        addTo(primaryFound, `(${primaryPart})`);
+      }
+      continue;
+    }
+
+    const parts = rawParen.split(';').map((p) => p.trim()).filter(Boolean);
     for (const rawPart of parts) {
       const secondarySplit = rawPart.split(/\b(?:as\s+)?cited\s+in\b/i);
       if (secondarySplit.length > 1) {
@@ -1430,19 +1486,20 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
 
   // 2. Narrative citations supporting 1, 2, 3, or 4+ authors and possessive/secondary cues:
   //    e.g. "Krashen's (1981) distinction..., as cited in Male (2011)"
+  //    or "Bulilan et al.'s (2026) recent investigation"
   //    or "Wang (2010) and Takahashi (2005), both as cited in Male (2011)"
   const authorToken = "[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+(?:[ \\t]+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+)?";
   const narrativeRegex = new RegExp(
-    `\\b${authorToken}(?:,[ \\t]*${authorToken})*(?:,?[ \\t]+(?:&|and|và)[ \\t]+${authorToken}|[ \\t]+et[ \\t]+al\\.?)?[ \\t]*\\((?:19|20)\\d{2}[a-z]?(?:[ \\t]*[,;][ \\t]*(?:19|20)\\d{2}[a-z]?)*\\)`,
+    `\\b${authorToken}(?:,[ \\t]*${authorToken})*(?:,?[ \\t]+(?:&|and|và)[ \\t]+${authorToken}|[ \\t]+et[ \\t]+al\\.?(?:['’]s)?)?(?:['’]s)?[ \\t]*\\((?:19|20)\\d{2}[a-z]?(?:[ \\t]*[,;][ \\t]*(?:19|20)\\d{2}[a-z]?)*\\)`,
     'g'
   );
   let nm: RegExpExecArray | null;
-  while ((nm = narrativeRegex.exec(text)) !== null) {
+  while ((nm = narrativeRegex.exec(cleanedText)) !== null) {
     const cleaned = cleanNarrativeAuthorMatch(nm[0]);
     if (!cleaned) continue;
 
     const afterPos = nm.index + nm[0].length;
-    const rawTail = text.slice(afterPos, afterPos + 150);
+    const rawTail = cleanedText.slice(afterPos, afterPos + 150);
     const sameSentenceTail = rawTail.split(/[.!?\n;]/)[0] || '';
     const tailBeforeOpenParen = sameSentenceTail.split('(')[0] || '';
 
@@ -1457,7 +1514,13 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
     const years =
       parenIdx >= 0 ? cleaned.slice(parenIdx).match(/(?:19|20)\d{2}[a-z]?/g) || [] : [];
     const authorHead =
-      parenIdx > 0 ? cleaned.slice(0, parenIdx).replace(/['’]s$/i, '').trim() : cleaned;
+      parenIdx > 0
+        ? cleaned
+            .slice(0, parenIdx)
+            .replace(/(\bet\s+al\.?)['’]s$/i, '$1')
+            .replace(/['’]s$/i, '')
+            .trim()
+        : cleaned;
 
     if (years.length > 1 && parenIdx > 0) {
       for (const y of years) {
@@ -1479,9 +1542,11 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
     }
   }
 
-  // Exclude citations that ONLY ever appeared inside a secondary "as cited in" clause
+  // Exclude citations whose author+year key belongs to secondaryKeySet ("as cited in")
   const filteredPrimary: string[] = [];
   for (const cite of primaryFound.values()) {
+    const cid = citationKeyIdFromText(cite);
+    if (cid && secondaryKeySet.has(cid)) continue;
     filteredPrimary.push(cite);
   }
 
@@ -1654,23 +1719,42 @@ function countTokenOverlap(a: Set<string>, b: Set<string>): number {
   return count;
 }
 
+function splitAcademicSentences(text: string): string[] {
+  if (!text) return [];
+  return text
+    .replace(/\b(pp?|vol|no|al|vs|fig|eq)\.\s+/gi, '$1__ABBR_DOT__ ')
+    .split(/(?<=[.!?])\s+|\r?\n+/)
+    .map((s) => s.replace(/__ABBR_DOT__/g, '.').trim())
+    .filter(Boolean);
+}
+
 function extractCitationSentenceContext(
   bodyText: string,
   key: ParsedCitationKey
 ): string {
   if (!bodyText) return '';
-  const sentences = bodyText.split(/(?<=[.!?])\s+|\r?\n+/);
+  const sentences = splitAcademicSentences(bodyText);
   const normFirst = normName(key.firstSurname);
-  const matched: string[] = [];
+  const bibCueRx =
+    /\b(?:published\s+in|journal|volume|vol\.|issue|number|no\.|pp\.|pages)\b|\b\d+\s*\(\s*\d+\s*\)\s*,\s*\d+/i;
+  const bibMatched: string[] = [];
+  const otherMatched: string[] = [];
   for (const sent of sentences) {
-    if (!sent.includes(key.year)) continue;
-    const normSent = normName(sent);
-    if (normFirst.length >= 2 && normSent.includes(normFirst)) {
-      matched.push(sent.trim());
-      if (matched.length >= 2) break;
+    const trimmed = sent.trim();
+    if (!trimmed) continue;
+    const normSent = normName(trimmed);
+    const hasAuthor = normFirst.length >= 2 && normSent.includes(normFirst);
+    const hasYear = trimmed.includes(key.year);
+    if (hasAuthor && (hasYear || bibCueRx.test(trimmed))) {
+      if (bibCueRx.test(trimmed)) {
+        bibMatched.push(trimmed);
+      } else {
+        otherMatched.push(trimmed);
+      }
     }
   }
-  return matched.join(' ').slice(0, 320);
+  const combined = [...bibMatched, ...otherMatched].slice(0, 4);
+  return combined.join(' ').slice(0, 560);
 }
 
 export function parseCitationKey(cite: string): ParsedCitationKey | null {
@@ -1734,6 +1818,7 @@ function cleanCrossrefText(raw?: string): string {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+:(?=\s+[A-Za-zÀ-ỹ0-9])/g, ':')
     .replace(/([A-Za-zÀ-ỹ]):(?=[A-Za-zÀ-ỹ])/g, '$1: ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -2418,6 +2503,188 @@ function referenceStartsWithSurname(entry: string, surname: string): boolean {
   return surnameMatches(surname, firstChunk);
 }
 
+const NON_GIVEN_NAME_WORDS = new Set([
+  'in', 'as', 'by', 'on', 'to', 'for', 'with', 'from', 'like', 'while', 'whereas',
+  'although', 'however', 'moreover', 'furthermore', 'similarly', 'meanwhile',
+  'specifically', 'conversely', 'notably', 'consequently', 'therefore', 'additionally',
+  'subsequently', 'nevertheless', 'nonetheless', 'according', 'following', 'unlike',
+  'section', 'chapter', 'table', 'figure', 'article', 'study', 'paper', 'author',
+  'authors', 'professor', 'doctor', 'lecturer', 'researcher', 'scholar', 'critic',
+  'critique', 'evaluation', 'review', 'analysis', 'findings', 'results', 'both', 'all',
+]);
+
+/**
+ * Parses pre-verified Crossref [S1]..[SN] blocks from `session.researchedSources`
+ * so 100% verified Step-1 Crossref sources are never dropped if live re-querying times out or misses.
+ */
+export function parsePreVerifiedCrossrefSources(
+  researchedSources: string | undefined,
+  style = 'APA'
+): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!researchedSources) return map;
+  const blockRx =
+    /\[S\d+\]\s+In-Text:\s*([^\r\n]+)\r?\n\s*Full\s+[^:\r\n]+:\s*([^\r\n]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = blockRx.exec(researchedSources)) !== null) {
+    const inText = m[1].trim();
+    const rawFull = m[2].trim();
+    if (!rawFull || rawFull.length < 20) continue;
+    const formatted = normalizeReferenceEntryFormatting(rawFull, style);
+    const parsed = parseCitationKey(inText);
+    if (parsed) {
+      const kId = `${normName(parsed.firstSurname)}_${parsed.year}`;
+      if (!map.has(kId)) map.set(kId, formatted);
+    }
+    const ayKey = getEntryAuthorYearKey(formatted);
+    if (ayKey && !map.has(ayKey)) {
+      map.set(ayKey, formatted);
+    }
+  }
+  return map;
+}
+
+/**
+ * Reconciles an AI-drafted or fallback reference entry against explicit bibliographic
+ * facts stated in the paper body (e.g., full author name "Hendrikus Male" -> "Male, H.",
+ * and explicit "published in [the] <Journal>, <Vol>(<Issue>), <Pages>" or
+ * "published in [the] <Journal>, Volume <Vol>, Number <Issue> ... (pp. <Pages>)").
+ */
+export function reconcileReferenceWithBodyFacts(
+  entry: string,
+  key: ParsedCitationKey | null,
+  bodyText: string,
+  style = 'APA'
+): string {
+  let out = normalizeReferenceEntryFormatting(entry, style);
+  if (!out || !bodyText) return out;
+
+  const ayKey = getEntryAuthorYearKey(out);
+  const year = key?.year || (ayKey ? ayKey.split('_')[1] || '' : '');
+  const firstSurname =
+    key?.firstSurname || (out.split(/[,(]/)[0] || '').trim();
+  if (!firstSurname || !year) return out;
+
+  const escSurname = firstSurname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // 1. Reconcile single-author given-name initials if the body explicitly names "<GivenName> <Surname>"
+  const isSingleAuthor =
+    !key || key.expectedAuthorCount === 'exact1';
+  if (isSingleAuthor) {
+    const fullNameRx = new RegExp(
+      `(?:\\b(?:by|written\\s+by|authored\\s+by|author|researcher)\\s+([A-ZÀ-Ỹ][a-zà-ỹ]{2,}(?:\\s+[A-ZÀ-Ỹ][a-zà-ỹ]{2,})?)\\s+${escSurname}\\b|\\b([A-ZÀ-Ỹ][a-zà-ỹ]{2,})\\s+${escSurname}\\s*(?:\\(\\s*${year}\\s*\\)|['’]s\\b))`,
+      'g'
+    );
+    let fnMatch: RegExpExecArray | null;
+    let detectedGiven = '';
+    while ((fnMatch = fullNameRx.exec(bodyText)) !== null) {
+      const cand = (fnMatch[1] || fnMatch[2] || '').trim();
+      const words = cand.split(/\s+/).filter(Boolean);
+      if (
+        words.length > 0 &&
+        words.every((w) => !NON_GIVEN_NAME_WORDS.has(w.toLowerCase()))
+      ) {
+        detectedGiven = cand;
+        break;
+      }
+    }
+    if (detectedGiven) {
+      const expectedIni = initialsOf(detectedGiven, style === 'APA');
+      if (expectedIni) {
+        const authorHeadRx = new RegExp(
+          `^(${escSurname}),\\s*(?:[A-ZÀ-Ỹ]\\.\\s*)+(?=\\(\\s*${year})`
+        );
+        out = out.replace(authorHeadRx, `$1, ${expectedIni} `);
+      }
+    }
+  }
+
+  // 2. Reconcile journal title, volume, issue, and page range if explicitly stated in a body sentence about this work
+  const refTitleNorm = normTitleKey(extractReferenceTitle(out));
+  const pubPatterns: RegExp[] = [
+    /\bpublished\s+in\s+(?:the\s+)?(?:journal\s+(?=["“‘']))?["“‘']?([A-ZÀ-Ỹ][^,.;()"”’\n]{3,90}?)["”’']?,\s*(\d+)\s*\(\s*(\d+)\s*\)\s*(?:,\s*(?:pp?\.\s*)?(\d+\s*[–-]\s*\d+|\d+))?/gi,
+    /\bpublished\s+in\s+(?:the\s+)?(?:journal\s+(?=["“‘']))?["“‘']?([A-ZÀ-Ỹ][^,.;()"”’\n]{3,90}?)["”’']?,\s*(?:Volume|Vol\.?)\s*(\d+)\s*,\s*(?:Number|No\.?|Issue)\s*(\d+)(?:[^.!?\n]{0,80}?\(\s*pp?\.\s*(\d+\s*[–-]\s*\d+|\d+)\s*\)|[^.!?\n]{0,40}?,\s*(?:pp?\.\s*)?(\d+\s*[–-]\s*\d+|\d+))?/gi,
+  ];
+
+  const surnameWordRx = new RegExp(`\\b${escSurname}\\b`, 'i');
+  const yearWordRx = new RegExp(`\\b${year}\\b`);
+  const bodySentences = splitAcademicSentences(bodyText);
+
+  for (const sent of bodySentences) {
+    if (!/\bpublished\s+in\b/i.test(sent)) continue;
+    const normSent = normName(sent);
+    const matchesAuthorAndYear =
+      surnameWordRx.test(sent) && yearWordRx.test(sent);
+    const matchesRefTitle =
+      refTitleNorm.length >= 15 &&
+      normSent.includes(refTitleNorm.slice(0, 28));
+
+    if (!matchesAuthorAndYear && !matchesRefTitle) continue;
+
+    for (const rx of pubPatterns) {
+      rx.lastIndex = 0;
+      const pm = rx.exec(sent);
+      if (!pm) continue;
+
+      const rawJournal = cleanCrossrefText(pm[1]).replace(/^['"“‘]+|['"”’]+$/g, '').trim();
+      const vol = (pm[2] || '').trim();
+      const issue = (pm[3] || '').trim();
+      let rawPages = (pm[4] || pm[5] || '').trim();
+      if (!rawPages) {
+        const tailAfterMatch = sent.slice(pm.index + pm[0].length);
+        const tailPageMatch = tailAfterMatch.match(
+          /(?:\(\s*pp?\.\s*(\d+\s*[–-]\s*\d+|\d+)\s*\)|,\s*(?:pp?\.\s*)?(\d+\s*[–-]\s*\d+))\b/i
+        );
+        if (tailPageMatch) {
+          rawPages = (tailPageMatch[1] || tailPageMatch[2] || '').trim();
+        }
+      }
+      const pages = rawPages ? rawPages.replace(/\s*[–-]\s*/g, '–') : '';
+
+      if (!rawJournal || !vol) continue;
+
+      const doiMatch = out.match(/https?:\/\/doi\.org\/\S+/i);
+      const existingDoi = doiMatch ? doiMatch[0].replace(/\.+$/, '') : '';
+
+      if (style === 'APA') {
+        const prefixMatch = out.match(
+          /^([\s\S]*?\((?:19|20)\d{2}[a-z]?\)\.\s+[^.?!]+[.?!])\s+[\s\S]+$/
+        );
+        if (prefixMatch) {
+          const volIssue = `${vol}${issue ? `(${issue})` : ''}`;
+          const newVenuePart = `${rawJournal}, ${volIssue}${pages ? `, ${pages}` : ''}.`;
+          const keepDoi =
+            existingDoi &&
+            out.toLowerCase().includes(rawJournal.toLowerCase())
+              ? ` ${existingDoi}`
+              : '';
+          out = normalizeReferenceEntryFormatting(
+            `${prefixMatch[1]} ${newVenuePart}${keepDoi}`,
+            style
+          );
+          return out;
+        }
+      } else if (style === 'Harvard') {
+        const prefixMatch = out.match(
+          /^([\s\S]*?\((?:19|20)\d{2}[a-z]?\)\s*['‘][\s\S]+?['’]),\s+[\s\S]+$/
+        );
+        if (prefixMatch) {
+          const volIssue = `${vol}${issue ? `(${issue})` : ''}`;
+          const pagePrefix = pages.includes('–') ? 'pp.' : 'p.';
+          const newVenuePart = `${rawJournal}, ${volIssue}${pages ? `, ${pagePrefix} ${pages}` : ''}.`;
+          out = normalizeReferenceEntryFormatting(
+            `${prefixMatch[1]}, ${newVenuePart}`,
+            style
+          );
+          return out;
+        }
+      }
+    }
+  }
+
+  return normalizeReferenceEntryFormatting(out, style);
+}
+
 export interface CrossrefReferencesResult {
   content: string;
   verifiedCount: number;
@@ -2510,6 +2777,10 @@ export async function buildCrossrefVerifiedReferences(
   };
 
   const topicHint = (session.topic || session.title || '').slice(0, 120);
+  const preVerifiedSources = parsePreVerifiedCrossrefSources(
+    session.researchedSources,
+    session.citationStyle
+  );
   const finalEntries: string[] = [];
   const usedExisting = new Set<number>();
   const unverifiedCitations: string[] = [];
@@ -2561,6 +2832,19 @@ export async function buildCrossrefVerifiedReferences(
         );
         const draftTitleTokens = extractMeaningfulTokens(draftTitle);
 
+        const preVerifiedEntry = preVerifiedSources.get(keyId);
+        if (preVerifiedEntry) {
+          return {
+            key,
+            keyId,
+            work: null,
+            preVerifiedEntry,
+            matchingIdx,
+            cleanHintEntry,
+            contextTokens,
+          };
+        }
+
         const hint = draftTitle
           ? draftTitle
           : `${sentenceCtx.slice(0, 120)} ${topicHint}`;
@@ -2581,14 +2865,50 @@ export async function buildCrossrefVerifiedReferences(
             signal
           );
         }
-        return { key, keyId, work, matchingIdx, cleanHintEntry, contextTokens };
+        return {
+          key,
+          keyId,
+          work,
+          preVerifiedEntry: undefined,
+          matchingIdx,
+          cleanHintEntry,
+          contextTokens,
+        };
       })
     );
 
-    for (const { key, keyId, work, matchingIdx, cleanHintEntry, contextTokens } of results) {
+    for (const {
+      key,
+      keyId,
+      work,
+      preVerifiedEntry,
+      matchingIdx,
+      cleanHintEntry,
+      contextTokens,
+    } of results) {
       matchingIdx.forEach(({ idx }) => usedExisting.add(idx));
       if (usedAuthorYearKeys.has(keyId)) {
         droppedDuplicateCount++;
+        continue;
+      }
+      if (preVerifiedEntry) {
+        const formatted = reconcileReferenceWithBodyFacts(
+          normalizeReferenceEntryFormatting(preVerifiedEntry, session.citationStyle),
+          key,
+          bodyText,
+          session.citationStyle
+        );
+        const entryAyKey = getEntryAuthorYearKey(formatted);
+        if (entryAyKey && usedAuthorYearKeys.has(entryAyKey)) {
+          droppedDuplicateCount++;
+          continue;
+        }
+        usedAuthorYearKeys.add(keyId);
+        if (entryAyKey) usedAuthorYearKeys.add(entryAyKey);
+        const t = normTitleKey(extractReferenceTitle(formatted));
+        if (t.length >= 15) usedRefTitles.add(t);
+        finalEntries.push(formatted);
+        verifiedCount++;
         continue;
       }
       if (work) {
@@ -2599,7 +2919,12 @@ export async function buildCrossrefVerifiedReferences(
             matchingIdx.map((m) => m.e)
           );
         }
-        const formatted = formatCrossrefReference(work, session.citationStyle);
+        const formatted = reconcileReferenceWithBodyFacts(
+          formatCrossrefReference(work, session.citationStyle),
+          key,
+          bodyText,
+          session.citationStyle
+        );
         const entryAyKey = getEntryAuthorYearKey(formatted);
         if (entryAyKey && usedAuthorYearKeys.has(entryAyKey)) {
           droppedDuplicateCount++;
@@ -2645,7 +2970,12 @@ export async function buildCrossrefVerifiedReferences(
       });
 
       if (validFallback) {
-        let kept = normalizeReferenceEntryFormatting(validFallback.e, session.citationStyle);
+        let kept = reconcileReferenceWithBodyFacts(
+          normalizeReferenceEntryFormatting(validFallback.e, session.citationStyle),
+          key,
+          bodyText,
+          session.citationStyle
+        );
         const dois = kept.match(/10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/g) || [];
         for (const rawDoi of dois) {
           const check = await verifyDoiWithCrossref(normalizeExtractedDoi(rawDoi), signal);
@@ -2668,7 +2998,12 @@ export async function buildCrossrefVerifiedReferences(
               .trim();
           }
         }
-        kept = normalizeReferenceEntryFormatting(kept, session.citationStyle);
+        kept = reconcileReferenceWithBodyFacts(
+          normalizeReferenceEntryFormatting(kept, session.citationStyle),
+          key,
+          bodyText,
+          session.citationStyle
+        );
         if (session.citationStyle === 'APA' && /https?:\/\/doi\.org\/\S+\.$/.test(kept)) {
           kept = kept.slice(0, -1);
         } else if (!/[.!?)\]]$/.test(kept) && !/https?:\/\/\S+$/.test(kept)) {
@@ -2693,14 +3028,16 @@ export async function buildCrossrefVerifiedReferences(
     }
   }
 
-  // Keep orphan entries (not matched to any detected citation) only if they are clean & non-cloned
+  // Keep orphan entries (not matched to any detected citation) only if they are clean & non-cloned & not secondary citations
   const citedSurnames = keys.map((k) => k.firstSurname);
   existingEntries.forEach((e, idx) => {
     if (usedExisting.has(idx)) {
       return;
     }
     const entryAyKey = getEntryAuthorYearKey(e);
+    const isSecondaryEntry = Boolean(entryAyKey && secondaryKeySet.has(entryAyKey));
     const isVariantOfCited =
+      isSecondaryEntry ||
       citedSurnames.some((s) => referenceStartsWithSurname(e, s)) ||
       Boolean(entryAyKey && usedAuthorYearKeys.has(entryAyKey));
     const t = normTitleKey(extractReferenceTitle(e));
@@ -2710,7 +3047,14 @@ export async function buildCrossrefVerifiedReferences(
     }
     if (entryAyKey) usedAuthorYearKeys.add(entryAyKey);
     if (t.length >= 15) usedRefTitles.add(t);
-    finalEntries.push(normalizeReferenceEntryFormatting(e, session.citationStyle));
+    finalEntries.push(
+      reconcileReferenceWithBodyFacts(
+        normalizeReferenceEntryFormatting(e, session.citationStyle),
+        null,
+        bodyText,
+        session.citationStyle
+      )
+    );
   });
   droppedDuplicateCount += Math.max(0, usedExisting.size - keptUnverifiedCount - verifiedCount);
 
@@ -2863,6 +3207,7 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
 - NEVER output ALL-CAPS or Title-Case article titles in ${session.citationStyle === 'APA' || session.citationStyle === 'Harvard' ? `${session.citationStyle} (strictly use Sentence case for article titles, preserving acronyms like EFL, AI, ChatGPT and language/proper nouns like English, Indonesian)` : session.citationStyle}. Always put a space after ":" in journal names (e.g., "Education: Journal"). Use "p." for a single page and "pp." only for valid multi-page ranges (start < end; omit inverted ranges).
 - NEVER invent, guess, or fabricate a DOI (especially sequential numbers like 123456, 1123456, 1156789) or URL.
 - NEVER copy, clone, or reuse one source's DOI, URL, journal, pages, or paper title (especially the reviewed target article's title/journal/pages) onto another author or secondary citation (such as Palacios, Wang, Takahashi, Creswell, Horwitz, or Ellis).
+- If the paper body or context files explicitly state the exact journal name, volume, issue, and page numbers for a cited article (e.g., Hendrikus Male, 2011, 'Students' View on Grammar Teaching', Journal of English Teaching, 1(1), 57–69), you MUST use those exact bibliographic details and NEVER invent a different journal (such as '3L' or 'TEFLIN Journal')!
 - ONLY include a DOI or URL if it appears verbatim in the VERIFIED SOURCES list for THAT exact author and work; otherwise silently omit the DOI/URL.
 - NEVER output incomplete author-year stubs without a title and publication venue (e.g., NEVER write "Norman, R. E., & King, J. (2020).").
 - ZERO ERROR MESSAGES / ZERO META-NOTES (STRICTLY FORBIDDEN): NEVER write apologies, refusal sentences, or parenthetical disclaimers into the output (e.g., NEVER write "No verified bibliographic data...", "To avoid fabricating...", "(no verified journal or DOI available...)", "[DOI unavailable]", "Note:").
@@ -2926,7 +3271,12 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
             seenDois.add(normDoi);
           }
         }
-        line = normalizeReferenceEntryFormatting(line, session.citationStyle);
+        line = reconcileReferenceWithBodyFacts(
+          normalizeReferenceEntryFormatting(line, session.citationStyle),
+           null,
+          priorText,
+          session.citationStyle
+        );
         const key = line.toLowerCase().replace(/[^a-z0-9à-ỹ]/gi, '').slice(0, 48);
         if (seen.has(key)) continue;
 
@@ -2999,12 +3349,32 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
           `Đang viết Tài liệu tham khảo (${doneCountBefore + 1}–${targetCountNow}/${uniqueCitations.length} nguồn)...`
         );
 
+        const combinedBodyAndContext = [
+          priorText,
+          session.instructions || '',
+          ...(session.contextFiles || []).map((cf) => cf.content || ''),
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        const batchContextLines = batch
+          .map((c) => {
+            const pk = parseCitationKey(c);
+            if (!pk) return '';
+            const ctx = extractCitationSentenceContext(combinedBodyAndContext, pk);
+            return ctx ? `- ${c}: ${ctx}` : '';
+          })
+          .filter(Boolean);
+        const citationContextBlock =
+          batchContextLines.length > 0
+            ? `\n\n=== CITATION CONTEXT FROM PAPER BODY ===\n${batchContextLines.join('\n')}`
+            : '';
+
         const batchPrompt = `Topic: ${session.topic || session.title}
 Citation Style: ${session.citationStyle}
 Writing Language: ${session.writingLanguage}
 
 Format ONLY the full ${session.citationStyle} bibliographic reference entries for these ${batch.length} in-text citations (batch ${b + 1}/${batches.length}):
-${batch.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}${researchedSnippet}
+${batch.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}${citationContextBlock}${researchedSnippet}
 
 Return ONLY the ${batch.length} full reference entries (one per line, blank line between entries). No intro, no outro, no markdown '#'.`;
 
@@ -3211,7 +3581,7 @@ ${
 MANDATORY RULES:
 1. NEVER output or repeat "${targetSection.title}" on line 1 (start immediately with the opening paragraph or first numbered sub-heading like "1.1 ..."); NEVER use markdown '#'/'##'/'###' or code fences.
 2. Sub-headings: if >= 350w (${targetSection.headingLevel}), use 2–4 paired numbered sub-headings (never orphan X.1 without X.2); every paragraph must strictly match its sub-heading topic.
-3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–5 natural citations per major subsection.
+3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER attach "as cited in [PrimaryAuthor, Year]" to any source published AFTER that PrimaryAuthor's publication year (e.g., a 2014 or 2024 source can NEVER be "as cited in Male, 2011"!). NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–5 natural citations per major subsection.
 4. Keep facts (thesis degree, sample size N, instruments) 100% consistent with Context Files & Prior Sections. End cleanly with full punctuation. Output ONLY the section prose.`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
