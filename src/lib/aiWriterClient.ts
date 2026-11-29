@@ -3329,47 +3329,84 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
     };
 
     if (uniqueCitations.length > 0) {
-      const batches: string[][] = [];
-      for (let i = 0; i < uniqueCitations.length; i += BATCH_SIZE) {
-        batches.push(uniqueCitations.slice(i, i + BATCH_SIZE));
+      // Phase 1: Deterministic Crossref + [S1]..[SN] pre-verified recovery FIRST (~2-4s, zero LLM timeout risk)
+      let preVerified: CrossrefReferencesResult | null = null;
+      try {
+        onPartialText?.('', 'Đang khôi phục nguồn đã xác minh & đối chiếu Crossref...');
+        preVerified = await buildCrossrefVerifiedReferences(
+          session,
+          '',
+          (label) => onPartialText?.('', label),
+          signal
+        );
+        if (preVerified.content.trim()) {
+          accumulatedEntries.push(
+            ...preVerified.content.split(/\r?\n\s*\r?\n+/).filter(Boolean)
+          );
+          onPartialText?.(
+            mergeAndSortRefs(accumulatedEntries),
+            `Đã xác minh ${accumulatedEntries.length}/${uniqueCitations.length} nguồn từ Crossref & dữ liệu nghiên cứu`
+          );
+        }
+      } catch (preErr) {
+        if (preErr && typeof preErr === 'object' && (preErr as { name?: string }).name === 'AbortError') {
+          throw preErr;
+        }
       }
 
-      for (let b = 0; b < batches.length; b++) {
-        if (signal?.aborted) {
-          throw new DOMException('Aborted', 'AbortError');
-        }
-        const batch = batches[b];
-        const doneCountBefore = b * BATCH_SIZE;
-        const targetCountNow = Math.min(
-          uniqueCitations.length,
-          (b + 1) * BATCH_SIZE
-        );
-        onPartialText?.(
-          mergeAndSortRefs(accumulatedEntries),
-          `Đang viết Tài liệu tham khảo (${doneCountBefore + 1}–${targetCountNow}/${uniqueCitations.length} nguồn)...`
-        );
-
-        const combinedBodyAndContext = [
-          priorText,
-          session.instructions || '',
-          ...(session.contextFiles || []).map((cf) => cf.content || ''),
-        ]
-          .filter(Boolean)
-          .join('\n\n');
-        const batchContextLines = batch
-          .map((c) => {
-            const pk = parseCitationKey(c);
-            if (!pk) return '';
-            const ctx = extractCitationSentenceContext(combinedBodyAndContext, pk);
-            return ctx ? `- ${c}: ${ctx}` : '';
+      const citationsNeedingAi = preVerified
+        ? preVerified.missingCitations.filter((mc) => {
+            const k = citationKeyIdFromText(mc);
+            return !k || !priorAnalysis.secondaryKeySet.has(k);
           })
-          .filter(Boolean);
-        const citationContextBlock =
-          batchContextLines.length > 0
-            ? `\n\n=== CITATION CONTEXT FROM PAPER BODY ===\n${batchContextLines.join('\n')}`
-            : '';
+        : uniqueCitations;
 
-        const batchPrompt = `Topic: ${session.topic || session.title}
+      let addedAiEntries = false;
+      let lastBatchError: unknown = null;
+      const disableRedundantRefSearch = Boolean(compactForRefs);
+
+      if (citationsNeedingAi.length > 0) {
+        const batches: string[][] = [];
+        for (let i = 0; i < citationsNeedingAi.length; i += BATCH_SIZE) {
+          batches.push(citationsNeedingAi.slice(i, i + BATCH_SIZE));
+        }
+
+        for (let b = 0; b < batches.length; b++) {
+          if (signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          const batch = batches[b];
+          const doneCountBefore = b * BATCH_SIZE;
+          const targetCountNow = Math.min(
+            citationsNeedingAi.length,
+            (b + 1) * BATCH_SIZE
+          );
+          onPartialText?.(
+            mergeAndSortRefs(accumulatedEntries),
+            `Đang bổ sung Tài liệu tham khảo (${doneCountBefore + 1}–${targetCountNow}/${citationsNeedingAi.length} nguồn còn thiếu)...`
+          );
+
+          const combinedBodyAndContext = [
+            priorText,
+            session.instructions || '',
+            ...(session.contextFiles || []).map((cf) => cf.content || ''),
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          const batchContextLines = batch
+            .map((c) => {
+              const pk = parseCitationKey(c);
+              if (!pk) return '';
+              const ctx = extractCitationSentenceContext(combinedBodyAndContext, pk);
+              return ctx ? `- ${c}: ${ctx}` : '';
+            })
+            .filter(Boolean);
+          const citationContextBlock =
+            batchContextLines.length > 0
+              ? `\n\n=== CITATION CONTEXT FROM PAPER BODY ===\n${batchContextLines.join('\n')}`
+              : '';
+
+          const batchPrompt = `Topic: ${session.topic || session.title}
 Citation Style: ${session.citationStyle}
 Writing Language: ${session.writingLanguage}
 
@@ -3378,46 +3415,72 @@ ${batch.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}${citationContextBlock}${
 
 Return ONLY the ${batch.length} full reference entries (one per line, blank line between entries). No intro, no outro, no markdown '#'.`;
 
-        const rawChunk = await callAiChatbot({
-          profile,
-          systemPrompt: leanRefSystemPrompt,
-          userPrompt: batchPrompt,
-          enableWebSearch,
-          maxOutputTokens: 1800,
-          reasoningEffort: 'low',
-          signal,
-        });
+          try {
+            const rawChunk = await callAiChatbot({
+              profile,
+              systemPrompt: leanRefSystemPrompt,
+              userPrompt: batchPrompt,
+              enableWebSearch: disableRedundantRefSearch ? false : enableWebSearch,
+              maxOutputTokens: 1800,
+              reasoningEffort: 'low',
+              signal,
+            });
 
-        // Split by blank lines first so multi-line reference entries are never sliced mid-sentence.
-        // Fall back to single newlines only if every line looks like its own author-year entry.
-        const paragraphBlocks = rawChunk
-          .split(/\r?\n\s*\r?\n+/)
-          .map((blk) => blk.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim())
-          .filter(Boolean);
-        let chunkLines = paragraphBlocks;
-        if (paragraphBlocks.length === 1) {
-          const singleLines = rawChunk
-            .split(/\r?\n+/)
-            .map((l) => l.trim())
-            .filter(Boolean);
-          const allLookLikeEntries =
-            singleLines.length > 1 &&
-            singleLines.every((l) => /\((?:19|20)\d{2}[a-z]?\)|\b(?:19|20)\d{2}\b/.test(l));
-          if (allLookLikeEntries) {
-            chunkLines = singleLines;
+            // Split by blank lines first so multi-line reference entries are never sliced mid-sentence.
+            // Fall back to single newlines only if every line looks like its own author-year entry.
+            const paragraphBlocks = rawChunk
+              .split(/\r?\n\s*\r?\n+/)
+              .map((blk) => blk.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim())
+              .filter(Boolean);
+            let chunkLines = paragraphBlocks;
+            if (paragraphBlocks.length === 1) {
+              const singleLines = rawChunk
+                .split(/\r?\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean);
+              const allLookLikeEntries =
+                singleLines.length > 1 &&
+                singleLines.every((l) => /\((?:19|20)\d{2}[a-z]?\)|\b(?:19|20)\d{2}\b/.test(l));
+              if (allLookLikeEntries) {
+                chunkLines = singleLines;
+              }
+            }
+            if (chunkLines.length > 0) {
+              accumulatedEntries.push(...chunkLines);
+              addedAiEntries = true;
+            }
+
+            const mergedNow = mergeAndSortRefs(accumulatedEntries);
+            onPartialText?.(
+              mergedNow,
+              `Đã bổ sung ${targetCountNow}/${citationsNeedingAi.length} nguồn còn thiếu`
+            );
+          } catch (batchErr) {
+            if (
+              signal?.aborted ||
+              (batchErr && typeof batchErr === 'object' && (batchErr as { name?: string }).name === 'AbortError')
+            ) {
+              throw batchErr;
+            }
+            lastBatchError = batchErr;
+            onPartialText?.(
+              mergeAndSortRefs(accumulatedEntries),
+              `AI phản hồi chậm ở nhóm ${b + 1}/${batches.length}, giữ lại các nguồn đã xác minh...`
+            );
           }
         }
-        accumulatedEntries.push(...chunkLines);
+      }
 
-        const mergedNow = mergeAndSortRefs(accumulatedEntries);
-        onPartialText?.(
-          mergedNow,
-          `Đã xong ${targetCountNow}/${uniqueCitations.length} nguồn tham khảo`
-        );
+      if (accumulatedEntries.length === 0 && lastBatchError) {
+        throw lastBatchError;
       }
 
       const aiDraftRefs = mergeAndSortRefs(accumulatedEntries);
-      // Ground every entry on REAL Crossref metadata (fixes reused titles, stub entries, fake DOIs, variant duplicates)
+      if (preVerified && !addedAiEntries && preVerified.content.trim()) {
+        return mergeAndSortRefs(preVerified.content.split(/\r?\n\s*\r?\n+/));
+      }
+
+      // Ground every newly added entry on REAL Crossref metadata (fixes reused titles, stub entries, fake DOIs, variant duplicates)
       try {
         onPartialText?.(aiDraftRefs, 'Đang đối chiếu Crossref để xác minh từng nguồn...');
         const verified = await buildCrossrefVerifiedReferences(
@@ -3457,7 +3520,7 @@ ${recoverableMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
               profile,
               systemPrompt: leanRefSystemPrompt,
               userPrompt: recoverPrompt,
-              enableWebSearch,
+              enableWebSearch: disableRedundantRefSearch ? false : enableWebSearch,
               maxOutputTokens: 1100,
               reasoningEffort: 'low',
               signal,
