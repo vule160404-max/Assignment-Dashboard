@@ -547,12 +547,14 @@ export function WordHumanizerView({
                 <button
                   type="button"
                   onClick={() => {
-                    const defaultExcl =
-                      activeSession.refSectionIdx >= 0
-                        ? activeSession.wordDoc.paragraphs
-                            .filter((p) => p.index >= activeSession.refSectionIdx)
-                            .map((p) => p.index)
-                        : [];
+                    const defaultExcl = activeSession.wordDoc.paragraphs
+                      .filter(
+                        (p) =>
+                          (activeSession.refSectionIdx >= 0 &&
+                            p.index >= activeSession.refSectionIdx) ||
+                          Boolean(p.skipReason)
+                      )
+                      .map((p) => p.index);
                     mutateSession(activeSession.sessionId, (s) => ({
                       ...s,
                       excludedParaIndices: defaultExcl,

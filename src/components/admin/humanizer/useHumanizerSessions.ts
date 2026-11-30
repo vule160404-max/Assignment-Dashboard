@@ -217,10 +217,9 @@ export function useHumanizerSessions(params: {
       }
 
       const refIdx = detectReferenceSectionStartIndex(parsed.paragraphs);
-      const defaultExcluded =
-        refIdx >= 0
-          ? parsed.paragraphs.filter((p) => p.index >= refIdx).map((p) => p.index)
-          : [];
+      const defaultExcluded = parsed.paragraphs
+        .filter((p) => (refIdx >= 0 && p.index >= refIdx) || Boolean(p.skipReason))
+        .map((p) => p.index);
 
       const existingCp = readCheckpoints()[fp];
       const existingDoneCount = existingCp

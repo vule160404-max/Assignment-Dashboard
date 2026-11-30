@@ -5,6 +5,7 @@ export interface WordParagraph {
   text: string;
   isHeading: boolean;
   isEmpty: boolean;
+  skipReason?: 'table' | 'formula';
 }
 
 export interface ParsedWordDocument {
@@ -36,6 +37,85 @@ export interface DiffPart {
 }
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const MATH_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+
+const LATEX_MATH_CMD_RE =
+  /\\(?:frac|dfrac|tfrac|sum|int|iint|iiint|oint|prod|sqrt|lim|sup|inf|max|min|infty|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Sigma|Phi|Psi|Omega|partial|nabla|cdot|times|div|pm|mp|leq|geq|neq|approx|equiv|sim|propto|in|notin|subset|subseteq|supset|cup|cap|forall|exists|implies|iff|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow|mathbb|mathcal|mathbf|mathrm|text|begin\{(?:equation|align|gather|multline|matrix|pmatrix|bmatrix|vmatrix|cases|array)\*?\})/;
+
+const HEAVY_UNICODE_MATH_RE = /[∑∫∬∭∮∏√∛∜∂∇∈∉∋⊂⊃⊆⊇⊄∀∃∄⇒⇔⇐∅∩∪⊕⊗⊥∥∠]/g;
+const BASIC_UNICODE_MATH_RE = /[≤≥≠≈±×÷∞∝≡∼·−]/g;
+
+/**
+ * Detects whether a text block represents a data table or mathematical formula/equation
+ * that must NEVER be sent to HIX Bypass for paraphrasing.
+ */
+export function detectTableOrFormulaInText(text: string): 'table' | 'formula' | null {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return null;
+
+  // 1. Table patterns: Markdown pipe tables or multi-tab columns
+  if (/\|[^|\n]+\|[^|\n]+\|/.test(trimmed) || /\t[^\t\n]+\t/.test(trimmed)) {
+    return 'table';
+  }
+
+  // 2. LaTeX math delimiters or commands
+  if (
+    /\$\$[\s\S]+?\$\$/.test(trimmed) ||
+    /\\\[[\s\S]+?\\\]/.test(trimmed) ||
+    /\\\([\s\S]+?\\\)/.test(trimmed) ||
+    /(?:^|[^\\])\$[^$\n]{1,120}\$/.test(trimmed) ||
+    LATEX_MATH_CMD_RE.test(trimmed)
+  ) {
+    return 'formula';
+  }
+
+  // 3. Unicode math symbols (calculus, set theory, logic, inequalities)
+  const heavyMatches = trimmed.match(HEAVY_UNICODE_MATH_RE) || [];
+  if (heavyMatches.length >= 1) {
+    return 'formula';
+  }
+  const basicMatches = trimmed.match(BASIC_UNICODE_MATH_RE) || [];
+  if (basicMatches.length >= 2) {
+    return 'formula';
+  }
+
+  // 4. Explicit equation expressions (e.g. f(x) = ax^2 + bx + c, y_i = \beta_0 + ...)
+  if (
+    /\b[A-Za-z]\s*\(\s*[A-Za-z0-9_,\s]+\s*\)\s*=/.test(trimmed) ||
+    /(?:^|\s)[A-Za-z0-9_]+\s*=\s*[^\s=][^.\n]{0,80}[+\-*/^√]/.test(trimmed)
+  ) {
+    return 'formula';
+  }
+
+  return null;
+}
+
+function getAncestorTableCellCount(pNode: Element): number {
+  let curr: Node | null = pNode.parentNode;
+  while (curr && curr.nodeType === 1) {
+    const el = curr as Element;
+    const local = el.localName || el.nodeName.replace(/^.*:/, '');
+    if (local === 'tbl') {
+      return el.getElementsByTagNameNS(WORD_NS, 'tc').length ||
+        el.getElementsByTagName('w:tc').length;
+    }
+    curr = curr.parentNode;
+  }
+  return 0;
+}
+
+function paragraphContainsWordMath(pNode: Element): boolean {
+  if (
+    pNode.getElementsByTagNameNS(MATH_NS, 'oMath').length > 0 ||
+    pNode.getElementsByTagNameNS(MATH_NS, 'oMathPara').length > 0
+  ) {
+    return true;
+  }
+  return (
+    pNode.getElementsByTagName('m:oMath').length > 0 ||
+    pNode.getElementsByTagName('m:oMathPara').length > 0
+  );
+}
 
 // Academic abbreviations whose trailing periods do NOT end a sentence
 const PROTECTED_ABBR_PATTERNS: RegExp[] = [
@@ -98,11 +178,22 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
       !normalized.endsWith('.”') &&
       countWords(normalized) <= 14;
 
+    const tableCellCount = getAncestorTableCellCount(pNode);
+    const hasOmmlMath = paragraphContainsWordMath(pNode);
+    const textSkipReason = detectTableOrFormulaInText(normalized);
+    const skipReason: WordParagraph['skipReason'] =
+      tableCellCount > 1
+        ? 'table'
+        : hasOmmlMath
+        ? 'formula'
+        : textSkipReason || undefined;
+
     return {
       index,
       text: normalized,
       isHeading: Boolean(normalized) && (looksLikeHeadingStyle || looksLikeShortTitle),
       isEmpty: normalized.length === 0,
+      ...(skipReason ? { skipReason } : {}),
     };
   });
 
@@ -167,17 +258,21 @@ export async function createWordDocumentFromText(
   zip.file('word/document.xml', documentXml);
 
   const rawBuffer = await zip.generateAsync({ type: 'arraybuffer' });
-  const paragraphs: WordParagraph[] = lines.map((line, index) => ({
-    index,
-    text: line,
-    isHeading:
-      line.length <= 95 &&
-      !line.endsWith('.') &&
-      !line.endsWith('."') &&
-      !line.endsWith('.)') &&
-      countWords(line) <= 14,
-    isEmpty: false,
-  }));
+  const paragraphs: WordParagraph[] = lines.map((line, index) => {
+    const skipReason = detectTableOrFormulaInText(line) || undefined;
+    return {
+      index,
+      text: line,
+      isHeading:
+        line.length <= 95 &&
+        !line.endsWith('.') &&
+        !line.endsWith('."') &&
+        !line.endsWith('.)') &&
+        countWords(line) <= 14,
+      isEmpty: false,
+      ...(skipReason ? { skipReason } : {}),
+    };
+  });
 
   const safeTitle = title.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'assignment';
   return {
@@ -411,7 +506,7 @@ export function buildSentenceBoundaryChunks(
   let globalOrder = 0;
 
   for (const para of paragraphs) {
-    if (para.isEmpty || para.isHeading) continue;
+    if (para.isEmpty || para.isHeading || para.skipReason) continue;
     if (excludedParagraphIndices && excludedParagraphIndices.has(para.index)) continue;
 
     const sentences = splitParagraphIntoTerminalPeriodSentences(para.text).filter(

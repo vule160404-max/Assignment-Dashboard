@@ -86,8 +86,9 @@ export function WordPaperCanvas({
             );
           }
 
-          const isExcluded = excludedParaSet.has(para.index);
+          const isExcluded = excludedParaSet.has(para.index) || Boolean(para.skipReason);
           const canTogglePara =
+            !para.skipReason &&
             !cleanPresentationMode &&
             !isRunning &&
             playbackStatus !== 'review_glitch' &&
@@ -116,6 +117,13 @@ export function WordPaperCanvas({
                   }`}
                 >
                   {para.text}
+                  {para.skipReason && !cleanPresentationMode && (
+                    <span className="ml-2 inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 align-middle">
+                      {para.skipReason === 'table'
+                        ? 'Bảng biểu · Giữ nguyên'
+                        : 'Công thức · Giữ nguyên'}
+                    </span>
+                  )}
                 </p>
               </div>
             );
