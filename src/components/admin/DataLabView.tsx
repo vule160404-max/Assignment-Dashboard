@@ -42,11 +42,12 @@ import {
   renderRegressionBetaChart,
 } from '../../lib/dataLabCharts';
 import { copyTextToClipboard } from '../../lib/utils';
+import { GoogleFormSimulatorPanel } from './GoogleFormSimulatorPanel';
 
 const DATA_LAB_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
 const DATA_LAB_GUIDE_KEY = 'assigntrack_data_lab_guide_open_v1';
 
-type DataLabSubTab = 'design' | 'sheet' | 'stats' | 'charts';
+type DataLabSubTab = 'design' | 'sheet' | 'stats' | 'charts' | 'gform';
 
 export interface DataLabAiWriterPayload {
   reportTitle: string;
@@ -527,6 +528,11 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             key: 'charts' as const,
             label: `4. Biểu đồ & Đẩy AI Writer (${charts.length})`,
             icon: BarChart3,
+          },
+          {
+            key: 'gform' as const,
+            label: '5. Google Form (AI)',
+            icon: FileSpreadsheet,
           },
         ].map((t) => {
           const Icon = t.icon;
@@ -1490,6 +1496,11 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
           </div>
         </div>
       )}
+
+      {/* ================================================================= */}
+      {/* SUB-TAB 5: GOOGLE FORM SIMULATOR (AI RESPONDENT)                  */}
+      {/* ================================================================= */}
+      {subTab === 'gform' && <GoogleFormSimulatorPanel onToast={onToast} />}
     </div>
   );
 }

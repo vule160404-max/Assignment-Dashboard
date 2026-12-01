@@ -102,8 +102,26 @@ export async function saveOrder(
 
   const now = new Date().toISOString();
   const id = existingId || `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
   const isFullyPaid = orderInput.paymentStatus === 'fully_paid';
-  const trimmedAttachments = orderInput.attachments.slice(0, FIELD_LIMITS.attachmentsMax);
+  const trimmedAttachments = stripUndefinedDeep(
+    orderInput.attachments.slice(0, FIELD_LIMITS.attachmentsMax)
+  );
 
   if (editorRole === 'staff') {
     if (!existingId) {
@@ -192,8 +210,8 @@ export async function saveOrder(
     const portalPayload = sanitizeOrderForTracking(fullRecord, bankSettings);
 
     const batch = writeBatch(db);
-    batch.set(doc(db, 'orders', id), payload);
-    batch.set(doc(db, 'trackingPortals', payload.orderCode), portalPayload);
+    batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload));
+    batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload));
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `orders/${id}`);

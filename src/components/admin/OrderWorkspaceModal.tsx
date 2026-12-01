@@ -379,7 +379,7 @@ export function OrderWorkspaceModal({
         sizeBytes: uploaded.sizeBytes,
         isPaymentLocked: shouldLock,
         previewMaxPages: previewPages,
-        turnitinScorePage: scorePage,
+        ...(scorePage !== undefined ? { turnitinScorePage: scorePage } : {}),
         uploadedAt: new Date().toISOString(),
         isBackup: false,
         ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
@@ -418,8 +418,9 @@ export function OrderWorkspaceModal({
       sizeBytes: 0,
       isPaymentLocked: shouldLock,
       previewMaxPages: shouldLock ? Math.max(1, attPreviewPages) : 999,
-      turnitinScorePage:
-        attCategory === 'turnitin' ? Math.max(1, attTurnitinScorePage) : undefined,
+      ...(attCategory === 'turnitin'
+        ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
+        : {}),
       uploadedAt: new Date().toISOString(),
     };
     setAttachments((prev) => [...prev, item]);
