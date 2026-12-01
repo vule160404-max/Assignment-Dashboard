@@ -81,6 +81,9 @@ export function PdfPreviewModal({
 
   const isPaymentLockedForViewer =
     !isAdmin && Boolean(attachment?.isPaymentLocked) && !isFullyPaid;
+  const isClearPreviewUnlocked = Boolean(
+    attachment?.isPaymentLocked && (attachment?.previewMaxPages || 0) >= 999
+  );
 
   const isTurnitinCappedForViewer =
     !isAdmin && attachment?.category === 'turnitin';
@@ -233,7 +236,7 @@ export function PdfPreviewModal({
         }
       };
       loadDocx();
-    } else if (isImage && !isPaymentLockedForViewer) {
+    } else if (isImage && (!isPaymentLockedForViewer || isClearPreviewUnlocked)) {
       const loadImage = async () => {
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
@@ -259,7 +262,7 @@ export function PdfPreviewModal({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [attachment, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isTurnitinCappedForViewer]);
+  }, [attachment, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isClearPreviewUnlocked, isTurnitinCappedForViewer]);
 
   if (!attachment) return null;
 
@@ -306,6 +309,9 @@ export function PdfPreviewModal({
   let headerSubtitle = 'Toàn bộ tài liệu';
   if (isTurnitinCappedForViewer) {
     headerSubtitle = `Báo cáo Turnitin/AI · Hiển thị từ trang 1 đến trang ${(attachment.turnitinScorePage || 1) + 2}`;
+  } else if (isPaymentLockedForViewer && isClearPreviewUnlocked) {
+    headerSubtitle =
+      'Cho phép xem rõ toàn bộ nội dung (chỉ khóa tải xuống cho tới khi thanh toán đủ)';
   } else if (isPaymentLockedForViewer) {
     const clearPages = isDocx
       ? Math.max(3, attachment.previewMaxPages || 3)
@@ -444,7 +450,7 @@ export function PdfPreviewModal({
             </div>
           )}
 
-          {isImage && !isPaymentLockedForViewer && imageObjectUrl && (
+          {isImage && (!isPaymentLockedForViewer || isClearPreviewUnlocked) && imageObjectUrl && (
             <div className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden max-w-2xl mx-auto shadow-xs">
               <img
                 src={imageObjectUrl}
@@ -455,7 +461,7 @@ export function PdfPreviewModal({
             </div>
           )}
 
-          {isImage && isPaymentLockedForViewer && (
+          {isImage && isPaymentLockedForViewer && !isClearPreviewUnlocked && (
             <div className="bg-white border border-zinc-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-2">
               <Lock className="w-6 h-6 text-[#12489B] mx-auto" />
               <p className="text-sm font-semibold text-slate-900">
@@ -498,7 +504,7 @@ export function PdfPreviewModal({
               {/* Rendered Authentic A4 Word Sheets (3 clear pages + blurred masked remaining pages) */}
               {docxPreview.pages.map((pageObj, pageIdx) => {
                 const blocks = pageObj.blocks || [];
-                const isBlurred = Boolean(pageObj.blurred);
+                const isBlurred = Boolean(pageObj.blurred) && !isClearPreviewUnlocked;
                 const isCoverSheet =
                   pageIdx === 0 &&
                   blocks.length <= 16 &&

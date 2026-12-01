@@ -135,6 +135,7 @@ export function OrderWorkspaceModal({
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [attCategory, setAttCategory] = useState<AttachmentCategory>('brief');
   const [attLocked, setAttLocked] = useState(false);
+  const [attAllowClearPreview, setAttAllowClearPreview] = useState(false);
   const [attPreviewPages, setAttPreviewPages] = useState(2);
   const [attTurnitinScorePage, setAttTurnitinScorePage] = useState(1);
   const [externalUrl, setExternalUrl] = useState('');
@@ -355,7 +356,10 @@ export function OrderWorkspaceModal({
     try {
       const shouldLock =
         (attCategory === 'draft' || attCategory === 'final') && attLocked;
-      const previewPages = shouldLock ? Math.max(1, attPreviewPages) : 999;
+      const previewPages =
+        shouldLock && !(attAllowClearPreview && !isStaffMode)
+          ? Math.max(1, attPreviewPages)
+          : 999;
       const scorePage =
         attCategory === 'turnitin' ? Math.max(1, attTurnitinScorePage) : undefined;
       const uploaded = await uploadFileToServer(file, {
@@ -417,7 +421,10 @@ export function OrderWorkspaceModal({
       mimeType: 'text/uri-list',
       sizeBytes: 0,
       isPaymentLocked: shouldLock,
-      previewMaxPages: shouldLock ? Math.max(1, attPreviewPages) : 999,
+      previewMaxPages:
+        shouldLock && !(attAllowClearPreview && !isStaffMode)
+          ? Math.max(1, attPreviewPages)
+          : 999,
       ...(attCategory === 'turnitin'
         ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
         : {}),
@@ -449,6 +456,23 @@ export function OrderWorkspaceModal({
           return a;
         }
         return { ...a, isPaymentLocked: !a.isPaymentLocked };
+      })
+    );
+  };
+
+  const handleToggleClearPreview = (attId: string) => {
+    if (isStaffMode) {
+      onToast('Chỉ Admin mới có quyền cho phép xem rõ toàn bộ bản nháp.');
+      return;
+    }
+    setAttachments((prev) =>
+      prev.map((a) => {
+        if (a.id !== attId) return a;
+        const currentlyClear = (a.previewMaxPages || 2) >= 999;
+        return {
+          ...a,
+          previewMaxPages: currentlyClear ? 2 : 999,
+        };
       })
     );
   };
@@ -1227,6 +1251,7 @@ export function OrderWorkspaceModal({
               attachments={attachments}
               attCategory={attCategory}
               attLocked={attLocked}
+              attAllowClearPreview={attAllowClearPreview}
               attPreviewPages={attPreviewPages}
               attTurnitinScorePage={attTurnitinScorePage}
               externalUrl={externalUrl}
@@ -1235,6 +1260,7 @@ export function OrderWorkspaceModal({
               isStaffMode={isStaffMode}
               onChangeCategory={setAttCategory}
               onChangeLocked={setAttLocked}
+              onChangeAllowClearPreview={setAttAllowClearPreview}
               onChangePreviewPages={setAttPreviewPages}
               onChangeTurnitinScorePage={setAttTurnitinScorePage}
               onChangeExternalName={setExternalName}
@@ -1243,6 +1269,7 @@ export function OrderWorkspaceModal({
               onAddExternalUrl={handleAddExternalUrl}
               onPreviewAttachment={setPreviewAtt}
               onToggleLock={handleToggleLock}
+              onToggleClearPreview={handleToggleClearPreview}
               onRemoveAttachment={handleRemoveAttachment}
             />
           )}

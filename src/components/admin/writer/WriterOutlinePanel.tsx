@@ -1,7 +1,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  CheckCircle2,
   Loader2,
   Play,
   Plus,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import { isReferencesSectionTitle } from '../../../lib/aiWriterClient';
 import { countWords } from '../../../lib/wordHumanizer';
+import { CITATION_STYLES, CitationStyle } from '../../../types/domain';
 import {
   SectionHeadingLevel,
   WriterOutlineSection,
@@ -25,6 +25,7 @@ interface WriterOutlinePanelProps {
   runningAllSections: boolean;
   fullAutoRunning?: boolean;
   onSelectSection: (sectionId: string) => void;
+  onChangeCitationStyle?: (style: CitationStyle) => void;
   onAiGenerateOutline: () => void;
   onWriteAllSequentially: () => void;
   onRunFullAuto?: () => void;
@@ -48,6 +49,7 @@ export function WriterOutlinePanel({
   runningAllSections,
   fullAutoRunning = false,
   onSelectSection,
+  onChangeCitationStyle,
   onAiGenerateOutline,
   onWriteAllSequentially,
   onRunFullAuto,
@@ -115,18 +117,34 @@ export function WriterOutlinePanel({
         </div>
       )}
 
-      {/* ───── Progress bar ───── */}
-      <div className="px-4 py-2.5 bg-[#FAFBFC] border-b border-zinc-100">
-        <div className="flex items-center justify-between text-[11px] text-zinc-500 mb-1.5">
+      {/* ───── Progress bar + Citation Style ───── */}
+      <div className="px-3 py-2 bg-[#FAFBFC] border-b border-zinc-100 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
           <span>
             <strong className="font-mono text-slate-800 tabular-nums">
               {totalDraftedWords.toLocaleString('vi-VN')}
             </strong>{' '}
             / {session.targetWordCount.toLocaleString('vi-VN')} từ
           </span>
-          <span className="font-mono text-[10px] tabular-nums bg-white px-2 py-0.5 rounded-md border border-zinc-200">
-            {progressPct}%
-          </span>
+          <div className="flex items-center gap-1.5">
+            {onChangeCitationStyle && (
+              <select
+                aria-label="Chuẩn trích dẫn"
+                value={session.citationStyle}
+                onChange={(e) => onChangeCitationStyle(e.target.value as CitationStyle)}
+                className="px-1.5 py-0.5 text-[10.5px] font-bold bg-blue-50 text-[#12489B] border border-blue-200 rounded-md focus:outline-none focus:border-[#12489B]"
+              >
+                {CITATION_STYLES.map((st) => (
+                  <option key={st} value={st}>
+                    {st === 'APA' ? 'APA 7th' : st}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="font-mono text-[10px] tabular-nums bg-white px-1.5 py-0.5 rounded-md border border-zinc-200">
+              {progressPct}%
+            </span>
+          </div>
         </div>
         <div className="h-1.5 bg-zinc-200/80 rounded-full overflow-hidden">
           <div
@@ -139,8 +157,8 @@ export function WriterOutlinePanel({
         </div>
       </div>
 
-      {/* ───── Outline Cards ───── */}
-      <div className="p-3 space-y-1.5 max-h-[620px] overflow-y-auto">
+      {/* ───── Outline Cards (Compact & Viewport-Safe) ───── */}
+      <div className="p-2.5 space-y-1 max-h-[calc(100vh-300px)] min-h-[240px] overflow-y-auto">
         {session.outline.map((sec, idx) => {
           const isSelected = currentSectionId === sec.id;
           const actualWords = countWords(sec.content);
@@ -151,7 +169,7 @@ export function WriterOutlinePanel({
             <div
               key={sec.id}
               onClick={() => onSelectSection(sec.id)}
-              className={`rounded-xl border p-2.5 cursor-pointer transition-all ${
+              className={`rounded-lg border px-2.5 py-1.5 cursor-pointer transition-all ${
                 isSelected
                   ? 'border-[#12489B]/40 bg-blue-50/30 ring-1 ring-blue-500/10'
                   : 'border-zinc-200/80 bg-white hover:border-zinc-300'
@@ -213,7 +231,7 @@ export function WriterOutlinePanel({
               {/* Expanded controls */}
               {isSelected && (
                 <div
-                  className="popover-enter mt-2.5 pt-2.5 border-t border-zinc-100 space-y-2"
+                  className="popover-enter mt-1.5 pt-1.5 border-t border-zinc-100 space-y-1.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -261,19 +279,12 @@ export function WriterOutlinePanel({
                   </div>
 
                   <textarea
-                    rows={2}
+                    rows={1}
                     value={sec.guidanceNotes}
                     onChange={(e) => onUpdateSection(sec.id, { guidanceNotes: e.target.value })}
                     placeholder="Ghi chú luận điểm, lý thuyết, trích dẫn..."
-                    className="w-full p-2 text-[11px] text-zinc-700 bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-[#12489B]"
+                    className="w-full px-2 py-1 text-[11px] text-zinc-700 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] resize-y"
                   />
-
-                  {actualWords > 0 && (
-                    <div className="flex items-center gap-1 text-[10.5px] text-emerald-700">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Đã viết {actualWords} từ — sửa trên A4 bên phải.</span>
-                    </div>
-                  )}
                 </div>
               )}
 

@@ -19,8 +19,11 @@ import {
   generateSectionWithAi,
   isReferencesSectionTitle,
   loadAiChatbotSettings,
+  loadCachedBriefAssets,
   loadGlobalSkillLibrary,
   loadWriterSessions,
+  saveCachedBriefAssets,
+  clearCachedBriefAssets,
   parseAiOutlineJson,
   refineTextWithAi,
   researchSourcesWithPerplexity,
@@ -110,6 +113,7 @@ interface AiWriterStudioViewProps {
   orders: OrderRecord[];
   initialOrderCode?: string;
   pendingDataLabPayload?: DataLabAiWriterPayload | null;
+  isStaffMode?: boolean;
   onConsumeDataLabPayload?: () => void;
   onAttachDocxToOrder?: (order: OrderRecord, file: File) => Promise<void>;
   onDeliverDocxToClient?: (
@@ -176,6 +180,7 @@ function createDefaultSession(order?: OrderRecord | null): WriterSession {
 
   const wordCount = order?.wordCount || 2000;
   const defaultOutline = parseAiOutlineJson('', wordCount, citation);
+  const cachedBrief = loadCachedBriefAssets();
 
   return {
     id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -194,7 +199,8 @@ function createDefaultSession(order?: OrderRecord | null): WriterSession {
       runningHeader: formatDefaultRunningHeader(order?.topic),
     },
     outline: defaultOutline,
-    contextFiles: [],
+    contextFiles: cachedBrief.files,
+    ...(cachedBrief.images.length > 0 ? { contextImages: cachedBrief.images } : {}),
     activeSectionId: defaultOutline[0]?.id || '',
     viewMode: 'sections',
     fullPaperOverride: '',
@@ -209,6 +215,7 @@ export function AiWriterStudioView({
   orders,
   initialOrderCode = '',
   pendingDataLabPayload = null,
+  isStaffMode = false,
   onConsumeDataLabPayload,
   onAttachDocxToOrder,
   onDeliverDocxToClient,
@@ -831,7 +838,7 @@ export function AiWriterStudioView({
 
         return nextList.length > 0 ? nextList : prev;
       });
-    }, updateSyncState);
+    }, updateSyncState, { isStaffMode });
 
     return () => {
       unsubSettings();
@@ -1227,11 +1234,13 @@ export function AiWriterStudioView({
         });
       }
       if (added.length > 0) {
+        const nextFiles = [...activeSession.contextFiles, ...added];
         mutateActiveSession((s) => ({
           ...s,
           contextFiles: [...s.contextFiles, ...added],
         }));
-        onToast(`Đã đính kèm ${added.length} tài liệu ngữ cảnh cho bài này.`);
+        saveCachedBriefAssets(nextFiles, activeSession.contextImages || []);
+        onToast(`Đã đính kèm & lưu cache ${added.length} tài liệu cho các bài sau.`);
       }
     } catch (err) {
       onToast(
@@ -3606,8 +3615,31 @@ export function AiWriterStudioView({
               {leftTab === 'brief' ? (
                 <WriterBriefPanel
                   session={activeSession}
-                  onUpdateSession={(updater) => mutateActiveSession(updater)}
+                  onUpdateSession={(updater) => {
+                    mutateActiveSession((prev) => {
+                      const next = updater(prev);
+                      if (
+                        next.contextFiles !== prev.contextFiles ||
+                        next.contextImages !== prev.contextImages
+                      ) {
+                        saveCachedBriefAssets(
+                          next.contextFiles,
+                          next.contextImages || []
+                        );
+                      }
+                      return next;
+                    });
+                  }}
                   onUploadContextFiles={handleUploadContextFiles}
+                  onClearContextCache={() => {
+                    clearCachedBriefAssets();
+                    mutateActiveSession((s) => ({
+                      ...s,
+                      contextFiles: [],
+                      contextImages: [],
+                    }));
+                    onToast('Đã xóa sạch cache tài liệu, rubric & ảnh đề bài.');
+                  }}
                   onSwitchToOutlineWithAi={() => {
                     setLeftTab('outline');
                     void handleAiGenerateOutlineForSession(activeSession.id);
@@ -3632,6 +3664,25 @@ export function AiWriterStudioView({
                   onSelectSection={(secId) =>
                     mutateActiveSession((s) => ({ ...s, activeSectionId: secId }))
                   }
+                  onChangeCitationStyle={(style) => {
+                    const presetKey: Exclude<AcademicPresetKey, 'CUSTOM'> =
+                      style === 'MLA'
+                        ? 'MLA9'
+                        : style === 'Harvard'
+                        ? 'HARVARD'
+                        : style === 'IEEE'
+                        ? 'IEEE'
+                        : 'APA7';
+                    mutateActiveSession((s) => ({
+                      ...s,
+                      citationStyle: style,
+                      format: {
+                        ...s.format,
+                        ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
+                      },
+                    }));
+                    onToast(`Đã chuyển chuẩn trích dẫn sang ${style}.`);
+                  }}
                 onAiGenerateOutline={() =>
                   void handleAiGenerateOutlineForSession(activeSession.id)
                 }

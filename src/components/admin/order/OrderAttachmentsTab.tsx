@@ -6,6 +6,7 @@ interface OrderAttachmentsTabProps {
   attachments: AttachmentItem[];
   attCategory: AttachmentCategory;
   attLocked: boolean;
+  attAllowClearPreview: boolean;
   attPreviewPages: number;
   attTurnitinScorePage: number;
   externalUrl: string;
@@ -14,6 +15,7 @@ interface OrderAttachmentsTabProps {
   isStaffMode: boolean;
   onChangeCategory: (cat: AttachmentCategory) => void;
   onChangeLocked: (locked: boolean) => void;
+  onChangeAllowClearPreview: (allow: boolean) => void;
   onChangePreviewPages: (pages: number) => void;
   onChangeTurnitinScorePage: (page: number) => void;
   onChangeExternalName: (name: string) => void;
@@ -22,6 +24,7 @@ interface OrderAttachmentsTabProps {
   onAddExternalUrl: () => void;
   onPreviewAttachment: (att: AttachmentItem) => void;
   onToggleLock: (attId: string) => void;
+  onToggleClearPreview: (attId: string) => void;
   onRemoveAttachment: (att: AttachmentItem) => void;
 }
 
@@ -29,6 +32,7 @@ export function OrderAttachmentsTab({
   attachments,
   attCategory,
   attLocked,
+  attAllowClearPreview,
   attPreviewPages,
   attTurnitinScorePage,
   externalUrl,
@@ -37,6 +41,7 @@ export function OrderAttachmentsTab({
   isStaffMode,
   onChangeCategory,
   onChangeLocked,
+  onChangeAllowClearPreview,
   onChangePreviewPages,
   onChangeTurnitinScorePage,
   onChangeExternalName,
@@ -45,6 +50,7 @@ export function OrderAttachmentsTab({
   onAddExternalUrl,
   onPreviewAttachment,
   onToggleLock,
+  onToggleClearPreview,
   onRemoveAttachment,
 }: OrderAttachmentsTabProps) {
   return (
@@ -96,8 +102,8 @@ export function OrderAttachmentsTab({
           )}
 
           {(attCategory === 'draft' || attCategory === 'final') && (
-            <>
-              <div className="flex items-center gap-2 pt-5">
+            <div className="space-y-2.5 pt-2">
+              <div className="flex items-center gap-2">
                 <input
                   id="lockToggle"
                   type="checkbox"
@@ -109,7 +115,24 @@ export function OrderAttachmentsTab({
                   Khóa tải xuống cho tới khi thanh toán đủ
                 </label>
               </div>
-              {attLocked && (
+              {attLocked && !isStaffMode && (
+                <div className="flex items-center gap-2">
+                  <input
+                    id="clearDraftToggle"
+                    type="checkbox"
+                    checked={attAllowClearPreview}
+                    onChange={(e) => onChangeAllowClearPreview(e.target.checked)}
+                    className="w-4 h-4 accent-[#16A34A]"
+                  />
+                  <label
+                    htmlFor="clearDraftToggle"
+                    className="text-xs font-semibold text-emerald-700"
+                  >
+                    Cho phép khách xem rõ toàn bộ (không làm mờ)
+                  </label>
+                </div>
+              )}
+              {attLocked && !(attAllowClearPreview && !isStaffMode) && (
                 <div>
                   <label className="block text-xs font-medium text-zinc-700 mb-1">
                     Số trang xem trước rõ (còn lại làm mờ)
@@ -126,7 +149,7 @@ export function OrderAttachmentsTab({
                   />
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
 
@@ -215,7 +238,9 @@ export function OrderAttachmentsTab({
                   {att.category === 'turnitin' &&
                     ` · Cửa sổ Turnitin: Trang 1–${(att.turnitinScorePage || 1) + 2}`}
                   {att.isPaymentLocked &&
-                    ` · Đang khóa tải (xem trước ${att.previewMaxPages || 2} trang)`}
+                    ((att.previewMaxPages || 2) >= 999
+                      ? ' · Khóa tải (xem rõ toàn bộ, không làm mờ)'
+                      : ` · Đang khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
                 </p>
               </div>
 
@@ -228,6 +253,25 @@ export function OrderAttachmentsTab({
                   <Eye className="w-3.5 h-3.5" />
                   Xem
                 </button>
+                {att.isPaymentLocked &&
+                  !isStaffMode &&
+                  (att.category === 'draft' || att.category === 'final') && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleClearPreview(att.id)}
+                      title="Bật/tắt quyền cho khách xem rõ toàn bộ không bị mờ"
+                      className={`btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border rounded-lg ${
+                        (att.previewMaxPages || 2) >= 999
+                          ? 'bg-blue-50 text-[#12489B] border-blue-200'
+                          : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {(att.previewMaxPages || 2) >= 999
+                        ? 'Xem rõ (0 mờ)'
+                        : 'Đang làm mờ'}
+                    </button>
+                  )}
                 <button
                   type="button"
                   disabled={isStaffMode && att.isPaymentLocked}

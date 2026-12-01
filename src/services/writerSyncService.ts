@@ -3,7 +3,9 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  query,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import {
@@ -360,17 +362,35 @@ export async function deleteWriterSessionFromCloud(sessionId: string): Promise<v
 
 export function subscribeWriterSessions(
   onData: (sessions: WriterSession[]) => void,
-  onSyncState?: (state: CloudSyncState) => void
+  onSyncState?: (state: CloudSyncState) => void,
+  options?: { isStaffMode?: boolean; uid?: string }
 ): () => void {
   const colRef = collection(db, 'aiWriterSessions');
+  const activeUid = options?.uid || auth.currentUser?.uid || '';
+  const targetQuery =
+    options?.isStaffMode && activeUid
+      ? query(colRef, where('updatedByUid', '==', activeUid))
+      : colRef;
+
   return onSnapshot(
-    colRef,
+    targetQuery,
     (snap) => {
       onSyncState?.('synced');
       const list: WriterSession[] = [];
       for (const docSnap of snap.docs) {
         try {
-          const data = docSnap.data() as { payloadJson?: string };
+          const data = docSnap.data() as {
+            payloadJson?: string;
+            updatedByUid?: string;
+          };
+          // Keep Admin's workspace separate from CTVs' sessions too
+          if (
+            activeUid &&
+            data.updatedByUid &&
+            data.updatedByUid !== activeUid
+          ) {
+            continue;
+          }
           if (!data.payloadJson) continue;
           const parsed = JSON.parse(data.payloadJson) as WriterSession;
           if (parsed && typeof parsed === 'object' && parsed.id) {

@@ -854,7 +854,9 @@ export function ClientPortalView({
                                   {att.category === 'turnitin' &&
                                     ` · Xem đến trang ${(att.turnitinScorePage || 1) + 2}`}
                                   {locked &&
-                                    ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`}
+                                    ((att.previewMaxPages || 2) >= 999
+                                      ? ' · Khóa tải (xem rõ toàn bộ)'
+                                      : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
                                 </p>
                               </div>
                             </div>

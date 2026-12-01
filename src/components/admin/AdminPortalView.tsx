@@ -294,6 +294,9 @@ export function AdminPortalView({
       isStaff &&
       activeTab !== 'orders' &&
       activeTab !== 'calendar' &&
+      activeTab !== 'ai_writer' &&
+      activeTab !== 'grader' &&
+      activeTab !== 'data_lab' &&
       activeTab !== 'humanizer'
     ) {
       setActiveTab('orders');
@@ -1452,6 +1455,7 @@ export function AdminPortalView({
             <AiWriterStudioView
               orders={orders}
               initialOrderCode={writerOrderCode}
+              isStaffMode={isStaff}
               pendingDataLabPayload={pendingDataLabPayload}
               onConsumeDataLabPayload={() => setPendingDataLabPayload(null)}
               onAttachDocxToOrder={async (ord, file) => {

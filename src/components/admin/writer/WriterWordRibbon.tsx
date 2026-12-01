@@ -104,11 +104,6 @@ export function WriterWordRibbon({
   const [replaceQuery, setReplaceQuery] = useState('');
   const [customAiPrompt, setCustomAiPrompt] = useState('');
 
-  const handlePresetChange = (val: string) => {
-    if (val === 'CUSTOM') return;
-    onApplyPreset(val as Exclude<AcademicPresetKey, 'CUSTOM'>);
-  };
-
   const btnIcon = 'btn-press p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 hover:text-slate-900 disabled:opacity-30 transition-colors';
   const btnIconActive = 'btn-press p-1.5 rounded-lg bg-blue-50 text-[#12489B] transition-colors';
   const selectBase = 'px-2 py-1 text-[11px] font-medium bg-white border border-zinc-200 rounded-lg text-slate-700 focus:outline-none focus:border-[#12489B] hover:border-zinc-300 transition-colors';
@@ -126,31 +121,6 @@ export function WriterWordRibbon({
             <Redo2 className="w-3.5 h-3.5" />
           </button>
         </div>
-
-        {/* Preset */}
-        <select
-          aria-label="Chuẩn trích dẫn"
-          value={format.preset}
-          onChange={(e) => handlePresetChange(e.target.value)}
-          className="px-2 py-1 text-[11px] font-bold bg-blue-50 text-[#12489B] border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
-        >
-          {(Object.keys(ACADEMIC_FORMAT_PRESETS) as Array<
-            Exclude<AcademicPresetKey, 'CUSTOM'>
-          >).map((key) => (
-            <option key={key} value={key}>
-              {key === 'APA7'
-                ? 'APA 7th'
-                : key === 'MLA9'
-                ? 'MLA 9th'
-                : key === 'HARVARD'
-                ? 'Harvard'
-                : 'IEEE'}
-            </option>
-          ))}
-          {format.preset === 'CUSTOM' && (
-            <option value="CUSTOM">Tùy chỉnh</option>
-          )}
-        </select>
 
         {/* Font + Size */}
         <select

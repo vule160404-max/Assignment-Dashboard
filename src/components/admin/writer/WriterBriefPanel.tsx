@@ -82,6 +82,7 @@ interface WriterBriefPanelProps {
   session: WriterSession;
   onUpdateSession: (updater: (prev: WriterSession) => WriterSession) => void;
   onUploadContextFiles: (fileList: FileList | null) => Promise<void>;
+  onClearContextCache?: () => void;
   onSwitchToOutlineWithAi?: () => void;
   onRunFullAuto?: () => void;
   onRewriteNewPerspective?: () => void;
@@ -92,6 +93,7 @@ export function WriterBriefPanel({
   session,
   onUpdateSession,
   onUploadContextFiles,
+  onClearContextCache,
   onSwitchToOutlineWithAi,
   onRunFullAuto,
   onRewriteNewPerspective,
@@ -177,6 +179,28 @@ export function WriterBriefPanel({
   const inputCls = 'w-full px-2.5 py-2 text-[12px] bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-[#12489B] focus:ring-1 focus:ring-blue-500/10 transition-colors';
   const labelCls = 'block text-[11px] font-semibold text-zinc-500 uppercase tracking-wide mb-1.5';
 
+  const handleUnifiedUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const imgFiles: File[] = [];
+    const docTransfer = new DataTransfer();
+    for (const file of Array.from(files)) {
+      if (
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+      ) {
+        imgFiles.push(file);
+      } else {
+        docTransfer.items.add(file);
+      }
+    }
+    if (docTransfer.files.length > 0) {
+      await onUploadContextFiles(docTransfer.files);
+    }
+    if (imgFiles.length > 0) {
+      await handleAddContextImages(imgFiles);
+    }
+  };
+
   return (
     <div className="tab-panel-enter p-3 space-y-3">
       {/* Cohort badge */}
@@ -214,7 +238,29 @@ export function WriterBriefPanel({
         <div className="grid grid-cols-2 gap-1.5">
           {QUICK_DOC_PRESETS.map((p) => {
             const selected = activeDocType === p.id;
-            return (
+            const handleUnifiedUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const imgFiles: File[] = [];
+    const docTransfer = new DataTransfer();
+    for (const file of Array.from(files)) {
+      if (
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+      ) {
+        imgFiles.push(file);
+      } else {
+        docTransfer.items.add(file);
+      }
+    }
+    if (docTransfer.files.length > 0) {
+      await onUploadContextFiles(docTransfer.files);
+    }
+    if (imgFiles.length > 0) {
+      await handleAddContextImages(imgFiles);
+    }
+  };
+
+  return (
               <button
                 key={p.id}
                 type="button"
@@ -338,46 +384,61 @@ export function WriterBriefPanel({
         </div>
       </div>
 
-      {/* ── Attachments section ── */}
-      <div className="rounded-xl border border-zinc-200 bg-[#FAFBFC] p-3 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold text-slate-700">
-            Tài liệu đính kèm
-          </span>
+      {/* ── Unified Attachments, Rubric & Cache section ── */}
+      <div
+        className="rounded-xl border border-zinc-200 bg-[#FAFBFC] p-3 space-y-2.5"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          void handleUnifiedUpload(e.dataTransfer.files);
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-bold text-slate-700 block">
+              Tài liệu hướng dẫn, Rubric &amp; Ảnh (Cùng 1 chỗ)
+            </span>
+            <span className="text-[10px] text-zinc-500">
+              Tự lưu cache đề/tài liệu để tiết kiệm token cho bài sau (không lưu bài làm)
+            </span>
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               ref={contextFileInputRef}
               type="file"
               multiple
-              accept=".md,.txt,.docx,.pdf,.json"
-              onChange={(e) => { void onUploadContextFiles(e.target.files); if (contextFileInputRef.current) contextFileInputRef.current.value = ''; }}
+              accept=".md,.txt,.docx,.pdf,.json,image/png,image/jpeg,image/webp,image/gif"
+              onChange={(e) => {
+                void handleUnifiedUpload(e.target.files);
+                if (contextFileInputRef.current) contextFileInputRef.current.value = '';
+              }}
               className="hidden"
             />
             <button
               type="button"
+              disabled={processingImages}
               onClick={() => contextFileInputRef.current?.click()}
-              className="btn-press px-2.5 py-1 text-[10.5px] font-semibold text-[#12489B] bg-white hover:bg-blue-50 border border-blue-200 rounded-lg inline-flex items-center gap-1"
+              className="btn-press px-2.5 py-1 text-[10.5px] font-semibold text-[#12489B] bg-white hover:bg-blue-50 border border-blue-200 rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
             >
-              <FolderUp className="w-3 h-3" />
-              <span>Tệp</span>
+              {processingImages ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <FolderUp className="w-3 h-3" />
+              )}
+              <span>+ Tải tệp / Rubric / Ảnh ({session.contextFiles.length + contextImages.length})</span>
             </button>
-            <input
-              ref={contextImageInputRef}
-              type="file"
-              multiple
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              onChange={(e) => void handleAddContextImages(e.target.files)}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={processingImages || contextImages.length >= 6}
-              onClick={() => contextImageInputRef.current?.click()}
-              className="btn-press px-2.5 py-1 text-[10.5px] font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
-            >
-              {processingImages ? <Loader2 className="w-3 h-3 animate-spin" /> : <ImagePlus className="w-3 h-3" />}
-              <span>Ảnh ({contextImages.length}/6)</span>
-            </button>
+            {onClearContextCache &&
+              (session.contextFiles.length > 0 || contextImages.length > 0) && (
+                <button
+                  type="button"
+                  onClick={onClearContextCache}
+                  title="Xóa cache tài liệu, rubric & ảnh đang lưu"
+                  className="btn-press px-2 py-1 text-[10.5px] font-semibold text-rose-600 bg-white hover:bg-rose-50 border border-rose-200 rounded-lg inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Xóa Cache</span>
+                </button>
+              )}
           </div>
         </div>
 

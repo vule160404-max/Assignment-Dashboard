@@ -6,6 +6,8 @@ import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_BUILTIN_SKILLS,
   DEFAULT_HYBRID_PIPELINE,
+  SessionContextFile,
+  SessionContextImage,
   SkillDocument,
   WriterOutlineSection,
   WriterSession,
@@ -1043,30 +1045,115 @@ function compactResearchedSourcesForPrompt(
   return `${crossrefPart.slice(0, 9000)}\n\n${perplexityPart}`.trim();
 }
 
+const WRITER_CONTEXT_CACHE_KEY = 'assigntrack_writer_context_cache_v1';
+
+export interface CachedBriefAssets {
+  files: SessionContextFile[];
+  images: SessionContextImage[];
+  updatedAt: string;
+}
+
+/**
+ * Loads reusable prompt/rubric/guideline files & images (NEVER generated paper bodies)
+ * so subsequent papers reuse them without re-uploading or wasting tokens.
+ */
+export function loadCachedBriefAssets(): CachedBriefAssets {
+  if (typeof window === 'undefined') {
+    return { files: [], images: [], updatedAt: '' };
+  }
+  try {
+    const raw = window.localStorage.getItem(WRITER_CONTEXT_CACHE_KEY);
+    if (!raw) return { files: [], images: [], updatedAt: '' };
+    const parsed = JSON.parse(raw) as Partial<CachedBriefAssets>;
+    return {
+      files: Array.isArray(parsed.files) ? parsed.files : [],
+      images: Array.isArray(parsed.images) ? parsed.images : [],
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    };
+  } catch {
+    return { files: [], images: [], updatedAt: '' };
+  }
+}
+
+export function saveCachedBriefAssets(
+  files: SessionContextFile[],
+  images: SessionContextImage[]
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: CachedBriefAssets = {
+      files: files.slice(0, 12),
+      images: images.slice(0, 6),
+      updatedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(WRITER_CONTEXT_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearCachedBriefAssets(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(WRITER_CONTEXT_CACHE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Condenses oversized context/rubric files for body section API calls so we don't re-send
+ * 20KB+ raw text on every single section while keeping 100% of headings, rubric weights & rules.
+ */
+function condenseContextForPrompt(raw: string, maxChars: number): string {
+  const clean = (raw || '').trim();
+  if (clean.length <= maxChars) return clean;
+  const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const priorityLines: string[] = [];
+  const normalLines: string[] = [];
+  for (const line of lines) {
+    const isPriority =
+      /^#{1,6}\s+/.test(line) ||
+      /^(?:\d+[.)]|[-*•])\s+/.test(line) ||
+      /\b(?:rubric|criterion|criteria|weight|percent|%|word|citation|apa|harvard|mla|required|must|should|deadline|mark|grade|points)\b/i.test(
+        line
+      );
+    if (isPriority) {
+      priorityLines.push(line);
+    } else {
+      normalLines.push(line);
+    }
+  }
+  const combined = [...priorityLines, ...normalLines].join('\n');
+  if (combined.length <= maxChars) return combined;
+  return `${combined.slice(0, maxChars)}\n[...Rút gọn từ bản cache tài liệu để tiết kiệm token...]`;
+}
+
 export function buildSkillsAndContextSystemPrompt(
   session: WriterSession,
   skills: SkillDocument[],
   mode: 'outline' | 'body' = 'body'
 ): string {
   const activeSkills = skills.filter((s) => s.enabled && s.content.trim());
+  const skillCharCap = mode === 'outline' ? 15000 : 10000;
   const skillBlock =
     activeSkills.length > 0
       ? activeSkills
           .map(
             (s, idx) =>
-              `--- [SKILL #${idx + 1}: ${s.name} (${s.fileName})] ---\n${s.content.trim()}`
+              `--- [SKILL #${idx + 1}: ${s.name} (${s.fileName})] ---\n${condenseContextForPrompt(s.content, skillCharCap)}`
           )
           .join('\n\n')
       : 'Use high-distinction academic writing standards.';
 
-  // Pass ALL attached client documents & drafts 100% verbatim with NO character limit
+  const contextCharCap = mode === 'outline' ? 75000 : 65000;
   const contextBlock =
     session.contextFiles.length > 0
-      ? '\n\n=== UPLOADED ASSIGNMENT & RESEARCH CONTEXT FILES ===\n' +
+      ? '\n\n=== UPLOADED ASSIGNMENT, GUIDELINES & RUBRIC CONTEXT ===\n' +
         session.contextFiles
           .map(
             (cf, idx) =>
-              `--- [CONTEXT FILE #${idx + 1}: ${cf.name}] ---\n${cf.content.trim()}`
+              `--- [CONTEXT FILE #${idx + 1}: ${cf.name}] ---\n${condenseContextForPrompt(cf.content, contextCharCap)}`
           )
           .join('\n\n')
       : '';

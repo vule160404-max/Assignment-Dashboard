@@ -562,17 +562,54 @@ service cloud.firestore {
     }
 
     match /aiWriterSessions/{sessionId} {
-      allow get: if isTeamMember() && isValidId(sessionId);
-      allow list: if isTeamMember();
-      allow create: if isTeamMember() && isValidId(sessionId) && isValidAiWriterSession(incoming(), sessionId);
-      allow update: if isTeamMember()
-        && isValidId(sessionId)
+      allow get: if isValidId(sessionId) && (
+        isAdmin()
+        || (
+          isActiveStaff()
+          && 'updatedByUid' in resource.data
+          && resource.data.updatedByUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin()
+        || (
+          isActiveStaff()
+          && 'updatedByUid' in resource.data
+          && resource.data.updatedByUid == request.auth.uid
+        );
+      allow create: if isValidId(sessionId)
+        && isValidAiWriterSession(incoming(), sessionId)
+        && (
+          isAdmin()
+          || (
+            isActiveStaff()
+            && 'updatedByUid' in incoming()
+            && incoming().updatedByUid == request.auth.uid
+          )
+        );
+      allow update: if isValidId(sessionId)
         && isValidAiWriterSession(incoming(), sessionId)
         && incoming().id == existing().id
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'payloadJson', 'updatedAt', 'updatedByUid'
-        ]);
-      allow delete: if isTeamMember() && isValidId(sessionId);
+        ])
+        && (
+          isAdmin()
+          || (
+            isActiveStaff()
+            && 'updatedByUid' in existing()
+            && existing().updatedByUid == request.auth.uid
+            && 'updatedByUid' in incoming()
+            && incoming().updatedByUid == request.auth.uid
+          )
+        );
+      allow delete: if isValidId(sessionId) && (
+        isAdmin()
+        || (
+          isActiveStaff()
+          && 'updatedByUid' in existing()
+          && existing().updatedByUid == request.auth.uid
+        )
+      );
     }
 
     // Collection-group admin visibility for inbox/revisions across all orders
