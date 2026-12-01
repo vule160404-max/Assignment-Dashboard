@@ -8,6 +8,7 @@ export type AdminTabKey =
   | 'orders'
   | 'calendar'
   | 'ai_writer'
+  | 'grader'
   | 'data_lab'
   | 'humanizer'
   | 'clients'
@@ -27,6 +28,7 @@ const ADMIN_TAB_SLUGS: Record<AdminTabKey, string> = {
   orders: 'orders',
   calendar: 'calendar',
   ai_writer: 'ai-writer',
+  grader: 'grader',
   data_lab: 'data-lab',
   humanizer: 'humanizer',
   clients: 'clients',
@@ -40,6 +42,7 @@ const SLUG_TO_ADMIN_TAB: Record<string, AdminTabKey> = {
   calendar: 'calendar',
   'ai-writer': 'ai_writer',
   ai_writer: 'ai_writer',
+  grader: 'grader',
   'data-lab': 'data_lab',
   data_lab: 'data_lab',
   humanizer: 'humanizer',

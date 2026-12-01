@@ -102,7 +102,7 @@ export function WriterOutlinePanel({
                   <button
                     type="button"
                     onClick={onRunFullAuto}
-                    title="Full Auto → HixBypass"
+                    title="Full Auto"
                     className="btn-press px-2.5 py-2 text-[11.5px] font-bold bg-[#0B2559] text-amber-300 hover:bg-[#12489B] rounded-xl inline-flex items-center gap-1 shadow-sm"
                   >
                     <Sparkles className="w-3 h-3" />

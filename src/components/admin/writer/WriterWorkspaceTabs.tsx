@@ -533,7 +533,7 @@ export function WriterWorkspaceTabs({
               className="btn-press px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-3 h-3 text-amber-600" />
-              <span>Humanize</span>
+              <span>Tinh chỉnh văn phong</span>
             </button>
           )}
 

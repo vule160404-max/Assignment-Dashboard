@@ -5,6 +5,7 @@ import {
   BarChart3,
   Calendar,
   Check,
+  ClipboardCheck,
   Copy,
   CreditCard,
   ExternalLink,
@@ -86,6 +87,7 @@ import { ClientsCrmView } from './ClientsCrmView';
 import { DataLabAiWriterPayload, DataLabView } from './DataLabView';
 import { OrderInquiriesInbox } from './OrderInquiriesInbox';
 import { OrderWorkspaceModal } from './OrderWorkspaceModal';
+import { PaperGraderReviserView } from './PaperGraderReviserView';
 import { RevenueDashboardView } from './RevenueDashboardView';
 import { TeamManagementView } from './TeamManagementView';
 import {
@@ -101,6 +103,7 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
   'calendar',
   'ai_writer',
+  'grader',
   'data_lab',
   'humanizer',
   'clients',
@@ -827,6 +830,7 @@ export function AdminPortalView({
     },
     { key: 'calendar', label: 'Lịch Deadline', icon: Calendar },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2 },
+    { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck },
     { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3 },
     { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText },
     { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true },
@@ -1477,12 +1481,16 @@ export function AdminPortalView({
                 setActiveTab('humanizer');
                 onToast(
                   autoStart
-                    ? `Đã viết xong "${file.name}" — tự động chuyển sang Word Humanizer & chạy HixBypass!`
-                    : `Đã mở "${file.name}" trong tab Word Humanizer!`
+                    ? `Humanizing "${file.name}"...`
+                    : `Đã mở "${file.name}"!`
                 );
               }}
               onToast={onToast}
             />
+          )}
+
+          {activeTab === 'grader' && (
+            <PaperGraderReviserView onToast={onToast} />
           )}
 
           {activeTab === 'data_lab' && (

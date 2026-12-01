@@ -514,11 +514,11 @@ export function WriterBriefPanel({
                 <span>
                   {fullAutoRunning
                     ? 'Đang chạy tự động...'
-                    : 'Full Auto (Dàn ý → Viết → Humanize)'}
+                    : 'Full Auto (Dàn ý → Viết → Hoàn thiện)'}
                 </span>
               </button>
               <p className="text-[10.5px] text-white/60 text-center leading-snug">
-                1 chạm: AI tự lập dàn ý → viết tuần tự → đẩy HixBypass
+                1 chạm: AI tự lập dàn ý → viết tuần tự → hoàn thiện bài
               </p>
               {onRewriteNewPerspective && (
                 <button
@@ -528,7 +528,7 @@ export function WriterBriefPanel({
                   className="btn-press w-full py-2 px-3 text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-amber-200 rounded-xl inline-flex items-center justify-center gap-1.5 disabled:opacity-50 border border-white/10"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Viết lại góc nhìn mới (Xoay nguồn)</span>
+                  <span>Viết lại bài mới</span>
                 </button>
               )}
             </div>

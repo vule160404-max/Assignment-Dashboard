@@ -1894,11 +1894,11 @@ export function AiWriterStudioView({
       }
 
       setFullAutoPhase('pushing_hix');
-      setCurrentStepLabel('Đang xuất Word & tự động chạy HixBypass...');
+      setCurrentStepLabel('Humanizing...');
       pushActivityLog(
         'running',
-        'Chế độ Tự động · Chuyển sang HixBypass',
-        `Xuất .docx (${finishedWords.toLocaleString('vi-VN')} từ) và tự động kích hoạt Humanize.`
+        'Humanizing',
+        `Humanizing (${finishedWords.toLocaleString('vi-VN')} từ)...`
       );
 
       const docxFile = await buildFormattedDocxFromSession(finishedSess);
@@ -3597,7 +3597,7 @@ export function AiWriterStudioView({
                           : 'bg-white/10 text-slate-300'
                       }`}
                     >
-                      3. HixBypass
+                      3. Humanizing
                     </div>
                   </div>
                 </div>
