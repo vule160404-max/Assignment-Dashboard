@@ -279,8 +279,36 @@ export function ClientPortalView({
         '',
         buildClientTabPath('lookup', normalized)
       );
-    } catch {
-      setLookupError('Không thể tra cứu mã đơn lúc này.');
+    } catch (err) {
+      let detail = '';
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          detail = parsed.error || err.message;
+        } catch {
+          detail = err.message;
+        }
+      }
+      const lower = detail.toLowerCase();
+      if (lower.includes('permission') || lower.includes('insufficient')) {
+        setLookupError(
+          `Không thể tra cứu mã đơn lúc này (Từ chối quyền Firestore: ${detail}).`
+        );
+      } else if (
+        lower.includes('offline') ||
+        lower.includes('unavailable') ||
+        lower.includes('network')
+      ) {
+        setLookupError(
+          `Không thể tra cứu mã đơn lúc này (Lỗi kết nối mạng / Firestore: ${detail}).`
+        );
+      } else {
+        setLookupError(
+          detail
+            ? `Không thể tra cứu mã đơn lúc này (${detail}).`
+            : 'Không thể tra cứu mã đơn lúc này.'
+        );
+      }
       setLoading(false);
     }
   };
