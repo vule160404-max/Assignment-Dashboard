@@ -258,6 +258,116 @@ function buildParagraphXml(opts: {
   </w:p>`;
 }
 
+function isMarkdownTableLine(line: string): boolean {
+  const t = line.trim();
+  if (!t.startsWith('|')) return false;
+  return (t.match(/\|/g) || []).length >= 2;
+}
+
+function isMarkdownTableSeparatorLine(line: string): boolean {
+  const inner = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '');
+  const cells = inner.split('|').map((c) => c.trim());
+  return (
+    cells.length > 0 &&
+    cells.every((c) => /^:?-{2,}:?$/.test(c))
+  );
+}
+
+function parseMarkdownTableCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((c) => c.trim());
+}
+
+/**
+ * Converts consecutive Markdown table lines (SWOT, SMART, PESTEL, Comparison Tables)
+ * into an authentic Word <w:tbl> with clean borders, shaded bold header, and cantSplit rows.
+ */
+function buildWordTableXml(
+  tableLines: string[],
+  format: DocumentFormatConfig
+): string {
+  const dataRows = tableLines
+    .filter((l) => !isMarkdownTableSeparatorLine(l))
+    .map(parseMarkdownTableCells)
+    .filter((cells) => cells.length > 0);
+  if (dataRows.length === 0) return '';
+
+  const colCount = Math.max(...dataRows.map((r) => r.length));
+  const marginTwips = Math.round((format.marginInch || 1.0) * 1440);
+  const contentWidthTwips = Math.max(7200, 11906 - marginTwips * 2);
+  const colWidthTwips = Math.floor(contentWidthTwips / colCount);
+  const escapedFont = escapeXml(format.fontFamily);
+  const cellHalfPt = Math.max(18, Math.round(format.fontSizePt * 2) - 2);
+
+  const gridColsXml = Array.from({ length: colCount })
+    .map(() => `<w:gridCol w:w="${colWidthTwips}"/>`)
+    .join('');
+
+  const rowsXml = dataRows
+    .map((cells, rowIdx) => {
+      const isHeader = rowIdx === 0;
+      const cellsXml = Array.from({ length: colCount })
+        .map((_, colIdx) => {
+          const cellText = cells[colIdx] || '';
+          const runs = parseInlineRuns(cellText);
+          const runsXml = runs
+            .map((r) => buildRunXml(r, format.fontFamily, cellHalfPt, isHeader, false))
+            .join('');
+          return `<w:tc>
+          <w:tcPr>
+            <w:tcW w:w="${colWidthTwips}" w:type="dxa"/>
+            ${isHeader ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : ''}
+            <w:vAlign w:val="top"/>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="40" w:after="40" w:line="240" w:lineRule="auto"/>
+              <w:jc w:val="left"/>
+            </w:pPr>
+            ${runsXml || `<w:r><w:rPr><w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/><w:sz w:val="${cellHalfPt}"/><w:szCs w:val="${cellHalfPt}"/></w:rPr><w:t></w:t></w:r>`}
+          </w:p>
+        </w:tc>`;
+        })
+        .join('');
+
+      return `<w:tr>
+        <w:trPr>
+          <w:cantSplit/>
+          ${isHeader ? '<w:tblHeader/>' : ''}
+        </w:trPr>
+        ${cellsXml}
+      </w:tr>`;
+    })
+    .join('\n      ');
+
+  return `<w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="${contentWidthTwips}" w:type="dxa"/>
+        <w:jc w:val="center"/>
+        <w:tblBorders>
+          <w:top w:val="single" w:sz="6" w:space="0" w:color="94A3B8"/>
+          <w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="94A3B8"/>
+          <w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+        </w:tblBorders>
+        <w:tblCellMar>
+          <w:top w:w="90" w:type="dxa"/>
+          <w:left w:w="120" w:type="dxa"/>
+          <w:bottom w:w="90" w:type="dxa"/>
+          <w:right w:w="120" w:type="dxa"/>
+        </w:tblCellMar>
+      </w:tblPr>
+      <w:tblGrid>${gridColsXml}</w:tblGrid>
+      ${rowsXml}
+    </w:tbl>
+    <w:p><w:pPr><w:spacing w:before="0" w:after="120" w:line="240" w:lineRule="auto"/></w:pPr></w:p>`;
+}
+
 /**
  * Builds an authentic Word Table of Contents (<w:sdt> + TOC field + pre-populated dot-leader entries)
  * followed by a page break so thesis chapters begin on the next page.
@@ -707,9 +817,30 @@ export async function buildFormattedDocxFromSession(
 
   const pushBlockParagraphs = (rawContent: string, isRefSection = false) => {
     const lines = rawContent.split(/\r?\n/);
+    let pendingTableLines: string[] = [];
+
+    const flushPendingTable = () => {
+      if (pendingTableLines.length === 0) return;
+      const tblXml = buildWordTableXml(pendingTableLines, format);
+      if (tblXml) {
+        bodyParagraphsXml.push(tblXml);
+        cumulativeWords += pendingTableLines.reduce((s, l) => s + countWords(l), 0) + 40;
+      }
+      pendingTableLines = [];
+    };
+
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
-      if (!trimmed) continue;
+      if (!trimmed) {
+        flushPendingTable();
+        continue;
+      }
+
+      if (!isRefSection && isMarkdownTableLine(trimmed)) {
+        pendingTableLines.push(trimmed);
+        continue;
+      }
+      flushPendingTable();
 
       // Embed real image + academic caption when AI or author inserts [FIGURE: IMG_X]
       const figTag = parseFigureMarkerTag(trimmed);
@@ -857,6 +988,7 @@ export async function buildFormattedDocxFromSession(
       }
       cumulativeWords += countWords(trimmed);
     }
+    flushPendingTable();
   };
 
   if (session.viewMode === 'full_paper' && session.fullPaperOverride?.trim()) {

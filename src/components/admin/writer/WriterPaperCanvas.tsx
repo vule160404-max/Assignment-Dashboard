@@ -1264,6 +1264,79 @@ export function WriterPaperCanvas({
                   />
                 )}
 
+                {/* Live Rendered Table Preview for Markdown Tables (SWOT / SMART / PESTEL / Matrix) */}
+                {(() => {
+                  const lines = (sec.content || '').split(/\r?\n/);
+                  const tables: string[][][] = [];
+                  let buf: string[] = [];
+                  const flushBuf = () => {
+                    if (buf.length >= 2) {
+                      const rows = buf
+                        .filter((l) => {
+                          const inner = l.trim().replace(/^\|/, '').replace(/\|$/, '');
+                          return !inner.split('|').every((c) => /^:?-{2,}:?$/.test(c.trim()));
+                        })
+                        .map((l) =>
+                          l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+                        );
+                      if (rows.length > 0) tables.push(rows);
+                    }
+                    buf = [];
+                  };
+                  for (const ln of lines) {
+                    const tr = ln.trim();
+                    if (tr.startsWith('|') && (tr.match(/\|/g) || []).length >= 2) {
+                      buf.push(tr);
+                    } else {
+                      flushBuf();
+                    }
+                  }
+                  flushBuf();
+                  if (tables.length === 0) return null;
+                  return (
+                    <div className="mt-3 space-y-3">
+                      {tables.map((rows, tIdx) => (
+                        <div
+                          key={tIdx}
+                          className="overflow-x-auto rounded-lg border border-slate-300 bg-white"
+                        >
+                          <table className="w-full border-collapse text-left text-[12px] text-slate-800">
+                            <thead>
+                              <tr className="bg-slate-100 border-b border-slate-300">
+                                {rows[0].map((cell, cIdx) => (
+                                  <th
+                                    key={cIdx}
+                                    className="px-3 py-2 font-bold text-slate-900 border-r last:border-r-0 border-slate-200 align-top"
+                                  >
+                                    {cell.replace(/\*\*/g, '')}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rows.slice(1).map((row, rIdx) => (
+                                <tr
+                                  key={rIdx}
+                                  className="border-b last:border-b-0 border-slate-200"
+                                >
+                                  {rows[0].map((_, cIdx) => (
+                                    <td
+                                      key={cIdx}
+                                      className="px-3 py-2 border-r last:border-r-0 border-slate-200 align-top leading-relaxed"
+                                    >
+                                      {(row[cIdx] || '').replace(/\*\*/g, '')}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+
                 {/* Visual Figure Preview for any [FIGURE: IMG_X] markers embedded in this section */}
                 {(() => {
                   const figureTags = Array.from(
