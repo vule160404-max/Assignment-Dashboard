@@ -14,6 +14,7 @@ import {
   callAiChatbot,
   loadAiChatbotSettings,
   resolveEffectiveWriterConfig,
+  syncServerAiKeysStatus,
 } from '../../lib/aiWriterClient';
 
 export type GoogleFormQuestionType =
@@ -241,9 +242,12 @@ export function GoogleFormSimulatorPanel({
     const settings = loadAiChatbotSettings();
     const { profile } = resolveEffectiveWriterConfig(settings);
     if (!profile.apiKey.trim()) {
-      setErrorMsg('Chưa cấu hình API Key trong tab AI Writer Studio.');
-      onToast('Chưa cấu hình API Key cho AI.');
-      return;
+      const serverStatus = await syncServerAiKeysStatus();
+      if (!serverStatus[profile.provider]) {
+        setErrorMsg('Chưa cấu hình API Key trong tab AI Writer Studio.');
+        onToast('Chưa cấu hình API Key cho AI.');
+        return;
+      }
     }
 
     setRunning(true);

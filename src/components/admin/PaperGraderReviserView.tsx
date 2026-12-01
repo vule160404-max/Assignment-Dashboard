@@ -20,6 +20,7 @@ import {
   callAiChatbot,
   loadAiChatbotSettings,
   resolveEffectiveWriterConfig,
+  syncServerAiKeysStatus,
 } from '../../lib/aiWriterClient';
 import { extractTextFromSkillFile } from '../../lib/docxBuilder';
 import {
@@ -274,9 +275,12 @@ export function PaperGraderReviserView({
     const settings = loadAiChatbotSettings();
     const { profile } = resolveEffectiveWriterConfig(settings);
     if (!profile.apiKey.trim()) {
-      setErrorMsg('Chưa cấu hình API Key trong tab AI Writer Studio → Cài đặt API.');
-      onToast('Chưa cấu hình API Key cho AI.');
-      return;
+      const serverStatus = await syncServerAiKeysStatus();
+      if (!serverStatus[profile.provider]) {
+        setErrorMsg('Chưa cấu hình API Key trong tab AI Writer Studio → Cài đặt API.');
+        onToast('Chưa cấu hình API Key cho AI.');
+        return;
+      }
     }
 
     setGrading(true);
@@ -424,7 +428,10 @@ ${truncatedPaper}`;
     const settings = loadAiChatbotSettings();
     const { profile } = resolveEffectiveWriterConfig(settings);
     if (!profile.apiKey.trim()) {
-      throw new Error('Chưa cấu hình API Key trong tab AI Writer Studio.');
+      const serverStatus = await syncServerAiKeysStatus();
+      if (!serverStatus[profile.provider]) {
+        throw new Error('Chưa cấu hình API Key trong tab AI Writer Studio.');
+      }
     }
 
     const range = findSnippetRange(currentPaperText, issue.originalSnippet);
