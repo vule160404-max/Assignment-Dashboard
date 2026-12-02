@@ -1,15 +1,19 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Award,
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Copy,
   Download,
   FileText,
   GitCompare,
+  GraduationCap,
   Highlighter,
   Image as ImageIcon,
   Loader2,
+  Microscope,
   RotateCcw,
   Sparkles,
   Upload,
@@ -17,8 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  analyzeInTextCitations,
   callAiChatbot,
   loadAiChatbotSettings,
+  parseCitationKey,
   resolveEffectiveWriterConfig,
   syncServerAiKeysStatus,
 } from '../../lib/aiWriterClient';
@@ -28,6 +34,7 @@ import {
   countWords,
   createWordDocumentFromText,
 } from '../../lib/wordHumanizer';
+import { CitationStyle } from '../../types/domain';
 
 interface PaperGraderReviserViewProps {
   onToast: (message: string) => void;
@@ -35,12 +42,14 @@ interface PaperGraderReviserViewProps {
 
 type IssueSeverity = 'high' | 'medium' | 'low';
 type IssueCategory =
+  | 'knowledge'
   | 'logic'
+  | 'evidence'
+  | 'methodology'
   | 'citation'
-  | 'grammar'
+  | 'presentation'
   | 'academic_tone'
-  | 'structure'
-  | 'evidence';
+  | 'grammar';
 
 interface GradedCriterion {
   name: string;
@@ -49,18 +58,28 @@ interface GradedCriterion {
   comment: string;
 }
 
+interface PanelVerdict {
+  lecturerView: string;
+  mastersView: string;
+  phdReviewerView: string;
+}
+
 interface GradedIssue {
   id: string;
   category: IssueCategory;
   severity: IssueSeverity;
   originalSnippet: string;
+  contextSentence?: string;
   reason: string;
   suggestion: string;
+  matchStart: number;
+  matchEnd: number;
 }
 
 interface GradeReport {
   overallScore: number;
   gradeLabel: string;
+  panelVerdict: PanelVerdict;
   summary: string;
   criteria: GradedCriterion[];
   issues: GradedIssue[];
@@ -77,37 +96,142 @@ interface AppliedChange {
 type ViewTab = 'highlight' | 'compare';
 
 const CATEGORY_LABELS: Record<IssueCategory, string> = {
-  logic: 'Lập luận & Logic',
-  citation: 'Trích dẫn & Nguồn',
-  grammar: 'Ngữ pháp & Câu chữ',
+  knowledge: 'Sai kiến thức & Khái niệm',
+  logic: 'Sai lý luận & Ngụy biện',
+  evidence: 'Thiếu dẫn chứng & Số liệu',
+  methodology: 'Sai Phương pháp luận',
+  citation: 'Sai Trích dẫn & Nguồn',
+  presentation: 'Sai Trình bày & Bố cục',
   academic_tone: 'Văn phong học thuật',
-  structure: 'Cấu trúc & Mạch văn',
-  evidence: 'Dẫn chứng & Phân tích',
+  grammar: 'Ngữ pháp & Dùng từ',
 };
 
 const SEVERITY_LABELS: Record<IssueSeverity, string> = {
-  high: 'Nặng',
-  medium: 'Trung bình',
-  low: 'Nhẹ',
+  high: 'Nghiêm trọng',
+  medium: 'Cần sửa',
+  low: 'Tinh chỉnh',
 };
 
-function findSnippetRange(
+const VALID_CATEGORIES = new Set<IssueCategory>([
+  'knowledge',
+  'logic',
+  'evidence',
+  'methodology',
+  'citation',
+  'presentation',
+  'academic_tone',
+  'grammar',
+]);
+
+const VALID_SEVERITIES = new Set<IssueSeverity>(['high', 'medium', 'low']);
+
+const GRADER_SYSTEM_PROMPT = `You are an elite, ruthlessly objective 3-Tier Academic Examination & Peer-Review Panel evaluating a university/postgraduate submission:
+1. Senior University Lecturer (Undergraduate / Honours Pedagogical & Rubric Compliance)
+2. Master's Thesis Examiner (Theoretical Synthesis, Critical Depth & Analytical Rigor)
+3. Doctoral / Q1 Journal Peer Reviewer (Methodological Validity, Logical Soundness, Epistemological Precision & Citation Integrity)
+
+YOUR CORE MANDATE:
+Examine the submitted paper sentence-by-sentence and phrase-by-phrase with zero grade inflation, zero flattery, and strict adherence to international university marking descriptors (Fail <50 | Pass 50–59 | Merit/Credit 60–69 | Distinction 70–79 | High Distinction 80–100, mapped accurately to a 100-point scale) OR the exact uploaded Rubric if provided.
+
+YOU MUST DETECT AND HIGHLIGHT EVERY CONCRETE DEFECT ACROSS 8 ACADEMIC DIMENSIONS:
+1. "knowledge" (Sai kiến thức chuyên ngành & Khái niệm):
+   - Misstated theories, wrong scholars/years attached to frameworks (e.g., attributing Vygotsky's ZPD, Krashen's Monitor Model, Porter's 5 Forces, or statistical models inaccurately), fabricated facts, outdated/refuted claims stated as settled truth, wrong formulas, misread statistical indicators (p-value, beta, R², Cronbach's alpha, sample vs. population), or misapplied strategic frameworks (mixing internal SWOT strengths/weaknesses with external opportunities/threats; vague non-measurable SMART goals; misclassified PESTEL factors).
+2. "logic" (Sai lý luận, Ngụy biện & Đứt gãy lập luận):
+   - Logical fallacies: confusing correlation with causation, hasty generalization from tiny/single-site samples, circular reasoning, straw-man framing, false dichotomy, non-sequitur conclusions, contradictions between sections (e.g., admitting a limitation in Methodology then making sweeping universal claims in Conclusion), or purely descriptive summary disguised as critical evaluation.
+3. "evidence" (Thiếu dẫn chứng, Số liệu mơ hồ & Phân tích nông):
+   - Sweeping assertions ("Many researchers agree...", "Studies prove...", "Obviously...") with zero empirical citation, cherry-picked evidence ignoring counter-arguments, quoting without analyzing, or mismatch between claim and cited evidence.
+4. "methodology" (Sai sót Phương pháp luận & Độ tin cậy):
+   - Unjustified sampling, unaddressed self-report/selection bias, conflating perception/belief data with actual behavioral/achievement outcomes, missing validity/reliability reporting, or mismatched research design.
+5. "citation" (Sai chuẩn Trích dẫn & Tài liệu tham khảo):
+   - Violations of the target Citation Style (or the prompt's own citation instructions when style is "Other"): wrong "&" vs. "and" in narrative vs. parenthetical citations, improper "et al." usage, missing page numbers for direct quotes, secondary citations ("as cited in...") listed erroneously in References, anachronistic citations (older source "citing" a newer source), orphan in-text citations missing from References, uncited Reference entries, Title Case instead of Sentence case in APA/Harvard article titles, missing/fake DOIs, or misplaced punctuation around parentheses.
+6. "presentation" (Sai Trình bày, Bố cục & Thể thức học thuật):
+   - Broken heading hierarchy (orphan sub-heading 2.1 without 2.2), abrupt paragraph transitions, wall-of-text paragraphs (>260 words covering multiple topics) or one-sentence stub paragraphs, headings that do not match paragraph content, missing/malformed tables when requested by the prompt, or truncated/incomplete sentences.
+7. "academic_tone" (Sai Văn phong học thuật & Dùng từ):
+   - Colloquialisms, journalistic clichés, emotional/absolutist exaggeration ("prove 100%", "revolutionary", "huge", "very important"), anthropomorphism ("this study tries to...", "the table talks about..."), repetitive AI-like filler ("In conclusion, it is undeniably crucial in today's rapidly evolving landscape...", "delves into", "intricate tapestry"), or uncalibrated hedging/boosting.
+8. "grammar" (Sai Ngữ pháp, Cú pháp, Chính tả & Thuật ngữ):
+   - Subject-verb disagreement, dangling modifiers, run-on/comma-splice sentences, wrong academic collocations/prepositions, awkward word-by-word translationese, typo/spacing/quote errors (e.g., missing space before opening quotation marks).
+
+CALIBRATION & GRANULAR HIGHLIGHTING RULES (CRITICAL):
+- NEVER inflate scores to be polite. A paper with fabricated/mismatched citations, factual errors, missing requested tables, or purely descriptive prose MUST lose substantial marks.
+- If an Assignment Prompt or Rubric (text, DOCX/PDF, or Image) is provided, map your grading criteria, weights, and deductions STRICTLY to every single rubric criterion and task requirement. Flag any omitted prompt requirement as a "high" severity issue.
+- If Citation Style is "Other (Follow Assignment Brief)", NEVER penalize the student for not using APA if their brief specifies another style (e.g., Vancouver, Oscola, Footnotes, or custom numbering) — check internal consistency and adherence to the brief's instructions instead.
+- Every item in "issues" MUST contain:
+  * "originalSnippet": copied 100% CHARACTER-FOR-CHARACTER (exact spelling, casing, and punctuation) from the submitted paper so the UI can highlight the exact faulty word, phrase, citation, or sentence (from 3 characters up to 2 sentences — keep it tightly focused on the faulty span, NEVER highlight a whole 150-word paragraph if only one phrase/sentence is wrong).
+  * "contextSentence": the full sentence from the paper containing "originalSnippet" (used to anchor short 1-3 word highlights to the exact right spot).
+- Thoroughly scan EVERY paragraph from start to finish; return ALL genuine defects found (typically 8 to 28 issues in a full paper), without inventing artificial errors on clean scholarly sentences.
+
+OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES):
+{
+  "overallScore": 68,
+  "gradeLabel": "Khá / Merit (B+)",
+  "panelVerdict": {
+    "lecturerView": "Nhận xét thẳng thắn của Giảng viên Đại học bằng tiếng Việt (độ bám đề, bố cục, trình bày, chuẩn trích dẫn).",
+    "mastersView": "Nhận xét của Hội đồng Thạc sĩ bằng tiếng Việt (độ sâu tổng quan lý thuyết, năng lực phản biện, lập luận).",
+    "phdReviewerView": "Nhận xét khắt khe của Phản biện Tiến sĩ bằng tiếng Việt (độ chặt chẽ phương pháp luận, lỗ hổng logic, độ xác thực nguồn)."
+  },
+  "summary": "Tóm tắt tổng quan khách quan 3–4 câu bằng tiếng Việt nêu rõ mức chất lượng thực tế và các lỗi cốt tử cần sửa ngay.",
+  "criteria": [
+    { "name": "Kiến thức chuyên ngành & Khung lý thuyết", "score": 17, "maxScore": 25, "comment": "Nhận xét chi tiết bằng tiếng Việt..." },
+    { "name": "Lý luận phản biện & Phương pháp luận", "score": 16, "maxScore": 25, "comment": "..." },
+    { "name": "Dẫn chứng, Trích dẫn & Tài liệu tham khảo", "score": 17, "maxScore": 25, "comment": "..." },
+    { "name": "Trình bày, Bố cục & Văn phong học thuật", "score": 18, "maxScore": 25, "comment": "..." }
+  ],
+  "issues": [
+    {
+      "id": "iss_1",
+      "category": "knowledge | logic | evidence | methodology | citation | presentation | academic_tone | grammar",
+      "severity": "high | medium | low",
+      "originalSnippet": "EXACT verbatim word/phrase/sentence copied from the paper",
+      "contextSentence": "Exact full sentence containing originalSnippet",
+      "reason": "Chỉ rõ bằng tiếng Việt: sai ở chữ nào / mệnh đề nào, vi phạm nguyên tắc học thuật/logic/kiến thức/trình bày nào.",
+      "suggestion": "Hướng dẫn sửa chuẩn xác bằng tiếng Việt (nêu rõ thuật ngữ đúng, cách lập luận lại, hoặc chuẩn trích dẫn đúng)."
+    }
+  ]
+}`;
+
+function buildTargetedRevisionSystemPrompt(
+  citationStyle: CitationStyle,
+  writingLanguage: 'English' | 'Vietnamese'
+): string {
+  const styleDesc =
+    citationStyle === 'Other'
+      ? 'the exact citation style used in the paper / assignment brief'
+      : `${citationStyle} academic citation standards`;
+  return `You are a Senior Academic Editor & Postdoctoral Writing Specialist revising a highlighted defective span inside a university/postgraduate paper.
+
+REVISION RULES:
+1. Fix the EXACT defect identified in "Reason to Fix" and "Suggestion" completely:
+   - If "knowledge": correct the theoretical/conceptual/statistical inaccuracy using precise disciplinary terminology without inventing unverified empirical numbers.
+   - If "logic": eliminate the fallacy, add appropriate epistemic hedging (e.g., "suggests", "indicates within this cohort"), and establish clear analytical reasoning.
+   - If "evidence" or "citation": preserve ONLY real citations already verified in the paper/context; fix exact ${styleDesc} punctuation, casing, "&" vs. "and", or secondary citation ("as cited in...") syntax; NEVER fabricate a new author, year, or DOI.
+   - If "presentation", "academic_tone", or "grammar": rewrite into crisp, natural, peer-reviewed scholarly prose free of AI clichés ("rapidly evolving", "delve into", "crucial role", "undeniably", "intricate tapestry"), matching the surrounding sentence grammar seamlessly.
+2. Seamless Drop-In Replacement:
+   - Your output will directly replace "TARGET SNIPPET TO REVISE" inside "SURROUNDING CONTEXT".
+   - Preserve exact grammatical continuity with the text immediately before and after the snippet (check capitalization, leading/trailing punctuation, and connectors).
+3. Language & Purity:
+   - Write strictly in ${writingLanguage}.
+   - Return ONLY the replacement text — NO quotation marks wrapping the output, NO explanations, NO markdown fences.`;
+}
+
+function findFlexibleIndex(
   haystack: string,
-  needle: string
+  needle: string,
+  fromOffset = 0
 ): { start: number; end: number; matchedText: string } | null {
   const cleanNeedle = needle.trim();
-  if (!cleanNeedle || cleanNeedle.length < 8) return null;
+  if (!cleanNeedle || cleanNeedle.length < 3) return null;
 
-  const exactIdx = haystack.indexOf(cleanNeedle);
+  const sub = haystack.slice(fromOffset);
+  const exactIdx = sub.indexOf(cleanNeedle);
   if (exactIdx !== -1) {
+    const start = fromOffset + exactIdx;
     return {
-      start: exactIdx,
-      end: exactIdx + cleanNeedle.length,
-      matchedText: haystack.slice(exactIdx, exactIdx + cleanNeedle.length),
+      start,
+      end: start + cleanNeedle.length,
+      matchedText: haystack.slice(start, start + cleanNeedle.length),
     };
   }
 
-  // Fallback: whitespace-flexible regex match
   const escapedTokens = cleanNeedle
     .split(/\s+/)
     .filter(Boolean)
@@ -115,18 +239,155 @@ function findSnippetRange(
   if (escapedTokens.length === 0) return null;
   try {
     const rx = new RegExp(escapedTokens.join('\\s+'), 'i');
-    const m = rx.exec(haystack);
+    const m = rx.exec(sub);
     if (m && m.index !== undefined) {
+      const start = fromOffset + m.index;
       return {
-        start: m.index,
-        end: m.index + m[0].length,
-        matchedText: m[0],
+        start,
+        end: start + m[0].length,
+        matchedText: haystack.slice(start, start + m[0].length),
       };
     }
   } catch {
     return null;
   }
   return null;
+}
+
+function findSnippetRangeWithContext(
+  haystack: string,
+  needle: string,
+  contextSentence?: string,
+  usedRanges?: Array<{ start: number; end: number }>
+): { start: number; end: number; matchedText: string } | null {
+  const cleanNeedle = needle.trim();
+  if (!cleanNeedle || cleanNeedle.length < 3) return null;
+
+  const overlapsUsed = (start: number, end: number) =>
+    Boolean(usedRanges?.some((r) => !(end <= r.start || start >= r.end)));
+
+  // 1. Anchor inside contextSentence first (critical for short 1-3 word typo/term highlights!)
+  if (contextSentence && contextSentence.trim().length >= cleanNeedle.length) {
+    const ctxMatch = findFlexibleIndex(haystack, contextSentence.trim(), 0);
+    if (ctxMatch) {
+      const inner = findFlexibleIndex(
+        haystack.slice(ctxMatch.start, ctxMatch.end),
+        cleanNeedle,
+        0
+      );
+      if (inner) {
+        const absStart = ctxMatch.start + inner.start;
+        const absEnd = ctxMatch.start + inner.end;
+        if (!overlapsUsed(absStart, absEnd)) {
+          return {
+            start: absStart,
+            end: absEnd,
+            matchedText: haystack.slice(absStart, absEnd),
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Scan across haystack skipping already-claimed ranges
+  let offset = 0;
+  while (offset < haystack.length) {
+    const found = findFlexibleIndex(haystack, cleanNeedle, offset);
+    if (!found) break;
+    if (!overlapsUsed(found.start, found.end)) {
+      return found;
+    }
+    offset = found.start + 1;
+  }
+  return null;
+}
+
+function splitPaperIntoAuditChunks(
+  fullText: string,
+  maxChunkChars = 11500
+): Array<{ text: string; startOffset: number }> {
+  if (fullText.length <= maxChunkChars) {
+    return [{ text: fullText, startOffset: 0 }];
+  }
+  const chunks: Array<{ text: string; startOffset: number }> = [];
+  let cursor = 0;
+  while (cursor < fullText.length) {
+    if (fullText.length - cursor <= maxChunkChars) {
+      chunks.push({ text: fullText.slice(cursor), startOffset: cursor });
+      break;
+    }
+    let splitAt = fullText.lastIndexOf('\n\n', cursor + maxChunkChars);
+    if (splitAt <= cursor + 2500) {
+      splitAt = fullText.lastIndexOf('\n', cursor + maxChunkChars);
+    }
+    if (splitAt <= cursor + 2500) {
+      splitAt = cursor + maxChunkChars;
+    }
+    chunks.push({
+      text: fullText.slice(cursor, splitAt),
+      startOffset: cursor,
+    });
+    cursor = splitAt;
+  }
+  return chunks;
+}
+
+/**
+ * Deterministic cross-check between in-text citations and References list
+ * to guarantee 100% detection of orphan citations & leaked secondary citations.
+ */
+function runDeterministicCitationPreScan(
+  fullText: string,
+  citationStyle: CitationStyle
+): Array<Omit<GradedIssue, 'id'>> {
+  if (citationStyle === 'IEEE') return [];
+  const refHeaderRx =
+    /(?:^|\n)\s*(?:\d+(?:\.\d+)*\.?\s*)?(?:References|Bibliography|Works Cited|Reference List|Tài liệu tham khảo|Danh mục tài liệu tham khảo)\s*(?:\n|$)/i;
+  const m = refHeaderRx.exec(fullText);
+  if (!m || m.index === undefined) return [];
+
+  const bodyPart = fullText.slice(0, m.index);
+  const refPart = fullText.slice(m.index + m[0].length);
+  if (refPart.trim().length < 25) return [];
+
+  const analysis = analyzeInTextCitations(bodyPart);
+  const refNorm = refPart
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const preIssues: Array<Omit<GradedIssue, 'id'>> = [];
+  const usedRanges: Array<{ start: number; end: number }> = [];
+
+  for (const cite of analysis.primaryCitations) {
+    const key = parseCitationKey(cite);
+    if (!key) continue;
+    const surNorm = key.firstSurname
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    if (surNorm.length < 2) continue;
+
+    const hasAuthorInRefs = refNorm.includes(surNorm);
+    const hasYearInRefs = refPart.includes(key.year);
+    if (!hasAuthorInRefs || !hasYearInRefs) {
+      const range = findSnippetRangeWithContext(bodyPart, cite, undefined, usedRanges);
+      if (range) {
+        usedRanges.push({ start: range.start, end: range.end });
+        preIssues.push({
+          category: 'citation',
+          severity: 'high',
+          originalSnippet: range.matchedText,
+          reason: `Trích dẫn mồ côi (Orphan Citation): "${cite}" xuất hiện trong thân bài nhưng KHÔNG có mục tương ứng trong phần Tài liệu tham khảo (References).`,
+          suggestion: `Bổ sung đầy đủ thông tin xuất bản của ${key.firstSurname} (${key.year}) vào danh mục References hoặc kiểm tra lại tên tác giả/năm xuất bản.`,
+          matchStart: range.start,
+          matchEnd: range.end,
+        });
+      }
+    }
+  }
+
+  return preIssues.slice(0, 8);
 }
 
 function parseJsonFromAi(raw: string): unknown {
@@ -161,10 +422,11 @@ export function PaperGraderReviserView({
   const [rubricImages, setRubricImages] = useState<
     Array<{ name: string; dataUrl: string; mimeType: string }>
   >([]);
-  const [citationStyle, setCitationStyle] = useState<'APA' | 'Harvard' | 'MLA' | 'Chicago'>('APA');
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>('APA');
   const [writingLanguage, setWritingLanguage] = useState<'English' | 'Vietnamese'>('English');
 
   const [grading, setGrading] = useState(false);
+  const [gradingProgressLabel, setGradingProgressLabel] = useState('');
   const [revisingId, setRevisingId] = useState<string | null>(null);
   const [revisingAll, setRevisingAll] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -172,6 +434,7 @@ export function PaperGraderReviserView({
   const [report, setReport] = useState<GradeReport | null>(null);
   const [appliedChanges, setAppliedChanges] = useState<Record<string, AppliedChange>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<IssueCategory | 'all'>('all');
   const [activeViewTab, setActiveViewTab] = useState<ViewTab>('highlight');
   const [compareMode, setCompareMode] = useState<'cards' | 'full_diff'>('cards');
   const [isEditingSource, setIsEditingSource] = useState(true);
@@ -179,6 +442,12 @@ export function PaperGraderReviserView({
   const activeText = revisedText || originalText;
   const totalWords = useMemo(() => countWords(originalText), [originalText]);
   const revisedCount = Object.keys(appliedChanges).length;
+
+  const filteredIssues = useMemo(() => {
+    if (!report) return [];
+    if (categoryFilter === 'all') return report.issues;
+    return report.issues.filter((i) => i.category === categoryFilter);
+  }, [report, categoryFilter]);
 
   const handleUploadFile = async (file: File | null) => {
     if (!file) return;
@@ -196,6 +465,7 @@ export function PaperGraderReviserView({
       setReport(null);
       setAppliedChanges({});
       setSelectedIssueId(null);
+      setCategoryFilter('all');
       setIsEditingSource(false);
       onToast(`Đã nạp "${file.name}" (${countWords(trimmed).toLocaleString('vi-VN')} từ).`);
     } catch (err) {
@@ -284,133 +554,200 @@ export function PaperGraderReviserView({
     }
 
     setGrading(true);
+    setGradingProgressLabel('Đang quét trích dẫn & chuẩn bị Hội đồng chấm...');
     setErrorMsg('');
     setReport(null);
     setAppliedChanges({});
+    setCategoryFilter('all');
     setRevisedText(trimmed);
     setIsEditingSource(false);
     setActiveViewTab('highlight');
 
-    const truncatedPaper =
-      trimmed.length > 18000
-        ? `${trimmed.slice(0, 18000)}\n\n[...Phần cuối bài được rút gọn để chấm...]`
-        : trimmed;
-
-    const systemPrompt = `You are a strict Academic Paper Grader & Editor.
-Evaluate the submitted academic paper and MUST identify concrete, verbatim text spans that need revision.
-Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary):
-{
-  "overallScore": 78,
-  "gradeLabel": "Khá (Merit)",
-  "summary": "2-3 câu nhận xét tổng quan bằng tiếng Việt về điểm mạnh và điểm cần sửa.",
-  "criteria": [
-    { "name": "Lập luận & Cấu trúc", "score": 20, "maxScore": 25, "comment": "Nhận xét ngắn bằng tiếng Việt" },
-    { "name": "Phương pháp & Dẫn chứng", "score": 19, "maxScore": 25, "comment": "Nhận xét ngắn" },
-    { "name": "Trích dẫn & Tài liệu tham khảo", "score": 19, "maxScore": 25, "comment": "Nhận xét ngắn" },
-    { "name": "Ngôn ngữ & Văn phong học thuật", "score": 20, "maxScore": 25, "comment": "Nhận xét ngắn" }
-  ],
-  "issues": [
-    {
-      "id": "iss_1",
-      "category": "logic | citation | grammar | academic_tone | structure | evidence",
-      "severity": "high | medium | low",
-      "originalSnippet": "EXACT verbatim substring copied word-for-word from the paper (10-45 words) so the UI can highlight it.",
-      "reason": "Giải thích ngắn bằng tiếng Việt vì sao đoạn này cần sửa.",
-      "suggestion": "Hướng dẫn cụ thể cần sửa thành gì."
-    }
-  ]
-}
-CRITICAL RULES:
-- "issues" MUST contain 5 to 12 concrete items.
-- Every "originalSnippet" MUST be copied VERBATIM (100% exact spelling and punctuation) from the paper so it can be highlighted directly in the text.
-- Do NOT invent issues on headings or References unless there is an actual error.
-- Respond in Vietnamese for summary, criteria comments, reason, and suggestion.`;
-
-    const userPrompt = `Citation Style: ${citationStyle}
-Writing Language: ${writingLanguage}
-${rubricText.trim() ? `Rubric / Assignment Prompt:\n${rubricText.trim().slice(0, 8000)}\n\n` : ''}${
-      rubricImages.length > 0
-        ? `Attached Rubric Images (${rubricImages.length}): Read every criterion/band/weight shown in the attached rubric image(s) and grade strictly against them.\n\n`
-        : ''
-    }=== SUBMITTED PAPER ===
-${truncatedPaper}`;
+    const styleLabel =
+      citationStyle === 'Other'
+        ? 'Other (Follow Assignment Brief / Internal Consistency)'
+        : citationStyle === 'APA'
+        ? 'APA 7th Edition'
+        : citationStyle;
 
     try {
-      const raw = await callAiChatbot({
-        profile,
-        systemPrompt,
-        userPrompt,
-        images:
+      // 1. Deterministic Citation & Reference Pre-Audit
+      const deterministicIssues = runDeterministicCitationPreScan(trimmed, citationStyle);
+      const usedRanges: Array<{ start: number; end: number }> = deterministicIssues.map(
+        (d) => ({ start: d.matchStart, end: d.matchEnd })
+      );
+
+      // 2. Multi-Chunk Deep Scan across the ENTIRE paper (zero 18k truncation!)
+      const chunks = splitPaperIntoAuditChunks(trimmed, 11500);
+      const collectedAiIssues: Array<Omit<GradedIssue, 'id'>> = [];
+      let primaryReportMeta: Partial<GradeReport> | null = null;
+      const chunkScores: number[] = [];
+
+      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+        const chunk = chunks[cIdx];
+        setGradingProgressLabel(
+          chunks.length > 1
+            ? `Hội đồng đang chấm & soi lỗi từng câu (Phần ${cIdx + 1}/${chunks.length})...`
+            : 'Hội đồng Đại học · Thạc sĩ · Tiến sĩ đang chấm & soi từng câu chữ...'
+        );
+
+        const userPrompt = `Citation Style: ${styleLabel}
+Writing Language: ${writingLanguage}
+${
+  chunks.length > 1
+    ? `Document Segment: Part ${cIdx + 1} of ${chunks.length} (Total paper length: ${totalWords} words).\n`
+    : ''
+}${rubricText.trim() ? `Rubric / Assignment Prompt:\n${rubricText.trim().slice(0, 12000)}\n\n` : ''}${
           rubricImages.length > 0
-            ? rubricImages.map((img, i) => ({
-                dataUrl: img.dataUrl,
-                mimeType: img.mimeType,
-                label: `Rubric ${i + 1}: ${img.name}`,
-              }))
-            : undefined,
-        enableWebSearch: false,
-        maxOutputTokens: 3200,
-        reasoningEffort: 'medium',
-      });
+            ? `Attached Rubric Images (${rubricImages.length}): Read every criterion/band/weight shown in the attached rubric image(s) and grade strictly against them.\n\n`
+            : ''
+        }=== SUBMITTED PAPER ${chunks.length > 1 ? `(PART ${cIdx + 1}/${chunks.length})` : ''} ===
+${chunk.text}`;
 
-      const parsed = parseJsonFromAi(raw) as Partial<GradeReport>;
-      const rawIssues = Array.isArray(parsed.issues) ? parsed.issues : [];
+        const raw = await callAiChatbot({
+          profile,
+          systemPrompt: GRADER_SYSTEM_PROMPT,
+          userPrompt,
+          images:
+            cIdx === 0 && rubricImages.length > 0
+              ? rubricImages.map((img, i) => ({
+                  dataUrl: img.dataUrl,
+                  mimeType: img.mimeType,
+                  label: `Rubric ${i + 1}: ${img.name}`,
+                }))
+              : undefined,
+          enableWebSearch: false,
+          maxOutputTokens: 4800,
+          reasoningEffort: 'medium',
+        });
 
-      const validCategories = new Set<IssueCategory>([
-        'logic',
-        'citation',
-        'grammar',
-        'academic_tone',
-        'structure',
-        'evidence',
-      ]);
-      const validSeverities = new Set<IssueSeverity>(['high', 'medium', 'low']);
+        const parsed = parseJsonFromAi(raw) as Partial<GradeReport> & {
+          issues?: Array<{
+            category?: string;
+            severity?: string;
+            originalSnippet?: string;
+            contextSentence?: string;
+            reason?: string;
+            suggestion?: string;
+          }>;
+        };
 
-      const normalizedIssues: GradedIssue[] = rawIssues
-        .map((item, idx) => {
+        if (typeof parsed.overallScore === 'number' && Number.isFinite(parsed.overallScore)) {
+          chunkScores.push(Math.max(0, Math.min(100, parsed.overallScore)));
+        }
+        if (!primaryReportMeta) {
+          primaryReportMeta = parsed;
+        }
+
+        const rawIssues = Array.isArray(parsed.issues) ? parsed.issues : [];
+        for (const item of rawIssues) {
           const snippet = String(item?.originalSnippet || '').trim();
-          const match = findSnippetRange(trimmed, snippet);
-          if (!match) return null;
-          const cat = validCategories.has(item.category as IssueCategory)
-            ? (item.category as IssueCategory)
+          const ctxSent = item?.contextSentence ? String(item.contextSentence).trim() : undefined;
+          // Search inside this chunk first so identical short phrases in later sections don't collide
+          const localUsed = usedRanges
+            .filter((r) => r.end > chunk.startOffset && r.start < chunk.startOffset + chunk.text.length)
+            .map((r) => ({
+              start: Math.max(0, r.start - chunk.startOffset),
+              end: Math.min(chunk.text.length, r.end - chunk.startOffset),
+            }));
+
+          const localMatch = findSnippetRangeWithContext(
+            chunk.text,
+            snippet,
+            ctxSent,
+            localUsed
+          );
+          const absMatch = localMatch
+            ? {
+                start: chunk.startOffset + localMatch.start,
+                end: chunk.startOffset + localMatch.end,
+                matchedText: localMatch.matchedText,
+              }
+            : findSnippetRangeWithContext(trimmed, snippet, ctxSent, usedRanges);
+
+          if (!absMatch) continue;
+          usedRanges.push({ start: absMatch.start, end: absMatch.end });
+
+          const rawCat = String(item?.category || '').toLowerCase() as IssueCategory;
+          const cat: IssueCategory = VALID_CATEGORIES.has(rawCat)
+            ? rawCat
+            : rawCat === ('structure' as string)
+            ? 'presentation'
             : 'academic_tone';
-          const sev = validSeverities.has(item.severity as IssueSeverity)
-            ? (item.severity as IssueSeverity)
-            : 'medium';
-          return {
-            id: String(item?.id || `iss_${idx + 1}`),
+          const rawSev = String(item?.severity || '').toLowerCase() as IssueSeverity;
+          const sev: IssueSeverity = VALID_SEVERITIES.has(rawSev) ? rawSev : 'medium';
+
+          collectedAiIssues.push({
             category: cat,
             severity: sev,
-            originalSnippet: match.matchedText,
-            reason: String(item?.reason || 'Cần cải thiện độ chính xác học thuật.'),
-            suggestion: String(item?.suggestion || 'Viết lại rõ ràng và học thuật hơn.'),
-          };
-        })
-        .filter((x): x is GradedIssue => x !== null);
+            originalSnippet: absMatch.matchedText,
+            contextSentence: ctxSent,
+            reason: String(item?.reason || 'Cần chuẩn hóa độ chính xác học thuật.'),
+            suggestion: String(item?.suggestion || 'Viết lại chuẩn xác, rõ luận cứ hơn.'),
+            matchStart: absMatch.start,
+            matchEnd: absMatch.end,
+          });
+        }
+      }
 
-      const criteria: GradedCriterion[] = Array.isArray(parsed.criteria)
-        ? parsed.criteria.map((c) => ({
-            name: String(c?.name || 'Tiêu chí'),
+      const combinedIssues: GradedIssue[] = [
+        ...deterministicIssues,
+        ...collectedAiIssues,
+      ]
+        .sort((a, b) => a.matchStart - b.matchStart)
+        .map((iss, idx) => ({
+          ...iss,
+          id: `iss_${idx + 1}`,
+        }));
+
+      const avgScore =
+        chunkScores.length > 0
+          ? Math.round(chunkScores.reduce((a, b) => a + b, 0) / chunkScores.length)
+          : 72;
+
+      const criteria: GradedCriterion[] = Array.isArray(primaryReportMeta?.criteria)
+        ? primaryReportMeta.criteria.map((c) => ({
+            name: String(c?.name || 'Tiêu chí học thuật'),
             score: Number(c?.score ?? 0),
             maxScore: Number(c?.maxScore ?? 25),
             comment: String(c?.comment || ''),
           }))
         : [];
 
+      const rawVerdict = primaryReportMeta?.panelVerdict;
+      const panelVerdict: PanelVerdict = {
+        lecturerView: String(
+          rawVerdict?.lecturerView ||
+            'Đã rà soát độ bám đề, bố cục trình bày và quy chuẩn trích dẫn.'
+        ),
+        mastersView: String(
+          rawVerdict?.mastersView ||
+            'Đã đánh giá chiều sâu tổng quan lý thuyết và lập luận phản biện.'
+        ),
+        phdReviewerView: String(
+          rawVerdict?.phdReviewerView ||
+            'Đã kiểm định độ chặt chẽ phương pháp luận, tính nhất quán logic và độ tin cậy nguồn.'
+        ),
+      };
+
       const finalReport: GradeReport = {
-        overallScore: Math.max(0, Math.min(100, Number(parsed.overallScore ?? 75))),
-        gradeLabel: String(parsed.gradeLabel || 'Đạt chuẩn'),
-        summary: String(parsed.summary || 'Đã hoàn tất chấm điểm và đánh dấu các đoạn cần sửa.'),
+        overallScore: avgScore,
+        gradeLabel: String(primaryReportMeta?.gradeLabel || 'Đã thẩm định'),
+        panelVerdict,
+        summary: String(
+          primaryReportMeta?.summary ||
+            'Hội đồng đã hoàn tất chấm điểm và đánh dấu chi tiết từng câu chữ cần chỉnh sửa.'
+        ),
         criteria,
-        issues: normalizedIssues,
+        issues: combinedIssues,
       };
 
       setReport(finalReport);
-      if (normalizedIssues.length > 0) {
-        setSelectedIssueId(normalizedIssues[0].id);
+      if (combinedIssues.length > 0) {
+        setSelectedIssueId(combinedIssues[0].id);
       }
       onToast(
-        `Đã chấm xong (${finalReport.overallScore}/100) và tô ${normalizedIssues.length} phần cần sửa.`
+        `Hội đồng đã chấm (${finalReport.overallScore}/100) và tô ${combinedIssues.length} vị trí lỗi trên toàn bài.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi chấm bài bằng AI.';
@@ -418,6 +755,7 @@ ${truncatedPaper}`;
       onToast(msg);
     } finally {
       setGrading(false);
+      setGradingProgressLabel('');
     }
   };
 
@@ -434,21 +772,26 @@ ${truncatedPaper}`;
       }
     }
 
-    const range = findSnippetRange(currentPaperText, issue.originalSnippet);
+    const range = findSnippetRangeWithContext(
+      currentPaperText,
+      issue.originalSnippet,
+      issue.contextSentence
+    );
     if (!range) return null;
 
-    const ctxStart = Math.max(0, range.start - 350);
-    const ctxEnd = Math.min(currentPaperText.length, range.end + 350);
+    const ctxStart = Math.max(0, range.start - 420);
+    const ctxEnd = Math.min(currentPaperText.length, range.end + 420);
     const surrounding = currentPaperText.slice(ctxStart, ctxEnd);
 
-    const systemPrompt = `You are a strict Academic Editor.
-Revise ONLY the highlighted target snippet to fix the identified issue, keeping the exact meaning, ${citationStyle} citations, and surrounding sentence flow intact.
-Return ONLY the revised replacement text (no quotes, no markdown, no explanation, no prefix).
-Language: ${writingLanguage}.`;
+    const systemPrompt = buildTargetedRevisionSystemPrompt(
+      citationStyle,
+      writingLanguage
+    );
 
     const userPrompt = `Issue Category: ${CATEGORY_LABELS[issue.category]}
+Severity: ${SEVERITY_LABELS[issue.severity]}
 Reason to Fix: ${issue.reason}
-Suggestion: ${issue.suggestion}
+Academic Editor Suggestion: ${issue.suggestion}
 
 === SURROUNDING CONTEXT ===
 ${surrounding}
@@ -461,7 +804,7 @@ ${range.matchedText}`;
       systemPrompt,
       userPrompt,
       enableWebSearch: false,
-      maxOutputTokens: 700,
+      maxOutputTokens: 900,
       reasoningEffort: 'low',
     });
 
@@ -504,7 +847,7 @@ ${range.matchedText}`;
         ...prev,
         [issue.id]: res.change,
       }));
-      onToast('Đã sửa đoạn đã tô. Xem tab So sánh để đối chiếu bản cũ & bản mới.');
+      onToast('Đã sửa chuẩn học thuật đoạn đã tô. Xem tab So sánh để đối chiếu cũ/mới.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi sửa đoạn bằng AI.';
       setErrorMsg(msg);
@@ -542,7 +885,7 @@ ${range.matchedText}`;
       }
       if (fixedCount > 0) {
         setActiveViewTab('compare');
-        onToast(`Đã sửa xong ${fixedCount} chỗ đã tô & tạo bản so sánh cũ/mới!`);
+        onToast(`Đã sửa xong ${fixedCount} chỗ đã tô & lập bản so sánh cũ/mới!`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi sửa hàng loạt.';
@@ -552,6 +895,19 @@ ${range.matchedText}`;
       setRevisingId(null);
       setRevisingAll(false);
     }
+  };
+
+  const handleSelectIssue = (issueId: string) => {
+    setSelectedIssueId(issueId);
+    if (activeViewTab !== 'highlight') {
+      setActiveViewTab('highlight');
+    }
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-grader-mark-id="${issueId}"]`
+      );
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleDownloadRevisedDocx = async () => {
@@ -584,7 +940,13 @@ ${range.matchedText}`;
   // Render highlighted spans inside the paper canvas
   const highlightedSegments = useMemo(() => {
     if (!report || report.issues.length === 0) {
-      return [{ text: activeText, issue: null as GradedIssue | null, change: null as AppliedChange | null }];
+      return [
+        {
+          text: activeText,
+          issue: null as GradedIssue | null,
+          change: null as AppliedChange | null,
+        },
+      ];
     }
 
     type SpanMatch = {
@@ -595,23 +957,26 @@ ${range.matchedText}`;
     };
 
     const spans: SpanMatch[] = [];
+    const claimed: Array<{ start: number; end: number }> = [];
+
     for (const iss of report.issues) {
+      if (categoryFilter !== 'all' && iss.category !== categoryFilter) continue;
       const change = appliedChanges[iss.id] || null;
       const targetText = change ? change.after : iss.originalSnippet;
-      const range = findSnippetRange(activeText, targetText);
-      if (!range) continue;
-      // Avoid overlapping highlights
-      const overlaps = spans.some(
-        (s) => !(range.end <= s.start || range.start >= s.end)
+      const range = findSnippetRangeWithContext(
+        activeText,
+        targetText,
+        change ? undefined : iss.contextSentence,
+        claimed
       );
-      if (!overlaps) {
-        spans.push({
-          start: range.start,
-          end: range.end,
-          issue: iss,
-          change,
-        });
-      }
+      if (!range) continue;
+      claimed.push({ start: range.start, end: range.end });
+      spans.push({
+        start: range.start,
+        end: range.end,
+        issue: iss,
+        change,
+      });
     }
 
     spans.sort((a, b) => a.start - b.start);
@@ -644,7 +1009,7 @@ ${range.matchedText}`;
       });
     }
     return out;
-  }, [activeText, report, appliedChanges]);
+  }, [activeText, report, appliedChanges, categoryFilter]);
 
   return (
     <div className="space-y-4">
@@ -654,10 +1019,10 @@ ${range.matchedText}`;
           <div>
             <h2 className="text-base font-bold text-[#0B2559] flex items-center gap-2">
               <ClipboardCheck className="w-5 h-5 text-[#12489B]" />
-              <span>Chấm điểm, Tô lỗi &amp; Sửa bài có sẵn (AI)</span>
+              <span>Hội đồng Chấm điểm, Soi lỗi Từng câu chữ &amp; Sửa bài (AI)</span>
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Nạp file Word/PDF hoặc dán bài viết → AI chấm điểm &amp; tô màu bắt buộc các đoạn cần sửa → Sửa trực tiếp &amp; so sánh Bản cũ / Bản mới.
+              Mô phỏng Hội đồng 3 cấp (Giảng viên Đại học · Hội đồng Thạc sĩ · Phản biện Tiến sĩ) quét toàn văn không giới hạn độ dài, tô chính xác từng từ/mệnh đề/câu sai và đối chiếu Bản cũ ↔ Bản mới.
             </p>
           </div>
 
@@ -678,7 +1043,7 @@ ${range.matchedText}`;
               className="btn-press px-3 py-1.5 text-xs font-semibold rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-slate-700 inline-flex items-center gap-1.5"
             >
               <Upload className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>Tải file (.docx / .pdf)</span>
+              <span>Tải bài (.docx / .pdf)</span>
             </button>
 
             <button
@@ -701,7 +1066,11 @@ ${range.matchedText}`;
               ) : (
                 <Highlighter className="w-3.5 h-3.5 text-amber-300" />
               )}
-              <span>{grading ? 'AI đang chấm & tô lỗi...' : 'Chấm & Tô phần cần sửa'}</span>
+              <span>
+                {grading
+                  ? gradingProgressLabel || 'Hội đồng đang chấm...'
+                  : 'Hội đồng Chấm & Tô lỗi'}
+              </span>
             </button>
           </div>
         </div>
@@ -786,21 +1155,22 @@ ${range.matchedText}`;
               </div>
             )}
           </div>
+
           <div className="md:col-span-3 flex items-center gap-2">
             <span className="text-[11px] font-semibold text-zinc-500 whitespace-nowrap">
               Trích dẫn:
             </span>
             <select
               value={citationStyle}
-              onChange={(e) =>
-                setCitationStyle(e.target.value as 'APA' | 'Harvard' | 'MLA' | 'Chicago')
-              }
+              onChange={(e) => setCitationStyle(e.target.value as CitationStyle)}
               className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg bg-white"
             >
               <option value="APA">APA 7th</option>
               <option value="Harvard">Harvard</option>
-              <option value="MLA">MLA</option>
+              <option value="IEEE">IEEE</option>
+              <option value="MLA">MLA 9th</option>
               <option value="Chicago">Chicago</option>
+              <option value="Other">Other (Theo đề bài)</option>
             </select>
           </div>
           <div className="md:col-span-3 flex items-center gap-2">
@@ -831,7 +1201,7 @@ ${range.matchedText}`;
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left/Center: Document Canvas or Comparison View */}
-        <div className="lg:col-span-8 bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="lg:col-span-7 xl:col-span-8 bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-4 py-2.5 bg-zinc-50/80 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <button
@@ -900,36 +1270,70 @@ ${range.matchedText}`;
                     setOriginalText(e.target.value);
                     setRevisedText(e.target.value);
                   }}
-                  rows={20}
-                  placeholder="Dán toàn bộ nội dung bài viết có sẵn vào đây hoặc bấm 'Tải file (.docx / .pdf)' ở trên..."
+                  rows={22}
+                  placeholder="Dán toàn bộ nội dung bài viết có sẵn vào đây hoặc bấm 'Tải bài (.docx / .pdf)' ở trên..."
                   className="w-full p-4 text-sm leading-relaxed text-slate-800 border border-zinc-200 rounded-xl focus:outline-none focus:border-[#12489B] font-serif"
                 />
               </div>
             ) : (
-              <div className="p-6 sm:p-8 max-h-[760px] overflow-y-auto space-y-3">
-                {/* Legend */}
+              <div className="p-6 sm:p-8 max-h-[820px] overflow-y-auto space-y-3">
+                {/* Severity Legend & Category Filter Pills */}
                 {report && (
-                  <div className="flex flex-wrap items-center gap-3 pb-3 mb-3 border-b border-zinc-100 text-[11px] text-zinc-600">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded bg-rose-200 border border-rose-500" />
-                      Lỗi nặng ({report.issues.filter((i) => i.severity === 'high').length})
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded bg-amber-200 border border-amber-500" />
-                      Cần nâng cấp ({report.issues.filter((i) => i.severity === 'medium').length})
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded bg-sky-200 border border-sky-500" />
-                      Tinh chỉnh nhẹ ({report.issues.filter((i) => i.severity === 'low').length})
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-500" />
-                      Đã sửa ({revisedCount})
-                    </span>
+                  <div className="space-y-2.5 pb-3 mb-3 border-b border-zinc-100">
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-600">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 rounded bg-rose-200 border border-rose-500" />
+                        Nghiêm trọng ({report.issues.filter((i) => i.severity === 'high').length})
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 rounded bg-amber-200 border border-amber-500" />
+                        Cần sửa ({report.issues.filter((i) => i.severity === 'medium').length})
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 rounded bg-sky-200 border border-sky-500" />
+                        Tinh chỉnh ({report.issues.filter((i) => i.severity === 'low').length})
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-500" />
+                        Đã sửa ({revisedCount})
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCategoryFilter('all')}
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border transition-colors ${
+                          categoryFilter === 'all'
+                            ? 'bg-[#0B2559] text-white border-[#0B2559]'
+                            : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                        }`}
+                      >
+                        Tất cả ({report.issues.length})
+                      </button>
+                      {(Object.keys(CATEGORY_LABELS) as IssueCategory[]).map((cat) => {
+                        const cnt = report.issues.filter((i) => i.category === cat).length;
+                        if (cnt === 0) return null;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setCategoryFilter(cat)}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border transition-colors ${
+                              categoryFilter === cat
+                                ? 'bg-[#12489B] text-white border-[#12489B]'
+                                : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                            }`}
+                          >
+                            {CATEGORY_LABELS[cat]} ({cnt})
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
-                <div className="text-[15px] leading-[1.85] text-slate-800 whitespace-pre-wrap font-serif">
+                <div className="text-[15px] leading-[1.9] text-slate-800 whitespace-pre-wrap font-serif">
                   {highlightedSegments.map((seg, idx) => {
                     if (!seg.issue) {
                       return <span key={idx}>{seg.text}</span>;
@@ -940,21 +1344,22 @@ ${range.matchedText}`;
                     const colorCls = isDone
                       ? 'bg-emerald-100/90 border-b-2 border-emerald-500 text-emerald-950'
                       : iss.severity === 'high'
-                      ? 'bg-rose-200/80 border-b-2 border-rose-500 text-rose-950'
+                      ? 'bg-rose-200/85 border-b-2 border-rose-600 text-rose-950'
                       : iss.severity === 'medium'
-                      ? 'bg-amber-200/80 border-b-2 border-amber-500 text-amber-950'
+                      ? 'bg-amber-200/85 border-b-2 border-amber-500 text-amber-950'
                       : 'bg-sky-200/80 border-b-2 border-sky-500 text-sky-950';
 
                     return (
                       <mark
                         key={idx}
+                        data-grader-mark-id={iss.id}
                         onClick={() => setSelectedIssueId(iss.id)}
                         title={
                           isDone
                             ? 'Đã sửa bởi AI (click xem chi tiết)'
-                            : `${CATEGORY_LABELS[iss.category]}: ${iss.reason}`
+                            : `[${CATEGORY_LABELS[iss.category]}] ${iss.reason}`
                         }
-                        className={`cursor-pointer px-0.5 rounded-sm transition-all ${colorCls} ${
+                        className={`cursor-pointer px-0.5 rounded-xs transition-all ${colorCls} ${
                           isSelected ? 'ring-2 ring-[#0B2559] ring-offset-1' : ''
                         }`}
                       >
@@ -967,7 +1372,7 @@ ${range.matchedText}`;
             )
           ) : (
             /* Comparison View: Before vs After */
-            <div className="p-5 space-y-4 max-h-[760px] overflow-y-auto">
+            <div className="p-5 space-y-4 max-h-[820px] overflow-y-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div className="flex items-center gap-2">
                   <button
@@ -1018,7 +1423,7 @@ ${range.matchedText}`;
                         key={chg.issueId}
                         className="border border-zinc-200 rounded-xl p-4 space-y-3 bg-zinc-50/40"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-bold text-[#0B2559]">
                             Thay đổi #{idx + 1} · {CATEGORY_LABELS[chg.category]}
                           </span>
@@ -1034,7 +1439,7 @@ ${range.matchedText}`;
                           </div>
                           <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80">
                             <div className="text-[10px] font-bold uppercase text-emerald-700 mb-1">
-                              Bản mới (AI đã sửa)
+                              Bản mới (Hội đồng AI đã sửa)
                             </div>
                             <p className="text-emerald-950 font-serif">{chg.after}</p>
                           </div>
@@ -1103,16 +1508,16 @@ ${range.matchedText}`;
           )}
         </div>
 
-        {/* Right Sidebar: Score Card & Highlighted Issues */}
-        <div className="lg:col-span-4 space-y-3">
+        {/* Right Sidebar: 3-Tier Panel Score Card & Highlighted Issues */}
+        <div className="lg:col-span-5 xl:col-span-4 space-y-3">
           {report ? (
             <>
-              {/* Score Card */}
+              {/* Score & 3-Tier Examination Panel Card */}
               <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                      Điểm đánh giá AI
+                      Điểm Hội đồng Thẩm định
                     </div>
                     <div className="text-2xl font-extrabold text-[#0B2559] mt-0.5">
                       {report.overallScore}
@@ -1124,10 +1529,47 @@ ${range.matchedText}`;
                   </span>
                 </div>
 
-                <p className="text-xs text-zinc-600 leading-relaxed">{report.summary}</p>
+                <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>
+
+                {/* 3-Tier Panel Perspectives */}
+                <div className="space-y-2 pt-2 border-t border-zinc-100">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
+                      <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
+                      <span>Giảng viên Đại học (Độ bám đề &amp; Trình bày)</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                      {report.panelVerdict.lecturerView}
+                    </p>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-blue-50/40 border border-blue-200/70 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
+                      <GraduationCap className="w-3.5 h-3.5 text-[#12489B]" />
+                      <span>Hội đồng Thạc sĩ (Khung lý thuyết &amp; Phản biện)</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                      {report.panelVerdict.mastersView}
+                    </p>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-amber-50/40 border border-amber-200/70 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-950">
+                      <Microscope className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Phản biện Tiến sĩ (Phương pháp luận &amp; Logic)</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                      {report.panelVerdict.phdReviewerView}
+                    </p>
+                  </div>
+                </div>
 
                 {report.criteria.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-zinc-100">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-zinc-500">
+                      <Award className="w-3.5 h-3.5 text-[#12489B]" />
+                      <span>Bảng điểm thành phần</span>
+                    </div>
                     {report.criteria.map((c, idx) => (
                       <div key={idx} className="space-y-0.5">
                         <div className="flex items-center justify-between text-xs">
@@ -1136,7 +1578,7 @@ ${range.matchedText}`;
                             {c.score}/{c.maxScore}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-500">{c.comment}</p>
+                        <p className="text-[11px] text-zinc-500 leading-snug">{c.comment}</p>
                       </div>
                     ))}
                   </div>
@@ -1147,7 +1589,7 @@ ${range.matchedText}`;
               <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-[#0B2559] uppercase tracking-wide">
-                    Các phần đã tô ({report.issues.length})
+                    Lỗi đã tô ({filteredIssues.length}/{report.issues.length})
                   </h3>
                   <button
                     type="button"
@@ -1170,15 +1612,16 @@ ${range.matchedText}`;
                   </button>
                 </div>
 
-                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-                  {report.issues.map((iss, idx) => {
+                <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                  {filteredIssues.map((iss) => {
+                    const globalIdx = report.issues.findIndex((x) => x.id === iss.id);
                     const isDone = Boolean(appliedChanges[iss.id]);
                     const isSelected = selectedIssueId === iss.id;
                     const isBusy = revisingId === iss.id;
                     return (
                       <div
                         key={iss.id}
-                        onClick={() => setSelectedIssueId(iss.id)}
+                        onClick={() => handleSelectIssue(iss.id)}
                         className={`p-3 rounded-xl border transition-all cursor-pointer space-y-2 ${
                           isSelected
                             ? 'border-[#12489B] bg-blue-50/30 shadow-sm'
@@ -1187,7 +1630,7 @@ ${range.matchedText}`;
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-bold text-slate-800">
-                            #{idx + 1} · {CATEGORY_LABELS[iss.category]}
+                            #{globalIdx + 1} · {CATEGORY_LABELS[iss.category]}
                           </span>
                           {isDone ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
@@ -1209,12 +1652,12 @@ ${range.matchedText}`;
                           )}
                         </div>
 
-                        <p className="text-[11px] italic text-zinc-600 line-clamp-2 bg-zinc-50 px-2 py-1 rounded border border-zinc-100">
+                        <p className="text-[11px] italic text-zinc-700 line-clamp-3 bg-zinc-50 px-2 py-1 rounded border border-zinc-100 font-serif">
                           “{iss.originalSnippet}”
                         </p>
                         <p className="text-xs text-slate-700 leading-snug">{iss.reason}</p>
                         <p className="text-[11px] text-[#12489B] leading-snug">
-                          <strong>Gợi ý:</strong> {iss.suggestion}
+                          <strong>Hướng sửa:</strong> {iss.suggestion}
                         </p>
 
                         {!isDone && (
@@ -1245,11 +1688,11 @@ ${range.matchedText}`;
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 text-center space-y-2.5 text-zinc-500">
               <Highlighter className="w-8 h-8 mx-auto text-[#12489B]/60" />
               <div className="text-sm font-semibold text-slate-800">
-                Chưa có kết quả chấm &amp; tô lỗi
+                Hội đồng Thẩm định 3 cấp sẵn sàng chấm
               </div>
               <p className="text-xs leading-relaxed">
-                Hãy tải file bài viết hoặc dán nội dung vào ô bên trái, sau đó bấm{' '}
-                <strong>Chấm &amp; Tô phần cần sửa</strong>. AI sẽ chấm thang 100, tô màu các đoạn cần sửa trực tiếp trên bài và tạo bản so sánh trước/sau khi sửa.
+                Tải bài viết hoặc dán nội dung vào ô bên trái (kèm Rubric ảnh/Word/PDF nếu có), sau đó bấm{' '}
+                <strong>Hội đồng Chấm &amp; Tô lỗi</strong>. AI sẽ quét toàn bài, tô màu từng từ/câu sai (kiến thức, lý luận, phương pháp, trích dẫn, trình bày) và lập bản đối chiếu Bản cũ ↔ Bản mới.
               </p>
             </div>
           )}

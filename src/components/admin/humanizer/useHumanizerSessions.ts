@@ -603,7 +603,7 @@ export function useHumanizerSessions(params: {
           mutateSession(sessionId, (s) => ({
             ...s,
             playbackStatus: 'processing_hix',
-            hixStepText: 'Đang dán văn bản sang tab HIX Bypass...',
+            hixStepText: 'Humanizing...',
           }));
 
           ctrl.abortController?.abort();

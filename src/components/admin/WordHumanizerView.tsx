@@ -156,9 +156,7 @@ export function WordHumanizerView({
     if (activeSession.playbackStatus === 'highlighting') {
       statusHeadline = `AI đang tô đen đoạn ${idx + 1}/${chunks.length}...`;
     } else if (activeSession.playbackStatus === 'processing_hix') {
-      statusHeadline = `Đoạn ${idx + 1}/${chunks.length}: ${
-        activeSession.hixStepText || 'Đang gửi sang tab HIX Bypass...'
-      }`;
+      statusHeadline = `Đoạn ${idx + 1}/${chunks.length}: Humanizing...`;
     } else if (activeSession.playbackStatus === 'review_glitch') {
       statusHeadline = `Tạm dừng kiểm duyệt lỗi văn bản (Đoạn ${idx + 1}/${chunks.length})`;
     } else if (activeSession.playbackStatus === 'pasting') {

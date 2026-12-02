@@ -202,7 +202,7 @@ export function WriterBriefPanel({
   };
 
   return (
-    <div className="tab-panel-enter p-3 space-y-3">
+    <div className="tab-panel-enter p-4 space-y-4">
       {/* Cohort badge */}
       {session.cohortMeta && (
         <div className="rounded-xl bg-slate-900 text-white p-3 space-y-1">
@@ -235,32 +235,10 @@ export function WriterBriefPanel({
       {/* ── Document type selector ── */}
       <div>
         <label className={labelCls}>Loại bài</label>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-2 gap-2">
           {QUICK_DOC_PRESETS.map((p) => {
             const selected = activeDocType === p.id;
-            const handleUnifiedUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const imgFiles: File[] = [];
-    const docTransfer = new DataTransfer();
-    for (const file of Array.from(files)) {
-      if (
-        file.type.startsWith('image/') ||
-        /\.(png|jpe?g|webp|gif)$/i.test(file.name)
-      ) {
-        imgFiles.push(file);
-      } else {
-        docTransfer.items.add(file);
-      }
-    }
-    if (docTransfer.files.length > 0) {
-      await onUploadContextFiles(docTransfer.files);
-    }
-    if (imgFiles.length > 0) {
-      await handleAddContextImages(imgFiles);
-    }
-  };
-
-  return (
+            return (
               <button
                 key={p.id}
                 type="button"
@@ -278,10 +256,10 @@ export function WriterBriefPanel({
         </div>
       </div>
 
-      {/* ── Core fields ── */}
-      <div className="space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
+      {/* ── Core fields (Spacious, Zero-Clip Layout) ── */}
+      <div className="space-y-3.5">
+        <div className="grid grid-cols-12 gap-2.5">
+          <div className="col-span-8">
             <label className={labelCls}>Môn học</label>
             <input
               type="text"
@@ -291,52 +269,19 @@ export function WriterBriefPanel({
               className={inputCls}
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className={labelCls}>Số từ</label>
-              <input
-                type="number"
-                min={200} max={30000} step={100}
-                value={session.targetWordCount}
-                onChange={(e) => onUpdateSession((s) => ({ ...s, targetWordCount: Math.max(100, Number(e.target.value) || 1000) }))}
-                className={`${inputCls} font-mono tabular-nums`}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Trích dẫn</label>
-              <select
-                value={session.citationStyle}
-                onChange={(e) => onUpdateSession((s) => ({ ...s, citationStyle: e.target.value as CitationStyle }))}
-                className={inputCls}
-              >
-                {CITATION_STYLES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
+          <div className="col-span-4">
+            <label className={labelCls}>Số từ</label>
+            <input
+              type="number"
+              min={200} max={30000} step={100}
+              value={session.targetWordCount}
+              onChange={(e) => onUpdateSession((s) => ({ ...s, targetWordCount: Math.max(100, Number(e.target.value) || 1000) }))}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
           </div>
         </div>
 
-        <div>
-          <label className={labelCls}>Chủ đề / Research question</label>
-          <textarea
-            rows={2}
-            value={session.topic}
-            onChange={(e) =>
-              onUpdateSession((s) => ({
-                ...s,
-                topic: e.target.value,
-                title: s.linkedOrderCode
-                  ? `${s.linkedOrderCode} · ${e.target.value.slice(0, 36)}`
-                  : e.target.value.slice(0, 48) || 'Bài nghiên cứu mới',
-              }))
-            }
-            placeholder="Nhập tên đề tài hoặc câu hỏi nghiên cứu..."
-            className={`${inputCls} resize-y leading-relaxed`}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className={labelCls}>Ngôn ngữ</label>
             <select
@@ -350,36 +295,70 @@ export function WriterBriefPanel({
             </select>
           </div>
           <div>
-            <label className={labelCls}>Cấp độ học thuật</label>
-            <input
-              type="text"
-              value={session.academicTone}
-              onChange={(e) => onUpdateSession((s) => ({ ...s, academicTone: e.target.value }))}
-              placeholder="Master / HD"
+            <label className={labelCls}>Chuẩn trích dẫn</label>
+            <select
+              value={session.citationStyle}
+              onChange={(e) => onUpdateSession((s) => ({ ...s, citationStyle: e.target.value as CitationStyle }))}
               className={inputCls}
-            />
+            >
+              {CITATION_STYLES.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'APA' ? 'APA 7th' : c === 'Other' ? 'Other (Theo đề bài)' : c}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+
+        <div>
+          <label className={labelCls}>Cấp độ học thuật</label>
+          <input
+            type="text"
+            value={session.academicTone}
+            onChange={(e) => onUpdateSession((s) => ({ ...s, academicTone: e.target.value }))}
+            placeholder="High Distinction (HD) University Scholarly Tone"
+            className={inputCls}
+          />
+        </div>
+
+        <div>
+          <label className={labelCls}>Chủ đề / Research question</label>
+          <textarea
+            rows={4}
+            value={session.topic}
+            onChange={(e) =>
+              onUpdateSession((s) => ({
+                ...s,
+                topic: e.target.value,
+                title: s.linkedOrderCode
+                  ? `${s.linkedOrderCode} · ${e.target.value.slice(0, 36)}`
+                  : e.target.value.slice(0, 48) || 'Bài nghiên cứu mới',
+              }))
+            }
+            placeholder="Nhập tên đề tài hoặc câu hỏi nghiên cứu..."
+            className={`${inputCls} resize-y min-h-[100px] leading-relaxed`}
+          />
         </div>
 
         <div>
           <label className={labelCls}>Yêu cầu chi tiết (Instructions)</label>
           <textarea
-            rows={3}
+            rows={5}
             value={session.instructions}
             onChange={(e) => onUpdateSession((s) => ({ ...s, instructions: e.target.value }))}
-            placeholder="Yêu cầu chi tiết từ giảng viên, cấu trúc bắt buộc, case study..."
-            className={`${inputCls} resize-y`}
+            placeholder="Yêu cầu chi tiết từ giảng viên, cấu trúc bắt buộc, chuẩn trích dẫn riêng (nếu chọn Other), yêu cầu lập bảng SWOT/PESTEL/SMART..."
+            className={`${inputCls} resize-y min-h-[120px] leading-relaxed`}
           />
         </div>
 
         <div>
           <label className={labelCls}>Rubric (Thang điểm)</label>
           <textarea
-            rows={2}
+            rows={3}
             value={session.rubricNotes}
             onChange={(e) => onUpdateSession((s) => ({ ...s, rubricNotes: e.target.value }))}
-            placeholder="Critical Analysis 40%, Literature 30%, APA 30%..."
-            className={`${inputCls} resize-y`}
+            placeholder="Critical Analysis 40%, Literature 30%, Structure & Citation 30%..."
+            className={`${inputCls} resize-y min-h-[84px] leading-relaxed`}
           />
         </div>
       </div>

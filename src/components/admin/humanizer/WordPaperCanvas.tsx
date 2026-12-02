@@ -175,7 +175,7 @@ export function WordPaperCanvas({
               if (playbackStatus === 'highlighting') {
                 actionBadge = 'AI đang tô đen';
               } else if (playbackStatus === 'processing_hix') {
-                actionBadge = 'Đang qua HIX Bypass';
+                actionBadge = 'Humanizing...';
               } else if (playbackStatus === 'review_glitch') {
                 actionBadge = 'Chờ kiểm duyệt';
               }

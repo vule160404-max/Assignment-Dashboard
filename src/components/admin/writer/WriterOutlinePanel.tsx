@@ -136,7 +136,11 @@ export function WriterOutlinePanel({
               >
                 {CITATION_STYLES.map((st) => (
                   <option key={st} value={st}>
-                    {st === 'APA' ? 'APA 7th' : st}
+                    {st === 'APA'
+                      ? 'APA 7th'
+                      : st === 'Other'
+                      ? 'Other (Theo đề bài)'
+                      : st}
                   </option>
                 ))}
               </select>
@@ -157,8 +161,8 @@ export function WriterOutlinePanel({
         </div>
       </div>
 
-      {/* ───── Outline Cards (Compact & Viewport-Safe) ───── */}
-      <div className="p-2.5 space-y-1 max-h-[calc(100vh-300px)] min-h-[240px] overflow-y-auto">
+      {/* ───── Outline Cards (Full-Height Spacious Layout, Zero Nested Scroll Clip) ───── */}
+      <div className="p-3.5 space-y-2.5 pb-6">
         {session.outline.map((sec, idx) => {
           const isSelected = currentSectionId === sec.id;
           const actualWords = countWords(sec.content);
@@ -169,17 +173,17 @@ export function WriterOutlinePanel({
             <div
               key={sec.id}
               onClick={() => onSelectSection(sec.id)}
-              className={`rounded-lg border px-2.5 py-1.5 cursor-pointer transition-all ${
+              className={`rounded-xl border p-3 cursor-pointer transition-all ${
                 isSelected
-                  ? 'border-[#12489B]/40 bg-blue-50/30 ring-1 ring-blue-500/10'
-                  : 'border-zinc-200/80 bg-white hover:border-zinc-300'
+                  ? 'border-[#12489B]/50 bg-blue-50/35 ring-1 ring-blue-500/15 shadow-2xs'
+                  : 'border-zinc-200/90 bg-white hover:border-zinc-300'
               }`}
             >
               {/* Header row */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pt-0.5">
                   <span
-                    className={`w-[7px] h-[7px] rounded-full shrink-0 ${
+                    className={`w-2 h-2 rounded-full shrink-0 ${
                       isGenerating
                         ? 'bg-amber-500 animate-pulse'
                         : actualWords > 0
@@ -187,23 +191,13 @@ export function WriterOutlinePanel({
                         : 'bg-zinc-300'
                     }`}
                   />
-                  {isSelected ? (
-                    <input
-                      type="text"
-                      value={sec.title}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => onUpdateSection(sec.id, { title: e.target.value })}
-                      className="flex-1 px-2 py-0.5 text-[12px] font-bold text-slate-900 bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
-                    />
-                  ) : (
-                    <span className="text-[12px] font-semibold text-slate-800 truncate">
-                      {sec.title}
-                    </span>
-                  )}
+                  <span className="text-[12.5px] font-semibold text-slate-800 leading-snug break-words">
+                    {sec.title}
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[10.5px] font-mono text-zinc-400 tabular-nums">
+                  <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
                     {isRefSection
                       ? `${actualWords}w`
                       : `${actualWords}/${sec.targetWords}w`}
@@ -213,7 +207,7 @@ export function WriterOutlinePanel({
                     type="button"
                     disabled={isGenerating || runningAllSections}
                     onClick={(e) => { e.stopPropagation(); onWriteSingleSection(sec.id); }}
-                    className={`btn-press px-2 py-1 text-[10.5px] font-bold rounded-lg inline-flex items-center gap-1 transition-colors ${
+                    className={`btn-press px-2.5 py-1 text-[11px] font-bold rounded-lg inline-flex items-center gap-1 transition-colors ${
                       actualWords > 0
                         ? 'bg-white border border-zinc-200 text-[#12489B] hover:bg-blue-50'
                         : 'bg-[#12489B] text-white hover:bg-[#0B2559]'
@@ -231,60 +225,97 @@ export function WriterOutlinePanel({
               {/* Expanded controls */}
               {isSelected && (
                 <div
-                  className="popover-enter mt-1.5 pt-1.5 border-t border-zinc-100 space-y-1.5"
+                  className="popover-enter mt-2.5 pt-2.5 border-t border-blue-100/80 space-y-2"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wide text-zinc-500 mb-1">
+                      Tiêu đề mục
+                    </label>
+                    <input
+                      type="text"
+                      value={sec.title}
+                      onChange={(e) => onUpdateSection(sec.id, { title: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-[12.5px] font-bold text-slate-900 bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+                    />
+                  </div>
+
                   <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5">
+                    <div className="inline-flex items-center gap-2">
                       <select
                         aria-label="Level"
                         value={sec.headingLevel}
                         onChange={(e) => onUpdateSection(sec.id, { headingLevel: e.target.value as SectionHeadingLevel })}
-                        className="px-1.5 py-0.5 text-[10.5px] font-mono font-semibold bg-white border border-zinc-200 rounded-lg text-zinc-700"
+                        className="px-2 py-1 text-[11px] font-mono font-semibold bg-white border border-zinc-200 rounded-lg text-zinc-700"
                       >
-                        <option value="h1">H1</option>
-                        <option value="h2">H2</option>
-                        <option value="h3">H3</option>
+                        <option value="h1">H1 (Chương/Mục lớn)</option>
+                        <option value="h2">H2 (Tiểu mục)</option>
+                        <option value="h3">H3 (Mục con)</option>
                       </select>
 
                       {isRefSection ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg">
                           ∞ từ
                         </span>
                       ) : (
-                        <label className="inline-flex items-center gap-1 text-[10.5px] text-zinc-600">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-600">
                           <input
                             type="number"
                             min={50} max={10000} step={50}
                             value={sec.targetWords}
                             onChange={(e) => onUpdateSection(sec.id, { targetWords: Math.max(50, Number(e.target.value) || 200) })}
-                            className="w-16 px-1.5 py-0.5 text-[10.5px] font-mono text-right bg-white border border-zinc-200 rounded-lg tabular-nums"
+                            className="w-20 px-2 py-1 text-[11px] font-mono text-right bg-white border border-zinc-200 rounded-lg tabular-nums"
                           />
                           <span>từ</span>
                         </label>
                       )}
                     </div>
 
-                    <div className="inline-flex items-center gap-0.5">
-                      <button type="button" onClick={() => onMoveSection(sec.id, -1)} disabled={idx === 0} className="btn-press p-1 text-zinc-400 hover:text-slate-900 disabled:opacity-30" title="Lên">
+                    <div className="inline-flex items-center gap-1">
+                      <button type="button" onClick={() => onMoveSection(sec.id, -1)} disabled={idx === 0} className="btn-press p-1.5 text-zinc-500 hover:text-slate-900 hover:bg-white rounded-md disabled:opacity-30" title="Lên">
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
-                      <button type="button" onClick={() => onMoveSection(sec.id, 1)} disabled={idx === session.outline.length - 1} className="btn-press p-1 text-zinc-400 hover:text-slate-900 disabled:opacity-30" title="Xuống">
+                      <button type="button" onClick={() => onMoveSection(sec.id, 1)} disabled={idx === session.outline.length - 1} className="btn-press p-1.5 text-zinc-500 hover:text-slate-900 hover:bg-white rounded-md disabled:opacity-30" title="Xuống">
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
-                      <button type="button" onClick={() => onDeleteSection(sec.id)} disabled={session.outline.length <= 1} className="btn-press p-1 text-zinc-400 hover:text-rose-600 disabled:opacity-30" title="Xóa">
+                      <button type="button" onClick={() => onDeleteSection(sec.id)} disabled={session.outline.length <= 1} className="btn-press p-1.5 text-zinc-500 hover:text-rose-600 hover:bg-white rounded-md disabled:opacity-30" title="Xóa">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <textarea
-                    rows={1}
-                    value={sec.guidanceNotes}
-                    onChange={(e) => onUpdateSection(sec.id, { guidanceNotes: e.target.value })}
-                    placeholder="Ghi chú luận điểm, lý thuyết, trích dẫn..."
-                    className="w-full px-2 py-1 text-[11px] text-zinc-700 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] resize-y"
-                  />
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[10px] font-bold uppercase tracking-wide text-zinc-500">
+                        Hướng dẫn &amp; Luận điểm mục này
+                      </label>
+                      {!isRefSection && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tag =
+                              '[REQUIRED TABLE: Lập bảng Markdown chuyên sâu phù hợp với nội dung mục này]';
+                            if ((sec.guidanceNotes || '').includes('[REQUIRED TABLE')) return;
+                            const nextNotes = sec.guidanceNotes?.trim()
+                              ? `${sec.guidanceNotes.trim()}\n${tag}`
+                              : tag;
+                            onUpdateSection(sec.id, { guidanceNotes: nextNotes });
+                          }}
+                          className="text-[10px] font-bold text-[#12489B] hover:text-[#0B2559] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md transition-colors"
+                          title="Bắt buộc AI sinh bảng Markdown thực tế cho mục này"
+                        >
+                          + Bắt buộc lập Bảng
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={sec.guidanceNotes}
+                      onChange={(e) => onUpdateSection(sec.id, { guidanceNotes: e.target.value })}
+                      placeholder="Ghi chú luận điểm, khung SWOT/PESTEL/SMART, trích dẫn..."
+                      className="w-full px-2.5 py-2 text-xs leading-relaxed text-zinc-700 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] resize-y min-h-[96px]"
+                    />
+                  </div>
                 </div>
               )}
 

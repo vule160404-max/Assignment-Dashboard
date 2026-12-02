@@ -253,7 +253,7 @@ export async function humanizeChunkViaExtension(
         consecutivePollFailures += 1;
         // Tolerate up to 4 transient SW wakeups / background-tab throttles before failing
         if (consecutivePollFailures <= 4) {
-          options?.onStepUpdate?.('Đang giữ kết nối tới tab HIX Bypass...');
+          options?.onStepUpdate?.('Humanizing...');
           await sleep(400);
           continue;
         }

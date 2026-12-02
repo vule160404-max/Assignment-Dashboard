@@ -588,7 +588,7 @@ export function ClientOrderFormView({
             >
               {CITATION_STYLES.map((st) => (
                 <option key={st} value={st}>
-                  {st}
+                  {st === 'Other' ? 'Other (Theo đề bài / Khác)' : st}
                 </option>
               ))}
             </select>

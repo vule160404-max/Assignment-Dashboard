@@ -553,7 +553,7 @@ export const DEFAULT_BUILTIN_SKILLS: SkillDocument[] = [
     content: `# Skill: Academic Writing & Critical Analysis
 - Maintain a rigorous, objective third-person academic tone unless reflection is explicitly required by the brief.
 - Structure analytical paragraphs using the PEEL/MEAL framework (Main Idea / Point, Evidence & Peer-Reviewed Citation, Critical Evaluation/Analysis, Link back to thesis and rubric).
-- Avoid superficial bullet lists in prose sections unless requested; write cohesive, well-transitioned academic paragraphs.
+- Avoid superficial bullet lists in prose sections unless requested; write cohesive, well-transitioned academic paragraphs. HOWEVER, whenever the prompt, rubric, or section guidance calls for a table, matrix, or strategic/marketing framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, TOWS, STP, 4Ps/7Ps, Persona, Customer Journey, Content Calendar, KPI, Budget, Timeline, Action Plan, Comparison Matrix), ALWAYS output a clean Markdown pipe table (| Col 1 | Col 2 | with | --- | --- | separator) accompanied by analytical prose.
 - Synthesize multiple scholarly perspectives rather than describing sources one by one. Compare findings, highlight methodological limitations, and link directly to the assignment case or topic.
 - Strictly adhere to the target word count of each section (+/- 5%).`,
   },
@@ -653,7 +653,7 @@ Apply these battle-tested rules whenever drafting or refining academic prose so 
    - Vary sentence length organically using real full-stop periods "." (mix 10-14 word factual sentences with 22-34 word evidence-rich sentences) without abusing semicolons ";" to glue clauses into uniform ~38-word blocks.
    - Never leave subordinate clauses ("Because...", "Although...", "Whereas...") standing alone as sentence fragments.
 
-5. 100% CITATION, FIGURE & DATA LOCK:
-   - Keep every in-text citation (Author, Year) / [1], statistical value (p, Sig., R², Beta, Cronbach's Alpha, N, %), and [FIGURE: IMG_X] tag completely intact.`,
+5. 100% CITATION, TABLE, FIGURE & DATA LOCK:
+   - Keep every in-text citation (Author, Year) / [1], statistical value (p, Sig., R², Beta, Cronbach's Alpha, N, %), Markdown pipe table (| ... |), and [FIGURE: IMG_X] tag completely intact.`,
   },
 ];

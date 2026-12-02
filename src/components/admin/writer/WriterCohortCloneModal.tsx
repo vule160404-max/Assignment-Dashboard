@@ -1055,7 +1055,11 @@ export function WriterCohortCloneModal({
                           >
                             {CITATION_STYLES.map((cs) => (
                               <option key={cs} value={cs}>
-                                {cs}
+                                {cs === 'APA'
+                                  ? 'APA 7th'
+                                  : cs === 'Other'
+                                  ? 'Other (Theo đề bài)'
+                                  : cs}
                               </option>
                             ))}
                           </select>

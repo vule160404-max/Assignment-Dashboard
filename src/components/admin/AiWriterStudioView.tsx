@@ -274,6 +274,9 @@ export function AiWriterStudioView({
     }
     return 'outline';
   });
+  const [wideLeftPanel, setWideLeftPanel] = useState(false);
+  const [fullSetupView, setFullSetupView] = useState(false);
+  const [pinScrollLeftPanel, setPinScrollLeftPanel] = useState(false);
   const [focusPaperMode, setFocusPaperMode] = useState(false);
   const [showApiModal, setShowApiModal] = useState(false);
   const [showSkillModal, setShowSkillModal] = useState(false);
@@ -1026,14 +1029,14 @@ export function AiWriterStudioView({
     }
   };
 
-  // Mutate a specific session by ID (safe for background concurrent tasks)
+  // Mutate a specific session by ID (safe for background concurrent tasks & synchronous ref updates)
   const mutateSessionById = (
     targetId: string,
     updater: (prev: WriterSession) => WriterSession,
     pushHistory = false
   ) => {
-    setSessions((prev) =>
-      prev.map((s) => {
+    const applyMutation = (list: WriterSession[]): WriterSession[] =>
+      list.map((s) => {
         if (s.id !== targetId) return s;
         const next = updater(s);
         if (pushHistory) {
@@ -1056,8 +1059,16 @@ export function AiWriterStudioView({
           ...next,
           updatedAt: new Date().toISOString(),
         };
-      })
-    );
+      });
+
+    // Update ref synchronously so sequential Full-Auto stages (Outline -> Write -> Humanize)
+    // immediately read fresh section IDs, written prose, and batchStatus without waiting for React render.
+    sessionsRef.current = applyMutation(sessionsRef.current);
+    setSessions((prev) => {
+      const updated = applyMutation(prev);
+      sessionsRef.current = updated;
+      return updated;
+    });
   };
 
   const mutateActiveSession = (
@@ -1897,6 +1908,13 @@ export function AiWriterStudioView({
         finishedWords === 0 ||
         pausedSessionIdsRef.current.has(sessId)
       ) {
+        if (!pausedSessionIdsRef.current.has(sessId)) {
+          onToast(
+            finishedWords === 0
+              ? 'Chế độ Auto chưa sinh được nội dung bài viết. Hãy kiểm tra lại kết nối AI và thử lại.'
+              : 'Một số mục viết chưa hoàn tất nên tạm dừng trước bước Humanizing.'
+          );
+        }
         setFullAutoSessionId(null);
         setFullAutoPhase(null);
         return;
@@ -3523,46 +3541,251 @@ export function AiWriterStudioView({
         />
       </div>
 
-      {/* Main 3-Zone Workspace: Compact Left Brief/Outline + Centered A4 Paper + Compact Right AI Panel */}
-      <div className="flex flex-col lg:flex-row lg:flex-wrap xl:flex-nowrap gap-3.5 items-start">
-        {!focusPaperMode && (
+      {/* Full-Width 2-Column Setup Workspace (when expanded via ⤢ Toàn cảnh) */}
+      {!focusPaperMode && fullSetupView && (
+        <div className="bg-white border border-blue-200/90 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-4 py-2.5 bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-amber-300" />
+              <span className="text-xs font-bold tracking-wide">
+                KHÔNG GIAN THIẾT LẬP ĐỀ BÀI &amp; DÀN Ý TOÀN CẢNH (2 CỘT RỘNG &amp; TỰ DO CHIỀU DỌC)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFullSetupView(false)}
+              className="btn-press px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-[#0B2559] hover:bg-blue-50 shadow-2xs"
+            >
+              ✓ Thu về khung viết A4
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200">
+            <div className="lg:col-span-6 bg-white">
+              <div className="px-4 py-2.5 bg-zinc-50 border-b border-zinc-200/80 flex items-center gap-1.5 text-xs font-bold text-[#12489B]">
+                <FileText className="w-3.5 h-3.5" />
+                <span>1. Đề bài, Cấu hình &amp; Rubric</span>
+              </div>
+              <WriterBriefPanel
+                session={activeSession}
+                onUpdateSession={(updater) => {
+                  mutateActiveSession((prev) => {
+                    const next = updater(prev);
+                    if (
+                      next.contextFiles !== prev.contextFiles ||
+                      next.contextImages !== prev.contextImages
+                    ) {
+                      saveCachedBriefAssets(
+                        next.contextFiles,
+                        next.contextImages || []
+                      );
+                    }
+                    return next;
+                  });
+                }}
+                onUploadContextFiles={handleUploadContextFiles}
+                onClearContextCache={() => {
+                  clearCachedBriefAssets();
+                  mutateActiveSession((s) => ({
+                    ...s,
+                    contextFiles: [],
+                    contextImages: [],
+                  }));
+                  onToast('Đã xóa sạch cache tài liệu, rubric & ảnh đề bài.');
+                }}
+                onSwitchToOutlineWithAi={() => {
+                  void handleAiGenerateOutlineForSession(activeSession.id);
+                }}
+                onRunFullAuto={() => {
+                  setFullSetupView(false);
+                  void handleRunFullAutoPipeline(activeSession.id);
+                }}
+                onRewriteNewPerspective={() => {
+                  setFullSetupView(false);
+                  void handleRunFullAutoPipeline(activeSession.id, true);
+                }}
+                fullAutoRunning={fullAutoSessionId === activeSession.id}
+              />
+            </div>
+
+            <div className="lg:col-span-6 bg-white">
+              <div className="px-4 py-2.5 bg-zinc-50 border-b border-zinc-200/80 flex items-center justify-between gap-2 text-xs font-bold text-[#12489B]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>2. Thiết lập Dàn ý ({activeSession.outline.length} mục)</span>
+                </span>
+                <span className="text-[11px] font-normal text-zinc-500">
+                  Bấm vào từng mục để chỉnh tiêu đề, số từ &amp; yêu cầu bảng
+                </span>
+              </div>
+              <WriterOutlinePanel
+                session={activeSession}
+                currentSectionId={currentSection?.id || ''}
+                totalDraftedWords={totalDraftedWords}
+                totalOutlineTargetWords={totalOutlineTargetWords}
+                generatingOutline={isActivePaperOutlining}
+                runningAllSections={isActivePaperWriting}
+                fullAutoRunning={fullAutoSessionId === activeSession.id}
+                onSelectSection={(secId) =>
+                  mutateActiveSession((s) => ({ ...s, activeSectionId: secId }))
+                }
+                onChangeCitationStyle={(style) => {
+                  const presetKey: Exclude<AcademicPresetKey, 'CUSTOM'> =
+                    style === 'MLA'
+                      ? 'MLA9'
+                      : style === 'Harvard'
+                      ? 'HARVARD'
+                      : style === 'IEEE'
+                      ? 'IEEE'
+                      : 'APA7';
+                  mutateActiveSession((s) => ({
+                    ...s,
+                    citationStyle: style,
+                    format: {
+                      ...s.format,
+                      ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
+                    },
+                  }));
+                  onToast(
+                    `Đã chuyển chuẩn trích dẫn sang ${
+                      style === 'Other' ? 'Other (Theo đề bài)' : style
+                    }.`
+                  );
+                }}
+                onAiGenerateOutline={() =>
+                  void handleAiGenerateOutlineForSession(activeSession.id)
+                }
+                onWriteAllSequentially={() => {
+                  setFullSetupView(false);
+                  void handleWriteCurrentPaperSequentially();
+                }}
+                onRunFullAuto={() => {
+                  setFullSetupView(false);
+                  void handleRunFullAutoPipeline(activeSession.id);
+                }}
+                onStopSequential={() => {
+                  pausedSessionIdsRef.current.add(activeSession.id);
+                  if (fullAutoSessionId === activeSession.id) {
+                    setFullAutoSessionId(null);
+                    setFullAutoPhase(null);
+                  }
+                }}
+                onWriteSingleSection={(secId) =>
+                  void handleWriteSingleSection(secId)
+                }
+                onAddSection={handleAddOutlineSection}
+                onUpdateSection={handleUpdateOutlineSection}
+                onMoveSection={handleMoveOutlineSection}
+                onDeleteSection={handleDeleteOutlineSection}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main 3-Zone Workspace: Spacious Left Brief/Outline + Centered A4 Paper + Right AI Panel */}
+      <div className="flex flex-col lg:flex-row lg:flex-wrap xl:flex-nowrap gap-4 items-start">
+        {!focusPaperMode && !fullSetupView && (
           <div
-            style={{
-              top: `${stickyPanelsTopPx}px`,
-              maxHeight: `calc(100vh - ${stickyPanelsTopPx + 16}px)`,
-            }}
-            className="w-full lg:w-[290px] xl:w-[300px] shrink-0 lg:sticky lg:z-20 lg:flex lg:flex-col bg-white border border-zinc-200/90 rounded-2xl shadow-sm overflow-hidden transition-[top] duration-150"
+            style={
+              pinScrollLeftPanel
+                ? {
+                    top: `${stickyPanelsTopPx}px`,
+                    maxHeight: `calc(100vh - ${Math.max(48, stickyPanelsTopPx + 8)}px)`,
+                  }
+                : undefined
+            }
+            className={`w-full ${
+              wideLeftPanel
+                ? 'lg:w-[510px] xl:w-[570px]'
+                : 'lg:w-[395px] xl:w-[435px] 2xl:w-[465px]'
+            } shrink-0 ${
+              pinScrollLeftPanel
+                ? 'lg:sticky lg:z-20 lg:flex lg:flex-col'
+                : 'h-auto'
+            } bg-white border border-zinc-200/90 rounded-2xl shadow-sm overflow-hidden transition-[top,width] duration-150`}
           >
-            {/* Segmented Tab Switcher (Brief vs Outline) */}
-            <div className="shrink-0 p-1.5 bg-zinc-100/80 border-b border-zinc-200/80 grid grid-cols-2 gap-1">
+            {/* Segmented Tab Switcher (Brief vs Outline + Width & Height Expand Controls) */}
+            <div className="shrink-0 p-1.5 bg-zinc-100/80 border-b border-zinc-200/80 flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => setLeftTab('brief')}
-                className={`btn-press py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                className={`flex-1 min-w-[125px] btn-press py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
                   leftTab === 'brief'
                     ? 'bg-white text-[#12489B] shadow-2xs'
                     : 'text-zinc-600 hover:text-slate-900'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>1. Đề bài & Rubric</span>
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>1. Đề bài &amp; Rubric</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setLeftTab('outline')}
-                className={`btn-press py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                className={`flex-1 min-w-[110px] btn-press py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
                   leftTab === 'outline'
                     ? 'bg-white text-[#12489B] shadow-2xs'
                     : 'text-zinc-600 hover:text-slate-900'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" />
+                <Layers className="w-3.5 h-3.5 shrink-0" />
                 <span>2. Dàn ý ({activeSession.outline.length})</span>
               </button>
+
+              <div className="hidden lg:inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setWideLeftPanel((v) => !v)}
+                  title={
+                    wideLeftPanel
+                      ? 'Thu gọn chiều ngang khung Đề bài & Dàn ý'
+                      : 'Mở rộng chiều ngang khung Đề bài & Dàn ý (570px)'
+                  }
+                  className={`btn-press px-2 py-1.5 rounded-lg text-[10.5px] font-bold border transition-colors ${
+                    wideLeftPanel
+                      ? 'bg-[#12489B] text-white border-[#12489B]'
+                      : 'bg-white text-zinc-600 border-zinc-200 hover:text-slate-900'
+                  }`}
+                >
+                  {wideLeftPanel ? '↔ Vừa' : '↔ Rộng'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPinScrollLeftPanel((v) => !v)}
+                  title={
+                    pinScrollLeftPanel
+                      ? 'Đang khóa cuộn dọc theo màn hình — bấm để mở bung toàn bộ chiều dọc tự nhiên'
+                      : 'Đang mở bung chiều dọc tự nhiên (không cuộn hẹp) — bấm để ghim cuộn theo trang A4'
+                  }
+                  className={`btn-press px-2 py-1.5 rounded-lg text-[10.5px] font-bold border transition-colors ${
+                    pinScrollLeftPanel
+                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : 'bg-white text-zinc-600 border-zinc-200 hover:text-slate-900'
+                  }`}
+                >
+                  {pinScrollLeftPanel ? '📌 Ghim dọc' : '↕ Cao tự do'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFullSetupView(true)}
+                  title="Mở chế độ Thiết lập Toàn cảnh 2 cột (Đề bài & Dàn ý song song toàn màn hình)"
+                  className="btn-press px-2 py-1.5 rounded-lg text-[10.5px] font-bold bg-[#0B2559] text-amber-300 hover:bg-[#12489B] border border-[#0B2559] transition-colors"
+                >
+                  ⤢ Toàn cảnh
+                </button>
+              </div>
             </div>
 
-            <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+            <div
+              className={
+                pinScrollLeftPanel
+                  ? 'lg:flex-1 lg:min-h-0 lg:overflow-y-auto'
+                  : ''
+              }
+            >
               {fullAutoSessionId === activeSession.id && fullAutoPhase && (
                 <div className="m-3 mb-0 rounded-xl bg-[#0B2559] text-white p-3 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between gap-2">
@@ -3681,7 +3904,11 @@ export function AiWriterStudioView({
                         ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
                       },
                     }));
-                    onToast(`Đã chuyển chuẩn trích dẫn sang ${style}.`);
+                    onToast(
+                      `Đã chuyển chuẩn trích dẫn sang ${
+                        style === 'Other' ? 'Other (Theo đề bài)' : style
+                      }.`
+                    );
                   }}
                 onAiGenerateOutline={() =>
                   void handleAiGenerateOutlineForSession(activeSession.id)

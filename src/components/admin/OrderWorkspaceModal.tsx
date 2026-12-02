@@ -1058,7 +1058,7 @@ export function OrderWorkspaceModal({
                     >
                       {CITATION_STYLES.map((st) => (
                         <option key={st} value={st}>
-                          {st}
+                          {st === 'Other' ? 'Other (Theo đề bài)' : st}
                         </option>
                       ))}
                     </select>

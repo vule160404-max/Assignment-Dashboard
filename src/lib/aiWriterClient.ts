@@ -1251,55 +1251,31 @@ export async function generateOutlineWithAi(
   );
   const isVi = session.writingLanguage === 'Vietnamese';
 
-  let vnStructureHint =
-    '1. LỜI MỞ ĐẦU (Tính cấp thiết, mục tiêu, đối tượng, phạm vi, phương pháp nghiên cứu), CHƯƠNG 1. CƠ SỞ LÝ LUẬN VÀ TỔNG QUAN NGHIÊN CỨU, CHƯƠNG 2. PHÂN TÍCH THỰC TRẠNG, CHƯƠNG 3. GIẢI PHÁP VÀ KIẾN NGHỊ, KẾT LUẬN, và mục cuối "TÀI LIỆU THAM KHẢO (' +
-    session.citationStyle +
-    ')".';
-  if (session.documentType === 'vn_report') {
-    vnStructureHint =
-      'LỜI MỞ ĐẦU, CHƯƠNG 1. TỔNG QUAN VỀ ĐƠN VỊ THỰC TẬP, CHƯƠNG 2. THỰC TRẠNG HOẠT ĐỘNG VÀ NỘI DUNG THỰC TẬP, CHƯƠNG 3. ĐÁNH GIÁ, BÀI HỌC KINH NGHIỆM VÀ KIẾN NGHỊ, KẾT LUẬN, và mục cuối "TÀI LIỆU THAM KHẢO (' +
-      session.citationStyle +
-      ')".';
-  } else if (session.documentType === 'vn_research') {
-    vnStructureHint =
-      'TÓM TẮT (ABSTRACT), 1. ĐẶT VẤN ĐỀ, 2. TỔNG QUAN NGHIÊN CỨU VÀ CƠ SỞ LÝ THUYẾT, 3. PHƯƠNG PHÁP NGHIÊN CỨU, 4. KẾT QUẢ NGHIÊN CỨU VÀ THẢO LUẬN, 5. KẾT LUẬN VÀ HÀM Ý, và mục cuối "TÀI LIỆU THAM KHẢO (' +
-      session.citationStyle +
-      ')".';
-  }
-
   const userPrompt = isVi
-    ? `Dựa trên đề bài, tiêu chí Rubric, tổng số từ yêu cầu (${session.targetWordCount} từ), chuẩn trích dẫn (${session.citationStyle}) và các Skill đang bật, hãy lập một DÀN Ý CHI TIẾT chuẩn học thuật đại học/thạc sĩ Việt Nam hoàn toàn bằng TIẾNG VIỆT.
+    ? `Hãy đọc kỹ Đề bài, Hướng dẫn làm bài, tiêu chí Rubric, các Tài liệu/Ảnh đính kèm, tổng số từ mục tiêu (${session.targetWordCount} từ), chuẩn trích dẫn (${session.citationStyle}) và các Skill đang bật, sau đó thiết kế DÀN Ý CHI TIẾT phù hợp nhất bằng TIẾNG VIỆT.
 
 YÊU CẦU BẮT BUỘC:
-1. Chia bài thành các chương/mục cân đối chuẩn Việt Nam theo cấu trúc: ${vnStructureHint}
-2. Tổng "targetWords" của các mục nội dung thân bài (KHÔNG tính Tài liệu tham khảo) xấp xỉ ${session.targetWordCount} từ. Riêng mục Tài liệu tham khảo đặt "targetWords": 0 (không giới hạn số từ).
-3. Trong "guidanceNotes" của mỗi chương lớn (>= 400 từ), nêu rõ 2-3 tiểu mục con đánh số chuẩn (VD: "Gồm các tiểu mục: 1.1. ..., 1.2. ...") để Word tự tạo Mục lục chuẩn. TUYỆT ĐỐI KHÔNG dùng dấu '#' hay '##' trong tiêu đề.
-4. CHỈ trả về duy nhất một mảng JSON hợp lệ (không giải thích thêm) với mỗi phần tử gồm:
-   - "title": string (tiêu đề tiếng Việt chuẩn, VD: "LỜI MỞ ĐẦU", "CHƯƠNG 1. CƠ SỞ LÝ LUẬN", "TÀI LIỆU THAM KHẢO (${session.citationStyle})")
+1. KHÔNG áp đặt bất kỳ khuôn mẫu cấu trúc cố định nào (không tự ý ép thành Chương 1/2/3 hay Mở đầu–Thực trạng–Giải pháp nếu đề bài không yêu cầu kiểu đó). Hãy xác định đúng thể loại bài (tiểu luận, phân tích tình huống/case study, kế hoạch kinh doanh/marketing có SWOT/PESTEL/SMART, báo cáo thực tập, bài phản ánh/reflection, trả lời từng câu hỏi/Task 1–2–3, hay nghiên cứu khoa học) và xây dựng bố cục bám sát 100% hướng dẫn & trọng số Rubric của đề.
+2. Nếu đề bài hoặc tài liệu hướng dẫn đã chỉ rõ các phần/mục/câu hỏi bắt buộc, hãy giữ đúng các phần đó và phân bổ "targetWords" tỷ lệ thuận với trọng số điểm.
+3. Tổng "targetWords" của các mục thân bài (KHÔNG tính Tài liệu tham khảo) xấp xỉ ${session.targetWordCount} từ. Nếu bài cần trích dẫn học thuật, thêm mục cuối "Tài liệu tham khảo" với "targetWords": 0 (không giới hạn số từ).
+4. Trong "guidanceNotes" của mỗi mục, ghi rõ luận điểm, tiêu chí rubric cần đáp ứng. ĐẶC BIỆT: bất cứ mục nào cần lập bảng hoặc khung phân tích (SWOT, SMART, PESTEL, Porter's 5 Forces, TOWS, STP, 4Ps/7Ps, Chân dung khách hàng/Persona, Hành trình khách hàng, Lịch nội dung, Kế hoạch hành động, KPI, Ngân sách, Timeline, Bảng so sánh), BẮT BUỘC ghi rõ cụm "[REQUIRED TABLE: Tên bảng & các cột cần kẻ]" ngay trong "guidanceNotes" của mục đó! TUYỆT ĐỐI KHÔNG dùng dấu '#' hay '##' trong tiêu đề.
+5. CHỈ trả về duy nhất một mảng JSON hợp lệ (không giải thích thêm) với mỗi phần tử gồm:
+   - "title": string (tiêu đề mục phù hợp đúng bố cục của đề bài)
    - "headingLevel": "h1" | "h2" | "h3"
    - "targetWords": number
-   - "guidanceNotes": string (luận điểm chính, tiểu mục con, số liệu/trích dẫn cần triển khai bằng tiếng Việt)`
-    : `Based on the assignment brief, rubric, target total word count (${session.targetWordCount} words), citation style (${session.citationStyle}), and all active Skill files, design a comprehensive, publication-grade academic outline with a clear Table of Contents hierarchy.
+   - "guidanceNotes": string (luận điểm chính, tiêu chí rubric cần đáp ứng, bảng biểu/số liệu/trích dẫn cần triển khai)`
+    : `Read the Assignment Brief, Guidelines, Rubric, uploaded Context Files/Images, target total word count (${session.targetWordCount} words), citation style (${session.citationStyle}), and active Skills carefully, then design the most appropriate, publication-grade outline.
 
 REQUIREMENTS:
-1. Divide the paper into well-proportioned sections following a standard university thesis / academic report Table of Contents structure (e.g., numbered H1 chapters such as "1. Introduction", "2. Literature Review & Theoretical Framework", "3. Empirical Analysis & Discussion", "4. Strategic Recommendations", "5. Conclusion", plus H2 sub-sections like "2.1 ...", "2.2 ..." for longer papers, and a final "References (${session.citationStyle})" section).
-2. The sum of "targetWords" across all body prose sections (EXCLUDING References) should equal approximately ${session.targetWordCount} words. Set "targetWords": 0 for the References section (unlimited words).
-3. In "guidanceNotes" for each major H1 body section (>= 400 words), specify 2-3 numbered H2 sub-headings (e.g. "Include sub-headings: 2.1 ..., 2.2 ...") so the automatic Word Table of Contents captures both H1 and H2 levels cleanly. DO NOT use markdown '#' or '##' hashes in headings.
-4. Return ONLY a valid JSON array (no extra commentary) where each item has:
-   - "title": string (exact numbered academic heading, e.g. "1. Introduction", "2. Theoretical Framework & Literature Review", "References (${session.citationStyle})")
+1. DO NOT impose any fixed or generic template (do NOT blindly force "Introduction → Literature Review → Empirical Analysis → Recommendations → Conclusion" unless the prompt actually calls for it). First identify the exact document genre and task requirements (e.g., Case Study, Business/Marketing Plan with SWOT/PESTEL/SMART, Reflective Essay, Policy Brief, Article Critique, Task/Question-by-Question Report, Technical/Lab Report, or Research Paper) and build a tailored structure that directly follows the instructions and rubric weights.
+2. If the brief or uploaded guidelines specify required sections, parts, or tasks (e.g., Part A / Task 1 / Question 1), mirror them faithfully and allocate "targetWords" proportionally to their grading weights.
+3. The sum of "targetWords" across all body sections (EXCLUDING References) should equal approximately ${session.targetWordCount} words. Include a final "References" section with "targetWords": 0 (unlimited words) whenever academic citations are expected.
+4. In "guidanceNotes" for each section, specify the exact arguments and rubric criteria. CRITICAL FOR TABLES: whenever the brief, rubric, or genre calls for a table, matrix, or framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, TOWS, STP, 4Ps/7Ps, Buyer Persona, Customer Journey, Content Calendar, Media/Action Plan, KPI, Budget, Timeline/Gantt, Risk or Comparison Matrix), you MUST write "[REQUIRED TABLE: Exact Table Name & Columns]" directly inside that section's "guidanceNotes"! DO NOT use markdown '#' or '##' hashes in headings.
+5. Return ONLY a valid JSON array (no extra commentary) where each item has:
+   - "title": string (clear heading tailored to the assignment brief)
    - "headingLevel": "h1" | "h2" | "h3"
    - "targetWords": number
-   - "guidanceNotes": string (detailed arguments, sub-headings to include, rubric criteria, and types of citations to cover in this section)
-
-Example JSON schema:
-[
-  {
-    "title": "1. Introduction",
-    "headingLevel": "h1",
-    "targetWords": 300,
-    "guidanceNotes": "Define core problem, research background, thesis statement, and paper structure. Include sub-headings 1.1 Background & Context and 1.2 Research Objectives."
-  }
-]`;
+   - "guidanceNotes": string (detailed arguments, rubric criteria, frameworks/tables, and citation needs for this section)`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
     dataUrl: img.dataUrl,
@@ -3235,6 +3211,9 @@ function getCitationStyleGrammarRule(style: string): string {
   if (style === 'IEEE') {
     return 'IEEE In-Text Rules: Use consistent author-year or numbered citations [1], [2] matching the verified source list.';
   }
+  if (style === 'Other') {
+    return 'Follow the EXACT citation and referencing style specified in the Assignment Brief / Uploaded Guidelines (do NOT conflict with the prompt\'s own citation rules; if the brief specifies no style, default cleanly to APA 7th author-year citations).';
+  }
   return `Follow strict ${style} in-text citation grammar consistently throughout every paragraph.`;
 }
 
@@ -3351,8 +3330,13 @@ export async function generateSectionWithAi(
     const priorAnalysis = analyzeInTextCitations(priorText);
     const uniqueCitations = priorAnalysis.primaryCitations;
 
+    const effectiveRefStyleName =
+      session.citationStyle === 'Other'
+        ? 'the exact referencing style specified in the Assignment Brief (defaulting to APA 7th if none specified)'
+        : session.citationStyle;
+
     const leanRefSystemPrompt = `You are a strict Academic Bibliographer.
-Format ONLY clean, publication-ready ${session.citationStyle} reference entries matching the exact in-text citations provided.
+Format ONLY clean, publication-ready ${effectiveRefStyleName} reference entries matching the exact in-text citations provided.
 REQUIRED VS. OPTIONAL ELEMENTS:
 - REQUIRED (4 core fields): Author(s) in exact order, Year, Title, and Publication venue (Journal/Publisher/University).
 - OPTIONAL (OMIT SILENTLY IF UNKNOWN): DOI, URL, issue number, page range, access date, place of publication. If an optional field is unavailable, simply leave it out cleanly — do NOT write any placeholder or explanation.
@@ -3782,6 +3766,24 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
 
   const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
   const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
+  const combinedSecCue = `${targetSection.title} ${targetSection.guidanceNotes || ''}`;
+  const requiresStructuredTable =
+    !isConclusionSection &&
+    (/\[REQUIRED\s+TABLE/i.test(combinedSecCue) ||
+      /\b(?:swot|smart\s+(?:goal|objective|target)|pestel|pestle|porter(?:'s)?\s+(?:five|5)\s+forces|tows|ansoff|bcg\s+matrix|buyer\s+persona|customer\s+persona|customer\s+journey|content\s+calendar|media\s+plan|action\s+plan|implementation\s+plan|gantt|raci|risk\s+matrix|comparison\s+table|summary\s+table|kpi\s+table|budget\s+table|\btable\b|\bbảng\b|ma\s+trận)\b/i.test(
+        combinedSecCue
+      ));
+
+  const mandatoryTablePromptBlock = requiresStructuredTable
+    ? `\n=== MANDATORY MARKDOWN TABLE REQUIREMENT FOR THIS SECTION ===
+This section REQUIRES at least one structured Markdown pipe table (e.g., SWOT, SMART, PESTEL, Persona, Action Plan, KPI, or Comparison Matrix matching "${targetSection.title}" / Guidance).
+You MUST format the table using exact standard pipe syntax (NO code fences around the table!):
+Table: [Concise Academic Table Title]
+| Column 1 | Column 2 | Column 3 |
+| --- | --- | --- |
+| Concrete point & data... | Concrete point & data... | Concrete point & data... |
+Follow the table immediately with critical analytical paragraphs interpreting its contents.\n`
+    : '';
 
   const userPrompt = `Write ONLY Section ${sectionIdx + 1}: "${targetSection.title}".
 
@@ -3791,17 +3793,17 @@ ${
   priorWrittenSections
     ? `\n=== PRIOR SECTIONS (CONTINUITY) ===\n${priorWrittenSections}\n`
     : ''
-}${verifiedWhitelistBlock}
+}${verifiedWhitelistBlock}${mandatoryTablePromptBlock}
 === CURRENT SECTION ===
-- Title: ${targetSection.title} | Target: ~${targetSection.targetWords} words | Style: ${session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
+- Title: ${targetSection.title} | Target: ~${targetSection.targetWords} words | Style: ${session.citationStyle === 'Other' ? 'Follow Assignment Brief (or APA 7th default)' : session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
 - Guidance: ${targetSection.guidanceNotes || 'Develop scholarly arguments with peer-reviewed citations.'}
 
 MANDATORY RULES:
 1. NEVER output or repeat "${targetSection.title}" on line 1 (start immediately with the opening paragraph or first numbered sub-heading like "1.1 ..."); NEVER use markdown '#'/'##'/'###' or code fences.
-2. Sub-headings: if >= 350w (${targetSection.headingLevel}), use 2–4 paired numbered sub-headings (never orphan X.1 without X.2); every paragraph must strictly match its sub-heading topic.
+2. Structure & Sub-headings: Follow the document genre, assignment guidelines, and section guidance naturally — DO NOT force rigid numbered sub-headings if the genre (e.g., short essay, memo, reflection, narrative critique) reads better as cohesive paragraphs. When sub-headings ARE appropriate for a longer analytical section, keep them well-balanced (avoid orphan X.1 without X.2) and ensure every paragraph matches its heading.
 3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER attach "as cited in [PrimaryAuthor, Year]" to any source published AFTER that PrimaryAuthor's publication year (e.g., a 2014 or 2024 source can NEVER be "as cited in Male, 2011"!). NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–5 natural citations per major subsection.
-4. Keep facts (thesis degree, sample size N, instruments) 100% consistent with Context Files & Prior Sections. End cleanly with full punctuation. Output ONLY the section prose.
-5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Action Plan, Comparison Matrix), output a clean standard Markdown table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a brief table caption (e.g., "Table 1: SWOT Analysis...") and followed by concise analytical commentary.`;
+4. Keep facts (thesis degree, sample size N, instruments) 100% consistent with Context Files & Prior Sections. End cleanly with full punctuation. ${requiresStructuredTable ? 'Output ONLY the section prose AND the required Markdown pipe table(s) (| Col 1 | Col 2 |).' : 'Output ONLY the section prose.'}
+5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Persona, KPI, Action Plan, Comparison Matrix), you MUST output a real Markdown pipe table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a brief table caption (e.g., "Table 1: ...") and followed by concise analytical commentary.`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
     dataUrl: img.dataUrl,
@@ -3817,12 +3819,65 @@ MANDATORY RULES:
     enableWebSearch,
     signal,
   });
-  return ensureCompleteTrailingSentence(
+  let cleanedSection = ensureCompleteTrailingSentence(
     stripDuplicateLeadingHeading(
       stripMarkdownHashesFromText(raw),
       targetSection.title
     )
   );
+
+  // Guaranteed Table Fallback: if this section explicitly required a framework/table (SWOT, SMART, PESTEL, etc.)
+  // and the model returned only paragraphs without a pipe table, synthesize and splice the exact Markdown table!
+  if (
+    requiresStructuredTable &&
+    cleanedSection.trim().length > 80 &&
+    !/^\s*\|.+\|.+\|/m.test(cleanedSection) &&
+    !signal?.aborted
+  ) {
+    try {
+      const tableSynthPrompt = `Topic: ${session.topic || session.title}
+Section: ${targetSection.title}
+Guidance: ${targetSection.guidanceNotes || ''}
+Language: ${session.writingLanguage}
+
+=== DRAFTED SECTION PROSE ===
+${cleanedSection.slice(0, 4500)}
+
+Generate ONLY the missing structured Markdown pipe table required for this section (e.g. SWOT, SMART, PESTEL, Persona, KPI, Action Plan, or Comparison Matrix), grounded 100% on the facts and citations already present in the drafted section prose above.
+Rules:
+- Line 1: Brief table title (e.g., "${session.writingLanguage === 'Vietnamese' ? 'Bảng: Phân tích ...' : 'Table: ...'}")
+- Line 2+: Clean Markdown pipe table (| Col 1 | Col 2 | ... with | --- | --- | separator row, 4–7 concrete data-rich rows).
+- NO code fences (\`\`\`), NO extra intro or outro paragraphs.`;
+
+      const rawTable = await callAiChatbot({
+        profile,
+        systemPrompt:
+          'You are an Academic Table Formatter. Output ONLY a 1-line table caption followed immediately by a valid Markdown pipe table (| Col 1 | Col 2 | with | --- | --- |). No code fences, no commentary.',
+        userPrompt: tableSynthPrompt,
+        enableWebSearch: false,
+        maxOutputTokens: 1100,
+        reasoningEffort: 'low',
+        signal,
+      });
+
+      const cleanTable = stripMarkdownHashesFromText(
+        rawTable.replace(/^```[a-z]*\s*/gim, '').replace(/```$/gim, '')
+      ).trim();
+
+      if (/^\s*\|.+\|.+\|/m.test(cleanTable)) {
+        const paras = cleanedSection.split(/\r?\n\s*\r?\n/);
+        if (paras.length >= 2) {
+          cleanedSection = [paras[0], cleanTable, ...paras.slice(1)].join('\n\n');
+        } else {
+          cleanedSection = `${cleanedSection}\n\n${cleanTable}`;
+        }
+      }
+    } catch {
+      // Keep original section prose if table synthesis call fails
+    }
+  }
+
+  return cleanedSection;
 }
 
 export type AiRefineAction =
