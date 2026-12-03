@@ -152,14 +152,14 @@ export function PaymentQrCard({
       ) : (
         <div className="bg-zinc-50/90 border border-zinc-200/80 rounded-xl p-4 flex flex-col items-center gap-4">
           <div className="flex flex-col items-center gap-2 text-center">
-            <div className="w-44 h-44 bg-white border border-zinc-200 rounded-xl flex items-center justify-center overflow-hidden shadow-2xs">
+            <div className="w-56 h-56 sm:w-64 sm:h-64 bg-white border border-zinc-200 rounded-xl flex items-center justify-center overflow-hidden shadow-2xs">
               {qrImageSrc && !imgError ? (
                 <img
                   src={qrImageSrc}
                   alt="Mã QR chuyển khoản ngân hàng"
                   referrerPolicy="no-referrer"
                   onError={() => setImgError(true)}
-                  className="w-full h-full object-contain p-1.5"
+                  className="w-full h-full object-contain p-1"
                 />
               ) : (
                 <div className="text-center p-3 text-zinc-400 space-y-1.5">
