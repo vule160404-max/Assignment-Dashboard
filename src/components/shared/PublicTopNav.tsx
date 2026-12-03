@@ -149,9 +149,9 @@ export function PublicTopNav({
         </div>
       </div>
 
-      {/* Compact Mobile Bar */}
+      {/* Compact Mobile Bar (wrap cleanly with zero right-edge clipping) */}
       <div className="lg:hidden border-t border-slate-100 bg-white/95">
-        <div className="max-w-7xl mx-auto px-3 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar text-[11.5px] font-medium whitespace-nowrap">
+        <div className="max-w-7xl mx-auto px-3 py-2 flex flex-wrap items-center justify-center gap-1 text-[11.5px] font-medium">
           <button
             type="button"
             onClick={onGoHome}

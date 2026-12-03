@@ -70,25 +70,32 @@ export function ClientValuePropCard() {
           <Lock className="w-3.5 h-3.5 text-amber-300" />
           <span>Không gian đơn hàng bảo mật</span>
         </span>
-        <span className="text-[11px] font-mono text-slate-300">24/7 Live</span>
+        <span className="px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-300/30 text-[10.5px] font-mono font-semibold text-emerald-300">
+          24/7 Live
+        </span>
       </div>
 
-      <div className="relative z-10 py-4 space-y-3.5 flex-1 flex flex-col justify-center">
+      <div className="relative z-10 py-5 space-y-4 flex-1 flex flex-col justify-center">
         {PORTAL_CAPABILITIES.map((item) => (
           <div key={item.step} className="flex items-start gap-3">
-            <span className="w-6 h-6 rounded-md bg-white/10 border border-white/15 font-mono text-[11px] font-bold text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+            <span className="w-6 h-6 rounded-md bg-white/12 border border-white/20 font-mono text-[11px] font-bold text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
               {item.step}
             </span>
             <div className="space-y-0.5 min-w-0">
-              <h3 className="text-xs sm:text-[13px] font-bold text-white leading-snug">
+              <h3 className="text-[13px] font-bold text-white leading-snug">
                 {item.title}
               </h3>
-              <p className="text-[11.5px] text-slate-300/90 leading-relaxed">
+              <p className="text-xs text-slate-200/90 leading-relaxed">
                 {item.detail}
               </p>
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="relative z-10 pt-3.5 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-200/90">
+        <span>Hỗ trợ trực tiếp · Zalo 0916.045.202</span>
+        <span className="font-mono text-sky-300 font-semibold">Bảo mật 100%</span>
       </div>
     </aside>
   );
@@ -125,7 +132,7 @@ export function ClientLandingSections({
                   <p className="text-base sm:text-lg font-bold font-mono tracking-tight tabular-nums text-slate-900 leading-tight">
                     {stat.value}
                   </p>
-                  <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug truncate">
+                  <p className="text-[11.5px] sm:text-xs text-slate-600 mt-0.5 leading-snug">
                     {stat.label}
                   </p>
                 </div>
@@ -135,18 +142,15 @@ export function ClientLandingSections({
         </div>
       </section>
 
-      {/* Cohesive 3-Card Service Suite (Zero Rainbow Top Bars, Honest Copy) */}
-      <section aria-label="Hệ sinh thái dịch vụ học thuật" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-              Dịch vụ hỗ trợ học thuật
-            </h2>
-            <span className="hidden sm:inline text-xs text-slate-300">·</span>
-            <span className="hidden sm:inline text-xs text-slate-500">
-              Báo giá chi tiết theo từng Rubric môn học trước khi triển khai
-            </span>
-          </div>
+      {/* Cohesive 3-Card Service Suite */}
+      <section aria-label="Hệ sinh thái dịch vụ học thuật" className="space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 px-0.5">
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">
+            Dịch vụ hỗ trợ học thuật
+          </h2>
+          <p className="text-xs text-slate-600">
+            Báo giá chi tiết theo từng Rubric môn học trước khi triển khai
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -196,33 +200,33 @@ export function ClientLandingSections({
             </div>
           </article>
 
-          {/* Card 2: Free Web Preliminary Scan (Featured Navy Card) */}
-          <article className="card-interactive rounded-2xl bg-[#0B2559] text-white border border-[#163B82] p-5 flex flex-col justify-between shadow-[0_10px_28px_rgba(11,37,89,0.18)]">
+          {/* Card 2: Free Web Preliminary Scan (Balanced Clean Surface) */}
+          <article className="card-interactive rounded-2xl bg-white border border-blue-200/90 p-5 flex flex-col justify-between shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-white/12 text-sky-300 flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-xl bg-blue-50 text-[#12489B] flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-4 h-4" />
                 </span>
-                <span className="px-2.5 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/30 text-amber-300 font-mono text-[11px] font-bold">
+                <span className="px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200/80 text-[#12489B] font-mono text-[11px] font-bold">
                   Miễn phí trên Web
                 </span>
               </div>
 
               <div className="space-y-1">
-                <h3 className="text-sm sm:text-[15px] font-bold text-white">
+                <h3 className="text-sm sm:text-[15px] font-bold text-slate-900">
                   Quét sơ bộ Đạo văn &amp; Dấu vết AI
                 </h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-slate-600 leading-relaxed">
                   Tự kiểm tra nhanh từng câu trên trình duyệt hoàn toàn miễn phí trước khi nộp bài, không lưu trữ tài liệu của bạn.
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 pt-3.5 border-t border-white/10">
+            <div className="mt-5 pt-3.5 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => onOpenChecker()}
-                className="btn-press w-full py-2.5 px-3.5 rounded-xl bg-white text-[#0B2559] hover:bg-sky-50 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="btn-press w-full py-2.5 px-3.5 rounded-xl bg-[#12489B] hover:bg-[#0B2559] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <span>Mở công cụ quét miễn phí</span>
                 <ArrowRight className="w-3.5 h-3.5" />

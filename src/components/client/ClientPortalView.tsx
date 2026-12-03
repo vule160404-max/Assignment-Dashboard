@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Bookmark,
   CheckCircle2,
@@ -454,7 +455,7 @@ export function ClientPortalView({
       titlePrefix: 'Tra cứu đơn hàng bằng',
       titleHighlight: 'Mã bảo mật (Passcode)',
       subtitle:
-        'Nhập Mã đơn hàng do AssignTrack cung cấp để kiểm tra tiến độ thời gian thực, xem trước bản nháp và tất toán VietQR.',
+        'Nhập Mã đơn hàng để theo dõi tiến độ, xem trước bản nháp và tất toán VietQR.',
       badges: [
         'Theo dõi 6 mốc triển khai',
         'Xem trước tài liệu trên Web',
@@ -614,29 +615,29 @@ export function ClientPortalView({
                           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
                             Mở khóa tiến độ &amp; Tài liệu bàn giao
                           </h2>
-                          <p className="text-xs text-slate-500 leading-relaxed">
+                          <p className="text-xs text-slate-600 leading-relaxed">
                             Nhập chính xác mã định danh đơn hàng do AssignTrack cấp qua Zalo hoặc phiếu xác nhận.
                           </p>
                         </div>
                       </div>
 
                       <form onSubmit={handleLookup} className="space-y-2.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <label className="font-semibold text-slate-700">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <label className="font-semibold text-slate-800">
                             Mã đơn hàng (Passcode)
                           </label>
-                          <span className="text-[11px] font-mono text-slate-400">
-                            Định dạng: ASG-2026-XXX
+                          <span className="text-[11px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md whitespace-nowrap">
+                            Mẫu: ASG-2026-XXX
                           </span>
                         </div>
                         <div className="flex flex-col sm:flex-row gap-2 p-1.5 bg-slate-50 border border-slate-200/90 rounded-xl focus-within:bg-white focus-within:border-[#0B2559] focus-within:ring-4 focus-within:ring-[#0B2559]/8 transition-all">
                           <div className="relative flex-1">
-                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <input
                               type="text"
                               value={codeInput}
                               onChange={(e) => setCodeInput(e.target.value)}
-                              placeholder="ASG-2026-001"
+                              placeholder="VD: ASG-2026-001"
                               className="w-full pl-9 pr-3 py-2 text-sm font-mono font-semibold uppercase bg-transparent border-0 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none"
                             />
                           </div>
@@ -650,9 +651,18 @@ export function ClientPortalView({
                         </div>
 
                         {lookupError && (
-                          <p className="text-xs text-[#DC2626] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                            {lookupError}
-                          </p>
+                          <div
+                            role="alert"
+                            className="text-xs text-[#DC2626] bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 flex items-start gap-2 leading-relaxed"
+                          >
+                            <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                            <div className="space-y-0.5">
+                              <p className="font-semibold">{lookupError}</p>
+                              <p className="text-[11px] text-red-700/90">
+                                Vui lòng kiểm tra lại đúng ký tự mã đơn hoặc nhắn Zalo 0916.045.202 để được cấp lại ngay.
+                              </p>
+                            </div>
+                          </div>
                         )}
                       </form>
                     </div>
@@ -661,16 +671,16 @@ export function ClientPortalView({
                     <div className="pt-3.5 border-t border-slate-100 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                          <Bookmark className="w-3.5 h-3.5 text-slate-400" />
+                          <Bookmark className="w-3.5 h-3.5 text-slate-500" />
                           <span>Mã đơn đã tra cứu trên thiết bị này</span>
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        <span className="text-[11px] font-mono text-slate-600 tabular-nums shrink-0">
                           {recentCodes.length} mã
                         </span>
                       </div>
 
                       {recentCodes.length === 0 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
                           <span>
                             Mã hợp lệ sẽ được lưu tự động để mở lại chỉ với 1 chạm.
                           </span>
@@ -681,7 +691,7 @@ export function ClientPortalView({
                                 ? onOpenOrderModal()
                                 : setHomeTab('order')
                             }
-                            className="font-semibold text-[#12489B] hover:underline"
+                            className="font-semibold text-[#12489B] hover:underline text-left sm:text-right shrink-0"
                           >
                             Chưa có đơn? Đăng ký đặt bài mới →
                           </button>
@@ -1126,9 +1136,9 @@ export function ClientPortalView({
         })()}
       </main>
 
-      {/* Clean Footer (Synchronized with Landing Page) */}
-      <footer className="bg-white border-t border-zinc-200/90 py-8 px-4 sm:px-6 lg:px-8 mt-auto">
-        <div className="max-w-7xl mx-auto space-y-5">
+      {/* Clean Footer (padded right/bottom so floating Zalo/Messenger dock never overlaps links) */}
+      <footer className="bg-white border-t border-zinc-200/90 pt-8 pb-28 sm:pb-12 px-4 sm:px-6 lg:px-8 mt-auto">
+        <div className="max-w-7xl mx-auto space-y-5 pr-16">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
             <div className="space-y-1.5">
               <BrandLogo />
@@ -1167,7 +1177,7 @@ export function ClientPortalView({
                   onClick={onOpenSamples}
                   className="hover:text-[#12489B]"
                 >
-                  Sample Library
+                  Thư viện Bài mẫu
                 </button>
               )}
               <button
@@ -1179,7 +1189,7 @@ export function ClientPortalView({
                 }}
                 className="hover:text-[#12489B]"
               >
-                Tra cứu mã đơn
+                Tra cứu đơn
               </button>
               <button
                 type="button"
@@ -1190,7 +1200,7 @@ export function ClientPortalView({
                 }}
                 className="hover:text-[#12489B]"
               >
-                Check Đạo văn &amp; AI
+                Kiểm tra Đạo văn &amp; AI
               </button>
               <button
                 type="button"
