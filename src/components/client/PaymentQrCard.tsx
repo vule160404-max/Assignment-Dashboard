@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Copy, QrCode } from 'lucide-react';
-import { buildVietQrUrl, copyTextToClipboard, formatVnd } from '../../lib/utils';
+import { buildVietQrUrl, copyTextToClipboard, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
 import { PaymentStatus, TrackingPortalRecord } from '../../types/domain';
 
 interface PaymentQrCardProps {
@@ -37,17 +37,18 @@ export function PaymentQrCard({
     paymentStatus === 'unpaid' && depositAmount > 0 ? 'COC' : 'THANH TOAN';
   const transferMemo = `${memoPrefix} ${orderCode.replace(/-/g, '')}`;
 
+  const resolvedBin = resolveVietQrBankBin(
+    bankSnapshot.vietqrBankBin || bankSnapshot.bankName || ''
+  );
   const qrImageSrc =
-    bankSnapshot.qrMode === 'vietqr_dynamic' &&
-    bankSnapshot.vietqrBankBin &&
-    bankSnapshot.accountNumber
+    resolvedBin && bankSnapshot.accountNumber?.trim()
       ? buildVietQrUrl({
-          bankBin: bankSnapshot.vietqrBankBin,
+          bankBin: resolvedBin,
           accountNumber: bankSnapshot.accountNumber,
           template: bankSnapshot.vietqrTemplate || 'compact2',
           amount: amountToPayNow,
           addInfo: transferMemo,
-          accountName: bankSnapshot.accountName,
+          accountName: bankSnapshot.accountName || '',
         })
       : bankSnapshot.uploadedQrUrl;
 
@@ -163,7 +164,9 @@ export function PaymentQrCard({
               <div className="text-center p-3 text-zinc-400 space-y-1.5">
                 <QrCode className="w-8 h-8 mx-auto text-zinc-400" />
                 <p className="text-[11px] leading-snug text-zinc-500">
-                  Chưa có ảnh QR mặc định
+                  {imgError
+                    ? 'Không tải được ảnh VietQR. Vui lòng kiểm tra Mã BIN / Số tài khoản.'
+                    : 'Chưa cấu hình Số tài khoản / Mã ngân hàng VietQR'}
                 </p>
               </div>
             )}

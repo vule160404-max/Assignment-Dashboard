@@ -22,6 +22,10 @@
       "destination": "/api/server"
     },
     {
+      "source": "/api/payments/(.*)",
+      "destination": "/api/server"
+    },
+    {
       "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }

@@ -14,7 +14,7 @@ import {
   savePayPersonalWebhookConfig,
   testPayPersonalWebhookLive,
 } from '../../services/apiClient';
-import { buildVietQrUrl, evaluateDeadline, formatDateTime } from '../../lib/utils';
+import { buildVietQrUrl, evaluateDeadline, formatDateTime, resolveVietQrBankBin } from '../../lib/utils';
 import {
   BankSettings,
   NotificationSettings,
@@ -174,6 +174,10 @@ function setupTrigger() {
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingAll(true);
+    const resolvedBin = resolveVietQrBankBin(vietqrBankBin || bankName);
+    if (resolvedBin && resolvedBin !== vietqrBankBin) {
+      setVietqrBankBin(resolvedBin);
+    }
     try {
       await Promise.all([
         saveBankSettings(
@@ -181,9 +185,9 @@ function setupTrigger() {
             qrMode: 'vietqr_dynamic',
             uploadedQrUrl: '',
             bankName,
-            accountNumber,
+            accountNumber: accountNumber.trim().replace(/\s+/g, ''),
             accountName,
-            vietqrBankBin,
+            vietqrBankBin: resolvedBin || vietqrBankBin.trim(),
             vietqrTemplate: 'compact2',
           },
           orders
@@ -277,10 +281,11 @@ function setupTrigger() {
     }
   };
 
+  const resolvedPreviewBin = resolveVietQrBankBin(vietqrBankBin || bankName);
   const previewVietQr =
-    vietqrBankBin && accountNumber
+    resolvedPreviewBin && accountNumber
       ? buildVietQrUrl({
-          bankBin: vietqrBankBin,
+          bankBin: resolvedPreviewBin,
           accountNumber,
           template: 'compact2',
           amount: 500000,

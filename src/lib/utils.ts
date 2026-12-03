@@ -223,6 +223,52 @@ export function getStageMeta(stage: OrderStage) {
   return ORDER_STAGES.find((s) => s.key === stage) || ORDER_STAGES[0];
 }
 
+const VIETQR_BANK_BIN_MAP: Array<[RegExp, string]> = [
+  [/^(?:970422|mb|mbbank|mb\s*bank|quan\s*doi)$/i, '970422'],
+  [/^(?:970436|vcb|vietcombank|ngoai\s*thuong)$/i, '970436'],
+  [/^(?:970407|tcb|techcombank|ky\s*thuong)$/i, '970407'],
+  [/^(?:970416|acb|a\s*chau)$/i, '970416'],
+  [/^(?:970432|vpb|vpbank|vietnam\s*thinh\s*vuong)$/i, '970432'],
+  [/^(?:546034|cake|cake\s*by\s*vpbank)$/i, '546034'],
+  [/^(?:963388|timo|timo\s*by\s*bvbank)$/i, '963388'],
+  [/^(?:970423|tpb|tpbank|tien\s*phong)$/i, '970423'],
+  [/^(?:970418|bidv|dau\s*tu\s*va\s*phat\s*trien)$/i, '970418'],
+  [/^(?:970415|icb|vietinbank|vietin|cong\s*thuong)$/i, '970415'],
+  [/^(?:970403|stb|sacombank|sai\s*gon\s*thuong\s*tin)$/i, '970403'],
+  [/^(?:970441|vib|quoc\s*te)$/i, '970441'],
+  [/^(?:970426|msb|maritime\s*bank|hang\s*hai)$/i, '970426'],
+  [/^(?:970437|hdb|hdbank|phat\s*trien\s*tphcm)$/i, '970437'],
+  [/^(?:970405|agr|agribank|nong\s*nghiep)$/i, '970405'],
+  [/^(?:970448|ocb|phuong\s*dong)$/i, '970448'],
+  [/^(?:970440|seab|seabank|dong\s*nam\s*a)$/i, '970440'],
+  [/^(?:970431|eib|eximbank|xuat\s*nhap\s*khau)$/i, '970431'],
+  [/^(?:970443|shb|sai\s*gon\s*ha\s*noi)$/i, '970443'],
+  [/^(?:970449|lpb|lpbank|lienvietpostbank|loc\s*phat)$/i, '970449'],
+  [/^(?:970428|nab|namabank|nam\s*a)$/i, '970428'],
+  [/^(?:970412|pvcombank|pvcom)$/i, '970412'],
+  [/^(?:970425|abb|abbank|an\s*binh)$/i, '970425'],
+  [/^(?:970409|bab|bacabank|bac\s*a)$/i, '970409'],
+  [/^(?:970433|vietbank)$/i, '970433'],
+];
+
+export function resolveVietQrBankBin(rawBinOrName?: string): string {
+  const cleaned = (rawBinOrName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .trim();
+  if (!cleaned) return '';
+  if (/^\d{6}$/.test(cleaned)) return cleaned;
+  for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
+    if (re.test(cleaned)) return bin;
+  }
+  const compact = cleaned.replace(/[^a-zA-Z0-9]/g, '');
+  for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
+    if (re.test(compact)) return bin;
+  }
+  return compact;
+}
+
 export function buildVietQrUrl(params: {
   bankBin: string;
   accountNumber: string;
@@ -231,9 +277,11 @@ export function buildVietQrUrl(params: {
   addInfo: string;
   accountName: string;
 }): string {
-  const bin = encodeURIComponent(params.bankBin.trim());
-  const acc = encodeURIComponent(params.accountNumber.trim());
+  const resolvedBin = resolveVietQrBankBin(params.bankBin);
+  const bin = encodeURIComponent(resolvedBin);
+  const acc = encodeURIComponent(params.accountNumber.trim().replace(/\s+/g, ''));
   const tpl = encodeURIComponent(params.template || 'compact2');
+  if (!bin || !acc) return '';
   const qs = new URLSearchParams();
   if (params.amount > 0) qs.set('amount', String(Math.round(params.amount)));
   if (params.addInfo.trim()) qs.set('addInfo', params.addInfo.trim());
