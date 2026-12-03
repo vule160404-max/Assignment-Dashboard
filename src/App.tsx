@@ -374,8 +374,8 @@ export default function App() {
     <ErrorBoundary>
       <Suspense
         fallback={
-          <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-xs font-semibold text-slate-500">
-            Đang tải giao diện...
+          <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA]">
+            <div className="w-7 h-7 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
           </div>
         }
       >

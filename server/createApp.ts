@@ -3758,20 +3758,31 @@ export function createApiApp(): express.Express {
     const rawSig = String(req.headers['x-signature'] || '').trim();
 
     let authorized = false;
+    let isAdminTestCall = false;
+
     if (cfg.secretKey && (sepaySig || rawSig)) {
+      const tsNum = Number(sepayTs);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const tsFresh =
+        Boolean(sepayTs) &&
+        Number.isFinite(tsNum) &&
+        Math.abs(nowSec - tsNum) <= 300;
+
       const expectedSepay =
-        sepayTs &&
+        tsFresh &&
         `sha256=${crypto
           .createHmac('sha256', cfg.secretKey)
           .update(`${sepayTs}.${rawBody}`)
           .digest('hex')}`;
-      const expectedRaw = `sha256=${crypto
-        .createHmac('sha256', cfg.secretKey)
-        .update(rawBody)
-        .digest('hex')}`;
+      const expectedRaw =
+        !sepayTs &&
+        `sha256=${crypto
+          .createHmac('sha256', cfg.secretKey)
+          .update(rawBody)
+          .digest('hex')}`;
       if (
         (expectedSepay && sepaySig && timingSafeEqualUtf8(sepaySig, expectedSepay)) ||
-        (rawSig && timingSafeEqualUtf8(rawSig, expectedRaw))
+        (expectedRaw && rawSig && timingSafeEqualUtf8(rawSig, expectedRaw))
       ) {
         authorized = true;
       }
@@ -3785,13 +3796,22 @@ export function createApiApp(): express.Express {
         authorized = true;
       }
     }
-    if (!authorized && !cfg.secretKey && !cfg.apiKey) {
-      // Allow admin-tested or unconfigured local mode only when no secret/apiKey has been set yet
-      authorized = true;
+    if (!authorized && authHeader.startsWith('Bearer ')) {
+      const teamCheck = await verifyTeamBearerToken(authHeader);
+      if (teamCheck.authorized && teamCheck.isAdmin) {
+        authorized = true;
+        isAdminTestCall = true;
+      }
     }
 
     if (!authorized) {
-      res.status(401).json({ success: false, error: 'Invalid Pay Personal webhook signature or API key.' });
+      res.status(401).json({
+        success: false,
+        error:
+          !cfg.secretKey && !cfg.apiKey
+            ? 'Webhook Secret Key chưa được cấu hình.'
+            : 'Invalid or expired Pay Personal webhook signature or API key.',
+      });
       return;
     }
 
@@ -3862,8 +3882,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      res.status(400).json({ success: false, error: 'Invalid transferAmount.' });
+    if (!Number.isFinite(amount) || amount < 1000) {
+      res.status(400).json({ success: false, error: 'Invalid or below-minimum transferAmount (>= 1000).' });
       return;
     }
 
@@ -3890,45 +3910,54 @@ export function createApiApp(): express.Express {
       body.transactionDate || body.transaction_date || new Date().toISOString()
     );
 
-    const ledger = await getPayPersonalLedger();
-    const existing: OrderPaymentLedgerEntry = ledger[orderCode] || {
-      orderCode,
-      totalReceived: 0,
-      paidConfirmed: false,
-      transactions: [],
-      updatedAt: new Date().toISOString(),
-    };
-
-    const alreadyRecorded = existing.transactions.some((t) => t.txKey === txKey);
-    if (!alreadyRecorded) {
-      existing.transactions.unshift({
-        txKey,
-        amount,
-        gateway,
-        referenceCode,
-        transactionDate,
-        content: content.slice(0, 240),
-        receivedAt: new Date().toISOString(),
-      });
-      existing.totalReceived += amount;
-    }
-
     const portalAmounts = await fetchPortalExpectedRemainingVnd(orderCode);
     const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
-    const isNowFullyPaid =
-      existing.paidConfirmed ||
-      !portalAmounts.found ||
-      remainingNeeded <= 0 ||
-      existing.totalReceived >= remainingNeeded;
 
-    existing.paidConfirmed = isNowFullyPaid;
-    if (isNowFullyPaid && !existing.confirmedAt) {
-      existing.confirmedAt = new Date().toISOString();
-    }
-    existing.updatedAt = new Date().toISOString();
+    const { existing, alreadyRecorded, isNowFullyPaid } = await withLedgerLock(
+      async () => {
+        const ledger = await getPayPersonalLedger();
+        const current: OrderPaymentLedgerEntry = ledger[orderCode] || {
+          orderCode,
+          totalReceived: 0,
+          paidConfirmed: false,
+          transactions: [],
+          updatedAt: new Date().toISOString(),
+        };
 
-    ledger[orderCode] = existing;
-    await savePayPersonalLedger(ledger);
+        const seen = current.transactions.some((t) => t.txKey === txKey);
+        if (!seen) {
+          current.transactions.unshift({
+            txKey,
+            amount,
+            gateway,
+            referenceCode,
+            transactionDate,
+            content: content.slice(0, 240),
+            receivedAt: new Date().toISOString(),
+          });
+          current.transactions = current.transactions.slice(0, 50);
+          current.totalReceived += amount;
+        }
+
+        // Fail-closed: only confirm full payment when Firestore order exists & received >= remaining
+        const confirmed =
+          current.paidConfirmed ||
+          (portalAmounts.found &&
+            (isAdminTestCall ||
+              remainingNeeded <= 0 ||
+              current.totalReceived >= remainingNeeded));
+
+        current.paidConfirmed = confirmed;
+        if (confirmed && !current.confirmedAt) {
+          current.confirmedAt = new Date().toISOString();
+        }
+        current.updatedAt = new Date().toISOString();
+
+        ledger[orderCode] = current;
+        await savePayPersonalLedger(ledger);
+        return { existing: current, alreadyRecorded: seen, isNowFullyPaid: confirmed };
+      }
+    );
 
     // Notify Admin via Telegram if configured
     const tg = resolveTelegramConfig();
@@ -3983,13 +4012,20 @@ export function createApiApp(): express.Express {
       });
       return;
     }
+    const latest = entry.transactions[0];
     res.json({
       ok: true,
       orderCode,
       paidConfirmed: entry.paidConfirmed,
       totalReceived: entry.totalReceived,
       confirmedAt: entry.confirmedAt || null,
-      latestTx: entry.transactions[0] || null,
+      latestTx: latest
+        ? {
+            amount: latest.amount,
+            gateway: latest.gateway,
+            transactionDate: latest.transactionDate,
+          }
+        : null,
     });
   });
 

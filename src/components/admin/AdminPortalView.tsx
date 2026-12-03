@@ -1537,8 +1537,8 @@ export function AdminPortalView({
 
           <Suspense
             fallback={
-              <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center text-xs font-semibold text-zinc-500">
-                Đang tải phân hệ làm việc...
+              <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
               </div>
             }
           >

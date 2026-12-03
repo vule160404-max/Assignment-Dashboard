@@ -183,7 +183,7 @@ function injectSeoIntoShell(shellHtml, { title, description, canonicalUrl, ogTyp
   if (rootInnerHtml) {
     out = out.replace(
       /<div id="root"><\/div>/i,
-      `<div id="root">${rootInnerHtml}</div>`
+      `<div id="root"></div>\n    <noscript>${rootInnerHtml}</noscript>`
     );
   }
 

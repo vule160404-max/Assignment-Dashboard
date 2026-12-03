@@ -332,58 +332,16 @@ export function AdminAuthGate({
     return (
       <div className="min-h-screen bg-[#FAFAFA] text-[#0F172A] flex flex-col">
         <header className="sticky top-0 z-20 sticky-glass border-b border-zinc-200/80 px-4 sm:px-8 h-14 flex items-center">
-          <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-8">
-            <div className="flex items-center gap-3 shrink-0">
-              {onBackToRoleSelect && (
-                <button
-                  type="button"
-                  onClick={onBackToRoleSelect}
-                  className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:text-slate-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Chọn vai trò</span>
-                </button>
-              )}
-              <BrandLogo />
-            </div>
-
-            <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-zinc-600">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setAuthError('');
-                }}
-                className={`whitespace-nowrap shrink-0 transition-colors ${
-                  authTab === 'login'
-                    ? 'text-[#12489B] font-semibold'
-                    : 'hover:text-slate-900'
-                }`}
-              >
-                Đăng nhập Điều hành
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('staff_register');
-                  setAuthError('');
-                }}
-                className={`whitespace-nowrap shrink-0 transition-colors ${
-                  authTab === 'staff_register'
-                    ? 'text-[#12489B] font-semibold'
-                    : 'hover:text-slate-900'
-                }`}
-              >
-                Đăng ký Nhân sự (Mã mời)
-              </button>
-            </nav>
+          <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4">
+            <BrandLogo />
 
             <button
               type="button"
-              onClick={onSwitchToClientPortal}
-              className="btn-press px-3.5 py-1.5 text-xs font-medium text-[#12489B] bg-blue-50 hover:bg-blue-100 rounded-lg whitespace-nowrap shrink-0"
+              onClick={onBackToRoleSelect || onSwitchToClientPortal}
+              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg whitespace-nowrap shrink-0"
             >
-              Cổng Khách hàng →
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Quay về trang chủ</span>
             </button>
           </div>
         </header>
@@ -476,23 +434,6 @@ export function AdminAuthGate({
                       </p>
                     </div>
 
-                    {/* Clear Admin-Only Notice + 1-click redirect to Client Portal */}
-                    <div className="rounded-xl bg-amber-50/90 border border-amber-200/90 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                      <p>
-                        <span className="font-bold">Lưu ý:</span> Trang đăng nhập này{' '}
-                        <span className="font-semibold">dành cho Quản trị viên</span>. Nếu bạn là khách hàng, vui lòng nhấn{' '}
-                        <button
-                          type="button"
-                          onClick={onSwitchToClientPortal}
-                          className="font-bold text-[#12489B] underline decoration-[#12489B]/60 underline-offset-2 hover:text-[#0B2559]"
-                        >
-                          vào đây
-                        </button>{' '}
-                        để chuyển tới trang của khách hàng.
-                      </p>
-                    </div>
-
                     <form onSubmit={handleEmailLogin} className="space-y-4">
                       <div>
                         <label className="block text-xs font-medium text-zinc-700 mb-1.5">
@@ -556,19 +497,6 @@ export function AdminAuthGate({
                         {loginSubmitLabel}
                       </button>
                     </form>
-
-                    <div className="pt-3 border-t border-zinc-100 flex items-center justify-end text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthTab('staff_register');
-                          setAuthError('');
-                        }}
-                        className="btn-press font-semibold text-[#12489B] hover:underline"
-                      >
-                        Có mã mời nhân sự? Đăng ký ngay →
-                      </button>
-                    </div>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -779,15 +707,8 @@ export function AdminAuthGate({
                 )}
               </div>
 
-              <div className="pt-5 mt-6 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
-                <span>Chỉ sử dụng tài khoản nội bộ (Email & Mật khẩu).</span>
-                <button
-                  type="button"
-                  onClick={onSwitchToClientPortal}
-                  className="btn-press font-medium text-[#12489B] hover:underline"
-                >
-                  Bạn là Khách hàng? Mở cổng Tra cứu & Đăng nhập Khách hàng →
-                </button>
+              <div className="pt-5 mt-6 border-t border-zinc-100 flex items-center justify-center text-xs text-zinc-500">
+                <span>Chỉ sử dụng tài khoản nội bộ (Email &amp; Mật khẩu).</span>
               </div>
             </section>
           </div>
