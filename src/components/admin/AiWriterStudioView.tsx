@@ -14,6 +14,7 @@ import {
   PaperAuditReport,
   alignThesisTypeWording,
   buildCrossrefVerifiedReferences,
+  calibratePaperWordCount,
   fixReferencesTargetedWithAi,
   generateOutlineWithAi,
   generateSectionWithAi,
@@ -39,6 +40,10 @@ import {
   stripMarkdownHashesFromText,
   syncServerAiKeysStatus,
 } from '../../lib/aiWriterClient';
+import {
+  findSubjectSourceEntry,
+  saveSubjectSourceToBank,
+} from '../../lib/subjectSourceBank';
 import {
   CloudSyncState,
   deleteWriterSessionFromCloud,
@@ -976,6 +981,34 @@ export function AiWriterStudioView({
       return sess;
     }
 
+    // Check Reusable Subject Source Bank before calling Perplexity
+    if (!forceRefresh && sess.subject?.trim()) {
+      const bankHit = findSubjectSourceEntry(sess.subject);
+      if (bankHit && bankHit.dossier.trim().length > 120) {
+        mutateSessionById(targetSessionId, (s) => ({
+          ...s,
+          researchedSources: bankHit.dossier,
+          researchedSourcesTopic: topicKey,
+        }));
+        pushActivityLog(
+          'success',
+          `Tái sử dụng Kho nguồn môn "${bankHit.subjectLabel}"`,
+          `Nạp ngay ~${bankHit.sourceCount} nguồn đã xác minh (tiết kiệm 1 lượt Perplexity).`,
+          undefined,
+          undefined,
+          targetSessionId
+        );
+        onToast(
+          `Đã nạp sẵn ${bankHit.sourceCount} nguồn từ Kho môn "${bankHit.subjectLabel}"!`
+        );
+        return {
+          ...sess,
+          researchedSources: bankHit.dossier,
+          researchedSourcesTopic: topicKey,
+        };
+      }
+    }
+
     const stepMsg = `Bước 1/2: Đang tra cứu song song Crossref (nguồn học thuật thật) + Perplexity Web chuẩn ${sess.citationStyle}...`;
     setCurrentStepLabel(stepMsg);
     onToast(stepMsg);
@@ -993,6 +1026,9 @@ export function AiWriterStudioView({
         effectiveWriter.researchProfile,
         signal
       );
+      if (sess.subject?.trim()) {
+        saveSubjectSourceToBank(sess.subject, sess.citationStyle, dossier);
+      }
       const elapsed = (Date.now() - t0) / 1000;
       const urlCount = (dossier.match(/https?:\/\/[^\s)]+/g) || []).length;
       updateActivityLog(logId, {
@@ -1747,6 +1783,43 @@ export function AiWriterStudioView({
           }),
           true
         );
+      }
+
+      // Exact Word Count Guard (±8% trigger -> targets ±5% of targetWordCount)
+      const snapBeforeGuard =
+        sessionsRef.current.find((s) => s.id === targetSessionId) || initialSnap;
+      if (!pausedSessionIdsRef.current.has(targetSessionId) && !signal.aborted) {
+        const calRes = await calibratePaperWordCount(
+          snapBeforeGuard,
+          skills,
+          activeProfile,
+          signal,
+          (adjSecId, adjText) => {
+            mutateSessionById(
+              targetSessionId,
+              (s) => ({
+                ...s,
+                outline: s.outline.map((sec) =>
+                  sec.id === adjSecId
+                    ? { ...sec, content: adjText, status: 'completed' }
+                    : sec
+                ),
+              }),
+              true
+            );
+          },
+          (progressMsg) => setCurrentStepLabel(progressMsg)
+        );
+        if (calRes.adjusted) {
+          pushActivityLog(
+            'success',
+            'Khóa chuẩn số từ (±5%)',
+            `Đã tự cân chỉnh ${calRes.adjustedSectionIds.length} mục (${calRes.beforeBodyWords.toLocaleString('vi-VN')}w → ~${calRes.afterBodyWords.toLocaleString('vi-VN')}w / mục tiêu ${calRes.targetWords.toLocaleString('vi-VN')}w).`,
+            activeProfile.model.replace(/^perplexity\//, ''),
+            undefined,
+            targetSessionId
+          );
+        }
       }
 
       mutateSessionById(targetSessionId, (s) => ({

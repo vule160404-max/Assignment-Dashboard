@@ -104,7 +104,8 @@ export function PdfPreviewModal({
   const isImage =
     Boolean(attachment) &&
     attachment?.sourceType === 'upload' &&
-    attachment.mimeType.startsWith('image/');
+    (attachment.mimeType.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(attachment.name));
 
   useEffect(() => {
     if (!attachment) return;
@@ -236,18 +237,87 @@ export function PdfPreviewModal({
         }
       };
       loadDocx();
-    } else if (isImage && (!isPaymentLockedForViewer || isClearPreviewUnlocked)) {
+    } else if (isImage) {
       const loadImage = async () => {
+        setLoading(true);
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
           const resp = await fetch(attachment.fileIdOrUrl, { headers });
-          if (!resp.ok) return;
+          if (!resp.ok) {
+            const errJson = await resp.json().catch(() => null);
+            throw new Error(errJson?.error || 'Không thể tải bản xem trước hình ảnh.');
+          }
           const blob = await resp.blob();
           if (cancelled) return;
-          createdObjectUrl = URL.createObjectURL(blob);
+
+          const rawUrl = URL.createObjectURL(blob);
+          if (isPaymentLockedForViewer && !isClearPreviewUnlocked) {
+            // Render onto protected canvas with subtle diagonal preview watermark
+            const img = new Image();
+            img.onload = () => {
+              if (cancelled) {
+                URL.revokeObjectURL(rawUrl);
+                return;
+              }
+              const maxW = 1400;
+              const scale = img.width > maxW ? maxW / img.width : 1;
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(img.width * scale));
+              canvas.height = Math.max(1, Math.round(img.height * scale));
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                ctx.save();
+                const fontSize = Math.max(18, Math.round(canvas.width / 26));
+                ctx.font = `700 ${fontSize}px sans-serif`;
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+                ctx.lineWidth = 2;
+                ctx.textAlign = 'center';
+                ctx.translate(canvas.width / 2, canvas.height / 2);
+                ctx.rotate(-Math.PI / 6);
+                const stepY = fontSize * 4.2;
+                const stepX = fontSize * 12;
+                for (let y = -canvas.height; y <= canvas.height; y += stepY) {
+                  for (let x = -canvas.width; x <= canvas.width; x += stepX) {
+                    const label = 'BẢN XEM TRƯỚC · CHƯA THANH TOÁN';
+                    ctx.strokeText(label, x, y);
+                    ctx.fillText(label, x, y);
+                  }
+                }
+                ctx.restore();
+                createdObjectUrl = canvas.toDataURL('image/jpeg', 0.9);
+                setImageObjectUrl(createdObjectUrl);
+              } else {
+                createdObjectUrl = rawUrl;
+                setImageObjectUrl(rawUrl);
+              }
+              URL.revokeObjectURL(rawUrl);
+              setLoading(false);
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(rawUrl);
+              if (!cancelled) {
+                setError('Không thể hiển thị hình ảnh xem trước.');
+                setLoading(false);
+              }
+            };
+            img.src = rawUrl;
+            return;
+          }
+
+          createdObjectUrl = rawUrl;
           setImageObjectUrl(createdObjectUrl);
-        } catch {
-          // Image load failed silently; fallback handled in UI
+          setLoading(false);
+        } catch (err) {
+          if (!cancelled) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : 'Không thể tải bản xem trước hình ảnh.'
+            );
+            setLoading(false);
+          }
         }
       };
       loadImage();
@@ -313,10 +383,15 @@ export function PdfPreviewModal({
     headerSubtitle =
       'Cho phép xem rõ toàn bộ nội dung (chỉ khóa tải xuống cho tới khi thanh toán đủ)';
   } else if (isPaymentLockedForViewer) {
-    const clearPages = isDocx
-      ? Math.max(3, attachment.previewMaxPages || 3)
-      : attachment.previewMaxPages || 3;
-    headerSubtitle = `Bản xem trước có giới hạn (${clearPages} trang đầu rõ nét · các trang sau làm mờ)`;
+    if (isImage) {
+      headerSubtitle =
+        'Bản xem trước Poster / Hình ảnh (có dấu mờ bảo vệ · khóa tải xuống)';
+    } else {
+      const clearPages = isDocx
+        ? Math.max(3, attachment.previewMaxPages || 3)
+        : attachment.previewMaxPages || 3;
+      headerSubtitle = `Bản xem trước có giới hạn (${clearPages} trang đầu rõ nét · các trang sau làm mờ)`;
+    }
   }
 
   const hiddenPagesCount = Math.max(0, originalTotalPages - pages.length);
@@ -450,26 +525,38 @@ export function PdfPreviewModal({
             </div>
           )}
 
-          {isImage && (!isPaymentLockedForViewer || isClearPreviewUnlocked) && imageObjectUrl && (
-            <div className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden max-w-2xl mx-auto shadow-xs">
-              <img
-                src={imageObjectUrl}
-                alt={attachment.name}
-                draggable={false}
-                className="w-full block"
-              />
+          {isImage && loading && (
+            <div className="py-16 text-center text-sm text-zinc-500">
+              Đang tải bản xem trước Poster / Hình ảnh...
             </div>
           )}
 
-          {isImage && isPaymentLockedForViewer && !isClearPreviewUnlocked && (
-            <div className="bg-white border border-zinc-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-2">
-              <Lock className="w-6 h-6 text-[#12489B] mx-auto" />
-              <p className="text-sm font-semibold text-slate-900">
-                Hình ảnh đang được khóa bảo vệ
-              </p>
-              <p className="text-xs text-zinc-600">
-                Hoàn tất thanh toán phần còn lại để xem rõ và tải xuống.
-              </p>
+          {isImage && error && (
+            <div className="bg-white border border-red-200 rounded-xl p-4 text-sm text-[#DC2626] max-w-2xl mx-auto">
+              {error}
+            </div>
+          )}
+
+          {isImage && !loading && !error && imageObjectUrl && (
+            <div className="space-y-3 max-w-3xl mx-auto">
+              {isPaymentLockedForViewer && !isClearPreviewUnlocked && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-900">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Lock className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                    <span>
+                      Đang xem trước Poster / Ảnh có dấu mờ bảo vệ. Hoàn tất thanh toán để mở khóa tải bản gốc sắc nét.
+                    </span>
+                  </span>
+                </div>
+              )}
+              <div className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden shadow-xs select-none">
+                <img
+                  src={imageObjectUrl}
+                  alt={attachment.name}
+                  draggable={false}
+                  className="w-full block"
+                />
+              </div>
             </div>
           )}
 

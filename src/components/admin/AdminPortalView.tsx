@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { User, signOut } from 'firebase/auth';
 import {
   AlertCircle,
@@ -53,6 +53,7 @@ import {
   updateOrderInquiryStatus,
   uploadFileToServer,
 } from '../../services/firestoreService';
+import { fetchPayPersonalLedger } from '../../services/apiClient';
 import {
   ZaloTemplateType,
   buildClientZaloMessage,
@@ -80,20 +81,44 @@ import {
 import { DeadlineBadge } from '../shared/DeadlineBadge';
 import { BrandLogo } from '../shared/BrandLogo';
 import { AdminAuthGate } from './AdminAuthGate';
-import { AiWriterStudioView } from './AiWriterStudioView';
 import { BankSettingsView } from './BankSettingsView';
 import { CalendarView } from './CalendarView';
-import { ClientsCrmView } from './ClientsCrmView';
-import { DataLabAiWriterPayload, DataLabView } from './DataLabView';
+import type { DataLabAiWriterPayload } from './DataLabView';
 import { OrderInquiriesInbox } from './OrderInquiriesInbox';
 import { OrderWorkspaceModal } from './OrderWorkspaceModal';
-import { PaperGraderReviserView } from './PaperGraderReviserView';
-import { RevenueDashboardView } from './RevenueDashboardView';
 import { TeamManagementView } from './TeamManagementView';
-import {
-  PendingAutoHumanizeJob,
-  WordHumanizerView,
-} from './WordHumanizerView';
+import type { PendingAutoHumanizeJob } from './WordHumanizerView';
+
+const AiWriterStudioView = lazy(() =>
+  import('./AiWriterStudioView').then((m) => ({
+    default: m.AiWriterStudioView,
+  }))
+);
+const PaperGraderReviserView = lazy(() =>
+  import('./PaperGraderReviserView').then((m) => ({
+    default: m.PaperGraderReviserView,
+  }))
+);
+const DataLabView = lazy(() =>
+  import('./DataLabView').then((m) => ({
+    default: m.DataLabView,
+  }))
+);
+const WordHumanizerView = lazy(() =>
+  import('./WordHumanizerView').then((m) => ({
+    default: m.WordHumanizerView,
+  }))
+);
+const ClientsCrmView = lazy(() =>
+  import('./ClientsCrmView').then((m) => ({
+    default: m.ClientsCrmView,
+  }))
+);
+const RevenueDashboardView = lazy(() =>
+  import('./RevenueDashboardView').then((m) => ({
+    default: m.RevenueDashboardView,
+  }))
+);
 
 type AdminTab = AdminTabKey;
 type OrderFilter = 'all' | 'active' | 'urgent' | 'unpaid_balance' | 'completed';
@@ -357,6 +382,65 @@ export function AdminPortalView({
       unsubInvites();
     };
   }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin]);
+
+  // Auto-reconcile Pay Personal confirmed payments into Firestore orders & unlock files
+  useEffect(() => {
+    if (
+      !authReady ||
+      profileLoading ||
+      !user ||
+      !emailVerified ||
+      !isAdmin ||
+      orders.length === 0
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const syncLedger = async () => {
+      const ledger = await fetchPayPersonalLedger();
+      if (cancelled) return;
+      for (const ord of orders) {
+        const entry = ledger[ord.orderCode];
+        if (!entry || !entry.paidConfirmed) continue;
+        if (ord.paymentStatus === 'fully_paid' && ord.orderStatus === 'completed') {
+          continue;
+        }
+        try {
+          await saveOrder(
+            {
+              ...ord,
+              paymentStatus: 'fully_paid',
+              paidAmount: Math.max(ord.paidAmount || 0, ord.totalAmount || 0),
+              stage: 'delivered_revision',
+              orderStatus: 'completed',
+              progressPercent: 100,
+              attachments: ord.attachments.map((att) => ({
+                ...att,
+                isPaymentLocked: false,
+              })),
+            },
+            bankSettings,
+            ord.id,
+            ord.createdAt,
+            'admin'
+          );
+          onToast(
+            `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+          );
+        } catch {
+          // Non-fatal: retry next interval
+        }
+      }
+    };
+    void syncLedger();
+    const timer = window.setInterval(() => {
+      void syncLedger();
+    }, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [authReady, profileLoading, user, emailVerified, isAdmin, orders, bankSettings]);
 
   // Automatic Admin session-deduplicated Telegram deadline alerts (<24h, <6h, overdue)
   useEffect(() => {
@@ -1451,6 +1535,13 @@ export function AdminPortalView({
             />
           )}
 
+          <Suspense
+            fallback={
+              <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center text-xs font-semibold text-zinc-500">
+                Đang tải phân hệ làm việc...
+              </div>
+            }
+          >
           {activeTab === 'ai_writer' && (
             <AiWriterStudioView
               orders={orders}
@@ -1527,6 +1618,7 @@ export function AdminPortalView({
           {activeTab === 'revenue' && isAdmin && (
             <RevenueDashboardView orders={orders} onToast={onToast} />
           )}
+          </Suspense>
 
           {activeTab === 'team' && isAdmin && (
             <TeamManagementView

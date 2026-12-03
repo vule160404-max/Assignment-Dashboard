@@ -3988,6 +3988,183 @@ OUTPUT FORMAT:
   return splitChangeLogResponse(raw, sectionTitle);
 }
 
+export interface WordCountCalibrationResult {
+  adjusted: boolean;
+  beforeBodyWords: number;
+  afterBodyWords: number;
+  targetWords: number;
+  adjustedSectionIds: string[];
+}
+
+/**
+ * Exact Word Count Guard (±8% trigger -> targets ±5% of session.targetWordCount):
+ * Checks total body word count (excluding References) and expands or condenses
+ * up to 3 most-deviating body sections while preserving verified citations, tables, and [FIGURE:] tags.
+ */
+export async function calibratePaperWordCount(
+  session: WriterSession,
+  skills: SkillDocument[],
+  profile: AiProviderProfile,
+  signal?: AbortSignal,
+  onSectionAdjusted?: (sectionId: string, newContent: string) => void,
+  onProgress?: (label: string) => void
+): Promise<WordCountCalibrationResult> {
+  const countBodyWordsLocal = (txt: string): number =>
+    txt
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+
+  const bodySections = session.outline.filter(
+    (s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0
+  );
+  const targetWords = Math.max(0, Number(session.targetWordCount) || 0);
+  const beforeBodyWords = bodySections.reduce(
+    (sum, s) => sum + countBodyWordsLocal(s.content),
+    0
+  );
+
+  if (
+    targetWords < 400 ||
+    bodySections.length === 0 ||
+    beforeBodyWords === 0 ||
+    signal?.aborted
+  ) {
+    return {
+      adjusted: false,
+      beforeBodyWords,
+      afterBodyWords: beforeBodyWords,
+      targetWords,
+      adjustedSectionIds: [],
+    };
+  }
+
+  const diffRatio = Math.abs(beforeBodyWords - targetWords) / targetWords;
+  if (diffRatio <= 0.08) {
+    return {
+      adjusted: false,
+      beforeBodyWords,
+      afterBodyWords: beforeBodyWords,
+      targetWords,
+      adjustedSectionIds: [],
+    };
+  }
+
+  const needExpand = beforeBodyWords < targetWords;
+  const totalDelta = targetWords - beforeBodyWords;
+
+  // Rank body sections by how far they are from their proportional share of targetWords
+  const totalOutlineTarget = Math.max(
+    1,
+    bodySections.reduce((sum, s) => sum + s.targetWords, 0)
+  );
+
+  const candidates = bodySections
+    .map((sec) => {
+      const actual = countBodyWordsLocal(sec.content);
+      const fairTarget = Math.max(
+        100,
+        Math.round((sec.targetWords / totalOutlineTarget) * targetWords)
+      );
+      const secDelta = fairTarget - actual;
+      const alignsDirection = needExpand ? secDelta > 30 : secDelta < -30;
+      return {
+        sec,
+        actual,
+        fairTarget,
+        absGap: Math.abs(secDelta),
+        alignsDirection,
+      };
+    })
+    .filter((c) => (c.alignsDirection ? true : c.sec.targetWords >= 150))
+    .sort((a, b) => {
+      if (a.alignsDirection !== b.alignsDirection) return a.alignsDirection ? -1 : 1;
+      return b.absGap - a.absGap;
+    })
+    .slice(0, 3);
+
+  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
+  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
+  const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
+  const adjustedSectionIds: string[] = [];
+  let runningDeltaRemaining = totalDelta;
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal?.aborted) break;
+    const item = candidates[i];
+    const remainingSlots = candidates.length - i;
+    const share = Math.round(runningDeltaRemaining / remainingSlots);
+    const desiredWords = Math.max(
+      120,
+      Math.min(
+        Math.round(item.actual * 1.65),
+        Math.max(Math.round(item.actual * 0.55), item.actual + share)
+      )
+    );
+
+    if (Math.abs(desiredWords - item.actual) < 40) continue;
+
+    onProgress?.(
+      `Khóa số từ (${i + 1}/${candidates.length}): ${
+        needExpand ? 'Mở rộng' : 'Cô đọng'
+      } "${item.sec.title}" (${item.actual}w → ~${desiredWords}w)...`
+    );
+
+    const directive = needExpand
+      ? `EXPAND this section from ~${item.actual} words to approximately ${desiredWords} words (±5%). Add deeper critical analysis, concrete empirical nuance, counter-arguments, and scholarly synthesis using ONLY existing citations or the verified whitelist below.`
+      : `CONDENSE this section from ~${item.actual} words to approximately ${desiredWords} words (±5%). Remove repetition, filler, and wordiness while preserving EVERY core argument, statistic, Markdown pipe table (| ... |), [FIGURE: ...] tag, and verified citation.`;
+
+    const userPrompt = `Section: "${item.sec.title}"
+WORD COUNT CALIBRATION TASK:
+${directive}
+
+Citation Style: ${session.citationStyle} (${citationGrammarRule})
+Language: ${session.writingLanguage}
+${verifiedWhitelistBlock}
+STRICT PRESERVATION RULES:
+1. NEVER invent new authors, years, DOIs, or statistics.
+2. Preserve ALL Markdown pipe tables (| Col 1 | Col 2 |) and [FIGURE: ...] tags intact.
+3. NEVER output markdown '#'/'##' headings or repeat the section title on line 1.
+4. End cleanly with full punctuation. Output ONLY the calibrated section text.
+
+=== CURRENT SECTION TEXT (${item.actual} words) ===
+${item.sec.content}`;
+
+    try {
+      const raw = await callAiChatbot({
+        profile,
+        systemPrompt,
+        userPrompt,
+        enableWebSearch: false,
+        signal,
+      });
+      const cleaned = ensureCompleteTrailingSentence(
+        stripDuplicateLeadingHeading(
+          stripMarkdownHashesFromText(raw),
+          item.sec.title
+        )
+      );
+      const newWords = countBodyWordsLocal(cleaned);
+      if (cleaned.trim().length > 80 && newWords > 50) {
+        onSectionAdjusted?.(item.sec.id, cleaned);
+        adjustedSectionIds.push(item.sec.id);
+        runningDeltaRemaining -= newWords - item.actual;
+      }
+    } catch {
+      // Non-fatal: skip this section if calibration call fails
+    }
+  }
+
+  const afterBodyWords = beforeBodyWords + (totalDelta - runningDeltaRemaining);
+  return {
+    adjusted: adjustedSectionIds.length > 0,
+    beforeBodyWords,
+    afterBodyWords,
+    targetWords,
+    adjustedSectionIds,
+  };
+}
+
 export type ExistingDraftMode =
   | 'complete_and_expand'
   | 'upgrade_and_fix'

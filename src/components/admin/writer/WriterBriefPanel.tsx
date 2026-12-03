@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   FileText,
@@ -14,6 +15,13 @@ import {
   compressImageToContextItem,
   getNextImageTag,
 } from '../../../lib/writerImageUtils';
+import {
+  SubjectSourceEntry,
+  deleteSubjectSourceEntry,
+  findSubjectSourceEntry,
+  loadSubjectSourceBank,
+  saveSubjectSourceToBank,
+} from '../../../lib/subjectSourceBank';
 import {
   DEFAULT_COVER_PAGE_CONFIG,
   SessionContextImage,
@@ -104,6 +112,11 @@ export function WriterBriefPanel({
   const [processingImages, setProcessingImages] = useState(false);
   const [imageError, setImageError] = useState('');
   const [copiedImgTag, setCopiedImgTag] = useState('');
+  const [subjectBank, setSubjectBank] = useState<SubjectSourceEntry[]>(() =>
+    loadSubjectSourceBank()
+  );
+  const [showSubjectBankList, setShowSubjectBankList] = useState(false);
+  const matchedSubjectBank = findSubjectSourceEntry(session.subject || '');
 
   const contextImages = session.contextImages || [];
 
@@ -528,6 +541,122 @@ export function WriterBriefPanel({
                     />
                     <span>Chèn vào bài</span>
                   </label>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Subject Source Bank (Reusable Verified Sources per Subject) ── */}
+      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/35 p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <BookOpen className="w-3.5 h-3.5 text-emerald-700" />
+            <span className="text-[11px] font-bold text-emerald-950">
+              Kho nguồn theo Mã môn ({subjectBank.length})
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {session.researchedSources?.trim() && session.subject?.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = saveSubjectSourceToBank(
+                    session.subject,
+                    session.citationStyle,
+                    session.researchedSources || ''
+                  );
+                  if (saved) {
+                    setSubjectBank(loadSubjectSourceBank());
+                  }
+                }}
+                className="btn-press px-2 py-0.5 text-[10px] font-bold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded-md"
+              >
+                + Lưu nguồn môn này
+              </button>
+            )}
+            {subjectBank.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSubjectBankList((v) => !v)}
+                className="btn-press px-2 py-0.5 text-[10px] font-semibold bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 rounded-md"
+              >
+                {showSubjectBankList ? 'Ẩn danh sách' : 'Xem kho'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {matchedSubjectBank ? (
+          <div className="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5 text-[11px]">
+            <div className="min-w-0">
+              <div className="font-semibold text-emerald-900 truncate">
+                Khớp môn: {matchedSubjectBank.subjectLabel}
+              </div>
+              <div className="text-[10px] text-emerald-700">
+                ~{matchedSubjectBank.sourceCount} nguồn ({matchedSubjectBank.citationStyle})
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const topicKey = (session.topic || session.title || '').trim();
+                onUpdateSession((s) => ({
+                  ...s,
+                  researchedSources: matchedSubjectBank.dossier,
+                  researchedSourcesTopic: topicKey,
+                }));
+              }}
+              className="btn-press px-2.5 py-1 text-[10.5px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-md shrink-0"
+            >
+              Nạp ngay
+            </button>
+          </div>
+        ) : (
+          <p className="text-[10px] text-emerald-800/80 leading-snug">
+            Khi AI tra cứu nguồn cho 1 môn (VD: MBA701, Digital Marketing), hệ thống tự lưu lại để các đơn cùng môn tái sử dụng ngay, tiết kiệm API Perplexity.
+          </p>
+        )}
+
+        {showSubjectBankList && subjectBank.length > 0 && (
+          <div className="space-y-1 max-h-[150px] overflow-y-auto pt-1">
+            {subjectBank.map((entry) => (
+              <div
+                key={entry.key}
+                className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-[10.5px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-slate-800 truncate">
+                    {entry.subjectLabel}
+                  </div>
+                  <div className="text-[9.5px] text-zinc-500">
+                    ~{entry.sourceCount} nguồn · {entry.citationStyle}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const topicKey = (session.topic || session.title || '').trim();
+                      onUpdateSession((s) => ({
+                        ...s,
+                        researchedSources: entry.dossier,
+                        researchedSourcesTopic: topicKey,
+                      }));
+                    }}
+                    className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold hover:bg-emerald-100"
+                  >
+                    Nạp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubjectBank(deleteSubjectSourceEntry(entry.key))}
+                    className="p-0.5 text-zinc-400 hover:text-rose-600"
+                    title="Xóa khỏi kho"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
             ))}

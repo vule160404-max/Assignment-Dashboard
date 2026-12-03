@@ -24,6 +24,10 @@ import {
   subscribeTrackingPortal,
 } from '../../services/firestoreService';
 import {
+  fetchOrderPayPersonalStatus,
+  PayPersonalOrderStatusDto,
+} from '../../services/apiClient';
+import {
   formatBytes,
   formatDateTime,
   getSafeExternalUrl,
@@ -123,6 +127,8 @@ export function ClientPortalView({
   );
   const [recentCodes, setRecentCodes] = useState<string[]>(loadRecentOrderCodes);
   const [portal, setPortal] = useState<TrackingPortalRecord | null>(null);
+  const [serverPaymentStatus, setServerPaymentStatus] =
+    useState<PayPersonalOrderStatusDto | null>(null);
   const [revisions, setRevisions] = useState<RevisionRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
@@ -209,11 +215,14 @@ export function ClientPortalView({
   const [showRevisionForm, setShowRevisionForm] = useState(false);
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
+  const [payPersonalStatus, setPayPersonalStatus] =
+    useState<PayPersonalOrderStatusDto | null>(null);
 
   useEffect(() => {
     if (!activeCode) {
       setPortal(null);
       setRevisions([]);
+      setPayPersonalStatus(null);
       return;
     }
 
@@ -239,6 +248,38 @@ export function ClientPortalView({
       unsubRevs();
     };
   }, [activeCode]);
+
+  // Poll Pay Personal payment confirmation status every 6s until order is fully paid
+  useEffect(() => {
+    if (!activeCode || !portal) return;
+    let cancelled = false;
+    const poll = async () => {
+      const status = await fetchOrderPayPersonalStatus(activeCode);
+      if (!cancelled && status) {
+        setPayPersonalStatus((prev) => {
+          if (status.paidConfirmed && !prev?.paidConfirmed) {
+            onToast(
+              'Đã xác nhận chuyển khoản thành công! Toàn bộ bài làm đã được mở khóa tải xuống.'
+            );
+          }
+          return status;
+        });
+      }
+    };
+    void poll();
+    if (portal.paymentStatus === 'fully_paid' || payPersonalStatus?.paidConfirmed) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 6000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeCode, portal?.orderCode, portal?.paymentStatus, payPersonalStatus?.paidConfirmed]);
 
   const rememberOrderCode = (code: string) => {
     setRecentCodes((prev) => {
@@ -341,8 +382,49 @@ export function ClientPortalView({
     }
   };
 
-  const isFullyPaid = portal?.paymentStatus === 'fully_paid';
-  const currentStageMeta = portal ? getStageMeta(portal.stage) : null;
+  const autoConfirmedPaid = Boolean(serverPaymentStatus?.paidConfirmed);
+  const isFullyPaid =
+    portal?.paymentStatus === 'fully_paid' || autoConfirmedPaid;
+  const effectiveStage = autoConfirmedPaid
+    ? 'delivered_revision'
+    : portal?.stage || 'quoted';
+  const effectiveProgressPercent = autoConfirmedPaid
+    ? 100
+    : portal?.progressPercent ?? 0;
+  const effectiveOrderStatus = autoConfirmedPaid
+    ? 'completed'
+    : portal?.orderStatus || 'active';
+  const effectivePaymentStatus = autoConfirmedPaid
+    ? 'fully_paid'
+    : portal?.paymentStatus || 'unpaid';
+  const effectivePaidAmount = autoConfirmedPaid
+    ? Math.max(portal?.paidAmount || 0, portal?.totalAmount || 0)
+    : (portal?.paidAmount || 0) + (serverPaymentStatus?.totalReceived || 0);
+  const currentStageMeta = portal ? getStageMeta(effectiveStage) : null;
+
+  useEffect(() => {
+    if (!portal?.orderCode) {
+      setServerPaymentStatus(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      const res = await fetchOrderPayPersonalStatus(portal.orderCode);
+      if (!cancelled && res) {
+        setServerPaymentStatus(res);
+      }
+    };
+    void poll();
+    if (portal.paymentStatus === 'fully_paid') return;
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 6000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [portal?.orderCode, portal?.paymentStatus]);
   const displayName = portal ? `Khách đơn #${portal.orderCode}` : 'Khách hàng';
 
   const tabHeroMeta: Record<
@@ -673,6 +755,17 @@ export function ClientPortalView({
               </span>
             </div>
 
+            {/* Auto-unlocked banner when Pay Personal webhook confirmed full payment */}
+            {autoConfirmedPaid && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs text-emerald-900">
+                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span>
+                  <strong>Đã xác nhận thanh toán tự động qua Pay Personal!</strong>{' '}
+                  Đơn hàng đã chuyển trạng thái hoàn thành và mở khóa tải xuống toàn bộ tài liệu bên dưới.
+                </span>
+              </div>
+            )}
+
             {/* Order Focal Header & 6-Stage Progress */}
             <section className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -699,7 +792,7 @@ export function ClientPortalView({
                   <DeadlineBadge
                     deadlineAt={portal.deadlineAt}
                     nowMs={nowMs}
-                    orderStatus={portal.orderStatus}
+                    orderStatus={effectiveOrderStatus}
                   />
                   <span className="text-xs text-zinc-500 font-mono tabular-nums">
                     Hạn nộp: {formatDateTime(portal.deadlineAt)}
@@ -714,14 +807,14 @@ export function ClientPortalView({
                     {currentStageMeta?.step}. {currentStageMeta?.label}
                   </span>
                   <span className="font-mono text-sm font-bold text-[#12489B] tabular-nums">
-                    {portal.progressPercent}%
+                    {effectiveProgressPercent}%
                   </span>
                 </div>
 
                 <div className="h-2 bg-zinc-100 rounded-full overflow-hidden">
                   <div
                     className="progress-fill h-full w-full bg-[#12489B]"
-                    style={{ transform: `scaleX(${portal.progressPercent / 100})` }}
+                    style={{ transform: `scaleX(${effectiveProgressPercent / 100})` }}
                   />
                 </div>
 
@@ -856,6 +949,9 @@ export function ClientPortalView({
                                   {locked &&
                                     ((att.previewMaxPages || 2) >= 999
                                       ? ' · Khóa tải (xem rõ toàn bộ)'
+                                      : att.mimeType.startsWith('image/') ||
+                                        /\.(png|jpe?g|webp|gif)$/i.test(att.name)
+                                      ? ' · Khóa tải (xem trước Poster có dấu mờ)'
                                       : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
                                 </p>
                               </div>
@@ -1012,8 +1108,8 @@ export function ClientPortalView({
                   orderCode={portal.orderCode}
                   totalAmount={portal.totalAmount}
                   depositAmount={portal.depositAmount}
-                  paidAmount={portal.paidAmount}
-                  paymentStatus={portal.paymentStatus}
+                  paidAmount={effectivePaidAmount}
+                  paymentStatus={effectivePaymentStatus}
                   bankSnapshot={portal.bankSnapshot}
                   onToast={onToast}
                 />

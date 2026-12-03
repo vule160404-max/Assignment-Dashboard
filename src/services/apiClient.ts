@@ -301,6 +301,147 @@ export async function sendTelegramAdminAlert(params: {
   }
 }
 
+export interface PayPersonalWebhookConfigDto {
+  enabled: boolean;
+  authType: 'hmac' | 'api_key' | 'bearer';
+  secretKey: string;
+  apiKey: string;
+  codePrefixes: string[];
+  updatedAt?: string;
+}
+
+export interface PayPersonalOrderStatusDto {
+  ok: boolean;
+  orderCode: string;
+  paidConfirmed: boolean;
+  totalReceived: number;
+  confirmedAt?: string | null;
+  latestTx?: {
+    amount: number;
+    gateway: string;
+    referenceCode: string;
+    transactionDate: string;
+  } | null;
+}
+
+export async function fetchOrderPayPersonalStatus(
+  orderCode: string
+): Promise<PayPersonalOrderStatusDto | null> {
+  try {
+    const res = await fetch(
+      `/api/payments/order-status?orderCode=${encodeURIComponent(orderCode)}`
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as PayPersonalOrderStatusDto;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPayPersonalWebhookConfig(): Promise<PayPersonalWebhookConfigDto | null> {
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/payments/webhook-config', { headers });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      ok: boolean;
+      config?: PayPersonalWebhookConfigDto;
+    };
+    return json.config || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePayPersonalWebhookConfig(
+  cfg: Partial<PayPersonalWebhookConfigDto>
+): Promise<PayPersonalWebhookConfigDto> {
+  const headers = await getAdminAuthHeaders();
+  const res = await fetch('/api/payments/webhook-config', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+    body: JSON.stringify(cfg),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    config?: PayPersonalWebhookConfigDto;
+    error?: string;
+  };
+  if (!res.ok || !json.config) {
+    throw new Error(json.error || 'Không thể lưu cấu hình Pay Personal.');
+  }
+  return json.config;
+}
+
+export async function fetchPayPersonalLedger(): Promise<
+  Record<
+    string,
+    {
+      orderCode: string;
+      totalReceived: number;
+      paidConfirmed: boolean;
+      confirmedAt?: string;
+    }
+  >
+> {
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/payments/ledger', { headers });
+    if (!res.ok) return {};
+    const json = (await res.json()) as {
+      ok?: boolean;
+      ledger?: Record<
+        string,
+        {
+          orderCode: string;
+          totalReceived: number;
+          paidConfirmed: boolean;
+          confirmedAt?: string;
+        }
+      >;
+    };
+    return json.ledger || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function testPayPersonalWebhookLive(params: {
+  orderCode: string;
+  amount: number;
+}): Promise<{ ok: boolean; paidConfirmed?: boolean; error?: string }> {
+  const headers = await getAdminAuthHeaders();
+  const res = await fetch('/api/payments/pay-personal-webhook', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+    body: JSON.stringify({
+      id: Date.now(),
+      gateway: 'PayPersonal-Test',
+      transactionDate: new Date().toISOString(),
+      code: params.orderCode,
+      content: `THANH TOAN ${params.orderCode}`,
+      transferType: 'in',
+      transferAmount: params.amount,
+      referenceCode: `TEST_${Date.now()}`,
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    paidConfirmed?: boolean;
+    error?: string;
+  };
+  if (!res.ok) {
+    return { ok: false, error: json.error || `HTTP ${res.status}` };
+  }
+  return { ok: Boolean(json.success), paidConfirmed: json.paidConfirmed };
+}
+
 export function triggerClientTelegramNotification(params: {
   orderCode: string;
   eventType: 'message' | 'revision';
@@ -457,3 +598,4 @@ export async function triggerNewOrderInquiryTelegramNotification(params: {
     return { ok: false };
   }
 }
+

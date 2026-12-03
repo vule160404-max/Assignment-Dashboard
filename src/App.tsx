@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { CheckCircle2, X } from 'lucide-react';
-import { AdminPortalView } from './components/admin/AdminPortalView';
-import {
-  ClientPortalTab,
-  ClientPortalView,
-} from './components/client/ClientPortalView';
+import type { ClientPortalTab } from './components/client/ClientPortalView';
 import { QuickOrderModal } from './components/client/QuickOrderModal';
+
+const AdminPortalView = lazy(() =>
+  import('./components/admin/AdminPortalView').then((m) => ({
+    default: m.AdminPortalView,
+  }))
+);
+const ClientPortalView = lazy(() =>
+  import('./components/client/ClientPortalView').then((m) => ({
+    default: m.ClientPortalView,
+  }))
+);
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { FloatingSupportDock } from './components/shared/FloatingSupportDock';
 import {
@@ -365,7 +372,15 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      {activeContent}
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-xs font-semibold text-slate-500">
+            Đang tải giao diện...
+          </div>
+        }
+      >
+        {activeContent}
+      </Suspense>
       {mode !== 'admin' && <FloatingSupportDock />}
       {mode !== 'admin' && (
         <QuickOrderModal

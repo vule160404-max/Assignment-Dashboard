@@ -23,6 +23,8 @@ const UPLOADS_DIR = process.env.VERCEL
 const META_FILE = path.join(UPLOADS_DIR, '.file-meta.json');
 const NOTIF_PREFS_FILE = path.join(UPLOADS_DIR, '.notification-prefs.json');
 const AI_KEYS_FILE = path.join(UPLOADS_DIR, '.ai-provider-keys.json');
+const PAY_PERSONAL_CONFIG_FILE = path.join(UPLOADS_DIR, '.pay-personal-config.json');
+const PAY_PERSONAL_LEDGER_FILE = path.join(UPLOADS_DIR, '.pay-personal-ledger.json');
 const ADMIN_EMAIL = (
   process.env.ADMIN_OWNER_EMAIL || 'vule160404@gmail.com'
 )
@@ -341,6 +343,235 @@ async function getNotificationPrefs(): Promise<StoredNotificationPrefs> {
     };
   } catch {
     return DEFAULT_STORED_NOTIFICATION_PREFS;
+  }
+}
+
+// --- Pay Personal Webhook Config & Confirmed Payment Ledger ---
+export interface PayPersonalWebhookConfig {
+  enabled: boolean;
+  authType: 'hmac' | 'api_key' | 'bearer';
+  secretKey: string;
+  apiKey: string;
+  codePrefixes: string[];
+  updatedAt: string;
+}
+
+export interface PayPersonalTxRecord {
+  txKey: string;
+  amount: number;
+  gateway: string;
+  referenceCode: string;
+  transactionDate: string;
+  content: string;
+  receivedAt: string;
+}
+
+export interface OrderPaymentLedgerEntry {
+  orderCode: string;
+  totalReceived: number;
+  paidConfirmed: boolean;
+  confirmedAt?: string;
+  transactions: PayPersonalTxRecord[];
+  updatedAt: string;
+}
+
+const DEFAULT_PAY_PERSONAL_CONFIG: PayPersonalWebhookConfig = {
+  enabled: true,
+  authType: 'hmac',
+  secretKey: cleanEnvValue(process.env.PAY_PERSONAL_WEBHOOK_SECRET),
+  apiKey: cleanEnvValue(process.env.PAY_PERSONAL_API_KEY),
+  codePrefixes: ['ASG', 'AS', 'DH', 'ORD', 'PAY', 'TT'],
+  updatedAt: '',
+};
+
+async function getPayPersonalConfig(): Promise<PayPersonalWebhookConfig> {
+  let stored: Partial<PayPersonalWebhookConfig> = {};
+  if (r2Client && r2Config) {
+    try {
+      const resp = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: 'meta/_pay-personal-config.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      stored = JSON.parse(buf.toString('utf8')) as Partial<PayPersonalWebhookConfig>;
+    } catch {
+      // default
+    }
+  } else {
+    try {
+      const raw = await fs.promises.readFile(PAY_PERSONAL_CONFIG_FILE, 'utf8');
+      stored = JSON.parse(raw) as Partial<PayPersonalWebhookConfig>;
+    } catch {
+      // default
+    }
+  }
+
+  return {
+    ...DEFAULT_PAY_PERSONAL_CONFIG,
+    ...stored,
+    secretKey:
+      stored.secretKey || cleanEnvValue(process.env.PAY_PERSONAL_WEBHOOK_SECRET),
+    apiKey: stored.apiKey || cleanEnvValue(process.env.PAY_PERSONAL_API_KEY),
+    codePrefixes:
+      Array.isArray(stored.codePrefixes) && stored.codePrefixes.length > 0
+        ? stored.codePrefixes
+        : DEFAULT_PAY_PERSONAL_CONFIG.codePrefixes,
+  };
+}
+
+async function savePayPersonalConfig(
+  cfg: PayPersonalWebhookConfig
+): Promise<void> {
+  if (r2Client && r2Config) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: r2Config.bucket,
+        Key: 'meta/_pay-personal-config.json',
+        Body: JSON.stringify(cfg),
+        ContentType: 'application/json',
+      })
+    );
+    return;
+  }
+  ensureLocalUploadsDir();
+  const tmpPath = `${PAY_PERSONAL_CONFIG_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, JSON.stringify(cfg, null, 2), 'utf8');
+  await fs.promises.rename(tmpPath, PAY_PERSONAL_CONFIG_FILE);
+}
+
+let ledgerQueue: Promise<unknown> = Promise.resolve();
+function withLedgerLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = ledgerQueue.then(fn, fn);
+  ledgerQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function getPayPersonalLedger(): Promise<
+  Record<string, OrderPaymentLedgerEntry>
+> {
+  if (r2Client && r2Config) {
+    try {
+      const resp = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: 'meta/_pay-personal-ledger.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      return JSON.parse(buf.toString('utf8')) as Record<
+        string,
+        OrderPaymentLedgerEntry
+      >;
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(PAY_PERSONAL_LEDGER_FILE, 'utf8');
+    return JSON.parse(raw) as Record<string, OrderPaymentLedgerEntry>;
+  } catch {
+    return {};
+  }
+}
+
+async function savePayPersonalLedger(
+  ledger: Record<string, OrderPaymentLedgerEntry>
+): Promise<void> {
+  if (r2Client && r2Config) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: r2Config.bucket,
+        Key: 'meta/_pay-personal-ledger.json',
+        Body: JSON.stringify(ledger),
+        ContentType: 'application/json',
+      })
+    );
+    return;
+  }
+  ensureLocalUploadsDir();
+  const tmpPath = `${PAY_PERSONAL_LEDGER_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, JSON.stringify(ledger, null, 2), 'utf8');
+  await fs.promises.rename(tmpPath, PAY_PERSONAL_LEDGER_FILE);
+}
+
+async function isOrderPaymentConfirmed(orderCode?: string): Promise<boolean> {
+  const clean = sanitizeOrderCodeForR2(orderCode);
+  if (!clean) return false;
+  const ledger = await getPayPersonalLedger();
+  return Boolean(ledger[clean]?.paidConfirmed);
+}
+
+function timingSafeEqualUtf8(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractOrderCodeFromPayment(
+  explicitCode: string,
+  content: string,
+  prefixes: string[]
+): string {
+  const direct = sanitizeOrderCodeForR2(explicitCode);
+  if (direct && direct.length >= 4) return direct;
+
+  const upperContent = content.toUpperCase();
+  for (const prefix of prefixes) {
+    const cleanPref = prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanPref) continue;
+    const re = new RegExp(`\\b(${cleanPref}[\\s_-]*[A-Z0-9]{2,20})\\b`, 'i');
+    const m = upperContent.match(re);
+    if (m) {
+      return m[1].replace(/[\s_-]+/g, '');
+    }
+  }
+
+  // Fallback: look for common alphanumeric order code like ASG2026001 or DH12345
+  const generic = upperContent.match(/\b([A-Z]{2,5}\d{4,12})\b/);
+  return generic ? generic[1] : '';
+}
+
+async function fetchPortalExpectedRemainingVnd(orderCode: string): Promise<{
+  found: boolean;
+  totalAmount: number;
+  paidAmount: number;
+  remaining: number;
+}> {
+  if (!FIREBASE_PROJECT_ID || !orderCode) {
+    return { found: false, totalAmount: 0, paidAmount: 0, remaining: 0 };
+  }
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_PROJECT_ID
+    )}/databases/${encodeURIComponent(
+      FIRESTORE_DATABASE_ID
+    )}/documents/trackingPortals/${encodeURIComponent(orderCode)}`;
+    const resp = await fetch(docUrl);
+    if (!resp.ok) {
+      return { found: false, totalAmount: 0, paidAmount: 0, remaining: 0 };
+    }
+    const json = (await resp.json()) as {
+      fields?: Record<string, { integerValue?: string; doubleValue?: number }>;
+    };
+    const readNum = (f?: { integerValue?: string; doubleValue?: number }) =>
+      f?.integerValue
+        ? Number(f.integerValue)
+        : typeof f?.doubleValue === 'number'
+        ? f.doubleValue
+        : 0;
+    const totalAmount = readNum(json.fields?.totalAmount);
+    const paidAmount = readNum(json.fields?.paidAmount);
+    return {
+      found: true,
+      totalAmount,
+      paidAmount,
+      remaining: Math.max(0, totalAmount - paidAmount),
+    };
+  } catch {
+    return { found: false, totalAmount: 0, paidAmount: 0, remaining: 0 };
   }
 }
 
@@ -1051,7 +1282,14 @@ async function buildTrimmedPdfBuffer(
 export function createApiApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2304,7 +2542,9 @@ export function createApiApp(): express.Express {
 
       const nonEmptyPages = pages.filter((pg) => pg.length > 0);
       const totalPages = Math.max(1, nonEmptyPages.length);
-      const isLockedForViewer = !isTeamAuthorized && meta.isLocked;
+      const paymentConfirmed = await isOrderPaymentConfirmed(meta.orderCode);
+      const isLockedForViewer =
+        !isTeamAuthorized && meta.isLocked && !paymentConfirmed;
       // Show 3 clear pages by default (Cover + TOC + first body page) when payment-locked
       const clearPageLimit = isLockedForViewer
         ? Math.max(3, meta.previewMaxPages || 3)
@@ -2388,12 +2628,18 @@ export function createApiApp(): express.Express {
     const isPdf =
       meta.mimeType.includes('pdf') ||
       meta.originalName.toLowerCase().endsWith('.pdf');
+    const isImage =
+      meta.mimeType.toLowerCase().startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(meta.originalName);
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const safeName = encodeURIComponent(meta.originalName);
 
     if (!isTeamAuthorized) {
-      if (wantDownload && meta.isLocked) {
+      const paymentConfirmed = await isOrderPaymentConfirmed(meta.orderCode);
+      const effectiveLocked = meta.isLocked && !paymentConfirmed;
+
+      if (wantDownload && effectiveLocked) {
         res.status(403).json({
           error:
             'Tài liệu đang được khóa tải xuống cho đến khi hoàn tất thanh toán.',
@@ -2401,15 +2647,15 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      if (meta.isLocked && !isPdf) {
+      if (effectiveLocked && !isPdf && !isImage) {
         res.status(403).json({
           error:
-            'Tài liệu đang khóa tải xuống; chỉ hỗ trợ xem trước PDF giới hạn trang.',
+            'Tài liệu đang khóa tải xuống; chỉ hỗ trợ xem trước PDF, DOCX hoặc Ảnh Poster.',
         });
         return;
       }
 
-      if (isPdf && (meta.isLocked || meta.category === 'turnitin')) {
+      if (isPdf && (effectiveLocked || meta.category === 'turnitin')) {
         let pageCap = Number.MAX_SAFE_INTEGER;
         if (meta.category === 'turnitin') {
           pageCap = Math.min(
@@ -2417,7 +2663,7 @@ export function createApiApp(): express.Express {
             Math.max(1, meta.turnitinScorePage || 1) + 2
           );
         }
-        if (meta.isLocked) {
+        if (effectiveLocked) {
           pageCap = Math.min(pageCap, Math.max(1, meta.previewMaxPages || 2));
         }
 
@@ -3492,6 +3738,299 @@ export function createApiApp(): express.Express {
             : 'Lỗi máy chủ khi kiểm tra Đạo văn & AI.',
       });
     }
+  });
+
+  // --- Pay Personal Webhook Receiver & Auto-Unlock ---
+  app.post('/api/payments/pay-personal-webhook', async (req, res) => {
+    const cfg = await getPayPersonalConfig();
+    if (!cfg.enabled) {
+      res.status(503).json({ success: false, error: 'Pay Personal webhook is disabled.' });
+      return;
+    }
+
+    const rawBody =
+      (req as Request & { rawBody?: string }).rawBody ||
+      JSON.stringify(req.body || {});
+    const authHeader = String(req.headers.authorization || '').trim();
+    const xApiKey = String(req.headers['x-api-key'] || '').trim();
+    const sepaySig = String(req.headers['x-sepay-signature'] || '').trim();
+    const sepayTs = String(req.headers['x-sepay-timestamp'] || '').trim();
+    const rawSig = String(req.headers['x-signature'] || '').trim();
+
+    let authorized = false;
+    if (cfg.secretKey && (sepaySig || rawSig)) {
+      const expectedSepay =
+        sepayTs &&
+        `sha256=${crypto
+          .createHmac('sha256', cfg.secretKey)
+          .update(`${sepayTs}.${rawBody}`)
+          .digest('hex')}`;
+      const expectedRaw = `sha256=${crypto
+        .createHmac('sha256', cfg.secretKey)
+        .update(rawBody)
+        .digest('hex')}`;
+      if (
+        (expectedSepay && sepaySig && timingSafeEqualUtf8(sepaySig, expectedSepay)) ||
+        (rawSig && timingSafeEqualUtf8(rawSig, expectedRaw))
+      ) {
+        authorized = true;
+      }
+    }
+    if (!authorized && cfg.apiKey) {
+      const bearerOrKey = authHeader.replace(/^(?:Bearer|Apikey)\s+/i, '').trim();
+      if (
+        (bearerOrKey && timingSafeEqualUtf8(bearerOrKey, cfg.apiKey)) ||
+        (xApiKey && timingSafeEqualUtf8(xApiKey, cfg.apiKey))
+      ) {
+        authorized = true;
+      }
+    }
+    if (!authorized && !cfg.secretKey && !cfg.apiKey) {
+      // Allow admin-tested or unconfigured local mode only when no secret/apiKey has been set yet
+      authorized = true;
+    }
+
+    if (!authorized) {
+      res.status(401).json({ success: false, error: 'Invalid Pay Personal webhook signature or API key.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    // Support direct Google Apps Script Gmail forwarding payloads in addition to Pay Personal SePay JSON
+    let transferType = String(
+      body.transferType || body.transfer_type || body.transaction_type || ''
+    ).toLowerCase();
+    let amount = Math.round(Number(body.transferAmount ?? body.amount ?? 0));
+    let content = String(body.content || body.description || '').trim();
+    let explicitCode = String(body.code || body.order_id || '').trim();
+    let gateway = String(body.gateway || body.bank_name || body.bank_code || '');
+
+    if ((!amount || amount <= 0) && (typeof body.emailBody === 'string' || typeof body.body === 'string' || typeof body.subject === 'string')) {
+      const emailSubject = String(body.subject || '');
+      const emailBody = String(body.emailBody || body.body || '');
+      const emailFrom = String(body.from || '');
+      const combinedEmail = `${emailSubject}\n${emailBody}`;
+      content = combinedEmail.slice(0, 1200);
+
+      // Detect debit vs credit in Vietnamese bank notification emails
+      if (/(?:-\s*[\d.,]+\s*(?:vnd|đ|vnđ)|rút tiền|trừ tiền|ghi nợ|thanh toán ra)/i.test(combinedEmail) && !/\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)/i.test(combinedEmail)) {
+        transferType = 'out';
+      } else {
+        transferType = 'in';
+      }
+
+      // Extract amount from common VN bank formats: +500,000 VND / 500.000đ / Số tiền: 1,200,000 VNĐ
+      const amtMatch =
+        combinedEmail.match(/(?:\+|số tiền(?:\s*giao dịch)?[:\s]*|biến động[:\s]*\+?|nhận được[:\s]*\+?|amount[:\s]*\+?)([\d.,]{4,18})\s*(?:vnd|vnđ|đ|d)?/i) ||
+        combinedEmail.match(/([\d.,]{4,18})\s*(?:vnd|vnđ|đ)\b/i);
+      if (amtMatch) {
+        const digitsOnly = amtMatch[1].replace(/[.,\s]/g, '');
+        const parsedAmt = Number(digitsOnly);
+        if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
+          amount = Math.round(parsedAmt);
+        }
+      }
+
+      if (!gateway) {
+        const bankHits: Array<[RegExp, string]> = [
+          [/vietcombank|vcb/i, 'Vietcombank'],
+          [/mbbank|mb bank|quân đội/i, 'MBBank'],
+          [/techcombank|tcb/i, 'Techcombank'],
+          [/cake/i, 'Cake by VPBank'],
+          [/vpbank/i, 'VPBank'],
+          [/acb/i, 'ACB'],
+          [/timo/i, 'Timo'],
+          [/tpbank/i, 'TPBank'],
+          [/bidv/i, 'BIDV'],
+          [/vietinbank/i, 'VietinBank'],
+          [/sacombank/i, 'Sacombank'],
+          [/vib\b/i, 'VIB'],
+          [/msb\b/i, 'MSB'],
+          [/hdbank/i, 'HDBank'],
+        ];
+        const hay = `${emailFrom} ${emailSubject} ${emailBody.slice(0, 300)}`;
+        gateway = bankHits.find(([re]) => re.test(hay))?.[1] || 'Gmail-Bank';
+      }
+    }
+
+    if (!transferType) transferType = 'in';
+    if (!gateway) gateway = 'Bank';
+
+    if (transferType === 'out' || transferType === 'debit') {
+      res.json({ success: true, ignored: 'debit' });
+      return;
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ success: false, error: 'Invalid transferAmount.' });
+      return;
+    }
+
+    const orderCode = extractOrderCodeFromPayment(
+      explicitCode,
+      content,
+      cfg.codePrefixes
+    );
+
+    if (!orderCode) {
+      res.json({
+        success: true,
+        matched: false,
+        message: 'No order code found in transfer content.',
+      });
+      return;
+    }
+
+    const txKey = String(
+      body.id || body.messageId || body.referenceCode || body.reference_code || `${Date.now()}_${amount}`
+    );
+    const referenceCode = String(body.referenceCode || body.reference_code || body.messageId || txKey);
+    const transactionDate = String(
+      body.transactionDate || body.transaction_date || new Date().toISOString()
+    );
+
+    const ledger = await getPayPersonalLedger();
+    const existing: OrderPaymentLedgerEntry = ledger[orderCode] || {
+      orderCode,
+      totalReceived: 0,
+      paidConfirmed: false,
+      transactions: [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    const alreadyRecorded = existing.transactions.some((t) => t.txKey === txKey);
+    if (!alreadyRecorded) {
+      existing.transactions.unshift({
+        txKey,
+        amount,
+        gateway,
+        referenceCode,
+        transactionDate,
+        content: content.slice(0, 240),
+        receivedAt: new Date().toISOString(),
+      });
+      existing.totalReceived += amount;
+    }
+
+    const portalAmounts = await fetchPortalExpectedRemainingVnd(orderCode);
+    const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
+    const isNowFullyPaid =
+      existing.paidConfirmed ||
+      !portalAmounts.found ||
+      remainingNeeded <= 0 ||
+      existing.totalReceived >= remainingNeeded;
+
+    existing.paidConfirmed = isNowFullyPaid;
+    if (isNowFullyPaid && !existing.confirmedAt) {
+      existing.confirmedAt = new Date().toISOString();
+    }
+    existing.updatedAt = new Date().toISOString();
+
+    ledger[orderCode] = existing;
+    await savePayPersonalLedger(ledger);
+
+    // Notify Admin via Telegram if configured
+    const tg = resolveTelegramConfig();
+    if (tg && !alreadyRecorded) {
+      const msgText = [
+        `💰 <b>PAY PERSONAL · XÁC NHẬN CHUYỂN KHOẢN</b>`,
+        `• Mã đơn: <b>#${orderCode}</b>`,
+        `• Số tiền vừa nhận: <b>+${amount.toLocaleString('vi-VN')} VNĐ</b> (${gateway})`,
+        `• Tổng đã nhận qua Pay Personal: <b>${existing.totalReceived.toLocaleString('vi-VN')} VNĐ</b>`,
+        isNowFullyPaid
+          ? `✅ <b>ĐÃ TỰ ĐỘNG XÁC NHẬN HOÀN THÀNH & MỞ KHÓA TẢI BÀI CHO KHÁCH!</b>`
+          : `⏳ Đã ghi nhận tiền cọc/1 phần (cần thêm ${Math.max(0, remainingNeeded - existing.totalReceived).toLocaleString('vi-VN')} VNĐ để mở khóa toàn bộ).`,
+      ].join('\n');
+      void fetch(`https://api.telegram.org/bot${encodeURIComponent(tg.botToken)}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: tg.chatId,
+          text: msgText,
+          parse_mode: 'HTML',
+        }),
+      }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      ok: true,
+      orderCode,
+      amount,
+      totalReceived: existing.totalReceived,
+      paidConfirmed: existing.paidConfirmed,
+    });
+  });
+
+  app.get('/api/payments/order-status', async (req, res) => {
+    const orderCode = sanitizeOrderCodeForR2(
+      typeof req.query.orderCode === 'string' ? req.query.orderCode : ''
+    );
+    if (!orderCode) {
+      res.status(400).json({ ok: false, error: 'Missing orderCode' });
+      return;
+    }
+    const ledger = await getPayPersonalLedger();
+    const entry = ledger[orderCode];
+    if (!entry) {
+      res.json({
+        ok: true,
+        orderCode,
+        paidConfirmed: false,
+        totalReceived: 0,
+        transactions: [],
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      orderCode,
+      paidConfirmed: entry.paidConfirmed,
+      totalReceived: entry.totalReceived,
+      confirmedAt: entry.confirmedAt || null,
+      latestTx: entry.transactions[0] || null,
+    });
+  });
+
+  app.get('/api/payments/webhook-config', requireAdminAuth, async (_req, res) => {
+    const cfg = await getPayPersonalConfig();
+    res.json({ ok: true, config: cfg });
+  });
+
+  app.post('/api/payments/webhook-config', requireAdminAuth, async (req, res) => {
+    const current = await getPayPersonalConfig();
+    const rawPrefixes = Array.isArray(req.body?.codePrefixes)
+      ? (req.body.codePrefixes as unknown[])
+          .map((p) => String(p).trim().toUpperCase())
+          .filter(Boolean)
+      : current.codePrefixes;
+
+    const next: PayPersonalWebhookConfig = {
+      enabled:
+        typeof req.body?.enabled === 'boolean' ? req.body.enabled : current.enabled,
+      authType:
+        req.body?.authType === 'api_key' || req.body?.authType === 'bearer'
+          ? req.body.authType
+          : 'hmac',
+      secretKey:
+        typeof req.body?.secretKey === 'string'
+          ? req.body.secretKey.trim()
+          : current.secretKey,
+      apiKey:
+        typeof req.body?.apiKey === 'string'
+          ? req.body.apiKey.trim()
+          : current.apiKey,
+      codePrefixes: rawPrefixes.length > 0 ? rawPrefixes : ['ASG', 'AS', 'DH', 'ORD'],
+      updatedAt: new Date().toISOString(),
+    };
+    await savePayPersonalConfig(next);
+    res.json({ ok: true, config: next });
+  });
+
+  app.get('/api/payments/ledger', requireAdminAuth, async (_req, res) => {
+    const ledger = await getPayPersonalLedger();
+    res.json({ ok: true, ledger });
   });
 
   // Multer & upload validation error handler
