@@ -150,78 +150,79 @@ export function PaymentQrCard({
           </span>
         </div>
       ) : (
-        <div className="bg-zinc-50/90 border border-zinc-200/80 rounded-xl p-3.5 flex flex-col sm:flex-row gap-4 items-center">
-          <div className="w-40 h-40 bg-white border border-zinc-200 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
-            {qrImageSrc && !imgError ? (
-              <img
-                src={qrImageSrc}
-                alt="Mã QR chuyển khoản ngân hàng"
-                referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
-                className="w-full h-full object-contain p-1.5"
-              />
-            ) : (
-              <div className="text-center p-3 text-zinc-400 space-y-1.5">
-                <QrCode className="w-8 h-8 mx-auto text-zinc-400" />
-                <p className="text-[11px] leading-snug text-zinc-500">
-                  {imgError
-                    ? 'Không tải được ảnh VietQR. Vui lòng kiểm tra Mã BIN / Số tài khoản.'
-                    : 'Chưa cấu hình Số tài khoản / Mã ngân hàng VietQR'}
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 w-full space-y-2.5 text-xs">
+        <div className="bg-zinc-50/90 border border-zinc-200/80 rounded-xl p-4 flex flex-col items-center gap-4">
+          <div className="flex flex-col items-center gap-2 text-center">
+            <div className="w-44 h-44 bg-white border border-zinc-200 rounded-xl flex items-center justify-center overflow-hidden shadow-2xs">
+              {qrImageSrc && !imgError ? (
+                <img
+                  src={qrImageSrc}
+                  alt="Mã QR chuyển khoản ngân hàng"
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-contain p-1.5"
+                />
+              ) : (
+                <div className="text-center p-3 text-zinc-400 space-y-1.5">
+                  <QrCode className="w-8 h-8 mx-auto text-zinc-400" />
+                  <p className="text-[11px] leading-snug text-zinc-500">
+                    {imgError
+                      ? 'Không tải được ảnh VietQR. Vui lòng kiểm tra Mã BIN / Số tài khoản.'
+                      : 'Chưa cấu hình Số tài khoản / Mã ngân hàng VietQR'}
+                  </p>
+                </div>
+              )}
+            </div>
             <div>
-              <span className="text-zinc-500 block">Số tiền cần chuyển đợt này</span>
-              <p className="text-lg font-mono font-bold text-[#12489B] tabular-nums mt-0.5">
+              <span className="text-[11px] text-zinc-500 block">
+                Số tiền cần chuyển đợt này
+              </span>
+              <p className="text-xl font-mono font-bold text-[#12489B] tabular-nums">
                 {formatVnd(amountToPayNow)}
               </p>
             </div>
+          </div>
 
-            <div className="space-y-1.5 pt-2 border-t border-zinc-200/70">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Ngân hàng</span>
-                <span className="font-medium text-slate-900">
-                  {bankSnapshot.bankName || 'Chưa cấu hình'}
-                </span>
-              </div>
+          <div className="w-full space-y-2 pt-3 border-t border-zinc-200/80 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-500 shrink-0">Ngân hàng</span>
+              <span className="font-semibold text-slate-900 text-right">
+                {bankSnapshot.bankName || 'Chưa cấu hình'}
+              </span>
+            </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Số tài khoản</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyValue('acc', bankSnapshot.accountNumber, 'số tài khoản')
-                  }
-                  className="btn-press inline-flex items-center gap-1.5 font-mono font-semibold text-slate-900 hover:text-[#12489B] tabular-nums"
-                >
-                  <span>{bankSnapshot.accountNumber || '—'}</span>
-                  {bankSnapshot.accountNumber && renderCopyIcon('acc')}
-                </button>
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-500 shrink-0">Số tài khoản</span>
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue('acc', bankSnapshot.accountNumber, 'số tài khoản')
+                }
+                className="btn-press inline-flex items-center gap-1.5 font-mono font-semibold text-slate-900 hover:text-[#12489B] tabular-nums"
+              >
+                <span>{bankSnapshot.accountNumber || '—'}</span>
+                {bankSnapshot.accountNumber && renderCopyIcon('acc')}
+              </button>
+            </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Chủ tài khoản</span>
-                <span className="font-medium text-slate-900 uppercase truncate">
-                  {bankSnapshot.accountName || '—'}
-                </span>
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-500 shrink-0">Chủ tài khoản</span>
+              <span className="font-semibold text-slate-900 uppercase text-right">
+                {bankSnapshot.accountName || '—'}
+              </span>
+            </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Nội dung CK</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyValue('memo', transferMemo, 'nội dung chuyển khoản')
-                  }
-                  className="btn-press inline-flex items-center gap-1.5 font-mono font-semibold text-[#12489B] hover:underline"
-                >
-                  <span>{transferMemo}</span>
-                  {renderCopyIcon('memo', true)}
-                </button>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-zinc-500 shrink-0">Nội dung CK</span>
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue('memo', transferMemo, 'nội dung chuyển khoản')
+                }
+                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200/80 font-mono text-[11.5px] font-semibold text-[#12489B] hover:bg-blue-100/70"
+              >
+                <span className="break-all text-left">{transferMemo}</span>
+                {renderCopyIcon('memo', true)}
+              </button>
             </div>
           </div>
         </div>

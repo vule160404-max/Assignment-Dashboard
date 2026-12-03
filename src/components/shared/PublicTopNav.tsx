@@ -1,4 +1,5 @@
-import { ArrowUpRight, BookOpen, LogIn, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpRight, BookOpen, LogIn, Menu, ShieldCheck, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'samples';
@@ -36,6 +37,7 @@ export function PublicTopNav({
   onOpenSamples,
   onSelectAdmin,
 }: PublicTopNavProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isHome = activeNav === 'home';
 
   const navLinkClass = (active: boolean) =>
@@ -137,7 +139,7 @@ export function PublicTopNav({
           <button
             type="button"
             onClick={onOpenOrder}
-            className={`btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shadow-[0_1px_2px_rgba(11,37,89,0.12)] transition-colors cursor-pointer ${
+            className={`btn-press inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shadow-[0_1px_2px_rgba(11,37,89,0.12)] transition-colors cursor-pointer ${
               activeNav === 'order'
                 ? 'bg-[#12489B] text-white'
                 : 'bg-[#0B2559] hover:bg-[#12489B] text-white'
@@ -146,64 +148,93 @@ export function PublicTopNav({
             <span>Đặt bài ngay</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
+            className="lg:hidden btn-press p-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
         </div>
       </div>
 
-      {/* Compact Mobile Bar (wrap cleanly with zero right-edge clipping) */}
-      <div className="lg:hidden border-t border-slate-100 bg-white/95">
-        <div className="max-w-7xl mx-auto px-3 py-2 flex flex-wrap items-center justify-center gap-1 text-[11.5px] font-medium">
-          <button
-            type="button"
-            onClick={onGoHome}
-            className={`shrink-0 px-2.5 py-1.5 rounded-lg transition-colors ${
-              activeNav === 'home' ? 'bg-[#0B2559] text-white font-semibold' : 'text-slate-600'
-            }`}
-          >
-            Trang chủ
-          </button>
-          <button
-            type="button"
-            onClick={onOpenLookup}
-            className={`shrink-0 px-2.5 py-1.5 rounded-lg transition-colors ${
-              activeNav === 'lookup' ? 'bg-[#0B2559] text-white font-semibold' : 'text-slate-600'
-            }`}
-          >
-            Tra cứu
-          </button>
-          <button
-            type="button"
-            onClick={onOpenChecker}
-            className={`shrink-0 px-2.5 py-1.5 rounded-lg transition-colors ${
-              activeNav === 'checker' ? 'bg-[#0B2559] text-white font-semibold' : 'text-slate-600'
-            }`}
-          >
-            Check AI
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSamples}
-            className={`shrink-0 px-2.5 py-1.5 rounded-lg transition-colors ${
-              activeNav === 'samples' ? 'bg-[#0B2559] text-white font-semibold' : 'text-slate-600'
-            }`}
-          >
-            Bài mẫu
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToHomeSection('cam-ket', onGoHome, isHome)}
-            className="shrink-0 px-2.5 py-1.5 rounded-lg text-slate-600"
-          >
-            Cam kết
-          </button>
-          <button
-            type="button"
-            onClick={onSelectAdmin}
-            className="sm:hidden shrink-0 px-2.5 py-1.5 rounded-lg text-slate-600"
-          >
-            Đăng nhập
-          </button>
+      {/* Collapsible Mobile Nav Drawer (keeps header clean 64px single-row on mobile) */}
+      {mobileMenuOpen && (
+        <div className="lg:hidden border-t border-slate-100 bg-white px-4 py-3 space-y-1.5 shadow-sm">
+          <div className="grid grid-cols-2 gap-1.5 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onGoHome();
+              }}
+              className={`px-3 py-2 rounded-lg text-left ${
+                activeNav === 'home' ? 'bg-[#0B2559] text-white font-semibold' : 'bg-slate-50 text-slate-700'
+              }`}
+            >
+              Trang chủ
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenLookup();
+              }}
+              className={`px-3 py-2 rounded-lg text-left ${
+                activeNav === 'lookup' ? 'bg-[#0B2559] text-white font-semibold' : 'bg-slate-50 text-slate-700'
+              }`}
+            >
+              Tra cứu đơn
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenChecker();
+              }}
+              className={`px-3 py-2 rounded-lg text-left ${
+                activeNav === 'checker' ? 'bg-[#0B2559] text-white font-semibold' : 'bg-slate-50 text-slate-700'
+              }`}
+            >
+              Check AI Free
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenSamples();
+              }}
+              className={`px-3 py-2 rounded-lg text-left ${
+                activeNav === 'samples' ? 'bg-[#0B2559] text-white font-semibold' : 'bg-slate-50 text-slate-700'
+              }`}
+            >
+              Bài mẫu
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                scrollToHomeSection('cam-ket', onGoHome, isHome);
+              }}
+              className="px-3 py-2 rounded-lg text-left bg-slate-50 text-slate-700"
+            >
+              Gói cam kết
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onSelectAdmin();
+              }}
+              className="px-3 py-2 rounded-lg text-left bg-slate-50 text-slate-700 font-semibold"
+            >
+              Đăng nhập Quản trị
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </header>
   );
 }

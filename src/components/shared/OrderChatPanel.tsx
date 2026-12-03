@@ -75,9 +75,9 @@ export function OrderChatPanel({
         </span>
       </div>
 
-      <div className="p-4 space-y-3 max-h-72 min-h-[190px] overflow-y-auto bg-[#FAFAFA]">
+      <div className="p-4 space-y-3 max-h-72 min-h-[120px] overflow-y-auto bg-[#FAFAFA]">
         {messages.length === 0 ? (
-          <div className="py-8 px-4 text-center text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+          <div className="py-5 px-4 text-center text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
             Chưa có tin nhắn nào trong 48 giờ qua. Nhắn tin ngay để trao đổi trực tiếp, tránh trôi tin trên Zalo.
           </div>
         ) : (
@@ -133,7 +133,7 @@ export function OrderChatPanel({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={FIELD_LIMITS.messageBodyMax}
-          placeholder="Nhập nội dung trao đổi (lưu 48h)..."
+          placeholder="Nhập tin nhắn (lưu 48h)..."
           className="flex-1 min-w-0 px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B] transition-colors"
         />
         <button

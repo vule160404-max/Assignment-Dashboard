@@ -793,28 +793,32 @@ export function ClientPortalView({
             )}
 
             {/* Order Focal Header & 6-Stage Progress */}
-            <section className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1.5 min-w-0">
+            <section className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+                <div className="space-y-1.5 min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap text-xs text-zinc-600">
                     <span className="font-mono font-semibold text-[#12489B]">
                       #{portal.orderCode}
                     </span>
                     <span aria-hidden="true" className="text-zinc-300">·</span>
                     <span>{portal.subject}</span>
-                    <span aria-hidden="true" className="text-zinc-300">·</span>
-                    <span className="font-mono tabular-nums">
-                      {portal.wordCount.toLocaleString('vi-VN')} từ
-                    </span>
+                    {portal.wordCount > 0 && (
+                      <>
+                        <span aria-hidden="true" className="text-zinc-300">·</span>
+                        <span className="font-mono tabular-nums">
+                          {portal.wordCount.toLocaleString('vi-VN')} từ
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true" className="text-zinc-300">·</span>
                     <span>Trích dẫn {portal.citationStyle}</span>
                   </div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
                     {portal.topic}
                   </h1>
                 </div>
 
-                <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                <div className="flex flex-col items-start md:items-end gap-1.5 shrink-0">
                   <DeadlineBadge
                     deadlineAt={portal.deadlineAt}
                     nowMs={nowMs}
@@ -875,8 +879,8 @@ export function ClientPortalView({
                 </div>
 
                 {portal.publicStatusNote && (
-                  <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl px-4 py-3 text-sm text-slate-800 max-w-[65ch]">
-                    <span className="text-xs font-semibold text-zinc-500 block mb-0.5">
+                  <div className="w-full bg-blue-50/50 border border-blue-200/70 rounded-xl px-4 py-3 text-sm text-slate-800">
+                    <span className="text-xs font-semibold text-[#12489B] block mb-0.5">
                       Ghi chú tiến độ mới nhất từ người viết
                     </span>
                     {portal.publicStatusNote}
@@ -917,7 +921,7 @@ export function ClientPortalView({
                   );
                   return (
                 <section className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h2 className="text-sm font-semibold text-slate-900">
                       Tài liệu & Bài làm ({visibleAttachments.length})
                     </h2>
@@ -952,75 +956,76 @@ export function ClientPortalView({
                         return (
                           <div
                             key={att.id}
-                            className="hover-row p-3.5 bg-white flex flex-wrap items-center justify-between gap-3"
+                            className="hover-row p-4 bg-white space-y-2.5"
                           >
-                            <div className="flex items-start gap-3 min-w-0">
-                              <FileText className="w-4 h-4 text-zinc-400 mt-0.5 shrink-0" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <p className="text-sm font-medium text-slate-900 truncate">
-                                    {att.name}
-                                  </p>
-                                  {isDeliverable && (
-                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                                      Bản mới nhất
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-xs text-zinc-500 mt-0.5">
-                                  {CATEGORY_LABELS[att.category]}
-                                  {att.sizeBytes > 0 && ` · ${formatBytes(att.sizeBytes)}`}
-                                  {att.category === 'turnitin' &&
-                                    ` · Xem đến trang ${(att.turnitinScorePage || 1) + 2}`}
-                                  {locked &&
-                                    ((att.previewMaxPages || 2) >= 999
-                                      ? ' · Khóa tải (xem rõ toàn bộ)'
-                                      : att.mimeType.startsWith('image/') ||
-                                        /\.(png|jpe?g|webp|gif)$/i.test(att.name)
-                                      ? ' · Khóa tải (xem trước Poster có dấu mờ)'
-                                      : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <FileText className="w-4 h-4 text-[#12489B] mt-0.5 shrink-0" />
+                              <div className="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-semibold text-slate-900 break-all">
+                                  {att.name}
                                 </p>
+                                {isDeliverable && (
+                                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                    Bản mới nhất
+                                  </span>
+                                )}
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewAttachment(att)}
-                                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg whitespace-nowrap"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                Xem trước
-                              </button>
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 pl-6">
+                              <p className="text-xs text-zinc-500">
+                                {CATEGORY_LABELS[att.category]}
+                                {att.sizeBytes > 0 && ` · ${formatBytes(att.sizeBytes)}`}
+                                {att.category === 'turnitin' &&
+                                  ` · Xem đến trang ${(att.turnitinScorePage || 1) + 2}`}
+                                {locked &&
+                                  ((att.previewMaxPages || 2) >= 999
+                                    ? ' · Khóa tải (xem rõ toàn bộ)'
+                                    : att.mimeType.startsWith('image/') ||
+                                      /\.(png|jpe?g|webp|gif)$/i.test(att.name)
+                                    ? ' · Khóa tải (xem trước Poster có dấu mờ)'
+                                    : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
+                              </p>
 
-                              {locked && (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#D97706] bg-amber-50 border border-amber-200 rounded-lg whitespace-nowrap">
-                                  <Lock className="w-3 h-3" />
-                                  Chờ thanh toán
-                                </span>
-                              )}
-
-                              {!locked && Boolean(downloadHref) && (
-                                <a
-                                  href={downloadHref}
-                                  target={downloadTarget}
-                                  rel="noopener noreferrer"
-                                  download={downloadName}
-                                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewAttachment(att)}
+                                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg whitespace-nowrap"
                                 >
-                                  {att.sourceType === 'url' ? (
-                                    <>
-                                      <ExternalLink className="w-3.5 h-3.5" />
-                                      Mở link
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Download className="w-3.5 h-3.5" />
-                                      Tải xuống
-                                    </>
-                                  )}
-                                </a>
-                              )}
+                                  <Eye className="w-3.5 h-3.5" />
+                                  Xem trước
+                                </button>
+
+                                {locked && (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#D97706] bg-amber-50 border border-amber-200 rounded-lg whitespace-nowrap">
+                                    <Lock className="w-3 h-3" />
+                                    Chờ thanh toán
+                                  </span>
+                                )}
+
+                                {!locked && Boolean(downloadHref) && (
+                                  <a
+                                    href={downloadHref}
+                                    target={downloadTarget}
+                                    rel="noopener noreferrer"
+                                    download={downloadName}
+                                    className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
+                                  >
+                                    {att.sourceType === 'url' ? (
+                                      <>
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        Mở link
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Download className="w-3.5 h-3.5" />
+                                        Tải xuống
+                                      </>
+                                    )}
+                                  </a>
+                                )}
+                              </div>
                             </div>
                           </div>
                         );
@@ -1033,7 +1038,7 @@ export function ClientPortalView({
 
                 {/* Revision Request Section */}
                 <section className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">
                         Yêu cầu chỉnh sửa (Revision)
@@ -1045,7 +1050,7 @@ export function ClientPortalView({
                     <button
                       type="button"
                       onClick={() => setShowRevisionForm((v) => !v)}
-                      className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#0F172A] text-white rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
+                      className="btn-press self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#0F172A] text-white rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Yêu cầu sửa
@@ -1126,10 +1131,15 @@ export function ClientPortalView({
                     </div>
                   )}
                 </section>
+                <OrderChatPanel
+                  orderCode={portal.orderCode}
+                  senderRole="client"
+                  senderName={displayName}
+                />
               </div>
 
-              {/* Right Column: Payment QR & 48h Live Chat */}
-              <div className="lg:col-span-5 space-y-6">
+              {/* Right Column: Sticky Payment QR & Balance */}
+              <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-6">
                 <PaymentQrCard
                   orderCode={portal.orderCode}
                   totalAmount={portal.totalAmount}
@@ -1138,12 +1148,6 @@ export function ClientPortalView({
                   paymentStatus={effectivePaymentStatus}
                   bankSnapshot={portal.bankSnapshot}
                   onToast={onToast}
-                />
-
-                <OrderChatPanel
-                  orderCode={portal.orderCode}
-                  senderRole="client"
-                  senderName={displayName}
                 />
               </div>
             </div>

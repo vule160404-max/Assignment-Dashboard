@@ -22,7 +22,7 @@ export function FloatingSupportDock() {
 
   return (
     <div
-      className="fixed right-3 sm:right-5 bottom-4 sm:bottom-6 z-[90] flex flex-col items-center gap-2.5 select-none"
+      className="hidden sm:flex fixed right-5 bottom-6 z-[90] flex-col items-center gap-2.5 select-none"
       aria-label="Kênh liên hệ hỗ trợ trực tuyến"
     >
       {/* ZALO FLOATING BUTTON */}
