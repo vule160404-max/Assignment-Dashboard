@@ -64,6 +64,7 @@ import {
 import { PaymentQrCard } from './PaymentQrCard';
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
+const ACTIVE_PASSCODE_SESSION_KEY = 'assigntrack_client_active_passcode_v1';
 
 function loadRecentOrderCodes(): string[] {
   try {
@@ -122,10 +123,22 @@ export function ClientPortalView({
   onOpenOrderModal,
   onToast,
 }: ClientPortalViewProps) {
-  const [codeInput, setCodeInput] = useState(initialOrderCode);
-  const [activeCode, setActiveCode] = useState(
-    initialOrderCode ? normalizeOrderCode(initialOrderCode) : ''
-  );
+  const [codeInput, setCodeInput] = useState(() => {
+    if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
+    try {
+      return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [activeCode, setActiveCode] = useState(() => {
+    if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
+    try {
+      return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [recentCodes, setRecentCodes] = useState<string[]>(loadRecentOrderCodes);
   const [portal, setPortal] = useState<TrackingPortalRecord | null>(null);
   const [serverPaymentStatus, setServerPaymentStatus] =
@@ -165,8 +178,7 @@ export function ClientPortalView({
 
   // Keep dedicated URL path and SEO title synchronized with active tab
   useEffect(() => {
-    const activeOrderParam = homeTab === 'lookup' ? activeCode : '';
-    const targetPath = buildClientTabPath(homeTab, activeOrderParam);
+    const targetPath = buildClientTabPath(homeTab);
     const currentFull = window.location.pathname + window.location.search;
     if (currentFull !== targetPath && window.location.pathname !== '/dat-bai') {
       window.history.replaceState({}, '', targetPath);
@@ -188,15 +200,13 @@ export function ClientPortalView({
       });
     } else {
       syncDocumentSeoMeta({
-        title: activeCode
-          ? `Đơn hàng ${activeCode} — Theo dõi tiến độ | AssignTrack`
-          : 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignTrack',
+        title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignTrack',
         description:
           'Theo dõi trực tuyến 6 mốc tiến độ bài làm, xem bản nháp, tải báo cáo Turnitin và thanh toán minh bạch.',
         canonicalUrl: getCanonicalClientUrl('lookup'),
       });
     }
-  }, [homeTab, activeCode]);
+  }, [homeTab]);
 
   const setHomeTab = (nextTab: ClientPortalTab) => {
     const changed = nextTab !== homeTab;
@@ -316,11 +326,12 @@ export function ClientPortalView({
       }
       setActiveCode(normalized);
       rememberOrderCode(normalized);
-      window.history.replaceState(
-        {},
-        '',
-        buildClientTabPath('lookup', normalized)
-      );
+      try {
+        sessionStorage.setItem(ACTIVE_PASSCODE_SESSION_KEY, normalized);
+      } catch {
+        // ignore storage errors
+      }
+      window.history.replaceState({}, '', buildClientTabPath('lookup'));
     } catch (err) {
       let detail = '';
       if (err instanceof Error && err.message) {
@@ -364,6 +375,11 @@ export function ClientPortalView({
     setActiveCode('');
     setPortal(null);
     setLookupError('');
+    try {
+      sessionStorage.removeItem(ACTIVE_PASSCODE_SESSION_KEY);
+    } catch {
+      // ignore storage errors
+    }
     window.history.replaceState({}, '', buildClientTabPath('lookup'));
   };
 

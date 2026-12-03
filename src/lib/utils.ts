@@ -171,18 +171,10 @@ function randomCodeSuffix(length = 4): string {
 export function generateOrderCode(existingCodes: string[]): string {
   const year = new Date().getFullYear();
   const prefix = `ASG-${year}-`;
-  let maxSeq = 0;
-  for (const c of existingCodes) {
-    if (c.startsWith(prefix)) {
-      const rest = c.slice(prefix.length).split('-')[0];
-      const n = Number.parseInt(rest, 10);
-      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
-    }
-  }
-  const next = String(maxSeq + 1).padStart(3, '0');
-  let candidate = `${prefix}${next}-${randomCodeSuffix(4)}`;
+  // High-entropy 10-char cryptographic passcode (no sequential enumeration, fits 32-char limit & VietQR memo)
+  let candidate = `${prefix}${randomCodeSuffix(5)}-${randomCodeSuffix(5)}`;
   while (existingCodes.includes(candidate)) {
-    candidate = `${prefix}${next}-${randomCodeSuffix(4)}`;
+    candidate = `${prefix}${randomCodeSuffix(5)}-${randomCodeSuffix(5)}`;
   }
   return candidate;
 }

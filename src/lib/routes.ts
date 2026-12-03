@@ -163,12 +163,9 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
   };
 }
 
-export function buildClientTabPath(tab: ClientPortalTab, orderCode?: string): string {
+export function buildClientTabPath(tab: ClientPortalTab, _orderCode?: string): string {
   if (tab === 'order') return '/dat-bai';
   if (tab === 'checker') return '/check-ai';
-  if (orderCode) {
-    return `/tra-cuu?code=${encodeURIComponent(orderCode)}`;
-  }
   return '/tra-cuu';
 }
 
