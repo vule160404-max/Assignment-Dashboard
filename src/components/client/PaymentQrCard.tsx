@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Copy, QrCode } from 'lucide-react';
+import { Check, CheckCircle2, Copy, QrCode, ShieldCheck, Unlock } from 'lucide-react';
 import { buildVietQrUrl, copyTextToClipboard, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
 import { PaymentStatus, TrackingPortalRecord } from '../../types/domain';
 
@@ -10,6 +10,12 @@ interface PaymentQrCardProps {
   paidAmount: number;
   paymentStatus: PaymentStatus;
   bankSnapshot: TrackingPortalRecord['bankSnapshot'];
+  confirmedAt?: string | null;
+  latestTx?: {
+    amount: number;
+    gateway: string;
+    transactionDate?: string;
+  } | null;
   onToast?: (msg: string) => void;
 }
 
@@ -20,6 +26,8 @@ export function PaymentQrCard({
   paidAmount,
   paymentStatus,
   bankSnapshot,
+  confirmedAt,
+  latestTx,
   onToast,
 }: PaymentQrCardProps) {
   const [copiedKey, setCopiedKey] = useState<string>('');
@@ -143,11 +151,55 @@ export function PaymentQrCard({
       </div>
 
       {paymentStatus === 'fully_paid' ? (
-        <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-3.5 flex items-center gap-2.5 text-xs text-[#16A34A]">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span className="font-medium">
-            Đơn hàng đã hoàn tất thanh toán. Toàn bộ tài liệu đã được mở khóa.
-          </span>
+        <div className="payment-success-enter bg-gradient-to-b from-emerald-50/90 to-white border border-emerald-200 rounded-xl p-5 flex flex-col items-center text-center gap-3.5">
+          <div className="relative flex items-center justify-center w-14 h-14">
+            <span
+              aria-hidden="true"
+              className="payment-ring-pulse absolute inset-0 rounded-full bg-emerald-400/25"
+            />
+            <div className="payment-check-pop relative w-14 h-14 rounded-full bg-[#16A34A] text-white flex items-center justify-center shadow-sm">
+              <CheckCircle2 className="w-7 h-7" />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <p className="text-base font-bold text-emerald-950">
+              Thanh toán hoàn tất 100%
+            </p>
+            <p className="text-xs text-emerald-700 leading-relaxed max-w-xs">
+              Đơn #{orderCode} đã hết công nợ. Toàn bộ tài liệu &amp; bài làm đã được mở khóa tải xuống.
+            </p>
+          </div>
+
+          <div className="w-full bg-white border border-emerald-200/80 rounded-lg p-3 space-y-2 text-xs text-left">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-500">Trạng thái</span>
+              <span className="inline-flex items-center gap-1 font-semibold text-[#16A34A]">
+                <Unlock className="w-3.5 h-3.5" />
+                Đã mở khóa tải xuống
+              </span>
+            </div>
+            {latestTx && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Giao dịch gần nhất</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                  +{formatVnd(latestTx.amount)} · {latestTx.gateway}
+                </span>
+              </div>
+            )}
+            {confirmedAt && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Thời gian xác nhận</span>
+                <span className="font-mono text-slate-700 tabular-nums">
+                  {new Date(confirmedAt).toLocaleString('vi-VN')}
+                </span>
+              </div>
+            )}
+            <div className="pt-1.5 border-t border-emerald-100 flex items-center gap-1.5 text-[11px] text-emerald-800">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+              <span>Cảm ơn bạn đã tin tưởng sử dụng AssignTrack.</span>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="bg-zinc-50/90 border border-zinc-200/80 rounded-xl p-4 flex flex-col items-center gap-4">

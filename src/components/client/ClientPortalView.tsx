@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   Bookmark,
   CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
   Eye,
@@ -16,6 +17,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -90,6 +92,60 @@ function saveRecentOrderCodes(codes: string[]): void {
     // ignore storage errors
   }
 }
+
+const PAID_LOOKUP_LOCK_WINDOW_MS = 15 * 60 * 1000;
+const PAID_LOCK_STORAGE_PREFIX = 'assigntrack_paid_lock_at_';
+
+function resolvePaidLockStartMs(
+  orderCode: string,
+  confirmedAt?: string | null
+): number {
+  if (confirmedAt) {
+    const parsed = Date.parse(confirmedAt);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      try {
+        localStorage.setItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`, String(parsed));
+      } catch {
+        // ignore storage errors
+      }
+      return parsed;
+    }
+  }
+  try {
+    const stored = localStorage.getItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`);
+    if (stored) {
+      const parsed = Number(stored);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+    const now = Date.now();
+    localStorage.setItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`, String(now));
+    return now;
+  } catch {
+    return Date.now();
+  }
+}
+
+function formatCountdownMmSs(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+const CELEBRATION_CONFETTI = [
+  { left: '8%', color: '#16A34A', x: '-28px', y: '145px', rot: '-210deg', delay: '0ms', dur: '1500ms' },
+  { left: '16%', color: '#12489B', x: '22px', y: '165px', rot: '190deg', delay: '60ms', dur: '1650ms' },
+  { left: '25%', color: '#F59E0B', x: '-18px', y: '135px', rot: '260deg', delay: '120ms', dur: '1450ms' },
+  { left: '34%', color: '#10B981', x: '30px', y: '170px', rot: '-180deg', delay: '40ms', dur: '1700ms' },
+  { left: '44%', color: '#2563EB', x: '-22px', y: '155px', rot: '220deg', delay: '90ms', dur: '1550ms' },
+  { left: '54%', color: '#16A34A', x: '26px', y: '160px', rot: '-240deg', delay: '20ms', dur: '1600ms' },
+  { left: '63%', color: '#F59E0B', x: '-30px', y: '150px', rot: '170deg', delay: '110ms', dur: '1500ms' },
+  { left: '72%', color: '#10B981', x: '18px', y: '175px', rot: '-200deg', delay: '50ms', dur: '1680ms' },
+  { left: '82%', color: '#12489B', x: '-24px', y: '140px', rot: '230deg', delay: '140ms', dur: '1520ms' },
+  { left: '91%', color: '#16A34A', x: '20px', y: '160px', rot: '-160deg', delay: '70ms', dur: '1620ms' },
+];
 
 export type ClientPortalTab = 'order' | 'lookup' | 'checker';
 
@@ -226,14 +282,17 @@ export function ClientPortalView({
   const [showRevisionForm, setShowRevisionForm] = useState(false);
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
-  const [payPersonalStatus, setPayPersonalStatus] =
-    useState<PayPersonalOrderStatusDto | null>(null);
+  const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
+  const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
+  const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
 
   useEffect(() => {
     if (!activeCode) {
       setPortal(null);
       setRevisions([]);
-      setPayPersonalStatus(null);
+      setServerPaymentStatus(null);
+      setShowCelebrationBurst(false);
+      prevFullyPaidRef.current = null;
       return;
     }
 
@@ -259,38 +318,6 @@ export function ClientPortalView({
       unsubRevs();
     };
   }, [activeCode]);
-
-  // Poll Pay Personal payment confirmation status every 6s until order is fully paid
-  useEffect(() => {
-    if (!activeCode || !portal) return;
-    let cancelled = false;
-    const poll = async () => {
-      const status = await fetchOrderPayPersonalStatus(activeCode);
-      if (!cancelled && status) {
-        setPayPersonalStatus((prev) => {
-          if (status.paidConfirmed && !prev?.paidConfirmed) {
-            onToast(
-              'Đã xác nhận chuyển khoản thành công! Toàn bộ bài làm đã được mở khóa tải xuống.'
-            );
-          }
-          return status;
-        });
-      }
-    };
-    void poll();
-    if (portal.paymentStatus === 'fully_paid' || payPersonalStatus?.paidConfirmed) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 6000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeCode, portal?.orderCode, portal?.paymentStatus, payPersonalStatus?.paidConfirmed]);
 
   const rememberOrderCode = (code: string) => {
     setRecentCodes((prev) => {
@@ -402,22 +429,35 @@ export function ClientPortalView({
   const autoConfirmedPaid = Boolean(serverPaymentStatus?.paidConfirmed);
   const isFullyPaid =
     portal?.paymentStatus === 'fully_paid' || autoConfirmedPaid;
-  const effectiveStage = autoConfirmedPaid
-    ? 'delivered_revision'
-    : portal?.stage || 'quoted';
-  const effectiveProgressPercent = autoConfirmedPaid
+  const effectiveStage =
+    isFullyPaid && (!portal?.stage || portal.stage === 'awaiting_final_payment')
+      ? 'delivered_revision'
+      : portal?.stage || 'quoted';
+  const effectiveProgressPercent = isFullyPaid
     ? 100
     : portal?.progressPercent ?? 0;
-  const effectiveOrderStatus = autoConfirmedPaid
+  const effectiveOrderStatus = isFullyPaid
     ? 'completed'
     : portal?.orderStatus || 'active';
-  const effectivePaymentStatus = autoConfirmedPaid
+  const effectivePaymentStatus = isFullyPaid
     ? 'fully_paid'
     : portal?.paymentStatus || 'unpaid';
-  const effectivePaidAmount = autoConfirmedPaid
+  const effectivePaidAmount = isFullyPaid
     ? Math.max(portal?.paidAmount || 0, portal?.totalAmount || 0)
     : (portal?.paidAmount || 0) + (serverPaymentStatus?.totalReceived || 0);
   const currentStageMeta = portal ? getStageMeta(effectiveStage) : null;
+
+  const lockStartMs =
+    portal && isFullyPaid
+      ? resolvePaidLockStartMs(portal.orderCode, serverPaymentStatus?.confirmedAt)
+      : null;
+  const remainingLockMs =
+    lockStartMs !== null
+      ? Math.max(0, lockStartMs + PAID_LOOKUP_LOCK_WINDOW_MS - liveTickMs)
+      : PAID_LOOKUP_LOCK_WINDOW_MS;
+  const isLookupLocked = Boolean(portal && isFullyPaid && remainingLockMs <= 0);
+  const isUrgentLock =
+    Boolean(portal && isFullyPaid && remainingLockMs > 0 && remainingLockMs <= 3 * 60 * 1000);
 
   useEffect(() => {
     if (!portal?.orderCode) {
@@ -432,7 +472,9 @@ export function ClientPortalView({
       }
     };
     void poll();
-    if (portal.paymentStatus === 'fully_paid') return;
+    if (portal.paymentStatus === 'fully_paid' || serverPaymentStatus?.paidConfirmed) {
+      return;
+    }
 
     const timer = window.setInterval(() => {
       void poll();
@@ -441,7 +483,40 @@ export function ClientPortalView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [portal?.orderCode, portal?.paymentStatus]);
+  }, [portal?.orderCode, portal?.paymentStatus, serverPaymentStatus?.paidConfirmed]);
+
+  // Trigger celebration confetti & toast when payment transitions to fully_paid live
+  useEffect(() => {
+    if (!portal?.orderCode) return;
+    const prev = prevFullyPaidRef.current;
+    if (prev && prev.code === portal.orderCode && !prev.paid && isFullyPaid) {
+      onToast(
+        'Thanh toán thành công! Toàn bộ bài làm đã được mở khóa. Trang tra cứu sẽ tự khóa sau 15 phút.'
+      );
+      setShowCelebrationBurst(true);
+      const timer = window.setTimeout(() => setShowCelebrationBurst(false), 2400);
+      prevFullyPaidRef.current = { code: portal.orderCode, paid: isFullyPaid };
+      return () => window.clearTimeout(timer);
+    }
+    prevFullyPaidRef.current = { code: portal.orderCode, paid: isFullyPaid };
+  }, [portal?.orderCode, isFullyPaid]);
+
+  // Tick every 1s only when fully paid so the 15-minute lock countdown stays live
+  useEffect(() => {
+    if (!portal?.orderCode || !isFullyPaid) return;
+    setLiveTickMs(Date.now());
+    const timer = window.setInterval(() => {
+      setLiveTickMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [portal?.orderCode, isFullyPaid]);
+
+  // Close any open file preview immediately when the 15-minute lookup lock triggers
+  useEffect(() => {
+    if (isLookupLocked && previewAttachment) {
+      setPreviewAttachment(null);
+    }
+  }, [isLookupLocked, previewAttachment]);
   const displayName = portal ? `Khách đơn #${portal.orderCode}` : 'Khách hàng';
 
   const tabHeroMeta: Record<
@@ -764,6 +839,51 @@ export function ClientPortalView({
             );
           }
 
+          if (isLookupLocked) {
+            return (
+              <div className="surface-enter max-w-xl mx-auto py-8">
+                <section className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs">
+                  <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700">
+                    <Lock className="w-6 h-6" />
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#16A34A] border border-emerald-200">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Đã hoàn tất thanh toán 100%
+                    </span>
+                    <h1 className="text-xl font-bold text-slate-900">
+                      Trang tra cứu đơn #{portal.orderCode} đã tự động khóa
+                    </h1>
+                    <p className="text-sm text-zinc-600 leading-relaxed">
+                      Sau khi thanh toán hết công nợ, hệ thống mở quyền tải tài liệu trong 15 phút và tự động khóa trang tra cứu để bảo vệ bài làm &amp; thông tin cá nhân của bạn.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleResetLookup}
+                      className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#0F172A] text-white rounded-xl hover:bg-slate-800"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Tra cứu mã khác
+                    </button>
+                    <a
+                      href="https://zalo.me/0334438325"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-zinc-100 text-slate-800 rounded-xl hover:bg-zinc-200/80"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Liên hệ hỗ trợ mở lại (Zalo)
+                    </a>
+                  </div>
+                </section>
+              </div>
+            );
+          }
+
           return (
           <div className="surface-enter space-y-6">
             {/* Back + Update Timestamp */}
@@ -781,15 +901,119 @@ export function ClientPortalView({
               </span>
             </div>
 
-            {/* Auto-unlocked banner when Pay Personal webhook confirmed full payment */}
-            {autoConfirmedPaid && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs text-emerald-900">
-                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                <span>
-                  <strong>Đã xác nhận thanh toán tự động qua Pay Personal!</strong>{' '}
-                  Đơn hàng đã chuyển trạng thái hoàn thành và mở khóa tải xuống toàn bộ tài liệu bên dưới.
-                </span>
-              </div>
+            {/* Payment Success Celebration & 15-Minute Auto-Lock Countdown */}
+            {isFullyPaid && (
+              <section className="payment-success-enter relative overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-50/60 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+                {showCelebrationBurst && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-40 overflow-hidden"
+                  >
+                    {CELEBRATION_CONFETTI.map((piece, idx) => (
+                      <span
+                        key={idx}
+                        className="confetti-piece absolute top-2 w-2 h-2.5 rounded-xs"
+                        style={
+                          {
+                            left: piece.left,
+                            backgroundColor: piece.color,
+                            '--confetti-x': piece.x,
+                            '--confetti-y': piece.y,
+                            '--confetti-rot': piece.rot,
+                            '--confetti-delay': piece.delay,
+                            '--confetti-dur': piece.dur,
+                          } as React.CSSProperties
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="relative flex items-center justify-center w-11 h-11 shrink-0">
+                      <span
+                        aria-hidden="true"
+                        className="payment-ring-pulse absolute inset-0 rounded-full bg-emerald-400/25"
+                      />
+                      <div className="payment-check-pop relative w-11 h-11 rounded-full bg-[#16A34A] text-white flex items-center justify-center shadow-xs">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          <Unlock className="w-3 h-3" />
+                          Đã mở khóa toàn bộ tài liệu
+                        </span>
+                        {autoConfirmedPaid && (
+                          <span className="text-[11px] font-medium text-emerald-700">
+                            · Xác nhận tự động
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="text-base sm:text-lg font-bold text-emerald-950 leading-snug">
+                        Thanh toán thành công 100%!
+                      </h2>
+                      <p className="text-xs text-emerald-800/90 leading-relaxed">
+                        Cảm ơn bạn đã hoàn tất thanh toán. Toàn bộ bài làm &amp; tài liệu bên dưới đã sẵn sàng để tải xuống.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-2 shrink-0">
+                    <div
+                      className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold ${
+                        isUrgentLock
+                          ? 'bg-red-50 border-red-200 text-[#DC2626] animate-pulse'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Khóa trang sau</span>
+                      <span className="font-mono text-sm font-bold tabular-nums">
+                        {formatCountdownMmSs(remainingLockMs)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document
+                          .getElementById('order-attachments-section')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="btn-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-2xs whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Tải bài xuống ngay
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="h-1.5 bg-emerald-100 rounded-full overflow-hidden">
+                    <div
+                      className={`progress-fill h-full w-full ${
+                        isUrgentLock ? 'bg-[#DC2626]' : 'bg-[#16A34A]'
+                      }`}
+                      style={{
+                        transform: `scaleX(${Math.max(
+                          0,
+                          Math.min(1, remainingLockMs / PAID_LOOKUP_LOCK_WINDOW_MS)
+                        )})`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-emerald-800/80">
+                    Để bảo mật bài làm, trang tra cứu sẽ tự động khóa sau{' '}
+                    <span className="font-mono font-semibold tabular-nums">
+                      {formatCountdownMmSs(remainingLockMs)}
+                    </span>
+                    . Vui lòng tải toàn bộ tệp về thiết bị trước khi hết thời gian.
+                  </p>
+                </div>
+              </section>
             )}
 
             {/* Order Focal Header & 6-Stage Progress */}
@@ -843,7 +1067,11 @@ export function ClientPortalView({
 
                 <div className="h-2 bg-zinc-100 rounded-full overflow-hidden">
                   <div
-                    className="progress-fill h-full w-full bg-[#12489B]"
+                    className={`progress-fill h-full w-full ${
+                      isFullyPaid
+                        ? 'bg-gradient-to-r from-[#12489B] to-[#16A34A]'
+                        : 'bg-[#12489B]'
+                    }`}
                     style={{ transform: `scaleX(${effectiveProgressPercent / 100})` }}
                   />
                 </div>
@@ -855,8 +1083,9 @@ export function ClientPortalView({
                     const isCurrent = st.step === currentStep;
                     let stepCardClass = 'bg-white border-zinc-100 text-zinc-400';
                     if (isCurrent) {
-                      stepCardClass =
-                        'bg-blue-50/80 border-[#12489B]/40 text-[#12489B] font-semibold';
+                      stepCardClass = isFullyPaid
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
+                        : 'bg-blue-50/80 border-[#12489B]/40 text-[#12489B] font-semibold';
                     } else if (done) {
                       stepCardClass = 'bg-zinc-50 border-zinc-200 text-slate-800';
                     }
@@ -866,9 +1095,9 @@ export function ClientPortalView({
                         className={`px-2.5 py-2 rounded-lg border text-xs transition-colors ${stepCardClass}`}
                       >
                         <div className="flex items-center gap-1.5">
-                          {done && !isCurrent && (
+                          {(done && !isCurrent) || (isCurrent && isFullyPaid) ? (
                             <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                          )}
+                          ) : null}
                           <span className="truncate">
                             {st.step}. {st.shortLabel}
                           </span>
@@ -920,7 +1149,12 @@ export function ClientPortalView({
                     (att) => !att.isBackup
                   );
                   return (
-                <section className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
+                <section
+                  id="order-attachments-section"
+                  className={`bg-white border rounded-xl p-5 space-y-4 transition-colors ${
+                    isFullyPaid ? 'border-emerald-200/90' : 'border-zinc-200'
+                  }`}
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h2 className="text-sm font-semibold text-slate-900">
                       Tài liệu & Bài làm ({visibleAttachments.length})
@@ -969,6 +1203,12 @@ export function ClientPortalView({
                                     Bản mới nhất
                                   </span>
                                 )}
+                                {att.isPaymentLocked && isFullyPaid && (
+                                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100/80 text-emerald-800 border border-emerald-200 shrink-0">
+                                    <Unlock className="w-3 h-3" />
+                                    Đã mở khóa
+                                  </span>
+                                )}
                               </div>
                             </div>
 
@@ -1010,7 +1250,11 @@ export function ClientPortalView({
                                     target={downloadTarget}
                                     rel="noopener noreferrer"
                                     download={downloadName}
-                                    className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
+                                    className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white rounded-lg whitespace-nowrap ${
+                                      att.isPaymentLocked && isFullyPaid
+                                        ? 'bg-[#16A34A] hover:bg-[#15803D] shadow-2xs'
+                                        : 'bg-[#12489B] hover:bg-[#0B2559]'
+                                    }`}
                                   >
                                     {att.sourceType === 'url' ? (
                                       <>
@@ -1037,7 +1281,12 @@ export function ClientPortalView({
                 })()}
 
                 {/* Revision Request Section */}
-                <section className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
+                <section
+                  id="order-attachments-section"
+                  className={`bg-white border rounded-xl p-5 space-y-4 transition-colors ${
+                    isFullyPaid ? 'border-emerald-200/90' : 'border-zinc-200'
+                  }`}
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">
@@ -1147,6 +1396,8 @@ export function ClientPortalView({
                   paidAmount={effectivePaidAmount}
                   paymentStatus={effectivePaymentStatus}
                   bankSnapshot={portal.bankSnapshot}
+                  confirmedAt={serverPaymentStatus?.confirmedAt}
+                  latestTx={serverPaymentStatus?.latestTx}
                   onToast={onToast}
                 />
               </div>

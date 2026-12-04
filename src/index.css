@@ -200,6 +200,88 @@
   animation: tabPanelIn 200ms var(--ease-out) both;
 }
 
+/* Payment success celebration & unlock micro-interactions */
+@keyframes paymentBannerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.payment-success-enter {
+  animation: paymentBannerIn 380ms var(--ease-out) both;
+}
+
+@keyframes paymentCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.payment-check-pop {
+  animation: paymentCheckPop 420ms var(--ease-out) both;
+}
+
+@keyframes paymentRingPulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.payment-ring-pulse {
+  animation: paymentRingPulse 1.8s var(--ease-out) 2;
+}
+
+@keyframes confettiDrop {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) rotate(0deg) scale(0.9);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-x, 24px), var(--confetti-y, 160px), 0) rotate(var(--confetti-rot, 240deg)) scale(0.85);
+  }
+}
+
+.confetti-piece {
+  animation: confettiDrop var(--confetti-dur, 1600ms) cubic-bezier(0.22, 1, 0.36, 1) var(--confetti-delay, 0ms) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .payment-success-enter,
+  .payment-check-pop,
+  .payment-ring-pulse,
+  .confetti-piece {
+    animation: none !important;
+  }
+}
+
 /* Atmospheric light surface for Client Portal landing & lookup */
 .client-ambient-bg {
   background-color: #f8fafc;
