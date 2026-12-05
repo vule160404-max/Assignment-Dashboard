@@ -1,11 +1,28 @@
 import JSZip from 'jszip';
 
+export type ParagraphSkipReason =
+  | 'table'
+  | 'formula'
+  | 'toc_or_textbox'
+  | 'footnote_or_field'
+  | 'inline_drawing';
+
+export interface ProtectedXmlFlags {
+  inSdt?: boolean;
+  inTextbox?: boolean;
+  inTable?: boolean;
+  hasFootnoteOrEndnote?: boolean;
+  hasDrawing?: boolean;
+  hasDynamicField?: boolean;
+}
+
 export interface WordParagraph {
   index: number;
   text: string;
   isHeading: boolean;
   isEmpty: boolean;
-  skipReason?: 'table' | 'formula';
+  skipReason?: ParagraphSkipReason;
+  protectedFlags?: ProtectedXmlFlags;
 }
 
 export interface ParsedWordDocument {
@@ -38,6 +55,7 @@ export interface DiffPart {
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const MATH_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+export const MAX_DOCX_XML_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB anti-Zip-Bomb ceiling
 
 const LATEX_MATH_CMD_RE =
   /\\(?:frac|dfrac|tfrac|sum|int|iint|iiint|oint|prod|sqrt|lim|sup|inf|max|min|infty|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Sigma|Phi|Psi|Omega|partial|nabla|cdot|times|div|pm|mp|leq|geq|neq|approx|equiv|sim|propto|in|notin|subset|subseteq|supset|cup|cap|forall|exists|implies|iff|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow|mathbb|mathcal|mathbf|mathrm|text|begin\{(?:equation|align|gather|multline|matrix|pmatrix|bmatrix|vmatrix|cases|array)\*?\})/;
@@ -96,12 +114,40 @@ function getAncestorTableCellCount(pNode: Element): number {
     const el = curr as Element;
     const local = el.localName || el.nodeName.replace(/^.*:/, '');
     if (local === 'tbl') {
-      return el.getElementsByTagNameNS(WORD_NS, 'tc').length ||
+      const cells =
+        el.getElementsByTagNameNS(WORD_NS, 'tc').length ||
         el.getElementsByTagName('w:tc').length;
+      return Math.max(1, cells);
     }
     curr = curr.parentNode;
   }
   return 0;
+}
+
+function hasAncestorLocalName(pNode: Element, targetNames: Set<string>): boolean {
+  let curr: Node | null = pNode.parentNode;
+  while (curr && curr.nodeType === 1) {
+    const el = curr as Element;
+    const local = el.localName || el.nodeName.replace(/^.*:/, '');
+    if (targetNames.has(local)) {
+      return true;
+    }
+    if (local === 'body') break;
+    curr = curr.parentNode;
+  }
+  return false;
+}
+
+function hasDescendantWordElement(pNode: Element, localNames: string[]): boolean {
+  for (const name of localNames) {
+    if (
+      pNode.getElementsByTagNameNS(WORD_NS, name).length > 0 ||
+      pNode.getElementsByTagName(`w:${name}`).length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function paragraphContainsWordMath(pNode: Element): boolean {
@@ -143,7 +189,28 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
     throw new Error('Tệp .docx không hợp lệ (thiếu word/document.xml).');
   }
 
-  const xmlText = await docEntry.async('string');
+  // SEC-11: Pre-check uncompressed byte size of word/document.xml before UTF-16 string decode to block Zip Bombs
+  const internalZipMeta = (
+    docEntry as unknown as { _data?: { uncompressedSize?: number } }
+  )._data;
+  if (
+    internalZipMeta &&
+    typeof internalZipMeta.uncompressedSize === 'number' &&
+    internalZipMeta.uncompressedSize > MAX_DOCX_XML_UNCOMPRESSED_BYTES
+  ) {
+    throw new Error(
+      'Tệp .docx có dữ liệu XML giải nén vượt quá giới hạn an toàn 15 MB (chặn nguy cơ Zip Bomb).'
+    );
+  }
+
+  const xmlBytes = await docEntry.async('uint8array');
+  if (xmlBytes.byteLength > MAX_DOCX_XML_UNCOMPRESSED_BYTES) {
+    throw new Error(
+      'Tệp .docx có dữ liệu XML giải nén vượt quá giới hạn an toàn 15 MB (chặn nguy cơ Zip Bomb).'
+    );
+  }
+
+  const xmlText = new TextDecoder('utf-8').decode(xmlBytes);
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
   const parseErr = xmlDoc.querySelector('parsererror');
@@ -158,17 +225,26 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
     throw new Error('Không tìm thấy phần thân văn bản trong file Word.');
   }
 
+  const sdtAncestors = new Set(['sdt', 'sdtContent']);
+  const txbxAncestors = new Set(['txbxContent']);
+
   const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, 'p'));
   const paragraphs: WordParagraph[] = pNodes.map((pNode, index) => {
     const pStyleNode = pNode.getElementsByTagNameNS(WORD_NS, 'pStyle')[0];
-    const styleVal = (pStyleNode?.getAttribute('w:val') || pStyleNode?.getAttribute('val') || '').toLowerCase();
+    const styleVal = (
+      pStyleNode?.getAttribute('w:val') ||
+      pStyleNode?.getAttribute('val') ||
+      ''
+    ).toLowerCase();
 
     const tNodes = Array.from(pNode.getElementsByTagNameNS(WORD_NS, 't'));
     const rawText = tNodes.map((t) => t.textContent || '').join('');
     const normalized = rawText.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
 
     const looksLikeHeadingStyle =
-      styleVal.includes('heading') || styleVal.includes('title') || styleVal.includes('subtitle');
+      styleVal.includes('heading') ||
+      styleVal.includes('title') ||
+      styleVal.includes('subtitle');
     const looksLikeShortTitle =
       normalized.length > 0 &&
       normalized.length <= 95 &&
@@ -178,22 +254,65 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
       !normalized.endsWith('.”') &&
       countWords(normalized) <= 14;
 
+    const inSdt = hasAncestorLocalName(pNode, sdtAncestors);
+    const inTextbox = hasAncestorLocalName(pNode, txbxAncestors);
     const tableCellCount = getAncestorTableCellCount(pNode);
+    const inTable = tableCellCount >= 1;
     const hasOmmlMath = paragraphContainsWordMath(pNode);
+    const hasFootnoteOrEndnote = hasDescendantWordElement(pNode, [
+      'footnoteReference',
+      'endnoteReference',
+    ]);
+    const hasDrawing = hasDescendantWordElement(pNode, ['drawing', 'pict']);
+    const hasDynamicField = hasDescendantWordElement(pNode, [
+      'fldChar',
+      'fldSimple',
+    ]);
     const textSkipReason = detectTableOrFormulaInText(normalized);
+
     const skipReason: WordParagraph['skipReason'] =
-      tableCellCount > 1
+      inSdt || inTextbox
+        ? 'toc_or_textbox'
+        : inTable
         ? 'table'
         : hasOmmlMath
         ? 'formula'
+        : hasFootnoteOrEndnote || hasDynamicField
+        ? 'footnote_or_field'
+        : hasDrawing
+        ? 'inline_drawing'
         : textSkipReason || undefined;
+
+    const hasAnyProtectedFlag =
+      inSdt ||
+      inTextbox ||
+      inTable ||
+      hasFootnoteOrEndnote ||
+      hasDrawing ||
+      hasDynamicField;
 
     return {
       index,
       text: normalized,
-      isHeading: Boolean(normalized) && (looksLikeHeadingStyle || looksLikeShortTitle),
+      isHeading:
+        Boolean(normalized) &&
+        !inSdt &&
+        !inTextbox &&
+        (looksLikeHeadingStyle || looksLikeShortTitle),
       isEmpty: normalized.length === 0,
       ...(skipReason ? { skipReason } : {}),
+      ...(hasAnyProtectedFlag
+        ? {
+            protectedFlags: {
+              ...(inSdt ? { inSdt: true } : {}),
+              ...(inTextbox ? { inTextbox: true } : {}),
+              ...(inTable ? { inTable: true } : {}),
+              ...(hasFootnoteOrEndnote ? { hasFootnoteOrEndnote: true } : {}),
+              ...(hasDrawing ? { hasDrawing: true } : {}),
+              ...(hasDynamicField ? { hasDynamicField: true } : {}),
+            },
+          }
+        : {}),
     };
   });
 
@@ -282,9 +401,220 @@ export async function createWordDocumentFromText(
   };
 }
 
+function selectMajorityBodyRunRPr(
+  pNode: Element,
+  serializer: XMLSerializer
+): Node | null {
+  const runs = Array.from(pNode.getElementsByTagNameNS(WORD_NS, 'r'));
+  if (runs.length === 0) return null;
+
+  const styleStats = new Map<
+    string,
+    { charCount: number; rPrTemplate: Element | null }
+  >();
+
+  for (const run of runs) {
+    if (
+      hasDescendantWordElement(run, [
+        'footnoteReference',
+        'endnoteReference',
+        'drawing',
+        'pict',
+        'fldChar',
+        'instrText',
+        'commentReference',
+      ])
+    ) {
+      continue;
+    }
+
+    const rPr = run.getElementsByTagNameNS(WORD_NS, 'rPr')[0] || null;
+    if (rPr) {
+      const rStyle = rPr.getElementsByTagNameNS(WORD_NS, 'rStyle')[0];
+      const rStyleVal = (
+        rStyle?.getAttribute('w:val') ||
+        rStyle?.getAttribute('val') ||
+        ''
+      ).toLowerCase();
+      const vertAlign = rPr.getElementsByTagNameNS(WORD_NS, 'vertAlign')[0];
+      const vertVal = (
+        vertAlign?.getAttribute('w:val') ||
+        vertAlign?.getAttribute('val') ||
+        ''
+      ).toLowerCase();
+      if (rStyleVal.includes('footnote') || rStyleVal.includes('endnote') || vertVal === 'superscript') {
+        continue;
+      }
+    }
+
+    const tNodes = Array.from(run.getElementsByTagNameNS(WORD_NS, 't'));
+    const charLen = tNodes.reduce((s, t) => s + (t.textContent || '').length, 0);
+    if (charLen <= 0) continue;
+
+    const key = rPr ? serializer.serializeToString(rPr) : '__DEFAULT_BODY_RUN__';
+    const existing = styleStats.get(key);
+    if (existing) {
+      existing.charCount += charLen;
+    } else {
+      styleStats.set(key, { charCount: charLen, rPrTemplate: rPr });
+    }
+  }
+
+  let bestEntry: { charCount: number; rPrTemplate: Element | null } | null = null;
+  for (const entry of styleStats.values()) {
+    if (!bestEntry || entry.charCount > bestEntry.charCount) {
+      bestEntry = entry;
+    }
+  }
+
+  if (bestEntry) {
+    return bestEntry.rPrTemplate ? bestEntry.rPrTemplate.cloneNode(true) : null;
+  }
+
+  const fallbackRPr = runs[0]?.getElementsByTagNameNS(WORD_NS, 'rPr')[0] || null;
+  return fallbackRPr ? fallbackRPr.cloneNode(true) : null;
+}
+
+function removeCommentAnnotationsFromDocumentXml(xmlDoc: Document): void {
+  const commentLocalNames = [
+    'commentRangeStart',
+    'commentRangeEnd',
+    'commentReference',
+  ];
+  for (const localName of commentLocalNames) {
+    const nodes = [
+      ...Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, localName)),
+      ...Array.from(xmlDoc.getElementsByTagName(`w:${localName}`)),
+    ];
+    for (const node of nodes) {
+      const parent = node.parentNode;
+      if (!parent) continue;
+      parent.removeChild(node);
+      if (
+        parent.nodeType === 1 &&
+        ((parent as Element).localName === 'r' ||
+          (parent as Element).nodeName === 'w:r')
+      ) {
+        const remainingChildren = Array.from(parent.childNodes).filter(
+          (c) =>
+            c.nodeType === 1 &&
+            (c as Element).localName !== 'rPr' &&
+            (c as Element).nodeName !== 'w:rPr'
+        );
+        if (remainingChildren.length === 0 && parent.parentNode) {
+          parent.parentNode.removeChild(parent);
+        }
+      }
+    }
+  }
+}
+
+async function scrubDocxIdentityAndComments(zip: JSZip): Promise<void> {
+  // 1. Delete comments & people author tracking files
+  const sensitiveParts = [
+    'word/comments.xml',
+    'word/commentsExtended.xml',
+    'word/commentsIds.xml',
+    'word/commentsExtensible.xml',
+    'word/people.xml',
+  ];
+  for (const part of sensitiveParts) {
+    zip.remove(part);
+  }
+
+  // 2. Clean word/_rels/document.xml.rels references to comments & people
+  const docRelsEntry = zip.file('word/_rels/document.xml.rels');
+  if (docRelsEntry) {
+    const relsXml = await docRelsEntry.async('string');
+    const cleanedRels = relsXml.replace(
+      /<Relationship\b[^>]*(?:Target="[^"]*(?:comments|people)[^"]*"|Type="[^"]*(?:comments|people)[^"]*")[^>]*\/>/gi,
+      ''
+    );
+    zip.file('word/_rels/document.xml.rels', cleanedRels);
+  }
+
+  // 3. Overwrite docProps/core.xml with anonymized "Microsoft Office User"
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  let createdIso = nowIso;
+  let preservedTitle = '';
+  const coreEntry = zip.file('docProps/core.xml');
+  if (coreEntry) {
+    const rawCore = await coreEntry.async('string');
+    const createdMatch = rawCore.match(
+      /<dcterms:created[^>]*>([^<]+)<\/dcterms:created>/i
+    );
+    if (createdMatch?.[1]) {
+      createdIso = createdMatch[1].trim();
+    }
+    const titleMatch = rawCore.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i);
+    if (titleMatch?.[1]) {
+      preservedTitle = titleMatch[1].trim();
+    }
+  }
+
+  const cleanCoreXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>${preservedTitle}</dc:title>
+  <dc:subject></dc:subject>
+  <dc:creator>Microsoft Office User</dc:creator>
+  <cp:keywords></cp:keywords>
+  <dc:description></dc:description>
+  <cp:lastModifiedBy>Microsoft Office User</cp:lastModifiedBy>
+  <cp:revision>2</cp:revision>
+  <dcterms:created xsi:type="dcterms:W3CDTF">${escapeXml(createdIso)}</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">${escapeXml(nowIso)}</dcterms:modified>
+</cp:coreProperties>`;
+  zip.file('docProps/core.xml', cleanCoreXml);
+
+  // Ensure [Content_Types].xml removes deleted comment/people overrides and declares core.xml
+  const contentTypesEntry = zip.file('[Content_Types].xml');
+  if (contentTypesEntry) {
+    let ctXml = await contentTypesEntry.async('string');
+    ctXml = ctXml.replace(
+      /<Override\b[^>]*PartName="\/word\/(?:comments|people)[^"]*"[^>]*\/>/gi,
+      ''
+    );
+    if (!/PartName="\/docProps\/core\.xml"/i.test(ctXml)) {
+      ctXml = ctXml.replace(
+        /<\/Types>/i,
+        '  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>\n</Types>'
+      );
+    }
+    zip.file('[Content_Types].xml', ctXml);
+  }
+
+  // Ensure _rels/.rels links docProps/core.xml so Word reads the anonymized author
+  const rootRelsEntry = zip.file('_rels/.rels');
+  if (rootRelsEntry) {
+    let rootRels = await rootRelsEntry.async('string');
+    if (!/metadata\/core-properties/i.test(rootRels)) {
+      rootRels = rootRels.replace(
+        /<\/Relationships>/i,
+        '  <Relationship Id="rIdCorePropsClean" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>\n</Relationships>'
+      );
+      zip.file('_rels/.rels', rootRels);
+    }
+  }
+
+  // 4. Scrub personal Company / Manager / HyperlinkBase from docProps/app.xml
+  const appEntry = zip.file('docProps/app.xml');
+  if (appEntry) {
+    let appXml = await appEntry.async('string');
+    appXml = appXml
+      .replace(/<Company\b[^>]*>[\s\S]*?<\/Company>/gi, '<Company></Company>')
+      .replace(/<Manager\b[^>]*>[\s\S]*?<\/Manager>/gi, '<Manager></Manager>')
+      .replace(
+        /<HyperlinkBase\b[^>]*>[\s\S]*?<\/HyperlinkBase>/gi,
+        '<HyperlinkBase></HyperlinkBase>'
+      );
+    zip.file('docProps/app.xml', appXml);
+  }
+}
+
 /**
  * Patch modified paragraphs directly back into the original .docx word/document.xml
- * preserving paragraph styles (<w:pPr>) and primary run formatting (<w:rPr>).
+ * preserving paragraph styles (<w:pPr>), Majority Body Run Style (<w:rPr>),
+ * leading bookmarks/drawings, and scrubbing author metadata (SEC-07).
  */
 export async function exportPatchedDocx(
   docData: ParsedWordDocument,
@@ -296,9 +626,20 @@ export async function exportPatchedDocx(
     throw new Error('Không tìm thấy word/document.xml để xuất file Word.');
   }
 
-  const xmlText = await docEntry.async('string');
+  const xmlBytes = await docEntry.async('uint8array');
+  if (xmlBytes.byteLength > MAX_DOCX_XML_UNCOMPRESSED_BYTES) {
+    throw new Error(
+      'Tệp .docx vượt quá giới hạn an toàn XML 15 MB khi xuất file.'
+    );
+  }
+  const xmlText = new TextDecoder('utf-8').decode(xmlBytes);
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+  const serializer = new XMLSerializer();
+
+  // SEC-07: Remove any comment markers inside document.xml before serializing
+  removeCommentAnnotationsFromDocumentXml(xmlDoc);
+
   const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, 'p'));
 
   for (const [idxStr, nextText] of Object.entries(updatedParagraphs)) {
@@ -306,39 +647,99 @@ export async function exportPatchedDocx(
     const pNode = pNodes[idx];
     if (!pNode) continue;
 
-    // Preserve paragraph properties (<w:pPr>) and first run's <w:rPr>
-    const firstRun = pNode.getElementsByTagNameNS(WORD_NS, 'r')[0] || null;
-    const firstRPr = firstRun
-      ? firstRun.getElementsByTagNameNS(WORD_NS, 'rPr')[0]?.cloneNode(true) || null
-      : null;
+    // F3.4: Select Majority Body Run Style instead of firstRun's rPr
+    const majorityRPr = selectMajorityBodyRunRPr(pNode, serializer);
 
-    // Remove existing runs / hyperlinks / text containers while keeping <w:pPr>
-    const childrenToRemove: Node[] = [];
-    for (let i = 0; i < pNode.childNodes.length; i++) {
-      const child = pNode.childNodes[i];
-      if (child.nodeType === 1) {
-        const el = child as Element;
-        if (el.localName !== 'pPr') {
-          childrenToRemove.push(child);
-        }
+    // Preserve <w:pPr>, leading/trailing bookmarks, and anchored <w:drawing>/<w:pict>/<w:footnoteReference>
+    const leadingPreservedNodes: Node[] = [];
+    const trailingPreservedNodes: Node[] = [];
+    let seenTextBearingNode = false;
+
+    const existingChildren = Array.from(pNode.childNodes);
+    for (const child of existingChildren) {
+      if (child.nodeType !== 1) {
+        pNode.removeChild(child);
+        continue;
       }
+      const el = child as Element;
+      const local = el.localName || el.nodeName.replace(/^.*:/, '');
+
+      if (local === 'pPr') {
+        continue;
+      }
+
+      if (local === 'bookmarkStart' || local === 'bookmarkEnd') {
+        if (!seenTextBearingNode) {
+          leadingPreservedNodes.push(el.cloneNode(true));
+        } else {
+          trailingPreservedNodes.push(el.cloneNode(true));
+        }
+        pNode.removeChild(child);
+        continue;
+      }
+
+      if (local === 'drawing' || local === 'pict') {
+        if (!seenTextBearingNode) {
+          leadingPreservedNodes.push(el.cloneNode(true));
+        } else {
+          trailingPreservedNodes.push(el.cloneNode(true));
+        }
+        pNode.removeChild(child);
+        continue;
+      }
+
+      if (
+        local === 'r' &&
+        hasDescendantWordElement(el, [
+          'drawing',
+          'pict',
+          'footnoteReference',
+          'endnoteReference',
+        ])
+      ) {
+        const clonedSpecialRun = el.cloneNode(true) as Element;
+        for (const tNode of Array.from(
+          clonedSpecialRun.getElementsByTagNameNS(WORD_NS, 't')
+        )) {
+          tNode.parentNode?.removeChild(tNode);
+        }
+        if (!seenTextBearingNode) {
+          leadingPreservedNodes.push(clonedSpecialRun);
+        } else {
+          trailingPreservedNodes.push(clonedSpecialRun);
+        }
+        pNode.removeChild(child);
+        continue;
+      }
+
+      seenTextBearingNode = true;
+      pNode.removeChild(child);
     }
-    childrenToRemove.forEach((child) => pNode.removeChild(child));
+
+    for (const node of leadingPreservedNodes) {
+      pNode.appendChild(node);
+    }
 
     const newRun = xmlDoc.createElementNS(WORD_NS, 'w:r');
-    if (firstRPr) {
-      newRun.appendChild(firstRPr);
+    if (majorityRPr) {
+      newRun.appendChild(majorityRPr);
     }
     const newT = xmlDoc.createElementNS(WORD_NS, 'w:t');
     newT.setAttribute('xml:space', 'preserve');
     newT.textContent = nextText;
     newRun.appendChild(newT);
     pNode.appendChild(newRun);
+
+    for (const node of trailingPreservedNodes) {
+      pNode.appendChild(node);
+    }
   }
 
-  const serializer = new XMLSerializer();
   const updatedXml = serializer.serializeToString(xmlDoc);
   zip.file('word/document.xml', updatedXml);
+
+  // SEC-07: Anonymize docProps/core.xml, clean docProps/app.xml, and delete comments/people XML
+  await scrubDocxIdentityAndComments(zip);
 
   return zip.generateAsync({
     type: 'blob',

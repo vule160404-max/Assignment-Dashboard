@@ -287,6 +287,7 @@ export function sanitizeOrderForTracking(
 ): TrackingPortalRecord {
   const isFullyPaid = order.paymentStatus === 'fully_paid';
   const sanitizedAttachments: AttachmentItem[] = (order.attachments || [])
+    .filter((att) => att.qaStatus !== 'pending_qa' && att.qaStatus !== 'rejected')
     .slice(0, FIELD_LIMITS.attachmentsMax)
     .map((att) => ({
       ...att,

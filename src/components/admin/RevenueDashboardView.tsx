@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { formatVnd } from '../../lib/utils';
-import { updateOrderStaffPayout } from '../../services/firestoreService';
+import {
+  batchSettleStaffPayouts,
+  updateOrderStaffPayout,
+} from '../../services/firestoreService';
 import { OrderRecord, StaffPayoutStatus } from '../../types/domain';
 
 interface RevenueDashboardViewProps {
@@ -11,6 +14,7 @@ interface RevenueDashboardViewProps {
 export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewProps) {
   const [period, setPeriod] = useState<'week' | 'month'>('month');
   const [updatingOrderId, setUpdatingOrderId] = useState('');
+  const [settlingStaffKey, setSettlingStaffKey] = useState('');
 
   const stats = useMemo(() => {
     const now = Date.now();
@@ -42,6 +46,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
         totalPayout: number;
         paidPayout: number;
         unpaidPayout: number;
+        unpaidOrderIds: string[];
       }
     >();
     const payoutOrders: OrderRecord[] = [];
@@ -105,12 +110,19 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           totalPayout: 0,
           paidPayout: 0,
           unpaidPayout: 0,
+          unpaidOrderIds: [],
         };
         sb.orderCount += 1;
         sb.totalValue += isCancelled ? realizedPaid : o.totalAmount;
         sb.totalPayout += payoutAmt;
-        if (isPayoutPaid) sb.paidPayout += payoutAmt;
-        else sb.unpaidPayout += payoutAmt;
+        if (isPayoutPaid) {
+          sb.paidPayout += payoutAmt;
+        } else {
+          sb.unpaidPayout += payoutAmt;
+          if (payoutAmt > 0) {
+            sb.unpaidOrderIds.push(o.id);
+          }
+        }
         staffBuckets.set(staffName, sb);
       }
 
@@ -183,6 +195,29 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       );
     } finally {
       setUpdatingOrderId('');
+    }
+  };
+
+  const handleBatchSettleStaff = async (
+    staffName: string,
+    orderIds: string[],
+    unpaidAmount: number
+  ) => {
+    if (orderIds.length === 0) return;
+    setSettlingStaffKey(staffName);
+    try {
+      const settledCount = await batchSettleStaffPayouts(orderIds);
+      onToast?.(
+        `Đã quyết toán tất cả ${settledCount} đơn (${formatVnd(unpaidAmount)}) cho ${staffName}!`
+      );
+    } catch (err) {
+      onToast?.(
+        err instanceof Error
+          ? err.message
+          : 'Không thể quyết toán hàng loạt tiền công CTV.'
+      );
+    } finally {
+      setSettlingStaffKey('');
     }
   };
 
@@ -362,36 +397,64 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                   <th className="py-2.5 px-4 text-right">Tổng giá trị đơn</th>
                   <th className="py-2.5 px-4 text-right">Tổng tiền công</th>
                   <th className="py-2.5 px-4 text-right">Đã trả</th>
-                  <th className="py-2.5 px-5 text-right">Còn nợ CTV</th>
+                  <th className="py-2.5 px-4 text-right">Còn nợ CTV</th>
+                  <th className="py-2.5 px-5 text-right">Thao tác lô</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {stats.staffRows.map((row) => (
-                  <tr key={row.staffName} className="hover-row">
-                    <td className="py-3 px-5 font-medium text-slate-900">
-                      {row.staffName}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-600">
-                      {row.orderCount}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {formatVnd(row.totalValue)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {formatVnd(row.totalPayout)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#16A34A]">
-                      {formatVnd(row.paidPayout)}
-                    </td>
-                    <td
-                      className={`py-3 px-5 text-right font-mono tabular-nums font-semibold ${
-                        row.unpaidPayout > 0 ? 'text-[#D97706]' : 'text-zinc-400'
-                      }`}
-                    >
-                      {formatVnd(row.unpaidPayout)}
-                    </td>
-                  </tr>
-                ))}
+                {stats.staffRows.map((row) => {
+                  const isBatchBusy = settlingStaffKey === row.staffName;
+                  return (
+                    <tr key={row.staffName} className="hover-row">
+                      <td className="py-3 px-5 font-medium text-slate-900">
+                        {row.staffName}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-600">
+                        {row.orderCount}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+                        {formatVnd(row.totalValue)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                        {formatVnd(row.totalPayout)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#16A34A]">
+                        {formatVnd(row.paidPayout)}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-mono tabular-nums font-semibold ${
+                          row.unpaidPayout > 0 ? 'text-[#D97706]' : 'text-zinc-400'
+                        }`}
+                      >
+                        {formatVnd(row.unpaidPayout)}
+                      </td>
+                      <td className="py-3 px-5 text-right whitespace-nowrap">
+                        {row.unpaidPayout > 0 && row.unpaidOrderIds.length > 0 ? (
+                          <button
+                            type="button"
+                            disabled={isBatchBusy}
+                            onClick={() =>
+                              void handleBatchSettleStaff(
+                                row.staffName,
+                                row.unpaidOrderIds,
+                                row.unpaidPayout
+                              )
+                            }
+                            className="btn-press px-3 py-1 text-xs font-semibold rounded-md bg-[#12489B] text-white hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap"
+                          >
+                            {isBatchBusy
+                              ? 'Đang quyết toán...'
+                              : `Quyết toán tất cả (${row.unpaidOrderIds.length} đơn)`}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-[#16A34A]">
+                            Đã tất toán
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Check,
   Copy,
   FileText,
@@ -56,6 +58,7 @@ interface OrderWorkspaceModalProps {
   isOpen: boolean;
   editingOrder: OrderRecord | null;
   prefillInquiry?: OrderInquiry | null;
+  orders?: OrderRecord[];
   clients: ClientRecord[];
   teamMembers?: UserProfile[];
   userRole?: UserRole;
@@ -82,6 +85,7 @@ export function OrderWorkspaceModal({
   isOpen,
   editingOrder,
   prefillInquiry = null,
+  orders = [],
   clients,
   teamMembers = [],
   userRole = 'admin',
@@ -106,6 +110,7 @@ export function OrderWorkspaceModal({
   const [showNewClientInline, setShowNewClientInline] = useState(false);
   const [newClientName, setNewClientName] = useState('');
   const [newClientZalo, setNewClientZalo] = useState('');
+  const [newClientSocialLink, setNewClientSocialLink] = useState('');
   const [newClientSchool, setNewClientSchool] = useState('');
   const [newClientMajor, setNewClientMajor] = useState('');
   const [newClientTier, setNewClientTier] = useState<ClientTier>('new');
@@ -115,6 +120,7 @@ export function OrderWorkspaceModal({
   const [wordCount, setWordCount] = useState(2000);
   const [citationStyle, setCitationStyle] = useState<CitationStyle>('APA');
   const [deadlineLocal, setDeadlineLocal] = useState('');
+  const [internalDeadlineLocal, setInternalDeadlineLocal] = useState('');
   const [outlineAndInstructions, setOutlineAndInstructions] = useState('');
   const [rubricNotes, setRubricNotes] = useState('');
 
@@ -124,8 +130,8 @@ export function OrderWorkspaceModal({
   const [internalNotes, setInternalNotes] = useState('');
   const [orderStatus, setOrderStatus] = useState<OrderStatus>('active');
 
-  const [totalAmount, setTotalAmount] = useState(1000000);
-  const [depositAmount, setDepositAmount] = useState(500000);
+  const [totalAmount, setTotalAmount] = useState(0);
+  const [depositAmount, setDepositAmount] = useState(0);
   const [paidAmount, setPaidAmount] = useState(0);
   const [staffPayoutAmount, setStaffPayoutAmount] = useState(0);
   const [staffPayoutStatus, setStaffPayoutStatus] = useState<StaffPayoutStatus>('unpaid');
@@ -133,6 +139,7 @@ export function OrderWorkspaceModal({
   const [copiedZaloTpl, setCopiedZaloTpl] = useState<ZaloTemplateType | ''>('');
 
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [qaUpdatingAttId, setQaUpdatingAttId] = useState('');
   const [attCategory, setAttCategory] = useState<AttachmentCategory>('brief');
   const [attLocked, setAttLocked] = useState(false);
   const [attAllowClearPreview, setAttAllowClearPreview] = useState(false);
@@ -199,6 +206,11 @@ export function OrderWorkspaceModal({
       setWordCount(editingOrder.wordCount);
       setCitationStyle(editingOrder.citationStyle);
       setDeadlineLocal(toDatetimeLocal(editingOrder.deadlineAt));
+      setInternalDeadlineLocal(
+        editingOrder.internalDeadlineAt
+          ? toDatetimeLocal(editingOrder.internalDeadlineAt)
+          : ''
+      );
       setOutlineAndInstructions(editingOrder.outlineAndInstructions || '');
       setRubricNotes(editingOrder.rubricNotes || '');
       setStage(editingOrder.stage);
@@ -214,8 +226,11 @@ export function OrderWorkspaceModal({
       setStaffPayoutPaidAt(editingOrder.staffPayoutPaidAt || '');
       setAttachments(editingOrder.attachments || []);
       setShowNewClientInline(false);
+      setNewClientSocialLink('');
     } else if (prefillInquiry) {
-      const contactLower = prefillInquiry.contactInfo.trim().toLowerCase();
+      const contactTrimmed = prefillInquiry.contactInfo.trim();
+      const contactLower = contactTrimmed.toLowerCase();
+      const isUrlContact = /^https?:\/\//i.test(contactTrimmed);
       const matchedClient = clients.find(
         (c) =>
           (c.zaloNumber && c.zaloNumber.trim().toLowerCase() === contactLower) ||
@@ -227,11 +242,18 @@ export function OrderWorkspaceModal({
         setShowNewClientInline(false);
         setNewClientName('');
         setNewClientZalo('');
+        setNewClientSocialLink('');
       } else {
         setClientId('');
         setShowNewClientInline(true);
         setNewClientName(prefillInquiry.customerName);
-        setNewClientZalo(prefillInquiry.contactInfo.slice(0, FIELD_LIMITS.zaloMax));
+        if (isUrlContact) {
+          setNewClientZalo('');
+          setNewClientSocialLink(contactTrimmed.slice(0, FIELD_LIMITS.socialLinkMax));
+        } else {
+          setNewClientZalo(contactTrimmed.slice(0, FIELD_LIMITS.zaloMax));
+          setNewClientSocialLink('');
+        }
       }
       setAssignedStaffUid('');
       setAssignedStaffName('');
@@ -242,13 +264,12 @@ export function OrderWorkspaceModal({
       setTopic(prefillInquiry.topic);
       setWordCount(prefillInquiry.wordCount || 2000);
       setCitationStyle(prefillInquiry.citationStyle || 'APA');
-      setDeadlineLocal(
-        toDatetimeLocal(
-          prefillInquiry.deadlineAt > Date.now()
-            ? prefillInquiry.deadlineAt
-            : Date.now() + 3 * 24 * 60 * 60 * 1000
-        )
-      );
+      const targetDeadlineMs =
+        prefillInquiry.deadlineAt > Date.now()
+          ? prefillInquiry.deadlineAt
+          : Date.now() + 3 * 24 * 60 * 60 * 1000;
+      setDeadlineLocal(toDatetimeLocal(targetDeadlineMs));
+      setInternalDeadlineLocal('');
       setOutlineAndInstructions(
         [
           `Dịch vụ đăng ký: ${prefillInquiry.serviceType}`,
@@ -261,12 +282,11 @@ export function OrderWorkspaceModal({
       setStage('quoted');
       setProgressPercent(10);
       setPublicStatusNote('');
-      setInternalNotes(
-        `Tạo từ phiếu đăng ký #${prefillInquiry.inquiryCode} · Liên hệ: ${prefillInquiry.contactInfo}`
-      );
+      // SEC-08: Never copy customer contactInfo (phone/Zalo/FB) into orders.internalNotes
+      setInternalNotes(`Tạo từ phiếu đăng ký #${prefillInquiry.inquiryCode}`);
       setOrderStatus('active');
-      setTotalAmount(1000000);
-      setDepositAmount(500000);
+      setTotalAmount(0);
+      setDepositAmount(0);
       setPaidAmount(0);
       setStaffPayoutAmount(0);
       setStaffPayoutStatus('unpaid');
@@ -280,6 +300,7 @@ export function OrderWorkspaceModal({
       setShowNewClientInline(clients.length === 0);
       setNewClientName('');
       setNewClientZalo('');
+      setNewClientSocialLink('');
       setNewClientSchool('');
       setNewClientMajor('');
       setNewClientTier('new');
@@ -288,6 +309,7 @@ export function OrderWorkspaceModal({
       setWordCount(2000);
       setCitationStyle('APA');
       setDeadlineLocal(toDatetimeLocal(Date.now() + 4 * 24 * 60 * 60 * 1000));
+      setInternalDeadlineLocal('');
       setOutlineAndInstructions('');
       setRubricNotes('');
       setStage('quoted');
@@ -295,8 +317,8 @@ export function OrderWorkspaceModal({
       setPublicStatusNote('');
       setInternalNotes('');
       setOrderStatus('active');
-      setTotalAmount(1000000);
-      setDepositAmount(500000);
+      setTotalAmount(0);
+      setDepositAmount(0);
       setPaidAmount(0);
       setStaffPayoutAmount(0);
       setStaffPayoutStatus('unpaid');
@@ -329,10 +351,41 @@ export function OrderWorkspaceModal({
     onClose();
   }, [onClose, unsavedUploadedUrls]);
 
+  const workloadByUid = useMemo(() => {
+    const map: Record<string, { count: number; words: number }> = {};
+    orders.forEach((o) => {
+      if (o.assignedStaffUid && o.orderStatus === 'active') {
+        const prev = map[o.assignedStaffUid] || { count: 0, words: 0 };
+        map[o.assignedStaffUid] = {
+          count: prev.count + 1,
+          words: prev.words + Math.max(0, o.wordCount || 0),
+        };
+      }
+    });
+    return map;
+  }, [orders]);
+
   if (!isOpen) return null;
 
   const paymentStatus = computePaymentStatus(totalAmount, paidAmount);
   const openRevisionsCount = revisions.filter((r) => r.status !== 'resolved').length;
+  const pendingQaInModalCount = attachments.filter(
+    (a) => a.qaStatus === 'pending_qa'
+  ).length;
+  const effectiveStaffDeadlineMs =
+    editingOrder?.internalDeadlineAt && editingOrder.internalDeadlineAt > 0
+      ? editingOrder.internalDeadlineAt
+      : editingOrder?.deadlineAt || new Date(deadlineLocal).getTime() || Date.now();
+
+  const applyInternalDeadlineOffsetHours = (offsetHours: number) => {
+    const baseMs = new Date(deadlineLocal).getTime();
+    if (!Number.isFinite(baseMs) || baseMs <= 0) {
+      onToast('Vui lòng chọn Deadline khách hàng trước.');
+      return;
+    }
+    const shifted = baseMs - offsetHours * 60 * 60 * 1000;
+    setInternalDeadlineLocal(toDatetimeLocal(shifted));
+  };
 
   const handleStageSelect = (newStage: OrderStage) => {
     setStage(newStage);
@@ -373,6 +426,10 @@ export function OrderWorkspaceModal({
             ? 'latest'
             : 'attachment',
       });
+      const isQaManagedCategory =
+        attCategory === 'draft' ||
+        attCategory === 'final' ||
+        attCategory === 'turnitin';
       const item: AttachmentItem = {
         id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: uploaded.fileName,
@@ -387,10 +444,17 @@ export function OrderWorkspaceModal({
         uploadedAt: new Date().toISOString(),
         isBackup: false,
         ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
+        ...(isQaManagedCategory
+          ? { qaStatus: isStaffMode ? 'pending_qa' : 'approved' }
+          : {}),
       };
       setAttachments((prev) => [...prev, item]);
       setUnsavedUploadedUrls((prev) => [...prev, uploaded.url]);
-      onToast('Đã tải tệp lên thành công.');
+      onToast(
+        isStaffMode && isQaManagedCategory
+          ? 'Đã tải tệp lên (đang chờ Admin duyệt QA trước khi hiển thị cho khách).'
+          : 'Đã tải tệp lên thành công.'
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Tải tệp thất bại.');
     } finally {
@@ -412,6 +476,10 @@ export function OrderWorkspaceModal({
     }
     const shouldLock =
       (attCategory === 'draft' || attCategory === 'final') && attLocked;
+    const isQaManagedCategory =
+      attCategory === 'draft' ||
+      attCategory === 'final' ||
+      attCategory === 'turnitin';
     const item: AttachmentItem = {
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: externalName.trim() || safeUrl,
@@ -429,11 +497,104 @@ export function OrderWorkspaceModal({
         ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
         : {}),
       uploadedAt: new Date().toISOString(),
+      ...(isQaManagedCategory
+        ? { qaStatus: isStaffMode ? 'pending_qa' : 'approved' }
+        : {}),
     };
     setAttachments((prev) => [...prev, item]);
     setExternalUrl('');
     setExternalName('');
-    onToast('Đã thêm liên kết tài liệu.');
+    onToast(
+      isStaffMode && isQaManagedCategory
+        ? 'Đã thêm liên kết tài liệu (chờ Admin duyệt QA).'
+        : 'Đã thêm liên kết tài liệu.'
+    );
+  };
+
+  const handleUpdateAttachmentQaStatus = async (
+    attId: string,
+    nextQaStatus: 'approved' | 'rejected'
+  ) => {
+    if (isStaffMode) return;
+    const nextAttachments = attachments.map((a) =>
+      a.id === attId ? { ...a, qaStatus: nextQaStatus } : a
+    );
+    setAttachments(nextAttachments);
+
+    if (!editingOrder) {
+      onToast(
+        nextQaStatus === 'approved'
+          ? 'Đã đánh dấu duyệt QA cho tệp.'
+          : 'Đã đánh dấu yêu cầu sửa lại cho tệp.'
+      );
+      return;
+    }
+
+    setQaUpdatingAttId(attId);
+    try {
+      const deadlineMs = new Date(deadlineLocal).getTime() || editingOrder.deadlineAt;
+      const parsedInternalMs = internalDeadlineLocal
+        ? new Date(internalDeadlineLocal).getTime()
+        : undefined;
+      const validInternalMs =
+        parsedInternalMs && Number.isFinite(parsedInternalMs) && parsedInternalMs > 0
+          ? parsedInternalMs
+          : undefined;
+      const resolvedClientName =
+        clients.find((c) => c.id === clientId)?.displayName ||
+        editingOrder.clientDisplayName;
+
+      await saveOrder(
+        {
+          orderCode: normalizeOrderCode(orderCode) || editingOrder.orderCode,
+          subject: subject.trim() || editingOrder.subject,
+          topic: topic.trim() || editingOrder.topic,
+          wordCount: Math.max(0, Number(wordCount) || 0),
+          citationStyle,
+          outlineAndInstructions: outlineAndInstructions.trim(),
+          rubricNotes: rubricNotes.trim(),
+          deadlineAt: deadlineMs,
+          internalDeadlineAt: validInternalMs,
+          sourceInquiryId: editingOrder.sourceInquiryId,
+          stage,
+          progressPercent,
+          publicStatusNote: publicStatusNote.trim(),
+          internalNotes: internalNotes.trim(),
+          orderStatus,
+          totalAmount: Math.max(0, Number(totalAmount) || 0),
+          depositAmount: Math.max(0, Number(depositAmount) || 0),
+          paidAmount: Math.max(0, Number(paidAmount) || 0),
+          paymentStatus,
+          clientId: clientId || editingOrder.clientId,
+          clientDisplayName: resolvedClientName,
+          assignedStaffUid,
+          assignedStaffName,
+          staffPayoutAmount: Math.max(0, Number(staffPayoutAmount) || 0),
+          staffPayoutStatus,
+          staffPayoutPaidAt:
+            staffPayoutStatus === 'paid'
+              ? staffPayoutPaidAt || new Date().toISOString()
+              : '',
+          attachments: nextAttachments,
+        },
+        bankSettings,
+        editingOrder.id,
+        editingOrder.createdAt,
+        'admin'
+      );
+      setUnsavedUploadedUrls([]);
+      onToast(
+        nextQaStatus === 'approved'
+          ? 'Đã duyệt QA & đẩy tệp sang cổng Khách hàng!'
+          : 'Đã chuyển tệp sang trạng thái Yêu cầu CTV sửa lại.'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Không thể cập nhật trạng thái QA.'
+      );
+    } finally {
+      setQaUpdatingAttId('');
+    }
   };
 
   const handleRemoveAttachment = (att: AttachmentItem) => {
@@ -513,7 +674,7 @@ export function OrderWorkspaceModal({
             zaloNumber: newClientZalo.trim(),
             schoolMajor: combinedSchoolMajor,
             tier: newClientTier,
-            socialLink: '',
+            socialLink: newClientSocialLink.trim(),
             notes: '',
           });
           resolvedClientName = newClientName.trim();
@@ -531,6 +692,30 @@ export function OrderWorkspaceModal({
         return;
       }
 
+      let resolvedInternalDeadlineMs: number | undefined =
+        editingOrder?.internalDeadlineAt;
+      if (!isStaffMode) {
+        if (internalDeadlineLocal.trim()) {
+          const parsedInternal = new Date(internalDeadlineLocal).getTime();
+          if (!Number.isFinite(parsedInternal) || parsedInternal <= 0) {
+            onToast('Hạn nộp nội bộ (CTV) không hợp lệ.');
+            setSaving(false);
+            return;
+          }
+          if (parsedInternal > deadlineMs) {
+            onToast('Hạn nộp nội bộ (CTV) không được muộn hơn hạn giao cho khách.');
+            setSaving(false);
+            return;
+          }
+          resolvedInternalDeadlineMs = parsedInternal;
+        } else {
+          resolvedInternalDeadlineMs = undefined;
+        }
+      }
+
+      const resolvedSourceInquiryId =
+        editingOrder?.sourceInquiryId || prefillInquiry?.id || undefined;
+
       await saveOrder(
         {
           orderCode: normCode,
@@ -541,6 +726,8 @@ export function OrderWorkspaceModal({
           outlineAndInstructions: outlineAndInstructions.trim(),
           rubricNotes: rubricNotes.trim(),
           deadlineAt: deadlineMs,
+          internalDeadlineAt: resolvedInternalDeadlineMs,
+          sourceInquiryId: resolvedSourceInquiryId,
           stage,
           progressPercent,
           publicStatusNote: publicStatusNote.trim(),
@@ -689,7 +876,7 @@ export function OrderWorkspaceModal({
     return editingOrder ? 'Lưu thay đổi & Đồng bộ' : 'Tạo đơn & Sinh mã theo dõi';
   })();
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -707,7 +894,11 @@ export function OrderWorkspaceModal({
             </h2>
             {editingOrder && (
               <DeadlineBadge
-                deadlineAt={new Date(deadlineLocal).getTime() || editingOrder.deadlineAt}
+                deadlineAt={
+                  isStaffMode
+                    ? effectiveStaffDeadlineMs
+                    : new Date(deadlineLocal).getTime() || editingOrder.deadlineAt
+                }
                 nowMs={nowMs}
                 orderStatus={orderStatus}
                 compact
@@ -790,13 +981,18 @@ export function OrderWorkspaceModal({
           <button
             type="button"
             onClick={() => setActiveTab('files')}
-            className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+            className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
               activeTab === 'files'
                 ? 'border-[#12489B] text-[#12489B]'
                 : 'border-transparent text-zinc-500 hover:text-slate-900'
             }`}
           >
-            Tài liệu & Khóa file ({attachments.length})
+            <span>Tài liệu & Khóa file ({attachments.length})</span>
+            {pendingQaInModalCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-[#D97706] border border-amber-300">
+                {pendingQaInModalCount} QA
+              </span>
+            )}
           </button>
           {editingOrder && (
             <button
@@ -844,22 +1040,70 @@ export function OrderWorkspaceModal({
 
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Deadline nộp bài
+                      {isStaffMode ? 'Hạn nộp bài (Deadline CTV)' : 'Deadline khách hàng'}
                     </label>
                     <input
                       type="datetime-local"
                       required
                       disabled={isStaffMode}
-                      value={deadlineLocal}
+                      value={
+                        isStaffMode
+                          ? toDatetimeLocal(effectiveStaffDeadlineMs)
+                          : deadlineLocal
+                      }
                       onChange={(e) => setDeadlineLocal(e.target.value)}
                       className={`${inputCls} font-mono disabled:opacity-70`}
                     />
                   </div>
                 </div>
 
+                {!isStaffMode && (
+                  <div className="border border-blue-100 bg-blue-50/40 rounded-xl p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-900">
+                        Hạn nộp nội bộ (CTV)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => applyInternalDeadlineOffsetHours(12)}
+                          className="btn-press px-2 py-0.5 text-[11px] font-mono font-semibold bg-white border border-blue-200 text-[#12489B] hover:bg-blue-50 rounded-md"
+                        >
+                          -12h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyInternalDeadlineOffsetHours(24)}
+                          className="btn-press px-2 py-0.5 text-[11px] font-mono font-semibold bg-white border border-blue-200 text-[#12489B] hover:bg-blue-50 rounded-md"
+                        >
+                          -24h
+                        </button>
+                        {internalDeadlineLocal && (
+                          <button
+                            type="button"
+                            onClick={() => setInternalDeadlineLocal('')}
+                            className="btn-press px-2 py-0.5 text-[11px] font-medium bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-100 rounded-md"
+                          >
+                            Xóa
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={internalDeadlineLocal}
+                      onChange={(e) => setInternalDeadlineLocal(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                    />
+                    <p className="text-[11px] text-zinc-500">
+                      Khi đặt hạn nội bộ, CTV sẽ chỉ nhìn thấy mốc hạn này làm hạn nộp chính để Admin có thời gian duyệt QA & quét Turnitin.
+                    </p>
+                  </div>
+                )}
+
                 {/* Staff Assignee Selector (Admin Only) */}
                 {!isStaffMode && (
-                  <div className="border border-zinc-200 rounded-xl p-4 space-y-2 bg-white">
+                  <div className="border border-zinc-200 rounded-xl p-4 space-y-2.5 bg-white">
                     <label className="block text-xs font-semibold text-slate-900">
                       Nhân sự phụ trách đơn này
                     </label>
@@ -880,13 +1124,52 @@ export function OrderWorkspaceModal({
                             m.status === 'active' &&
                             (m.role === 'staff' || m.role === 'admin' || m.role === 'owner')
                         )
-                        .map((m) => (
-                          <option key={m.uid} value={m.uid}>
-                            {m.displayName} ({m.role === 'staff' ? 'Nhân sự' : 'Admin'})
-                            {m.specialty ? ` · ${m.specialty}` : ''}
-                          </option>
-                        ))}
+                        .map((m) => {
+                          const wl = workloadByUid[m.uid] || { count: 0, words: 0 };
+                          return (
+                            <option key={m.uid} value={m.uid}>
+                              {m.displayName} ({wl.count} đơn · {wl.words.toLocaleString('vi-VN')} từ)
+                              {m.specialty ? ` · ${m.specialty}` : ''}
+                              {wl.count >= 3 ? ' [Quá tải]' : ''}
+                            </option>
+                          );
+                        })}
                     </select>
+                    {assignedStaffUid && (() => {
+                      const selectedWl = workloadByUid[assignedStaffUid] || {
+                        count: 0,
+                        words: 0,
+                      };
+                      const alreadyCountedThisOrder = Boolean(
+                        editingOrder &&
+                          editingOrder.orderStatus === 'active' &&
+                          editingOrder.assignedStaffUid === assignedStaffUid
+                      );
+                      const projectedCount =
+                        orderStatus === 'active' && !alreadyCountedThisOrder
+                          ? selectedWl.count + 1
+                          : selectedWl.count;
+                      const projectedWords =
+                        orderStatus === 'active' && !alreadyCountedThisOrder
+                          ? selectedWl.words + Math.max(0, Number(wordCount) || 0)
+                          : selectedWl.words;
+                      if (selectedWl.count < 3 && projectedCount < 3) return null;
+                      return (
+                        <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-[#D97706]">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>
+                            Nhân sự đang gánh{' '}
+                            <strong className="font-mono">
+                              {selectedWl.count} đơn · {selectedWl.words.toLocaleString('vi-VN')} từ
+                            </strong>
+                            {!alreadyCountedThisOrder && orderStatus === 'active'
+                              ? ` (sau khi giao sẽ là ${projectedCount} đơn · ${projectedWords.toLocaleString('vi-VN')} từ)`
+                              : ''}
+                            . Nên đặt Hạn nộp nội bộ sớm hơn hạn khách tối thiểu 12-24h.
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -938,7 +1221,7 @@ export function OrderWorkspaceModal({
                             <div className="bg-white border border-zinc-200/80 rounded-lg px-3 py-2 text-xs space-y-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-zinc-500">Trường học:</span>
-                                <span className="font-medium text-slate-900">{schoolLabel || '—'}</span>
+                                <span className="font-medium text-slate-900">{schoolLabel || 'Chưa cập nhật'}</span>
                               </div>
                               {majorLabel && (
                                 <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-1">
@@ -1169,7 +1452,7 @@ export function OrderWorkspaceModal({
                   <div className="pt-2 border-t border-zinc-100 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-zinc-700">
-                        Thanh kéo tiến độ (10% – 100%)
+                        Thanh kéo tiến độ (10% - 100%)
                       </span>
                       <span className="font-mono font-bold text-[#12489B] tabular-nums">
                         {progressPercent}%
@@ -1258,6 +1541,7 @@ export function OrderWorkspaceModal({
               externalName={externalName}
               uploadingFile={uploadingFile}
               isStaffMode={isStaffMode}
+              qaUpdatingAttId={qaUpdatingAttId}
               onChangeCategory={setAttCategory}
               onChangeLocked={setAttLocked}
               onChangeAllowClearPreview={setAttAllowClearPreview}
@@ -1271,6 +1555,12 @@ export function OrderWorkspaceModal({
               onToggleLock={handleToggleLock}
               onToggleClearPreview={handleToggleClearPreview}
               onRemoveAttachment={handleRemoveAttachment}
+              onApproveQaAttachment={(attId) =>
+                void handleUpdateAttachmentQaStatus(attId, 'approved')
+              }
+              onRejectQaAttachment={(attId) =>
+                void handleUpdateAttachmentQaStatus(attId, 'rejected')
+              }
             />
           )}
             </form>
@@ -1362,4 +1652,8 @@ export function OrderWorkspaceModal({
       />
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   Loader2,
@@ -26,13 +28,98 @@ import {
   ORDER_INQUIRY_SERVICES,
   OrderInquiry,
 } from '../../types/domain';
-import { formatBytes, formatDateTime } from '../../lib/utils';
+import { copyTextToClipboard, formatBytes, formatDateTime } from '../../lib/utils';
 import type { OrderPrefillData } from '../../lib/sampleSeo';
+
+const INQUIRY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const RECENT_INQUIRIES_STORAGE_KEY = 'assigntrack_recent_inquiries_v1';
+
+export interface SavedRecentInquiry {
+  inquiryCode: string;
+  subject: string;
+  topic: string;
+  deadlineAt: number;
+  createdAt: string;
+}
+
+export function loadRecentInquiries(): SavedRecentInquiry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_INQUIRIES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is SavedRecentInquiry =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.inquiryCode === 'string' &&
+          item.inquiryCode.length >= 4 &&
+          typeof item.subject === 'string' &&
+          typeof item.topic === 'string' &&
+          typeof item.deadlineAt === 'number' &&
+          typeof item.createdAt === 'string'
+      )
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentInquiry(entry: SavedRecentInquiry): void {
+  try {
+    const prev = loadRecentInquiries();
+    const next = [
+      entry,
+      ...prev.filter((item) => item.inquiryCode !== entry.inquiryCode),
+    ].slice(0, 5);
+    localStorage.setItem(RECENT_INQUIRIES_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function generateDraftInquiryCode(): string {
   const year = new Date().getFullYear();
-  const suffix = String(Math.floor(1000 + Math.random() * 9000));
+  const bytes = new Uint8Array(6);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += INQUIRY_CODE_ALPHABET[bytes[i] & 31];
+  }
   return `REQ-${year}-${suffix}`;
+}
+
+function detectDeviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+function formatVietnamTime(ms: number): string {
+  try {
+    const parts = new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+    return `${get('hour')}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`;
+  } catch {
+    return formatDateTime(ms);
+  }
 }
 
 const ZALO_URL = 'https://zalo.me/0916045202';
@@ -89,6 +176,18 @@ export function ClientOrderFormView({
   const [submittedInquiry, setSubmittedInquiry] = useState<OrderInquiry | null>(
     null
   );
+  const [copiedZaloSummary, setCopiedZaloSummary] = useState(false);
+
+  const clientTimeZone = useMemo(() => detectDeviceTimeZone(), []);
+  const isVietnamTimeZone =
+    clientTimeZone === 'Asia/Ho_Chi_Minh' || clientTimeZone === 'Asia/Saigon';
+
+  const vnTimePreview = useMemo(() => {
+    if (!deadlineInput) return '';
+    const ms = new Date(deadlineInput).getTime();
+    if (!ms || Number.isNaN(ms)) return '';
+    return formatVietnamTime(ms);
+  }, [deadlineInput]);
 
   useEffect(() => {
     if (defaultServiceType) {
@@ -195,6 +294,17 @@ export function ClientOrderFormView({
 
     setSubmitting(true);
     try {
+      const tzNoteSuffix =
+        !isVietnamTimeZone && clientTimeZone
+          ? `[Múi giờ khách: ${clientTimeZone}]`
+          : '';
+      const trimmedNotes = notes.trim();
+      const mergedNotes = tzNoteSuffix
+        ? trimmedNotes
+          ? `${trimmedNotes.slice(0, Math.max(0, 3000 - tzNoteSuffix.length - 1))}\n${tzNoteSuffix}`
+          : tzNoteSuffix
+        : trimmedNotes;
+
       const created = await createOrderInquiry({
         inquiryCode: draftInquiryCode,
         customerName: customerName.trim(),
@@ -205,9 +315,17 @@ export function ClientOrderFormView({
         wordCount: Math.max(0, Number(wordCount) || 0),
         citationStyle,
         deadlineAt: deadlineMs,
-        notes: notes.trim(),
+        notes: mergedNotes,
         attachments,
       });
+      saveRecentInquiry({
+        inquiryCode: created.inquiryCode,
+        subject: created.subject,
+        topic: created.topic,
+        deadlineAt: created.deadlineAt,
+        createdAt: created.createdAt,
+      });
+      setCopiedZaloSummary(false);
       setSubmittedInquiry(created);
       onToast?.('Đã gửi phiếu đăng ký thành công! Tư vấn viên sẽ liên hệ trong 15 phút.');
     } catch (err) {
@@ -303,34 +421,60 @@ export function ClientOrderFormView({
             )}
         </div>
 
-        <div className="rounded-2xl bg-blue-50/70 border border-blue-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-slate-700">
-            Có file đề bài PDF / Word / Rubric muốn gửi kèm ngay? Nhắn mã{' '}
-            <strong className="font-mono text-[#0B2559]">
-              {submittedInquiry.inquiryCode}
-            </strong>{' '}
-            qua Zalo hoặc Messenger nhé!
-          </p>
-          <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={ZALO_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
-            >
-              <span>Gửi qua Zalo</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <a
-              href={MESSENGER_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-zinc-200 hover:border-[#12489B] text-slate-800 text-xs font-bold"
-            >
-              <span>Messenger</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+        <div className="rounded-2xl bg-[#F4F8FE] border border-blue-200/80 p-4 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-700 leading-relaxed">
+              Nhấn <strong>Gửi qua Zalo</strong> để tự động sao chép mã{' '}
+              <strong className="font-mono text-[#0B2559]">
+                {submittedInquiry.inquiryCode}
+              </strong>{' '}
+              kèm tóm tắt môn học rồi gửi nhanh cho tư vấn viên:
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={ZALO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  const summary = `Chào AssignTrack, mình vừa gửi phiếu ${submittedInquiry.inquiryCode} · Môn: ${submittedInquiry.subject} · Đề tài: ${submittedInquiry.topic} · Hạn nộp: ${formatVietnamTime(submittedInquiry.deadlineAt)} giờ VN (GMT+7)`;
+                  void copyTextToClipboard(summary).then((ok) => {
+                    if (ok) {
+                      setCopiedZaloSummary(true);
+                      onToast?.(
+                        `Đã sao chép tóm tắt phiếu ${submittedInquiry.inquiryCode}! Dán vào khung chat Zalo nhé.`
+                      );
+                    }
+                  });
+                }}
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
+              >
+                {copiedZaloSummary ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>Gửi qua Zalo</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <a
+                href={MESSENGER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-zinc-200 hover:border-[#12489B] text-slate-800 text-xs font-bold"
+              >
+                <span>Messenger</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
           </div>
+          {copiedZaloSummary && (
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Đã sao chép tóm tắt phiếu {submittedInquiry.inquiryCode} vào Clipboard · Bạn chỉ cần dán (Paste) vào khung chat Zalo!
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
@@ -560,8 +704,8 @@ export function ClientOrderFormView({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+          <div className="sm:col-span-3 space-y-1.5">
             <label className="block text-xs font-bold text-slate-700">
               Số từ dự kiến
             </label>
@@ -577,7 +721,7 @@ export function ClientOrderFormView({
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="sm:col-span-4 space-y-1.5">
             <label className="block text-xs font-bold text-slate-700">
               Chuẩn trích dẫn
             </label>
@@ -594,7 +738,7 @@ export function ClientOrderFormView({
             </select>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="sm:col-span-5 space-y-1.5">
             <label className="block text-xs font-bold text-slate-700">
               Hạn nộp (Deadline) <span className="text-rose-500">*</span>
             </label>
@@ -608,6 +752,15 @@ export function ClientOrderFormView({
                 className="w-full pl-8 pr-2.5 py-2.5 text-xs rounded-xl border border-zinc-200 bg-zinc-50/40 focus:bg-white focus:outline-none focus:border-[#12489B]"
               />
             </div>
+            {vnTimePreview && (
+              <p className="text-[11px] text-slate-600 leading-snug">
+                Theo giờ thiết bị ({clientTimeZone}) · Tương ứng{' '}
+                <span className="font-mono font-semibold text-[#12489B]">
+                  {vnTimePreview}
+                </span>{' '}
+                giờ Việt Nam (GMT+7)
+              </p>
+            )}
           </div>
         </div>
 

@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, MessageSquare, Send } from 'lucide-react';
+import { Clock, MessageSquare, Send, ShieldCheck } from 'lucide-react';
 import { sendOrderMessage, subscribeOrderMessages } from '../../services/firestoreService';
 import { FIELD_LIMITS, OrderMessage } from '../../types/domain';
+
+const SENSITIVE_CLIENT_NAME_RE =
+  /admin|assigntrack|assign\s*track|support|quan\s*tri|quản\s*trị|cskh|staff|mod|system|he\s*thong|hệ\s*thống/i;
+
+function resolveSafeClientSenderName(rawName: string): string {
+  const trimmed = (rawName || '').trim();
+  if (!trimmed || SENSITIVE_CLIENT_NAME_RE.test(trimmed)) {
+    return 'Khách hàng';
+  }
+  return trimmed;
+}
 
 interface OrderChatPanelProps {
   orderCode: string;
@@ -41,10 +52,14 @@ export function OrderChatPanel({
     setSending(true);
     setError('');
     try {
+      const safeOutgoingName =
+        senderRole === 'admin'
+          ? 'Đội ngũ AssignTrack'
+          : resolveSafeClientSenderName(senderName);
       await sendOrderMessage({
         orderCode,
         senderRole,
-        senderName,
+        senderName: safeOutgoingName,
         body: trimmed,
       });
       setDraft('');
@@ -83,13 +98,33 @@ export function OrderChatPanel({
         ) : (
           messages.map((m) => {
             const isMine = m.senderRole === senderRole;
+            const isAdminSender = m.senderRole === 'admin';
+            const clientDisplayName = isAdminSender
+              ? ''
+              : resolveSafeClientSenderName(m.senderName);
             return (
               <div
                 key={m.id}
                 className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
               >
-                <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 mb-1">
-                  <span className="font-medium text-zinc-700">{m.senderName}</span>
+                <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-zinc-500 mb-1">
+                  {isAdminSender ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F4F8FE] border border-blue-200/90 font-semibold text-[#0B2559]">
+                      <ShieldCheck className="w-3 h-3 text-[#12489B]" />
+                      <span>Đội ngũ AssignTrack</span>
+                    </span>
+                  ) : (
+                    <>
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 font-semibold text-zinc-700">
+                        Khách hàng
+                      </span>
+                      {clientDisplayName !== 'Khách hàng' && (
+                        <span className="font-medium text-zinc-700">
+                          {clientDisplayName}
+                        </span>
+                      )}
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
                     {new Date(m.createdAtMs).toLocaleTimeString('vi-VN', {

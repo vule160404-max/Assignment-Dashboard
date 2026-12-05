@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Bookmark,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
   FileCheck2,
   FileText,
+  HelpCircle,
   KeyRound,
+  Loader2,
   Lock,
+  Paperclip,
   RefreshCw,
   Search,
   Send,
@@ -25,12 +31,14 @@ import {
   fetchTrackingPortalOnce,
   subscribeOrderRevisions,
   subscribeTrackingPortal,
+  uploadPublicInquiryFile,
 } from '../../services/firestoreService';
 import {
   fetchOrderPayPersonalStatus,
   PayPersonalOrderStatusDto,
 } from '../../services/apiClient';
 import {
+  copyTextToClipboard,
   formatBytes,
   formatDateTime,
   getSafeExternalUrl,
@@ -54,11 +62,15 @@ import {
 import { DeadlineBadge } from '../shared/DeadlineBadge';
 import { BrandLogo } from '../shared/BrandLogo';
 import { OrderChatPanel } from '../shared/OrderChatPanel';
-import { PdfPreviewModal } from '../shared/PdfPreviewModal';
+import { isInAppWebView, PdfPreviewModal } from '../shared/PdfPreviewModal';
 import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
 import { PublicTopNav } from '../shared/PublicTopNav';
 import { ClientIntegrityCheckerView } from './ClientIntegrityCheckerView';
-import { ClientOrderFormView } from './ClientOrderFormView';
+import {
+  ClientOrderFormView,
+  loadRecentInquiries,
+  SavedRecentInquiry,
+} from './ClientOrderFormView';
 import {
   ClientLandingSections,
   ClientValuePropCard,
@@ -67,6 +79,104 @@ import { PaymentQrCard } from './PaymentQrCard';
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
 const ACTIVE_PASSCODE_SESSION_KEY = 'assigntrack_client_active_passcode_v1';
+const OFFICIAL_ZALO_URL = 'https://zalo.me/0916045202';
+
+type RevisionItemWithAttachments = RevisionRequest & {
+  attachments?: AttachmentItem[];
+};
+
+const submitRevisionWithOptionalAttachments: (
+  orderCode: string,
+  message: string,
+  attachments?: AttachmentItem[]
+) => Promise<void> = createRevisionRequest;
+
+const REVISION_ATTACHMENTS_MARKER = '[Đính kèm góp ý]';
+
+function buildRevisionMessageWithAttachments(
+  rawMessage: string,
+  attachments: AttachmentItem[]
+): string {
+  const base =
+    rawMessage.trim().length >= 3
+      ? rawMessage.trim()
+      : 'Đính kèm tài liệu / nhận xét cần chỉnh sửa.';
+  if (attachments.length === 0) {
+    return base.slice(0, FIELD_LIMITS.revisionMessageMax);
+  }
+  const attachmentLines = attachments
+    .map((att) => `- ${att.name} (${att.fileIdOrUrl})`)
+    .join('\n');
+  const trailer = `\n\n${REVISION_ATTACHMENTS_MARKER}\n${attachmentLines}`;
+  const maxBaseLen = Math.max(
+    3,
+    FIELD_LIMITS.revisionMessageMax - trailer.length
+  );
+  if (trailer.length >= FIELD_LIMITS.revisionMessageMax - 10) {
+    return base.slice(0, FIELD_LIMITS.revisionMessageMax);
+  }
+  return `${base.slice(0, maxBaseLen)}${trailer}`;
+}
+
+function parseRevisionDisplay(rev: RevisionItemWithAttachments): {
+  cleanMessage: string;
+  attachments: AttachmentItem[];
+} {
+  const raw = rev.message || '';
+  const markerIdx = raw.indexOf(REVISION_ATTACHMENTS_MARKER);
+  const cleanMessage =
+    markerIdx >= 0 ? raw.slice(0, markerIdx).trim() : raw.trim();
+
+  if (Array.isArray(rev.attachments) && rev.attachments.length > 0) {
+    return { cleanMessage: cleanMessage || raw, attachments: rev.attachments };
+  }
+
+  if (markerIdx < 0) {
+    return { cleanMessage: raw, attachments: [] };
+  }
+
+  const trailerBody = raw
+    .slice(markerIdx + REVISION_ATTACHMENTS_MARKER.length)
+    .trim();
+  const parsedAttachments: AttachmentItem[] = [];
+  const lines = trailerBody.split('\n');
+  lines.forEach((line, idx) => {
+    const match = line.trim().match(/^-\s+(.+?)\s+\(([^()]+)\)$/);
+    if (!match) return;
+    const [, fileName, rawUrl] = match;
+    const safeUrl = getSafeExternalUrl(rawUrl);
+    if (!safeUrl) return;
+    const lowerName = fileName.toLowerCase();
+    const mimeType = lowerName.endsWith('.pdf')
+      ? 'application/pdf'
+      : /\.(png|jpe?g|webp|gif)$/i.test(lowerName)
+      ? 'image/png'
+      : 'application/octet-stream';
+    parsedAttachments.push({
+      id: `${rev.id}_att_${idx}`,
+      name: fileName.trim(),
+      category: 'brief',
+      sourceType: safeUrl.startsWith('/api/files/') ? 'upload' : 'url',
+      fileIdOrUrl: safeUrl,
+      mimeType,
+      sizeBytes: 0,
+      isPaymentLocked: false,
+      previewMaxPages: 20,
+      uploadedAt: rev.createdAt,
+    });
+  });
+
+  return {
+    cleanMessage: cleanMessage || 'Đính kèm tài liệu góp ý chỉnh sửa.',
+    attachments: parsedAttachments,
+  };
+}
+
+function formatUploadedAtVi(isoStr: string): string {
+  const ms = Date.parse(isoStr);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return formatDateTime(ms);
+}
 
 function loadRecentOrderCodes(): string[] {
   try {
@@ -179,27 +289,35 @@ export function ClientPortalView({
   onOpenOrderModal,
   onToast,
 }: ClientPortalViewProps) {
-  const [codeInput, setCodeInput] = useState(() => {
+  const initialResolvedCode = useMemo(() => {
     if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
+    if (typeof window !== 'undefined') {
+      const urlParam = new URLSearchParams(window.location.search).get('code');
+      if (urlParam) {
+        const norm = normalizeOrderCode(urlParam);
+        if (norm) return norm;
+      }
+    }
     try {
       return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
     } catch {
       return '';
     }
-  });
-  const [activeCode, setActiveCode] = useState(() => {
-    if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
-    try {
-      return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  }, [initialOrderCode]);
+
+  const [codeInput, setCodeInput] = useState(initialResolvedCode);
+  const [activeCode, setActiveCode] = useState(initialResolvedCode);
   const [recentCodes, setRecentCodes] = useState<string[]>(loadRecentOrderCodes);
+  const [showForgotPasscode, setShowForgotPasscode] = useState(false);
+  const [savedInquiries, setSavedInquiries] =
+    useState<SavedRecentInquiry[]>(loadRecentInquiries);
+  const [copiedInquiryCode, setCopiedInquiryCode] = useState('');
+  const [copiedWebViewLink, setCopiedWebViewLink] = useState(false);
+  const inAppWebView = useMemo(() => isInAppWebView(), []);
   const [portal, setPortal] = useState<TrackingPortalRecord | null>(null);
   const [serverPaymentStatus, setServerPaymentStatus] =
     useState<PayPersonalOrderStatusDto | null>(null);
-  const [revisions, setRevisions] = useState<RevisionRequest[]>([]);
+  const [revisions, setRevisions] = useState<RevisionItemWithAttachments[]>([]);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
   const [previewAttachment, setPreviewAttachment] =
@@ -209,10 +327,28 @@ export function ClientPortalView({
   );
 
   const [homeTab, setHomeTabState] = useState<ClientPortalTab>(() => {
-    if (initialOrderCode) return 'lookup';
+    if (initialResolvedCode) return 'lookup';
     if (initialTab) return initialTab;
     return parseAppRoute(window.location).clientTab;
   });
+
+  // Immediately strip ?code= from URL on mount to prevent Referer leakage on external links
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawCode = params.get('code');
+    if (rawCode) {
+      const norm = normalizeOrderCode(rawCode);
+      if (norm && isValidOrderCode(norm)) {
+        try {
+          sessionStorage.setItem(ACTIVE_PASSCODE_SESSION_KEY, norm);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      window.history.replaceState({}, '', buildClientTabPath('lookup'));
+    }
+  }, []);
 
   useEffect(() => {
     if (initialTab) {
@@ -227,6 +363,14 @@ export function ClientPortalView({
       setCodeInput(norm);
       setActiveCode(norm);
       setHomeTabState('lookup');
+      try {
+        sessionStorage.setItem(ACTIVE_PASSCODE_SESSION_KEY, norm);
+      } catch {
+        // ignore storage errors
+      }
+      if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
+        window.history.replaceState({}, '', buildClientTabPath('lookup'));
+      }
     }
   }, [initialOrderCode]);
 
@@ -277,10 +421,7 @@ export function ClientPortalView({
   const setHomeTab = (nextTab: ClientPortalTab) => {
     const changed = nextTab !== homeTab;
     setHomeTabState(nextTab);
-    const targetPath = buildClientTabPath(
-      nextTab,
-      nextTab === 'lookup' ? activeCode : ''
-    );
+    const targetPath = buildClientTabPath(nextTab);
     if (changed) {
       window.history.pushState({}, '', targetPath);
     } else {
@@ -291,6 +432,9 @@ export function ClientPortalView({
   // Revision form state
   const [showRevisionForm, setShowRevisionForm] = useState(false);
   const [revisionMsg, setRevisionMsg] = useState('');
+  const [revisionAttachments, setRevisionAttachments] = useState<AttachmentItem[]>([]);
+  const [uploadingRevFiles, setUploadingRevFiles] = useState(false);
+  const revFileInputRef = useRef<HTMLInputElement | null>(null);
   const [submittingRev, setSubmittingRev] = useState(false);
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
   const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
@@ -312,7 +456,9 @@ export function ClientPortalView({
     const unsubPortal = subscribeTrackingPortal(activeCode, (data) => {
       setPortal(data);
       setLoading(false);
-      if (!data) {
+      if (data) {
+        rememberOrderCode(activeCode);
+      } else {
         setLookupError(
           `Không tìm thấy đơn hàng với mã "${activeCode}". Vui lòng kiểm tra lại.`
         );
@@ -320,7 +466,7 @@ export function ClientPortalView({
     });
 
     const unsubRevs = subscribeOrderRevisions(activeCode, (list) => {
-      setRevisions(list);
+      setRevisions(list as RevisionItemWithAttachments[]);
     });
 
     return () => {
@@ -420,13 +566,79 @@ export function ClientPortalView({
     window.history.replaceState({}, '', buildClientTabPath('lookup'));
   };
 
+  const handleRevisionFilesSelected = async (fileList: FileList | null) => {
+    if (!portal || !fileList || fileList.length === 0) return;
+    const remainingSlots = Math.max(0, 3 - revisionAttachments.length);
+    if (remainingSlots === 0) {
+      onToast('Mỗi yêu cầu chỉnh sửa đính kèm tối đa 3 tệp.');
+      return;
+    }
+    const picked = Array.from(fileList).slice(0, remainingSlots);
+    setUploadingRevFiles(true);
+    try {
+      const uploadedItems: AttachmentItem[] = [];
+      for (const file of picked) {
+        if (file.size > 20 * 1024 * 1024) {
+          throw new Error(`Tệp "${file.name}" vượt quá giới hạn 20 MB.`);
+        }
+        const uploaded = await uploadPublicInquiryFile(file, portal.orderCode);
+        uploadedItems.push({
+          id: `rev_att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: uploaded.fileName.slice(0, 240),
+          category: 'brief',
+          sourceType: 'upload',
+          fileIdOrUrl: uploaded.url,
+          mimeType: uploaded.mimeType,
+          sizeBytes: uploaded.sizeBytes,
+          isPaymentLocked: false,
+          previewMaxPages: 20,
+          uploadedAt: new Date().toISOString(),
+          ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
+        });
+      }
+      setRevisionAttachments((prev) => [...prev, ...uploadedItems].slice(0, 3));
+      onToast(
+        uploadedItems.length === 1
+          ? `Đã đính kèm "${uploadedItems[0].name}"`
+          : `Đã đính kèm ${uploadedItems.length} tệp nhận xét.`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải tệp đính kèm lúc này. Vui lòng thử lại.'
+      );
+    } finally {
+      setUploadingRevFiles(false);
+      if (revFileInputRef.current) {
+        revFileInputRef.current.value = '';
+      }
+    }
+  };
+
   const handleSubmitRevision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!portal || !revisionMsg.trim() || submittingRev) return;
+    if (
+      !portal ||
+      (revisionMsg.trim().length < 3 && revisionAttachments.length === 0) ||
+      uploadingRevFiles ||
+      submittingRev
+    ) {
+      return;
+    }
     setSubmittingRev(true);
     try {
-      await createRevisionRequest(portal.orderCode, revisionMsg.trim());
+      const composedMessage = buildRevisionMessageWithAttachments(
+        revisionMsg,
+        revisionAttachments
+      );
+      await submitRevisionWithOptionalAttachments(
+        portal.orderCode,
+        composedMessage,
+        revisionAttachments.length > 0 ? revisionAttachments : undefined
+      );
       setRevisionMsg('');
+      setRevisionAttachments([]);
       setShowRevisionForm(false);
       onToast('Đã gửi yêu cầu chỉnh sửa tới Admin.');
     } catch (err) {
@@ -771,6 +983,101 @@ export function ClientPortalView({
                           </div>
                         )}
                       </form>
+
+                      {/* Forgot Passcode Quick Recovery */}
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSavedInquiries(loadRecentInquiries());
+                            setShowForgotPasscode((prev) => !prev);
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#12489B] hover:text-[#0B2559] hover:underline"
+                        >
+                          <HelpCircle className="w-3.5 h-3.5" />
+                          <span>Quên mã đơn hàng?</span>
+                        </button>
+
+                        {showForgotPasscode && (
+                          <div className="rounded-xl bg-[#F4F8FE] border border-blue-200/80 p-3.5 space-y-2.5 text-xs">
+                            <p className="text-slate-700 leading-relaxed">
+                              Mã đơn hàng (<code className="font-mono font-semibold text-[#0B2559]">ASG-...</code>) được cấp qua Zalo khi chốt bài. Bạn có thể sao chép mã phiếu đăng ký gần đây bên dưới và nhắn Zalo để nhận lại mã ngay:
+                            </p>
+
+                            {savedInquiries.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[11px] font-semibold text-slate-600 block">
+                                  Phiếu đăng ký đã gửi trên thiết bị này:
+                                </span>
+                                <div className="space-y-1.5">
+                                  {savedInquiries.map((inq) => (
+                                    <div
+                                      key={inq.inquiryCode}
+                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-blue-200/70"
+                                    >
+                                      <div className="min-w-0">
+                                        <span className="font-mono font-bold text-[#0B2559]">
+                                          {inq.inquiryCode}
+                                        </span>
+                                        <span className="text-slate-500"> · </span>
+                                        <span className="text-slate-700 truncate">
+                                          {inq.subject}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void copyTextToClipboard(
+                                            `Chào AssignTrack, mình cần cấp lại Mã đơn (Passcode) cho phiếu ${inq.inquiryCode} · Môn: ${inq.subject}`
+                                          ).then((ok) => {
+                                            if (ok) {
+                                              setCopiedInquiryCode(inq.inquiryCode);
+                                              onToast(
+                                                `Đã sao chép mã phiếu ${inq.inquiryCode}`
+                                              );
+                                              window.setTimeout(
+                                                () => setCopiedInquiryCode(''),
+                                                2000
+                                              );
+                                            }
+                                          });
+                                        }}
+                                        className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-[11px] font-semibold text-[#12489B] shrink-0"
+                                      >
+                                        {copiedInquiryCode === inq.inquiryCode ? (
+                                          <Check className="w-3 h-3 text-[#16A34A]" />
+                                        ) : (
+                                          <Copy className="w-3 h-3" />
+                                        )}
+                                        <span>Sao chép</span>
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="pt-0.5">
+                              <a
+                                href={OFFICIAL_ZALO_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => {
+                                  const latestReq = savedInquiries[0];
+                                  const msg = latestReq
+                                    ? `Chào AssignTrack, mình quên Mã đơn hàng (Passcode) của phiếu ${latestReq.inquiryCode} · Môn: ${latestReq.subject}. Nhờ bên mình cấp lại giúp nhé!`
+                                    : 'Chào AssignTrack, mình quên Mã đơn hàng (Passcode), nhờ bên mình kiểm tra SĐT/Zalo và cấp lại giúp nhé!';
+                                  void copyTextToClipboard(msg);
+                                }}
+                                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold"
+                              >
+                                <span>Nhắn Zalo cấp lại mã</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {/* Locally Saved Recent Passcodes */}
@@ -885,7 +1192,7 @@ export function ClientPortalView({
                       Tra cứu mã khác
                     </button>
                     <a
-                      href="https://zalo.me/0334438325"
+                      href={OFFICIAL_ZALO_URL}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-zinc-100 text-slate-800 rounded-xl hover:bg-zinc-200/80"
@@ -1163,6 +1470,28 @@ export function ClientPortalView({
                   const visibleAttachments = portal.attachments.filter(
                     (att) => !att.isBackup
                   );
+                  const deliverableChronological = visibleAttachments
+                    .map((att, idx) => ({ att, idx }))
+                    .filter(
+                      ({ att }) =>
+                        att.category === 'draft' || att.category === 'final'
+                    )
+                    .sort((a, b) => {
+                      const tA = Date.parse(a.att.uploadedAt) || 0;
+                      const tB = Date.parse(b.att.uploadedAt) || 0;
+                      return tA !== tB ? tA - tB : a.idx - b.idx;
+                    });
+                  const deliverableVersionMap = new Map<
+                    string,
+                    { version: number; isLatest: boolean }
+                  >();
+                  deliverableChronological.forEach(({ att }, pos) => {
+                    deliverableVersionMap.set(att.id, {
+                      version: pos + 1,
+                      isLatest: pos === deliverableChronological.length - 1,
+                    });
+                  });
+
                   return (
                 <section
                   id="order-attachments-section"
@@ -1179,6 +1508,53 @@ export function ClientPortalView({
                     </span>
                   </div>
 
+                  {inAppWebView && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-200/90 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950">
+                      <div className="flex items-start gap-2 leading-relaxed">
+                        <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+                        <span>
+                          Bạn đang mở bằng trình duyệt trong ứng dụng (Zalo / Messenger). Hãy bấm nút{' '}
+                          <strong>...</strong> góc trên chọn{' '}
+                          <strong>&quot;Mở bằng Safari / Chrome&quot;</strong> để tải tệp{' '}
+                          <code className="font-mono">.docx</code> /{' '}
+                          <code className="font-mono">.pdf</code> không bị chặn.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const shareUrl = `${window.location.origin}/tra-cuu?code=${encodeURIComponent(
+                            portal.orderCode
+                          )}`;
+                          void copyTextToClipboard(shareUrl).then((ok) => {
+                            if (ok) {
+                              setCopiedWebViewLink(true);
+                              onToast(
+                                'Đã sao chép link tra cứu! Hãy mở Safari / Chrome và dán link.'
+                              );
+                              window.setTimeout(
+                                () => setCopiedWebViewLink(false),
+                                2200
+                              );
+                            }
+                          });
+                        }}
+                        className="btn-press self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-[#0B2559] font-semibold hover:bg-amber-100/60 whitespace-nowrap shrink-0"
+                      >
+                        {copiedWebViewLink ? (
+                          <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-[#12489B]" />
+                        )}
+                        <span>
+                          {copiedWebViewLink
+                            ? 'Đã sao chép link'
+                            : 'Sao chép link tra cứu'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
                   {visibleAttachments.length === 0 ? (
                     <p className="text-xs text-zinc-500 py-5 text-center">
                       Chưa có tài liệu nào được đính kèm.
@@ -1187,8 +1563,8 @@ export function ClientPortalView({
                     <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-xl overflow-hidden">
                       {visibleAttachments.map((att) => {
                         const locked = att.isPaymentLocked && !isFullyPaid;
-                        const isDeliverable =
-                          att.category === 'draft' || att.category === 'final';
+                        const versionInfo = deliverableVersionMap.get(att.id);
+                        const uploadedLabel = formatUploadedAtVi(att.uploadedAt);
                         const safeUrl =
                           att.sourceType === 'upload'
                             ? getSafeExternalUrl(att.fileIdOrUrl)
@@ -1213,9 +1589,17 @@ export function ClientPortalView({
                                 <p className="text-sm font-semibold text-slate-900 break-all">
                                   {att.name}
                                 </p>
-                                {isDeliverable && (
-                                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                                    Bản mới nhất
+                                {versionInfo && (
+                                  <span
+                                    className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${
+                                      versionInfo.isLatest
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {versionInfo.isLatest
+                                      ? `Bản #${versionInfo.version} · Mới nhất`
+                                      : `Bản #${versionInfo.version}`}
                                   </span>
                                 )}
                                 {att.isPaymentLocked && isFullyPaid && (
@@ -1231,6 +1615,7 @@ export function ClientPortalView({
                               <p className="text-xs text-zinc-500">
                                 {CATEGORY_LABELS[att.category]}
                                 {att.sizeBytes > 0 && ` · ${formatBytes(att.sizeBytes)}`}
+                                {uploadedLabel && ` · Tải lên ${uploadedLabel}`}
                                 {att.category === 'turnitin' &&
                                   ` · Xem đến trang ${(att.turnitinScorePage || 1) + 2}`}
                                 {locked &&
@@ -1297,7 +1682,7 @@ export function ClientPortalView({
 
                 {/* Revision Request Section */}
                 <section
-                  id="order-attachments-section"
+                  id="order-revisions-section"
                   className={`bg-white border rounded-xl p-5 space-y-4 transition-colors ${
                     isFullyPaid ? 'border-emerald-200/90' : 'border-zinc-200'
                   }`}
@@ -1308,7 +1693,7 @@ export function ClientPortalView({
                         Yêu cầu chỉnh sửa (Revision)
                       </h2>
                       <p className="text-xs text-zinc-500 mt-0.5">
-                        Gửi phản hồi từ giảng viên trực tiếp tại đây để tránh trôi tin nhắn.
+                        Gửi phản hồi &amp; ảnh chụp nhận xét của giảng viên trực tiếp tại đây.
                       </p>
                     </div>
                     <button
@@ -1334,22 +1719,101 @@ export function ClientPortalView({
                         placeholder="Mô tả chi tiết phần cần chỉnh sửa theo góp ý của giảng viên..."
                         className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                       />
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setShowRevisionForm(false)}
-                          className="btn-press px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-slate-900"
-                        >
-                          Hủy
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={revisionMsg.trim().length < 3 || submittingRev}
-                          className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          Gửi yêu cầu
-                        </button>
+
+                      <div className="space-y-2">
+                        <input
+                          ref={revFileInputRef}
+                          type="file"
+                          multiple
+                          accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
+                          onChange={(e) =>
+                            void handleRevisionFilesSelected(e.target.files)
+                          }
+                          className="hidden"
+                        />
+
+                        {revisionAttachments.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {revisionAttachments.map((att) => (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-blue-200/80 text-xs text-slate-800"
+                              >
+                                <Paperclip className="w-3 h-3 text-[#12489B] shrink-0" />
+                                <span className="max-w-[180px] truncate font-medium">
+                                  {att.name}
+                                </span>
+                                {att.sizeBytes > 0 && (
+                                  <span className="text-[10.5px] font-mono text-zinc-400">
+                                    ({formatBytes(att.sizeBytes)})
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevisionAttachments((prev) =>
+                                      prev.filter((item) => item.id !== att.id)
+                                    )
+                                  }
+                                  aria-label={`Xóa tệp ${att.name}`}
+                                  className="text-zinc-400 hover:text-[#DC2626]"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              uploadingRevFiles || revisionAttachments.length >= 3
+                            }
+                            onClick={() => revFileInputRef.current?.click()}
+                            className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-zinc-200 hover:border-[#12489B] text-xs font-medium text-slate-700 disabled:opacity-50"
+                          >
+                            {uploadingRevFiles ? (
+                              <Loader2 className="w-3.5 h-3.5 text-[#12489B] animate-spin" />
+                            ) : (
+                              <Paperclip className="w-3.5 h-3.5 text-[#12489B]" />
+                            )}
+                            <span>
+                              {uploadingRevFiles
+                                ? 'Đang tải tệp...'
+                                : `Đính kèm ảnh / PDF / DOCX (${revisionAttachments.length}/3)`}
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-2 ml-auto">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowRevisionForm(false);
+                                setRevisionAttachments([]);
+                              }}
+                              className="btn-press px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-slate-900"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={
+                                (revisionMsg.trim().length < 3 &&
+                                  revisionAttachments.length === 0) ||
+                                uploadingRevFiles ||
+                                submittingRev
+                              }
+                              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>
+                                {submittingRev ? 'Đang gửi...' : 'Gửi yêu cầu'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </form>
                   )}
@@ -1367,10 +1831,11 @@ export function ClientPortalView({
                           in_progress: 'Đang xử lý',
                           open: 'Chờ xử lý',
                         };
+                        const parsedRev = parseRevisionDisplay(rev);
                         return (
                           <div
                             key={rev.id}
-                            className="border border-zinc-200 rounded-xl p-3.5 space-y-2 text-sm"
+                            className="border border-zinc-200 rounded-xl p-3.5 space-y-2.5 text-sm"
                           >
                             <div className="flex items-center justify-between gap-2 text-xs">
                               <span className="font-mono text-zinc-500 tabular-nums">
@@ -1382,7 +1847,55 @@ export function ClientPortalView({
                                 {revLabelMap[rev.status]}
                               </span>
                             </div>
-                            <p className="text-slate-800 whitespace-pre-wrap">{rev.message}</p>
+                            <p className="text-slate-800 whitespace-pre-wrap">
+                              {parsedRev.cleanMessage}
+                            </p>
+                            {parsedRev.attachments.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {parsedRev.attachments.map((att) => {
+                                  const safeAttUrl = getSafeExternalUrl(
+                                    att.fileIdOrUrl
+                                  );
+                                  const canInlinePreview =
+                                    att.mimeType.includes('pdf') ||
+                                    att.mimeType.startsWith('image/') ||
+                                    /\.(pdf|png|jpe?g|webp|docx)$/i.test(att.name);
+                                  if (canInlinePreview) {
+                                    return (
+                                      <button
+                                        key={att.id}
+                                        type="button"
+                                        onClick={() => setPreviewAttachment(att)}
+                                        className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4F8FE] hover:bg-blue-100/70 border border-blue-200/80 text-xs font-medium text-[#0B2559]"
+                                      >
+                                        <Paperclip className="w-3 h-3 text-[#12489B] shrink-0" />
+                                        <span className="max-w-[200px] truncate">
+                                          {att.name}
+                                        </span>
+                                      </button>
+                                    );
+                                  }
+                                  return safeAttUrl ? (
+                                    <a
+                                      key={att.id}
+                                      href={
+                                        att.sourceType === 'upload'
+                                          ? `${safeAttUrl}?download=1`
+                                          : safeAttUrl
+                                      }
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4F8FE] hover:bg-blue-100/70 border border-blue-200/80 text-xs font-medium text-[#0B2559]"
+                                    >
+                                      <Paperclip className="w-3 h-3 text-[#12489B] shrink-0" />
+                                      <span className="max-w-[200px] truncate">
+                                        {att.name}
+                                      </span>
+                                    </a>
+                                  ) : null;
+                                })}
+                              </div>
+                            )}
                             {rev.adminReply && (
                               <p className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-200/80 rounded-lg p-2.5">
                                 <span className="font-semibold text-slate-900">Phản hồi: </span>
@@ -1536,6 +2049,8 @@ export function ClientPortalView({
         attachment={previewAttachment}
         isFullyPaid={isFullyPaid}
         isAdmin={false}
+        orderCode={portal?.orderCode}
+        onToast={onToast}
         onClose={() => setPreviewAttachment(null)}
       />
     </div>

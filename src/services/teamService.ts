@@ -205,7 +205,7 @@ export async function verifyTeamInviteBeforeSignup(params: {
 }): Promise<TeamInvite> {
   const code = normalizeOrderCode(params.inviteCode).slice(0, FIELD_LIMITS.inviteCodeMax);
   if (!code || code.length < 4) {
-    throw new Error('Vui lòng nhập Mã mời hợp lệ (ví dụ: TEAM-8F3K9A).');
+    throw new Error('Vui lòng nhập Mã mời hợp lệ (ví dụ: TEAM-8F3K9A-2M7P4Q).');
   }
   const normalizedEmail = params.email.trim().toLowerCase();
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
@@ -349,19 +349,19 @@ export function subscribeTeamInvitesAdmin(onData: (invites: TeamInvite[]) => voi
 
 export function generateTeamInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = new Uint8Array(6);
+  const bytes = new Uint8Array(12);
   if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < 6; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    throw new Error('Môi trường hiện tại không hỗ trợ CSPRNG để tạo mã mời an toàn.');
   }
-  let suffix = '';
+  let part1 = '';
+  let part2 = '';
   for (let i = 0; i < 6; i++) {
-    suffix += chars[bytes[i] % chars.length];
+    part1 += chars[bytes[i] & 31];
+    part2 += chars[bytes[i + 6] & 31];
   }
-  return `TEAM-${suffix}`;
+  return `TEAM-${part1}-${part2}`;
 }
 
 export async function createTeamInvite(params: {

@@ -47,10 +47,13 @@ import {
 import {
   CloudSyncState,
   deleteWriterSessionFromCloud,
+  loadEmergencySessionsFromIdb,
   mergeAiSettingsInitial,
   mergeSkillLibrariesInitial,
+  removeEmergencySessionFromIdb,
   saveAiWriterSettingsToCloud,
   saveAiWriterSkillsToCloud,
+  saveEmergencySessionToIdb,
   saveWriterSessionToCloud,
   subscribeAiWriterSettings,
   subscribeAiWriterSkills,
@@ -590,6 +593,53 @@ export function AiWriterStudioView({
   const hydratedSkillsRef = useRef(false);
   const hydratedSessionsRef = useRef(false);
   const lastSyncedSessionAtRef = useRef<Record<string, string>>({});
+  const [unsyncedWarningMap, setUnsyncedWarningMap] = useState<
+    Record<
+      string,
+      {
+        reason: 'offline' | 'oversize' | 'error';
+        savedToIndexedDb: boolean;
+        payloadChars?: number;
+        updatedAt: string;
+      }
+    >
+  >({});
+  const [retryingCloudSync, setRetryingCloudSync] = useState(false);
+
+  const syncSessionCheckpointToCloud = async (
+    sessionSnap: WriterSession
+  ): Promise<boolean> => {
+    if (!sessionSnap?.id) return false;
+    const res = await saveWriterSessionToCloud(sessionSnap);
+    if (res.ok) {
+      lastSyncedSessionAtRef.current[sessionSnap.id] = sessionSnap.updatedAt;
+      await removeEmergencySessionFromIdb(sessionSnap.id);
+      setUnsyncedWarningMap((prev) => {
+        if (!prev[sessionSnap.id]) return prev;
+        const next = { ...prev };
+        delete next[sessionSnap.id];
+        return next;
+      });
+      return true;
+    }
+
+    const reason: 'offline' | 'oversize' | 'error' = res.oversize
+      ? 'oversize'
+      : typeof navigator !== 'undefined' && navigator.onLine === false
+      ? 'offline'
+      : 'error';
+    const savedIdb = await saveEmergencySessionToIdb(sessionSnap, reason);
+    setUnsyncedWarningMap((prev) => ({
+      ...prev,
+      [sessionSnap.id]: {
+        reason,
+        savedToIndexedDb: savedIdb,
+        payloadChars: res.payloadChars,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+    return false;
+  };
 
   useEffect(() => {
     saveWriterSessions(sessions);
@@ -769,11 +819,30 @@ export function AiWriterStudioView({
         const localSessions = sessionsRef.current;
 
         if (cloudSessions.length === 0) {
-          // Seed cloud with any meaningful local sessions
+          // Restore any emergency IndexedDB drafts before seeding cloud
+          void loadEmergencySessionsFromIdb().then((emergencyItems) => {
+            if (emergencyItems.length > 0) {
+              setSessions((prev) => {
+                const byId = new Map(prev.map((s) => [s.id, s]));
+                for (const item of emergencyItems) {
+                  const cur = byId.get(item.session.id);
+                  const curTs = cur ? Date.parse(cur.updatedAt || '') || 0 : 0;
+                  const idbTs = Date.parse(item.session.updatedAt || '') || 0;
+                  if (!cur || idbTs >= curTs) {
+                    byId.set(item.session.id, item.session);
+                  }
+                }
+                return Array.from(byId.values());
+              });
+              for (const item of emergencyItems) {
+                void syncSessionCheckpointToCloud(item.session);
+              }
+            }
+          });
+          // Seed cloud with any meaningful local sessions (only mark synced AFTER res.ok === true)
           for (const s of localSessions) {
             if (hasMeaningfulData(s)) {
-              lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-              void saveWriterSessionToCloud(s);
+              void syncSessionCheckpointToCloud(s);
             }
           }
           return;
@@ -811,9 +880,45 @@ export function AiWriterStudioView({
           setSessions(mergedList);
         }
         for (const s of toPush) {
-          lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-          void saveWriterSessionToCloud(s);
+          void syncSessionCheckpointToCloud(s);
         }
+
+        // Also check IndexedDB emergency vault for any newer unsynced drafts after crash/offline reload
+        void loadEmergencySessionsFromIdb().then((emergencyItems) => {
+          if (emergencyItems.length === 0) return;
+          const emergencyToSync: WriterSession[] = [];
+          setSessions((prev) => {
+            const byId = new Map(prev.map((s) => [s.id, s]));
+            let changed = false;
+            for (const item of emergencyItems) {
+              if (deletedIds.has(item.session.id)) {
+                void removeEmergencySessionFromIdb(item.session.id);
+                continue;
+              }
+              const existing = byId.get(item.session.id);
+              const existingTs = existing
+                ? Date.parse(existing.updatedAt || '') || 0
+                : 0;
+              const idbTs = Date.parse(item.session.updatedAt || '') || 0;
+              if (!existing || idbTs > existingTs) {
+                byId.set(item.session.id, item.session);
+                emergencyToSync.push(item.session);
+                changed = true;
+              } else {
+                void removeEmergencySessionFromIdb(item.session.id);
+              }
+            }
+            if (!changed) return prev;
+            return Array.from(byId.values()).sort(
+              (a, b) =>
+                (Date.parse(b.updatedAt || '') || 0) -
+                (Date.parse(a.updatedAt || '') || 0)
+            );
+          });
+          for (const s of emergencyToSync) {
+            void syncSessionCheckpointToCloud(s);
+          }
+        });
         return;
       }
 
@@ -876,14 +981,29 @@ export function AiWriterStudioView({
         if (!hasMeaningfulData && !alreadySyncedBefore) continue;
 
         if (lastSyncedSessionAtRef.current[s.id] !== s.updatedAt) {
-          lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-          void saveWriterSessionToCloud(s);
+          void syncSessionCheckpointToCloud(s);
         }
       }
     }, 1500);
 
     return () => window.clearTimeout(timer);
   }, [sessions, cloudSyncState]);
+
+  // Auto-retry any unsynced sessions as soon as browser network recovers
+  useEffect(() => {
+    const handleOnline = () => {
+      const pendingIds = Object.keys(unsyncedWarningMap);
+      if (pendingIds.length === 0) return;
+      for (const sid of pendingIds) {
+        const snap = sessionsRef.current.find((s) => s.id === sid);
+        if (snap) {
+          void syncSessionCheckpointToCloud(snap);
+        }
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [unsyncedWarningMap]);
 
   const activeSession = useMemo(
     () =>
@@ -1783,6 +1903,28 @@ export function AiWriterStudioView({
           }),
           true
         );
+
+        // TOOL-01: Immediately persist section checkpoint to Firestore (bypassing isWriterSessionBusy) + IndexedDB fallback
+        const checkpointAfterSection = sessionsRef.current.find(
+          (s) => s.id === targetSessionId
+        );
+        if (checkpointAfterSection) {
+          const checkpointWithCompletedSec: WriterSession = {
+            ...checkpointAfterSection,
+            outline: checkpointAfterSection.outline.map((sec) =>
+              sec.id === secId
+                ? {
+                    ...sec,
+                    content: generatedText,
+                    status: 'completed',
+                    errorMsg: undefined,
+                  }
+                : sec
+            ),
+            updatedAt: new Date().toISOString(),
+          };
+          await syncSessionCheckpointToCloud(checkpointWithCompletedSec);
+        }
       }
 
       // Exact Word Count Guard (±8% trigger -> targets ±5% of targetWordCount)
@@ -1829,6 +1971,11 @@ export function AiWriterStudioView({
       setCurrentStepLabel('');
       const finishedSnap =
         sessionsRef.current.find((s) => s.id === targetSessionId) || initialSnap;
+      await syncSessionCheckpointToCloud({
+        ...finishedSnap,
+        batchStatus: 'completed',
+        updatedAt: new Date().toISOString(),
+      });
       const finishedWords = finishedSnap.outline.reduce(
         (sum, sec) => sum + countWords(sec.content),
         0
@@ -1889,6 +2036,12 @@ export function AiWriterStudioView({
             : sec
         ),
       }));
+      const interruptedSnap = sessionsRef.current.find(
+        (s) => s.id === targetSessionId
+      );
+      if (interruptedSnap) {
+        void syncSessionCheckpointToCloud(interruptedSnap);
+      }
       throw err;
     }
   };
@@ -2487,6 +2640,9 @@ export function AiWriterStudioView({
     const presetMeta = ACADEMIC_FORMAT_PRESETS[preset];
     mutateActiveSession((s) => ({
       ...s,
+      ...(preset === 'VANCOUVER'
+        ? { citationSubStyle: 'Vancouver' as const }
+        : { citationSubStyle: undefined }),
       format: {
         ...s.format,
         ...presetMeta.config,
@@ -3585,6 +3741,69 @@ export function AiWriterStudioView({
             });
         }}
       />
+
+      {/* TOOL-01: Prominent Cloud Sync Warning + IndexedDB Emergency Backup Status Bar */}
+      {Object.keys(unsyncedWarningMap).length > 0 && (
+        <div
+          role="status"
+          className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-2xs"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="space-y-0.5">
+              {(() => {
+                const activeWarn =
+                  unsyncedWarningMap[activeSession.id] ||
+                  Object.values(unsyncedWarningMap)[0];
+                const count = Object.keys(unsyncedWarningMap).length;
+                const isOversize = activeWarn?.reason === 'oversize';
+                return (
+                  <p className="leading-relaxed">
+                    <strong className="font-bold">
+                      Cảnh báo chưa đồng bộ Cloud ({count} phiên):
+                    </strong>{' '}
+                    {isOversize
+                      ? `Dung lượng phiên (${Math.round(
+                          (activeWarn.payloadChars || 800_000) / 1024
+                        )} KB) đang vượt trần 795 KB của Firestore. Hãy bớt ảnh đính kèm quá nặng hoặc xuất .docx lưu máy.`
+                      : 'Kết nối mạng tới Firestore đang gián đoạn tạm thời.'}{' '}
+                    <span className="font-semibold text-emerald-800">
+                      {activeWarn?.savedToIndexedDb
+                        ? 'Đã lưu bản sao khẩn cấp an toàn trong IndexedDB trình duyệt (tự xóa khi đồng bộ xong hoặc đăng xuất).'
+                        : 'Vui lòng giữ tab mở và bấm Đồng bộ lại.'}
+                    </span>
+                  </p>
+                );
+              })()}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={retryingCloudSync}
+            onClick={() => {
+              setRetryingCloudSync(true);
+              const pendingIds = Object.keys(unsyncedWarningMap);
+              void Promise.all(
+                pendingIds.map((sid) => {
+                  const snap = sessionsRef.current.find((s) => s.id === sid);
+                  return snap ? syncSessionCheckpointToCloud(snap) : Promise.resolve(true);
+                })
+              ).finally(() => {
+                setRetryingCloudSync(false);
+              });
+            }}
+            className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white font-semibold shrink-0 disabled:opacity-50 transition-colors"
+          >
+            {retryingCloudSync ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5" />
+            )}
+            <span>Đồng bộ Cloud ngay</span>
+          </button>
+        </div>
+      )}
 
       {/* Streamlined Word Ribbon (sticky wrapper measured dynamically so sidebars never overlap) */}
       <div ref={ribbonWrapperRef} className="sticky top-15 z-30">

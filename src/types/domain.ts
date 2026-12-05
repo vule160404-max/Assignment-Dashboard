@@ -20,6 +20,8 @@ export type AttachmentCategory = 'brief' | 'turnitin' | 'draft' | 'final';
 
 export type AttachmentSourceType = 'upload' | 'url';
 
+export type AttachmentQaStatus = 'pending_qa' | 'approved' | 'rejected';
+
 export interface AttachmentItem {
   id: string;
   name: string;
@@ -35,6 +37,7 @@ export interface AttachmentItem {
   isBackup?: boolean;
   replacedAt?: string;
   r2Key?: string;
+  qaStatus?: AttachmentQaStatus;
 }
 
 export type UserRole = 'owner' | 'admin' | 'staff' | 'client';
@@ -81,6 +84,8 @@ export interface OrderRecord {
   outlineAndInstructions?: string;
   rubricNotes?: string;
   deadlineAt: number;
+  internalDeadlineAt?: number;
+  sourceInquiryId?: string;
   stage: OrderStage;
   progressPercent: number;
   publicStatusNote?: string;
@@ -180,6 +185,7 @@ export interface RevisionRequest {
   message: string;
   status: 'open' | 'in_progress' | 'resolved';
   adminReply?: string;
+  attachments?: AttachmentItem[];
   createdAt: string;
   updatedAt: string;
 }

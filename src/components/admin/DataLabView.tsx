@@ -11,10 +11,14 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  FileText,
+  FolderPlus,
   Info,
   Plus,
   RefreshCw,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Table2,
@@ -27,12 +31,15 @@ import {
 } from '../../types/dataLab';
 import {
   buildApaStatsReportText,
+  buildDataLabDocxBlob,
   createDefaultSurveyProject,
+  DataLabSourceKind,
   exportSurveyProjectToCsv,
   fmtNum,
   fmtP,
   generateSyntheticDataset,
   parseCsvIntoSurveyRows,
+  runExploratoryFactorAnalysis,
   runFullSurveyAnalysis,
 } from '../../lib/statsEngine';
 import {
@@ -44,10 +51,19 @@ import {
 import { copyTextToClipboard } from '../../lib/utils';
 import { GoogleFormSimulatorPanel } from './GoogleFormSimulatorPanel';
 
-const DATA_LAB_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
+const DATA_LAB_LEGACY_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
+const DATA_LAB_MULTI_STORAGE_KEY = 'assigntrack_data_lab_projects_v2';
+const DATA_LAB_ACTIVE_ID_KEY = 'assigntrack_data_lab_active_id_v2';
 const DATA_LAB_GUIDE_KEY = 'assigntrack_data_lab_guide_open_v1';
 
 type DataLabSubTab = 'design' | 'sheet' | 'stats' | 'charts' | 'gform';
+
+interface ManagedSurveyProjectEntry {
+  project: SurveyProject;
+  orderCode: string;
+  dataSourceKind: DataLabSourceKind;
+  csvFileName?: string;
+}
 
 export interface DataLabAiWriterPayload {
   reportTitle: string;
@@ -60,23 +76,113 @@ interface DataLabViewProps {
   onToast: (msg: string) => void;
 }
 
-function loadSavedProject(): SurveyProject {
+function loadInitialProjectEntries(): {
+  entries: ManagedSurveyProjectEntry[];
+  activeId: string;
+} {
   try {
-    const raw = localStorage.getItem(DATA_LAB_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SurveyProject;
-      if (parsed && Array.isArray(parsed.constructs) && Array.isArray(parsed.rows)) {
-        return parsed;
+    const rawMulti = localStorage.getItem(DATA_LAB_MULTI_STORAGE_KEY);
+    if (rawMulti) {
+      const parsedList = JSON.parse(rawMulti) as ManagedSurveyProjectEntry[];
+      if (Array.isArray(parsedList) && parsedList.length > 0) {
+        const valid = parsedList.filter(
+          (e) =>
+            e &&
+            e.project &&
+            Array.isArray(e.project.constructs) &&
+            Array.isArray(e.project.rows)
+        );
+        if (valid.length > 0) {
+          const savedActive = localStorage.getItem(DATA_LAB_ACTIVE_ID_KEY) || '';
+          const activeId = valid.some((v) => v.project.id === savedActive)
+            ? savedActive
+            : valid[0].project.id;
+          return { entries: valid, activeId };
+        }
+      }
+    }
+
+    // Seamless migration from legacy single-slot storage
+    const rawLegacy = localStorage.getItem(DATA_LAB_LEGACY_STORAGE_KEY);
+    if (rawLegacy) {
+      const parsed = JSON.parse(rawLegacy) as SurveyProject;
+      if (
+        parsed &&
+        Array.isArray(parsed.constructs) &&
+        Array.isArray(parsed.rows)
+      ) {
+        const migrated: ManagedSurveyProjectEntry = {
+          project: parsed,
+          orderCode: '',
+          dataSourceKind: 'synthetic_sandbox',
+        };
+        return { entries: [migrated], activeId: parsed.id };
       }
     }
   } catch {
     // ignore storage errors
   }
-  return createDefaultSurveyProject();
+
+  const def = createDefaultSurveyProject();
+  return {
+    entries: [
+      {
+        project: def,
+        orderCode: '',
+        dataSourceKind: 'synthetic_sandbox',
+      },
+    ],
+    activeId: def.id,
+  };
 }
 
 export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
-  const [project, setProject] = useState<SurveyProject>(loadSavedProject);
+  const initialData = useMemo(() => loadInitialProjectEntries(), []);
+  const [projectEntries, setProjectEntries] = useState<ManagedSurveyProjectEntry[]>(
+    initialData.entries
+  );
+  const [activeProjectId, setActiveProjectId] = useState<string>(
+    initialData.activeId
+  );
+  const [efaScope, setEfaScope] = useState<'independent' | 'all'>('independent');
+  const [exportingWord, setExportingWord] = useState(false);
+
+  const activeEntry = useMemo(
+    () =>
+      projectEntries.find((e) => e.project.id === activeProjectId) ||
+      projectEntries[0],
+    [projectEntries, activeProjectId]
+  );
+  const project = activeEntry.project;
+
+  const setProject = (
+    updater: SurveyProject | ((prev: SurveyProject) => SurveyProject)
+  ) => {
+    setProjectEntries((prevList) =>
+      prevList.map((entry) => {
+        if (entry.project.id !== activeEntry.project.id) return entry;
+        const nextProj =
+          typeof updater === 'function' ? updater(entry.project) : updater;
+        return {
+          ...entry,
+          project: nextProj,
+        };
+      })
+    );
+  };
+
+  const updateActiveEntryMeta = (
+    patch: Partial<Omit<ManagedSurveyProjectEntry, 'project'>>
+  ) => {
+    setProjectEntries((prevList) =>
+      prevList.map((entry) =>
+        entry.project.id === activeEntry.project.id
+          ? { ...entry, ...patch }
+          : entry
+      )
+    );
+  };
+
   const [subTab, setSubTab] = useState<DataLabSubTab>('stats');
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
@@ -111,13 +217,21 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(DATA_LAB_STORAGE_KEY, JSON.stringify(project));
+      localStorage.setItem(
+        DATA_LAB_MULTI_STORAGE_KEY,
+        JSON.stringify(projectEntries)
+      );
+      localStorage.setItem(DATA_LAB_ACTIVE_ID_KEY, activeEntry.project.id);
     } catch {
       // ignore quota errors
     }
-  }, [project]);
+  }, [projectEntries, activeEntry.project.id]);
 
   const analysis = useMemo(() => runFullSurveyAnalysis(project), [project]);
+  const efaResult = useMemo(
+    () => runExploratoryFactorAnalysis(project, efaScope),
+    [project, efaScope]
+  );
 
   const charts = useMemo<GeneratedDataChart[]>(() => {
     if (analysis.validN < 3) return [];
@@ -136,18 +250,115 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
   }, [project, analysis]);
 
   const apaReportText = useMemo(
-    () => buildApaStatsReportText(project, analysis),
-    [project, analysis]
+    () =>
+      buildApaStatsReportText(project, analysis, {
+        efa: efaResult,
+        dataSourceKind: activeEntry.dataSourceKind,
+        orderCode: activeEntry.orderCode,
+        csvFileName: activeEntry.csvFileName,
+      }),
+    [
+      project,
+      analysis,
+      efaResult,
+      activeEntry.dataSourceKind,
+      activeEntry.orderCode,
+      activeEntry.csvFileName,
+    ]
   );
+
+  const handleCreateNewProject = () => {
+    const fresh = createDefaultSurveyProject();
+    fresh.id = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    fresh.title = `Dự án khảo sát mới #${projectEntries.length + 1}`;
+    const newEntry: ManagedSurveyProjectEntry = {
+      project: fresh,
+      orderCode: '',
+      dataSourceKind: 'synthetic_sandbox',
+    };
+    setProjectEntries((prev) => [newEntry, ...prev]);
+    setActiveProjectId(fresh.id);
+    setSubTab('design');
+    onToast('Đã tạo dự án khảo sát mới độc lập (không ghi đè dự án cũ).');
+  };
+
+  const handleDuplicateProject = () => {
+    const clonedId = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const clonedEntry: ManagedSurveyProjectEntry = {
+      ...activeEntry,
+      project: {
+        ...JSON.parse(JSON.stringify(project)),
+        id: clonedId,
+        title: `${project.title} (Bản sao)`,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    setProjectEntries((prev) => [clonedEntry, ...prev]);
+    setActiveProjectId(clonedId);
+    onToast('Đã nhân bản dự án khảo sát hiện tại.');
+  };
+
+  const handleDeleteActiveProject = () => {
+    if (projectEntries.length <= 1) {
+      onToast('Cần giữ lại ít nhất 1 dự án khảo sát trong Data Lab.');
+      return;
+    }
+    const deletedTitle = project.title;
+    const remaining = projectEntries.filter(
+      (e) => e.project.id !== activeEntry.project.id
+    );
+    setProjectEntries(remaining);
+    setActiveProjectId(remaining[0].project.id);
+    onToast(`Đã xóa dự án "${deletedTitle}".`);
+  };
+
+  const handleExportWordDocx = async () => {
+    setExportingWord(true);
+    try {
+      const blob = await buildDataLabDocxBlob(project, analysis, {
+        efa: efaResult,
+        dataSourceKind: activeEntry.dataSourceKind,
+        orderCode: activeEntry.orderCode,
+        csvFileName: activeEntry.csvFileName,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const codePrefix = activeEntry.orderCode
+        ? `${activeEntry.orderCode}_`
+        : '';
+      a.href = url;
+      a.download = `${codePrefix}DataLab_SPSS_EFA_N${analysis.validN}.docx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast('Đã xuất báo cáo thống kê SPSS/APA (kèm EFA) ra file Word (.docx).');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Không thể xuất file Word (.docx).'
+      );
+    } finally {
+      setExportingWord(false);
+    }
+  };
 
   const handleGenerateSynthetic = () => {
     const nextRows = generateSyntheticDataset(project, synthSize);
-    setProject((prev) => ({
-      ...prev,
-      rows: nextRows,
-      updatedAt: new Date().toISOString(),
-    }));
-    onToast(`Đã tạo bộ dữ liệu mô phỏng kiểm thử N = ${nextRows.length} mẫu.`);
+    setProjectEntries((prevList) =>
+      prevList.map((entry) =>
+        entry.project.id === activeEntry.project.id
+          ? {
+              ...entry,
+              dataSourceKind: 'synthetic_sandbox',
+              csvFileName: undefined,
+              project: {
+                ...entry.project,
+                rows: nextRows,
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : entry
+      )
+    );
+    onToast(`Đã tạo bộ [DỮ LIỆU MÔ PHỎNG KIỂM THỬ] N = ${nextRows.length} mẫu.`);
   };
 
   const handleUploadCsv = async (file: File | undefined) => {
@@ -161,13 +372,24 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
         );
         return;
       }
-      setProject((prev) => ({
-        ...prev,
-        rows,
-        updatedAt: new Date().toISOString(),
-      }));
+      setProjectEntries((prevList) =>
+        prevList.map((entry) =>
+          entry.project.id === activeEntry.project.id
+            ? {
+                ...entry,
+                dataSourceKind: 'real_csv',
+                csvFileName: file.name,
+                project: {
+                  ...entry.project,
+                  rows,
+                  updatedAt: new Date().toISOString(),
+                },
+              }
+            : entry
+        )
+      );
       onToast(
-        `Đã nhập ${rows.length} dòng dữ liệu từ "${file.name}" (${matchedColumns} cột khớp mã biến).`
+        `Đã nạp [DỮ LIỆU CSV THỰC TẾ] (${rows.length} dòng, ${matchedColumns} cột khớp) từ "${file.name}".`
       );
       setSubTab('stats');
     } catch (err) {
@@ -243,17 +465,28 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
         label: `Biến quan sát ${cleanCode}${idx + 1} thuộc ${newName.trim()}`,
       })),
     };
-    setProject((prev) => {
-      const updated = {
-        ...prev,
-        constructs: [...prev.constructs, newConstruct],
-        updatedAt: new Date().toISOString(),
-      };
-      return {
-        ...updated,
-        rows: generateSyntheticDataset(updated, Math.max(120, prev.rows.length || 180)),
-      };
-    });
+    setProjectEntries((prevList) =>
+      prevList.map((entry) => {
+        if (entry.project.id !== activeEntry.project.id) return entry;
+        const updated: SurveyProject = {
+          ...entry.project,
+          constructs: [...entry.project.constructs, newConstruct],
+          updatedAt: new Date().toISOString(),
+        };
+        return {
+          ...entry,
+          dataSourceKind: 'synthetic_sandbox',
+          csvFileName: undefined,
+          project: {
+            ...updated,
+            rows: generateSyntheticDataset(
+              updated,
+              Math.max(120, entry.project.rows.length || 180)
+            ),
+          },
+        };
+      })
+    );
     setNewCode('');
     setNewName('');
     onToast(`Đã thêm nhân tố ${cleanCode} (${count} biến quan sát) & cập nhật dữ liệu.`);
@@ -283,19 +516,123 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
 
   return (
     <div className="space-y-5">
+      {/* Multi-Project Workspace Switcher Bar */}
+      <section className="bg-white border border-zinc-200/90 rounded-2xl px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <span className="text-xs font-bold text-[#0B2559] mr-1">
+            Dự án khảo sát ({projectEntries.length}):
+          </span>
+          {projectEntries.map((entry) => {
+            const isCurrent = entry.project.id === activeEntry.project.id;
+            const isReal = entry.dataSourceKind === 'real_csv';
+            return (
+              <button
+                key={entry.project.id}
+                type="button"
+                onClick={() => setActiveProjectId(entry.project.id)}
+                className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border max-w-[260px] transition-colors ${
+                  isCurrent
+                    ? 'bg-[#0B2559] text-white border-[#0B2559] shadow-2xs'
+                    : 'bg-zinc-50 text-slate-700 border-zinc-200 hover:bg-blue-50/60 hover:border-blue-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isReal ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                  title={
+                    isReal
+                      ? '[DỮ LIỆU CSV THỰC TẾ]'
+                      : '[DỮ LIỆU MÔ PHỎNG KIỂM THỬ]'
+                  }
+                />
+                {entry.orderCode && (
+                  <span
+                    className={`font-mono text-[10.5px] px-1.5 py-0.2 rounded ${
+                      isCurrent
+                        ? 'bg-white/15 text-amber-200'
+                        : 'bg-blue-100 text-[#12489B]'
+                    }`}
+                  >
+                    #{entry.orderCode}
+                  </span>
+                )}
+                <span className="truncate">{entry.project.title}</span>
+                <span
+                  className={`font-mono text-[10px] shrink-0 ${
+                    isCurrent ? 'text-blue-200' : 'text-zinc-400'
+                  }`}
+                >
+                  (N={entry.project.rows.length})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleCreateNewProject}
+            className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#12489B] border border-blue-200 text-xs font-bold transition-colors"
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            <span>Dự án mới</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDuplicateProject}
+            className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Nhân bản</span>
+          </button>
+          {projectEntries.length > 1 && (
+            <button
+              type="button"
+              onClick={handleDeleteActiveProject}
+              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+              title="Xóa dự án đang chọn"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Xóa</span>
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Top Hero / KPI Strip */}
       <section className="bg-white border border-zinc-200/90 rounded-2xl p-5 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[#12489B] text-[11px] font-bold">
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>AssignTrack Data Lab · Khảo sát &amp; Phân tích Thống kê SPSS/APA</span>
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[#12489B] text-[11px] font-bold">
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>AssignTrack Data Lab · SPSS / EFA / OLS</span>
+              </div>
+
+              {activeEntry.dataSourceKind === 'real_csv' ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-mono font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    [DỮ LIỆU CSV THỰC TẾ
+                    {activeEntry.csvFileName ? `: ${activeEntry.csvFileName}` : ''}]
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-mono font-bold">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                  <span>[DỮ LIỆU MÔ PHỎNG KIỂM THỬ]</span>
+                </span>
+              )}
             </div>
+
             <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+              {activeEntry.orderCode ? `[#${activeEntry.orderCode}] ` : ''}
               {project.title}
             </h1>
             <p className="text-xs text-zinc-500">
-              Nhập file CSV khảo sát thật hoặc sinh dữ liệu kiểm thử → Tự chạy Cronbach&apos;s Alpha, Pearson, Hồi quy OLS, ANOVA/T-Test, vẽ biểu đồ PNG 2x và đẩy 1 chạm sang AI Writer Studio.
+              Nhập file CSV khảo sát thật hoặc sinh dữ liệu kiểm thử · Tự chạy Cronbach&apos;s Alpha, EFA (KMO, Bartlett &amp; Varimax), Pearson, Hồi quy OLS, ANOVA/T-Test và xuất Word / AI Writer.
             </p>
           </div>
 
@@ -320,10 +657,19 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             <button
               type="button"
               onClick={handleDownloadCsv}
-              className="btn-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-slate-800 text-xs font-semibold"
+              className="btn-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-slate-800 text-xs font-semibold transition-colors"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
               <span>Xuất .CSV</span>
+            </button>
+            <button
+              type="button"
+              disabled={exportingWord || analysis.validN < 3}
+              onClick={() => void handleExportWordDocx()}
+              className="btn-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-blue-200 hover:bg-blue-50 text-[#0B2559] text-xs font-bold disabled:opacity-50 transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#12489B]" />
+              <span>{exportingWord ? 'Đang xuất...' : 'Xuất Word (.docx)'}</span>
             </button>
             <button
               type="button"
@@ -337,8 +683,8 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
           </div>
         </div>
 
-        {/* 4 Summary Metric Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-zinc-100">
+        {/* 5 Summary Metric Cards (including KMO / EFA) */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-zinc-100">
           <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
             <div className="text-[11px] text-zinc-500">Cỡ mẫu hợp lệ (N)</div>
             <div className="text-xl font-bold font-mono text-[#0B2559] tabular-nums mt-0.5">
@@ -359,23 +705,35 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
           </div>
 
           <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
+            <div className="text-[11px] text-zinc-500">Hệ số KMO (EFA)</div>
+            <div className="text-xl font-bold font-mono text-[#12489B] tabular-nums mt-0.5">
+              {efaResult ? fmtNum(efaResult.kmo) : '-'}
+              {efaResult && (
+                <span className="text-xs font-normal text-zinc-400 ml-1">
+                  ({efaResult.extractedFactorCount}F)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
             <div className="text-[11px] text-zinc-500">Adjusted R² (Hồi quy)</div>
             <div className="text-xl font-bold font-mono text-[#12489B] tabular-nums mt-0.5">
               {analysis.regression
                 ? `${(analysis.regression.adjRSquare * 100).toFixed(1)}%`
-                : '—'}
+                : '-'}
             </div>
           </div>
 
           <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
             <div className="text-[11px] text-zinc-500">Giả thuyết chấp nhận</div>
-            <div className="text-xl font-bold font-mono text-[#EA580C] tabular-nums mt-0.5">
+            <div className="text-xl font-bold font-mono text-[#D97706] tabular-nums mt-0.5">
               {analysis.regression
                 ? `${
                     analysis.regression.coefficients.filter((c) => c.supported)
                       .length
                   }/${analysis.regression.coefficients.length}`
-                : '—'}
+                : '-'}
             </div>
           </div>
         </div>
@@ -391,7 +749,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               </span>
               <div>
                 <h2 className="text-sm font-bold text-[#0B2559]">
-                  Hướng dẫn sử dụng nhanh — Quy trình chạy dữ liệu định lượng 4 bước
+                  Hướng dẫn sử dụng nhanh · Quy trình chạy dữ liệu định lượng chuẩn SPSS
                 </h2>
                 <p className="text-[11.5px] text-zinc-500">
                   Mọi tính toán chạy trực tiếp trên trình duyệt theo công thức SPSS/APA. Bấm nút từng bước để chuyển nhanh.
@@ -472,7 +830,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                   Đọc bảng kết quả chuẩn SPSS/APA
                 </h3>
                 <p className="text-[11.5px] text-zinc-600 leading-relaxed">
-                  Kiểm tra ngưỡng đạt chuẩn: <strong>Alpha ≥ 0.60</strong>, <strong>Item-Total ≥ 0.30</strong>, <strong>Durbin-Watson 1.5–2.5</strong>, <strong>VIF &lt; 2.0</strong> và <strong>Sig. &lt; 0.05</strong> để chấp nhận giả thuyết. Có nút <strong>Copy toàn bộ bảng APA</strong> dán thẳng vào Word.
+                  Kiểm tra ngưỡng đạt chuẩn: <strong>Alpha ≥ 0.60</strong>, <strong>KMO ≥ 0.50</strong>, <strong>Phương sai trích ≥ 50%</strong>, <strong>Durbin-Watson 1.5-2.5</strong>, <strong>VIF &lt; 2.0</strong> và <strong>Sig. &lt; 0.05</strong>.
                 </p>
               </div>
             </div>
@@ -508,7 +866,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               <code className="px-1 py-0.5 rounded bg-white border border-blue-200 font-mono text-[10.5px]">
                 GioiTinh, DoTuoi, CL1, CL2, CL3, HL1, HL2, HL3
               </code>
-              ) và câu trả lời thang đo Likert phải ở dạng số (<code>1–5</code> hoặc <code>1–7</code>).
+              ) và câu trả lời thang đo Likert phải ở dạng số (<code>1-5</code> hoặc <code>1-7</code>).
             </div>
           </div>
         </section>
@@ -585,24 +943,46 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                         : 'bg-zinc-100 text-slate-600'
                     }`}
                   >
-                    1–{sc}
+                    1-{sc}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                Tên đề tài khảo sát
-              </label>
-              <input
-                type="text"
-                value={project.title}
-                onChange={(e) =>
-                  setProject((p) => ({ ...p, title: e.target.value }))
-                }
-                className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-zinc-200 focus:outline-none focus:border-[#12489B]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-4 space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Mã đơn / Mã bài (tùy chọn)
+                </label>
+                <input
+                  type="text"
+                  value={activeEntry.orderCode}
+                  onChange={(e) =>
+                    updateActiveEntryMeta({
+                      orderCode: e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9_-]/g, '')
+                        .slice(0, 24),
+                    })
+                  }
+                  placeholder="VD: ORD-2026"
+                  className="w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-xl border border-zinc-200 focus:outline-none focus:border-[#12489B]"
+                />
+              </div>
+
+              <div className="sm:col-span-8 space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Tên đề tài khảo sát
+                </label>
+                <input
+                  type="text"
+                  value={project.title}
+                  onChange={(e) =>
+                    setProject((p) => ({ ...p, title: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-zinc-200 focus:outline-none focus:border-[#12489B]"
+                />
+              </div>
             </div>
 
             <div className="space-y-2.5">
@@ -972,8 +1352,21 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             <button
               type="button"
               onClick={() => {
-                setProject(createDefaultSurveyProject());
-                onToast('Đã khôi phục bộ khảo sát mẫu mặc định.');
+                const freshDef = createDefaultSurveyProject();
+                freshDef.id = activeEntry.project.id;
+                setProjectEntries((prevList) =>
+                  prevList.map((entry) =>
+                    entry.project.id === activeEntry.project.id
+                      ? {
+                          ...entry,
+                          dataSourceKind: 'synthetic_sandbox',
+                          csvFileName: undefined,
+                          project: freshDef,
+                        }
+                      : entry
+                  )
+                );
+                onToast('Đã khôi phục bộ khảo sát mẫu mặc định [DỮ LIỆU MÔ PHỎNG KIỂM THỬ].');
               }}
               className="text-xs font-semibold text-zinc-500 hover:text-[#12489B] underline"
             >
@@ -1047,7 +1440,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                       </td>
                       {project.demographics.map((d) => (
                         <td key={d.code} className="px-3 py-1.5 text-slate-700 whitespace-nowrap">
-                          {row.demographics[d.code] || '—'}
+                          {row.demographics[d.code] || '-'}
                         </td>
                       ))}
                       {allItemCodes.map((code) => (
@@ -1055,7 +1448,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                           key={code}
                           className="px-2.5 py-1.5 font-mono text-center text-slate-800"
                         >
-                          {row.values[code] ?? '—'}
+                          {row.values[code] ?? '-'}
                         </td>
                       ))}
                       <td className="px-2 py-1.5 text-right">
@@ -1093,26 +1486,52 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
       {subTab === 'stats' && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-zinc-500">
-              Tính toán thời gian thực trên mẫu hợp lệ <strong>N = {analysis.validN}</strong> (chuẩn SPSS / APA 7th).
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyApaReport}
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white border border-zinc-200 hover:border-[#12489B] text-xs font-bold text-slate-800"
-            >
-              {copiedApa ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Đã copy báo cáo APA</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-[#12489B]" />
-                  <span>Copy toàn bộ bảng chuẩn APA</span>
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <span>
+                Tính toán thời gian thực trên mẫu hợp lệ <strong>N = {analysis.validN}</strong> (chuẩn SPSS / APA 7th).
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-md font-mono text-[10.5px] font-bold border ${
+                  activeEntry.dataSourceKind === 'real_csv'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-200'
+                }`}
+              >
+                {activeEntry.dataSourceKind === 'real_csv'
+                  ? '[DỮ LIỆU CSV THỰC TẾ]'
+                  : '[DỮ LIỆU MÔ PHỎNG KIỂM THỬ]'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={exportingWord || analysis.validN < 3}
+                onClick={() => void handleExportWordDocx()}
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold disabled:opacity-50 transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{exportingWord ? 'Đang xuất...' : 'Xuất báo cáo Word (.docx)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyApaReport}
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white border border-zinc-200 hover:border-[#12489B] text-xs font-bold text-slate-800"
+              >
+                {copiedApa ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-emerald-700">Đã copy báo cáo APA</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[#12489B]" />
+                    <span>Copy toàn bộ bảng chuẩn APA</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* 1. Cronbach's Alpha & Construct Descriptives */}
@@ -1129,7 +1548,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                     <th className="px-4 py-2.5 font-bold">Nhân tố / Biến quan sát</th>
                     <th className="px-3 py-2.5 font-mono text-right">Mean</th>
                     <th className="px-3 py-2.5 font-mono text-right">SD</th>
-                    <th className="px-3 py-2.5 font-mono text-right">Tương quan biến–tổng</th>
+                    <th className="px-3 py-2.5 font-mono text-right">Tương quan biến-tổng</th>
                     <th className="px-3 py-2.5 font-mono text-right">Alpha nếu loại biến</th>
                     <th className="px-4 py-2.5 text-right">Đánh giá</th>
                   </tr>
@@ -1143,7 +1562,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                       <Fragment key={cr.code}>
                         <tr className="bg-blue-50/40 font-bold">
                           <td className="px-4 py-2.5 text-[#0B2559]">
-                            {cr.code} — {cr.name} ({cr.itemCount} biến)
+                            {cr.code} · {cr.name} ({cr.itemCount} biến)
                           </td>
                           <td className="px-3 py-2.5 font-mono text-right tabular-nums">
                             {fmtNum(desc?.mean || 0, 2)}
@@ -1162,7 +1581,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                             </span>
                           </td>
                           <td className="px-3 py-2.5 font-mono text-right text-zinc-400">
-                            —
+                            -
                           </td>
                           <td className="px-4 py-2.5 text-right">
                             <span
@@ -1225,12 +1644,265 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             </div>
           </section>
 
-          {/* 2. Pearson Correlation Matrix */}
+          {/* 2. Exploratory Factor Analysis (EFA: KMO, Bartlett, Eigenvalues & Varimax Rotated Matrix) */}
+          {efaResult && (
+            <section className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden space-y-4">
+              <div className="px-5 py-3.5 border-b border-zinc-100 bg-[#F4F7FB]/70 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-[#0B2559]">
+                    Bảng 2. Phân tích Nhân tố Khám phá EFA (KMO, Bartlett &amp; Xoay Varimax)
+                  </h2>
+                  <p className="text-[11px] text-zinc-500">
+                    Phương pháp trích Principal Component Analysis (Eigenvalue &gt; 1.0) · Phép xoay trực giao Varimax có chuẩn hóa Kaiser
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-zinc-200 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setEfaScope('independent')}
+                    className={`btn-press px-2.5 py-1 rounded-lg transition-colors ${
+                      efaScope === 'independent'
+                        ? 'bg-[#0B2559] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Biến độc lập (IV)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEfaScope('all')}
+                    className={`btn-press px-2.5 py-1 rounded-lg transition-colors ${
+                      efaScope === 'all'
+                        ? 'bg-[#0B2559] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Toàn bộ biến (IV + DV)
+                  </button>
+                </div>
+              </div>
+
+              {/* KMO & Bartlett Summary Strip */}
+              <div className="px-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-zinc-200/90 bg-zinc-50/60 p-3">
+                  <div className="text-[11px] text-zinc-500">Hệ số KMO</div>
+                  <div className="flex items-center justify-between mt-1">
+                    <span className="font-mono text-base font-extrabold text-[#0B2559]">
+                      {fmtNum(efaResult.kmo)}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        efaResult.kmoPassed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      {efaResult.kmoPassed ? 'Đạt (>= 0.50)' : 'Chưa đạt'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200/90 bg-zinc-50/60 p-3">
+                  <div className="text-[11px] text-zinc-500">
+                    Bartlett&apos;s Test (df = {efaResult.bartlettDf})
+                  </div>
+                  <div className="flex items-center justify-between mt-1">
+                    <span className="font-mono text-sm font-bold text-slate-900">
+                      χ² = {fmtNum(efaResult.bartlettChiSquare, 2)}
+                    </span>
+                    <span
+                      className={`font-mono text-xs font-bold ${
+                        efaResult.bartlettPassed
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      Sig. {fmtP(efaResult.bartlettPValue)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200/90 bg-zinc-50/60 p-3">
+                  <div className="text-[11px] text-zinc-500">
+                    Số nhân tố trích (Eigenvalue &gt; 1)
+                  </div>
+                  <div className="font-mono text-base font-extrabold text-[#12489B] mt-1">
+                    {efaResult.extractedFactorCount} nhân tố
+                    <span className="text-xs font-normal text-zinc-500 ml-1">
+                      / {efaResult.itemCount} biến
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200/90 bg-zinc-50/60 p-3">
+                  <div className="text-[11px] text-zinc-500">
+                    Tổng phương sai trích (TVE)
+                  </div>
+                  <div className="flex items-center justify-between mt-1">
+                    <span className="font-mono text-base font-extrabold text-[#0B2559]">
+                      {fmtNum(efaResult.totalVarianceExplained, 2)}%
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        efaResult.variancePassed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {efaResult.variancePassed ? 'Đạt (>= 50%)' : '< 50%'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Total Variance Explained Table */}
+              <div className="px-5 space-y-2">
+                <h3 className="text-xs font-bold text-slate-800">
+                  2A. Bảng Tổng Phương sai Trích (Total Variance Explained)
+                </h3>
+                <div className="overflow-x-auto border border-zinc-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-zinc-50 border-b border-zinc-200 text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2 font-bold">Thành phần</th>
+                        <th className="px-3 py-2 font-mono text-right">Initial Eigenvalue</th>
+                        <th className="px-3 py-2 font-mono text-right">% Phương sai</th>
+                        <th className="px-3 py-2 font-mono text-right">Tích lũy %</th>
+                        <th className="px-3 py-2 font-mono text-right">SS Loadings Xoay</th>
+                        <th className="px-3 py-2 font-mono text-right">% Phương sai Xoay</th>
+                        <th className="px-3 py-2 font-mono text-right">Tích lũy Xoay %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {efaResult.eigenTable
+                        .slice(0, Math.min(efaResult.itemCount, efaResult.extractedFactorCount + 2))
+                        .map((row) => {
+                          const retained =
+                            row.factorIndex <= efaResult.extractedFactorCount;
+                          return (
+                            <tr
+                              key={row.factorIndex}
+                              className={
+                                retained
+                                  ? 'bg-blue-50/30 font-semibold text-slate-900'
+                                  : 'text-zinc-400'
+                              }
+                            >
+                              <td className="px-3 py-2 font-mono">
+                                Nhân tố {row.factorIndex}
+                                {retained ? ' (Trích)' : ''}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums">
+                                {fmtNum(row.initialEigenvalue)}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums">
+                                {fmtNum(row.initialVariancePercent, 2)}%
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums">
+                                {fmtNum(row.initialCumulativePercent, 2)}%
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums">
+                                {row.rotatedSSLoadings !== undefined
+                                  ? fmtNum(row.rotatedSSLoadings)
+                                  : '-'}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums">
+                                {row.rotatedVariancePercent !== undefined
+                                  ? `${fmtNum(row.rotatedVariancePercent, 2)}%`
+                                  : '-'}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-right tabular-nums font-bold text-[#0B2559]">
+                                {row.rotatedCumulativePercent !== undefined
+                                  ? `${fmtNum(row.rotatedCumulativePercent, 2)}%`
+                                  : '-'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Rotated Component Matrix (Varimax) */}
+              <div className="px-5 pb-5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-slate-800">
+                    2B. Ma trận Xoay Nhân tố (Rotated Component Matrix · Varimax)
+                  </h3>
+                  <span className="text-[11px] text-zinc-500">
+                    Ẩn hệ số tải nhỏ &lt; 0.30 theo chuẩn SPSS · Tô đậm hệ số tải hội tụ ≥ 0.50
+                  </span>
+                </div>
+                <div className="overflow-x-auto border border-zinc-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-zinc-50 border-b border-zinc-200 text-slate-600">
+                      <tr>
+                        <th className="px-3.5 py-2 font-bold">Biến quan sát</th>
+                        <th className="px-3 py-2 font-mono text-center">Nhóm gốc</th>
+                        <th className="px-3 py-2 font-mono text-right">Communality</th>
+                        {Array.from(
+                          { length: efaResult.extractedFactorCount },
+                          (_, fIdx) => (
+                            <th
+                              key={fIdx}
+                              className="px-3 py-2 font-mono font-bold text-right text-[#0B2559]"
+                            >
+                              Factor {fIdx + 1}
+                            </th>
+                          )
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {efaResult.rotatedMatrix.map((item) => (
+                        <tr key={item.code} className="hover:bg-zinc-50/70">
+                          <td className="px-3.5 py-2 text-slate-800">
+                            <span className="font-mono font-bold text-[#0B2559] mr-1.5">
+                              {item.code}
+                            </span>
+                            <span className="text-zinc-500">{item.label}</span>
+                          </td>
+                          <td className="px-3 py-2 font-mono text-center text-zinc-500">
+                            {item.constructCode}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-right tabular-nums text-zinc-600">
+                            {fmtNum(item.communality)}
+                          </td>
+                          {item.loadings.map((val, fIdx) => {
+                            const absV = Math.abs(val);
+                            const isPrimary = item.primaryFactor === fIdx + 1;
+                            return (
+                              <td
+                                key={fIdx}
+                                className={`px-3 py-2 font-mono text-right tabular-nums ${
+                                  isPrimary && absV >= 0.5
+                                    ? 'font-extrabold text-[#0B2559] bg-blue-50/50'
+                                    : absV >= 0.3
+                                    ? 'font-medium text-amber-700'
+                                    : 'text-zinc-300'
+                                }`}
+                              >
+                                {absV >= 0.3 ? fmtNum(val) : ''}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* 3. Pearson Correlation Matrix */}
           {analysis.correlationMatrix && (
             <section className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-100 bg-[#F4F7FB]/70 flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[#0B2559]">
-                  Bảng 2. Ma trận Tương quan Pearson (r)
+                  Bảng 3. Ma trận Tương quan Pearson (r)
                 </h2>
                 <span className="text-[11px] text-zinc-500">
                   * p &lt; .05 · ** p &lt; .01 (2-tailed)
@@ -1291,12 +1963,12 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             </section>
           )}
 
-          {/* 3. Multiple Linear Regression (OLS) */}
+          {/* 4. Multiple Linear Regression (OLS) */}
           {analysis.regression && (
             <section className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-100 bg-[#F4F7FB]/70 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[#0B2559]">
-                  Bảng 3. Hồi quy Tuyến tính Đa biến — Biến phụ thuộc:{' '}
+                  Bảng 4. Hồi quy Tuyến tính Đa biến · Biến phụ thuộc:{' '}
                   {analysis.regression.dependentCode} ({analysis.regression.dependentName})
                 </h2>
                 <div className="flex flex-wrap gap-2 text-[11px] font-mono">
@@ -1338,15 +2010,15 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                       <td className="px-3 py-2 font-mono text-right">
                         {fmtNum(analysis.regression.intercept.se)}
                       </td>
-                      <td className="px-3 py-2 font-mono text-right">—</td>
+                      <td className="px-3 py-2 font-mono text-right">-</td>
                       <td className="px-3 py-2 font-mono text-right">
                         {fmtNum(analysis.regression.intercept.t, 2)}
                       </td>
                       <td className="px-3 py-2 font-mono text-right">
                         {fmtP(analysis.regression.intercept.p)}
                       </td>
-                      <td className="px-3 py-2 font-mono text-right">—</td>
-                      <td className="px-4 py-2 text-right">—</td>
+                      <td className="px-3 py-2 font-mono text-right">-</td>
+                      <td className="px-4 py-2 text-right">-</td>
                     </tr>
                     {analysis.regression.coefficients.map((c) => (
                       <tr key={c.code} className="hover:bg-zinc-50/70">
@@ -1399,12 +2071,12 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             </section>
           )}
 
-          {/* 4. Group Difference Tests (T-Test / ANOVA) */}
+          {/* 5. Group Difference Tests (T-Test / ANOVA) */}
           {analysis.groupDifferences.length > 0 && (
             <section className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-100 bg-[#F4F7FB]/70">
                 <h2 className="text-sm font-bold text-[#0B2559]">
-                  Bảng 4. Kiểm định Khác biệt theo Nhân khẩu học (T-Test &amp; One-Way ANOVA)
+                  Bảng 5. Kiểm định Khác biệt theo Nhân khẩu học (T-Test &amp; One-Way ANOVA)
                 </h2>
               </div>
               <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-3.5">

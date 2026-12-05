@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Copy, QrCode, ShieldCheck, Unlock } from 'lucide-react';
+import { Check, CheckCircle2, Copy, ExternalLink, QrCode, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
 import { buildVietQrUrl, copyTextToClipboard, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
 import { PaymentStatus, TrackingPortalRecord } from '../../types/domain';
+
+const SUPPORT_ZALO_URL = 'https://zalo.me/0916045202';
 
 interface PaymentQrCardProps {
   orderCode: string;
@@ -275,6 +277,26 @@ export function PaymentQrCard({
                 <span className="break-all text-left">{transferMemo}</span>
                 {renderCopyIcon('memo', true)}
               </button>
+            </div>
+          </div>
+
+          <div className="w-full pt-3 border-t border-zinc-200/80 space-y-2 text-[11.5px]">
+            <div className="flex items-start gap-2 rounded-lg bg-[#F4F8FE] border border-blue-200/80 px-3 py-2 text-slate-700 leading-snug">
+              <RefreshCw className="w-3.5 h-3.5 text-[#12489B] animate-spin shrink-0 mt-0.5" />
+              <span>
+                Hệ thống tự động xác nhận mở khóa sau 10-30 giây khi nhận đúng nội dung CK
+              </span>
+            </div>
+            <div className="text-center">
+              <a
+                href={SUPPORT_ZALO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-[#12489B] hover:text-[#0B2559] hover:underline"
+              >
+                <span>Đã chuyển khoản nhưng chưa mở khóa / Chuyển sai nội dung?</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
+              </a>
             </div>
           </div>
         </div>

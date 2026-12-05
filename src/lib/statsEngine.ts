@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import {
   ConstructDescriptiveStat,
   CorrelationCell,
@@ -13,6 +14,47 @@ import {
   SurveyProject,
   SurveyResponseRow,
 } from '../types/dataLab';
+
+export type DataLabSourceKind = 'synthetic_sandbox' | 'real_csv';
+
+export interface EfaFactorVarianceRow {
+  factorIndex: number;
+  initialEigenvalue: number;
+  initialVariancePercent: number;
+  initialCumulativePercent: number;
+  rotatedSSLoadings?: number;
+  rotatedVariancePercent?: number;
+  rotatedCumulativePercent?: number;
+}
+
+export interface EfaRotatedItemRow {
+  code: string;
+  label: string;
+  constructCode: string;
+  communality: number;
+  msa: number;
+  loadings: number[]; // length = extractedFactorCount
+  primaryFactor: number; // 1-based factor index
+  primaryLoading: number;
+  crossLoadingFlag: boolean;
+}
+
+export interface EfaAnalysisResult {
+  scope: 'independent' | 'all';
+  validN: number;
+  itemCount: number;
+  kmo: number;
+  bartlettChiSquare: number;
+  bartlettDf: number;
+  bartlettPValue: number;
+  extractedFactorCount: number;
+  totalVarianceExplained: number;
+  kmoPassed: boolean;
+  bartlettPassed: boolean;
+  variancePassed: boolean;
+  eigenTable: EfaFactorVarianceRow[];
+  rotatedMatrix: EfaRotatedItemRow[];
+}
 
 // ============================================================================
 // 1. Mathematical & Probability Distribution Helpers (Student-t & F p-values)
@@ -114,6 +156,49 @@ export function fDistUpperTailP(fStat: number, df1: number, df2: number): number
   const x = df2 / (df2 + df1 * fStat);
   const p = regularizedIncompleteBeta(x, df2 / 2, df1 / 2);
   return Math.max(0, Math.min(1, p));
+}
+
+function regularizedGammaP(a: number, x: number): number {
+  if (x <= 0 || a <= 0) return 0;
+  const gln = logGamma(a);
+  if (x < a + 1) {
+    let ap = a;
+    let sum = 1 / a;
+    let del = sum;
+    for (let n = 1; n <= 200; n += 1) {
+      ap += 1;
+      del *= x / ap;
+      sum += del;
+      if (Math.abs(del) < Math.abs(sum) * 3e-8) break;
+    }
+    return Math.min(1, Math.max(0, sum * Math.exp(-x + a * Math.log(x) - gln)));
+  }
+
+  let b = x + 1 - a;
+  let c = 1 / 1e-30;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i <= 200; i += 1) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = b + an / c;
+    if (Math.abs(c) < 1e-30) c = 1e-30;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 3e-8) break;
+  }
+  const q = Math.exp(-x + a * Math.log(x) - gln) * h;
+  return Math.min(1, Math.max(0, 1 - q));
+}
+
+export function chiSquareUpperTailP(chiSq: number, df: number): number {
+  if (!Number.isFinite(chiSq) || chiSq <= 0 || !Number.isFinite(df) || df <= 0) {
+    return 1;
+  }
+  return Math.max(0, Math.min(1, 1 - regularizedGammaP(df / 2, chiSq / 2)));
 }
 
 function calcMean(arr: number[]): number {
@@ -714,6 +799,410 @@ export function runFullSurveyAnalysis(project: SurveyProject): FullStatsAnalysis
 }
 
 // ============================================================================
+// 2B. Exploratory Factor Analysis (EFA: KMO, Bartlett, Eigenvalue > 1 & Varimax)
+// ============================================================================
+
+function computeLogAbsDeterminant(mat: number[][]): number {
+  const n = mat.length;
+  const a = mat.map((row) => [...row]);
+  let logDet = 0;
+
+  for (let col = 0; col < n; col += 1) {
+    let pivotRow = col;
+    let maxVal = Math.abs(a[col][col]);
+    for (let r = col + 1; r < n; r += 1) {
+      if (Math.abs(a[r][col]) > maxVal) {
+        maxVal = Math.abs(a[r][col]);
+        pivotRow = r;
+      }
+    }
+    if (maxVal < 1e-12) {
+      return -27.631; // ln(1e-12) safeguard for near-collinear correlation matrix
+    }
+    if (pivotRow !== col) {
+      const tmp = a[col];
+      a[col] = a[pivotRow];
+      a[pivotRow] = tmp;
+    }
+    const pivot = a[col][col];
+    logDet += Math.log(Math.abs(pivot));
+    for (let r = col + 1; r < n; r += 1) {
+      const factor = a[r][col] / pivot;
+      for (let c = col; c < n; c += 1) {
+        a[r][c] -= factor * a[col][c];
+      }
+    }
+  }
+  return logDet;
+}
+
+function jacobiSymmetricEigen(
+  symMat: number[][]
+): { eigenvalues: number[]; eigenvectors: number[][] } {
+  const n = symMat.length;
+  const A = symMat.map((r) => [...r]);
+  const V: number[][] = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (__, j) => (i === j ? 1 : 0))
+  );
+
+  const maxSweeps = 80;
+  for (let sweep = 0; sweep < maxSweeps; sweep += 1) {
+    let maxOffDiag = 0;
+    for (let p = 0; p < n - 1; p += 1) {
+      for (let q = p + 1; q < n; q += 1) {
+        const absVal = Math.abs(A[p][q]);
+        if (absVal > maxOffDiag) maxOffDiag = absVal;
+      }
+    }
+    if (maxOffDiag < 1e-10) break;
+
+    for (let p = 0; p < n - 1; p += 1) {
+      for (let q = p + 1; q < n; q += 1) {
+        const apq = A[p][q];
+        if (Math.abs(apq) < 1e-12) continue;
+
+        const app = A[p][p];
+        const aqq = A[q][q];
+        const tau = (aqq - app) / (2 * apq);
+        const t =
+          tau >= 0
+            ? 1 / (tau + Math.sqrt(1 + tau * tau))
+            : -1 / (-tau + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t);
+        const s = t * c;
+
+        A[p][p] = app - t * apq;
+        A[q][q] = aqq + t * apq;
+        A[p][q] = 0;
+        A[q][p] = 0;
+
+        for (let k = 0; k < n; k += 1) {
+          if (k !== p && k !== q) {
+            const akp = A[k][p];
+            const akq = A[k][q];
+            A[k][p] = c * akp - s * akq;
+            A[p][k] = A[k][p];
+            A[k][q] = s * akp + c * akq;
+            A[q][k] = A[k][q];
+          }
+          const vkp = V[k][p];
+          const vkq = V[k][q];
+          V[k][p] = c * vkp - s * vkq;
+          V[k][q] = s * vkp + c * vkq;
+        }
+      }
+    }
+  }
+
+  const indices = Array.from({ length: n }, (_, i) => i).sort(
+    (a, b) => A[b][b] - A[a][a]
+  );
+  const eigenvalues = indices.map((idx) => Math.max(0, A[idx][idx]));
+  // eigenvectors[rowItem][factorIdx]
+  const eigenvectors = Array.from({ length: n }, (_, r) =>
+    indices.map((colIdx) => V[r][colIdx])
+  );
+
+  return { eigenvalues, eigenvectors };
+}
+
+function varimaxRotateWithKaiser(unrotated: number[][]): number[][] {
+  const p = unrotated.length;
+  const m = unrotated[0]?.length || 0;
+  if (p === 0 || m <= 1) {
+    return unrotated.map((row) => [...row]);
+  }
+
+  // 1. Kaiser row normalization by square root of communalities
+  const h = unrotated.map((row) => {
+    const sumSq = row.reduce((acc, v) => acc + v * v, 0);
+    return Math.sqrt(Math.max(1e-12, sumSq));
+  });
+
+  const L = unrotated.map((row, i) => row.map((v) => v / h[i]));
+
+  // 2. Iterative orthogonal planar rotations maximizing Varimax variance
+  const maxIter = 60;
+  for (let iter = 0; iter < maxIter; iter += 1) {
+    let maxAngle = 0;
+    for (let a = 0; a < m - 1; a += 1) {
+      for (let b = a + 1; b < m; b += 1) {
+        let sumU = 0;
+        let sumV = 0;
+        let sumC = 0;
+        let sumD = 0;
+
+        for (let i = 0; i < p; i += 1) {
+          const x = L[i][a];
+          const y = L[i][b];
+          const u = x * x - y * y;
+          const v = 2 * x * y;
+          sumU += u;
+          sumV += v;
+          sumC += u * u - v * v;
+          sumD += 2 * u * v;
+        }
+
+        const num = sumD - (2 * sumU * sumV) / p;
+        const den = sumC - (sumU * sumU - sumV * sumV) / p;
+        const phi = 0.25 * Math.atan2(num, den);
+        if (Math.abs(phi) > maxAngle) {
+          maxAngle = Math.abs(phi);
+        }
+        if (Math.abs(phi) < 1e-8) continue;
+
+        const cosP = Math.cos(phi);
+        const sinP = Math.sin(phi);
+        for (let i = 0; i < p; i += 1) {
+          const x = L[i][a];
+          const y = L[i][b];
+          L[i][a] = cosP * x + sinP * y;
+          L[i][b] = -sinP * x + cosP * y;
+        }
+      }
+    }
+    if (maxAngle < 1e-7) break;
+  }
+
+  // 3. De-normalize rows & orient column signs positively (SPSS convention)
+  const rotated = L.map((row, i) => row.map((v) => v * h[i]));
+  for (let col = 0; col < m; col += 1) {
+    let colSum = 0;
+    for (let i = 0; i < p; i += 1) {
+      colSum += rotated[i][col];
+    }
+    if (colSum < 0) {
+      for (let i = 0; i < p; i += 1) {
+        rotated[i][col] = -rotated[i][col];
+      }
+    }
+  }
+
+  // 4. Order rotated components by descending Rotated Sum of Squared Loadings
+  const ssByCol = Array.from({ length: m }, (_, col) =>
+    rotated.reduce((acc, row) => acc + row[col] * row[col], 0)
+  );
+  const colOrder = Array.from({ length: m }, (_, idx) => idx).sort(
+    (a, b) => ssByCol[b] - ssByCol[a]
+  );
+
+  return rotated.map((row) => colOrder.map((cIdx) => row[cIdx]));
+}
+
+export function runExploratoryFactorAnalysis(
+  project: SurveyProject,
+  scope: 'independent' | 'all' = 'independent'
+): EfaAnalysisResult | null {
+  const targetConstructs =
+    scope === 'independent'
+      ? project.constructs.filter((c) => c.role === 'independent')
+      : project.constructs;
+  const effectiveConstructs =
+    targetConstructs.length > 0 ? targetConstructs : project.constructs;
+
+  const itemsMeta = effectiveConstructs.flatMap((c) =>
+    c.items.map((it) => ({
+      code: it.code,
+      label: it.label,
+      constructCode: c.code,
+    }))
+  );
+
+  const p = itemsMeta.length;
+  if (p < 2) return null;
+
+  const allCodes = project.constructs.flatMap((c) =>
+    c.items.map((it) => it.code)
+  );
+  const validRows = project.rows.filter((row) =>
+    allCodes.every(
+      (code) =>
+        typeof row.values[code] === 'number' && Number.isFinite(row.values[code])
+    )
+  );
+  const n = validRows.length;
+  if (n < p + 2 || n < 6) return null;
+
+  const cols: number[][] = itemsMeta.map((it) =>
+    validRows.map((r) => r.values[it.code] as number)
+  );
+
+  // 1. Correlation matrix R (p x p)
+  const R: number[][] = Array.from({ length: p }, () => Array(p).fill(0));
+  for (let i = 0; i < p; i += 1) {
+    R[i][i] = 1;
+    for (let j = i + 1; j < p; j += 1) {
+      const rVal = calcPearson(cols[i], cols[j]).r;
+      R[i][j] = rVal;
+      R[j][i] = rVal;
+    }
+  }
+
+  // Regularized copy if R is near-singular so R^-1 and log|det(R)| stay numerically stable
+  let RInv = invertMatrix(R);
+  let workingR = R;
+  if (!RInv) {
+    workingR = R.map((row, i) =>
+      row.map((val, j) => (i === j ? val + 1e-4 : val * 0.9999))
+    );
+    RInv = invertMatrix(workingR);
+  }
+  if (!RInv) return null;
+
+  // 2. KMO & individual item MSA
+  let sumR2Total = 0;
+  let sumPartial2Total = 0;
+  const msaByItem: number[] = Array(p).fill(0.5);
+
+  for (let i = 0; i < p; i += 1) {
+    let itemR2 = 0;
+    let itemA2 = 0;
+    for (let j = 0; j < p; j += 1) {
+      if (i === j) continue;
+      const r2 = R[i][j] * R[i][j];
+      const denom = Math.sqrt(Math.max(1e-12, RInv[i][i] * RInv[j][j]));
+      const aij = -RInv[i][j] / denom;
+      const a2 = aij * aij;
+      itemR2 += r2;
+      itemA2 += a2;
+      sumR2Total += r2;
+      sumPartial2Total += a2;
+    }
+    msaByItem[i] =
+      itemR2 + itemA2 > 0 ? Math.max(0, Math.min(1, itemR2 / (itemR2 + itemA2))) : 0.5;
+  }
+
+  const kmo =
+    sumR2Total + sumPartial2Total > 0
+      ? Math.max(0, Math.min(1, sumR2Total / (sumR2Total + sumPartial2Total)))
+      : 0;
+
+  // 3. Bartlett's Test of Sphericity
+  const logDetR = computeLogAbsDeterminant(workingR);
+  const bartlettChiSquare = Math.max(
+    0,
+    -(n - 1 - (2 * p + 5) / 6) * Math.min(0, logDetR)
+  );
+  const bartlettDf = (p * (p - 1)) / 2;
+  const bartlettPValue = chiSquareUpperTailP(bartlettChiSquare, bartlettDf);
+
+  // 4. PCA Extraction (Eigenvalue > 1.0 Kaiser Criterion) + Varimax Rotation
+  const { eigenvalues, eigenvectors } = jacobiSymmetricEigen(R);
+  let extractedCount = eigenvalues.filter((ev) => ev > 1.0).length;
+  if (extractedCount < 1) extractedCount = 1;
+
+  const unrotatedLoadings: number[][] = Array.from({ length: p }, (_, i) =>
+    Array.from({ length: extractedCount }, (__, k) =>
+      eigenvectors[i][k] * Math.sqrt(Math.max(0, eigenvalues[k]))
+    )
+  );
+
+  const rotatedLoadings = varimaxRotateWithKaiser(unrotatedLoadings);
+
+  const rotatedSS = Array.from({ length: extractedCount }, (_, k) =>
+    rotatedLoadings.reduce((acc, row) => acc + row[k] * row[k], 0)
+  );
+
+  const eigenTable: EfaFactorVarianceRow[] = [];
+  let initCum = 0;
+  let rotCum = 0;
+
+  for (let k = 0; k < p; k += 1) {
+    const initVarPct = (eigenvalues[k] / p) * 100;
+    initCum += initVarPct;
+
+    if (k < extractedCount) {
+      const rotVarPct = (rotatedSS[k] / p) * 100;
+      rotCum += rotVarPct;
+      eigenTable.push({
+        factorIndex: k + 1,
+        initialEigenvalue: eigenvalues[k],
+        initialVariancePercent: initVarPct,
+        initialCumulativePercent: initCum,
+        rotatedSSLoadings: rotatedSS[k],
+        rotatedVariancePercent: rotVarPct,
+        rotatedCumulativePercent: rotCum,
+      });
+    } else {
+      eigenTable.push({
+        factorIndex: k + 1,
+        initialEigenvalue: eigenvalues[k],
+        initialVariancePercent: initVarPct,
+        initialCumulativePercent: initCum,
+      });
+    }
+  }
+
+  const totalVarianceExplained =
+    extractedCount > 0
+      ? eigenTable[extractedCount - 1]?.rotatedCumulativePercent ??
+        eigenTable[extractedCount - 1]?.initialCumulativePercent ??
+        0
+      : 0;
+
+  const rotatedMatrixUnsorted: EfaRotatedItemRow[] = itemsMeta.map((meta, idx) => {
+    const rowLoadings = rotatedLoadings[idx];
+    const communality = rowLoadings.reduce((acc, v) => acc + v * v, 0);
+
+    let bestFactor = 1;
+    let bestAbs = -1;
+    let secondBestAbs = -1;
+    rowLoadings.forEach((val, fIdx) => {
+      const absV = Math.abs(val);
+      if (absV > bestAbs) {
+        secondBestAbs = bestAbs;
+        bestAbs = absV;
+        bestFactor = fIdx + 1;
+      } else if (absV > secondBestAbs) {
+        secondBestAbs = absV;
+      }
+    });
+
+    const crossLoadingFlag =
+      extractedCount >= 2 &&
+      secondBestAbs >= 0.35 &&
+      bestAbs - secondBestAbs < 0.2;
+
+    return {
+      code: meta.code,
+      label: meta.label,
+      constructCode: meta.constructCode,
+      communality,
+      msa: msaByItem[idx],
+      loadings: rowLoadings,
+      primaryFactor: bestFactor,
+      primaryLoading: rowLoadings[bestFactor - 1] ?? 0,
+      crossLoadingFlag,
+    };
+  });
+
+  // Sort rotated matrix cleanly by primary factor (1..m) and descending |loading| like SPSS
+  const rotatedMatrix = [...rotatedMatrixUnsorted].sort((a, b) => {
+    if (a.primaryFactor !== b.primaryFactor) {
+      return a.primaryFactor - b.primaryFactor;
+    }
+    return Math.abs(b.primaryLoading) - Math.abs(a.primaryLoading);
+  });
+
+  return {
+    scope,
+    validN: n,
+    itemCount: p,
+    kmo,
+    bartlettChiSquare,
+    bartlettDf,
+    bartlettPValue,
+    extractedFactorCount: extractedCount,
+    totalVarianceExplained,
+    kmoPassed: kmo >= 0.5,
+    bartlettPassed: bartlettPValue < 0.05,
+    variancePassed: totalVarianceExplained >= 50,
+    eigenTable,
+    rotatedMatrix,
+  };
+}
+
+// ============================================================================
 // 3. Synthetic Correlated Survey Dataset Generator (Demo / Testing Sandbox)
 // ============================================================================
 
@@ -977,22 +1466,38 @@ export function parseCsvIntoSurveyRows(
 }
 
 export function fmtNum(val: number, digits = 3): string {
-  if (!Number.isFinite(val)) return '—';
+  if (!Number.isFinite(val)) return '-';
   return val.toFixed(digits);
 }
 
 export function fmtP(p: number): string {
-  if (!Number.isFinite(p)) return '—';
+  if (!Number.isFinite(p)) return '-';
   if (p < 0.001) return '< .001';
   return p.toFixed(3);
 }
 
 export function buildApaStatsReportText(
   project: SurveyProject,
-  analysis: FullStatsAnalysis
+  analysis: FullStatsAnalysis,
+  options?: {
+    efa?: EfaAnalysisResult | null;
+    dataSourceKind?: DataLabSourceKind;
+    orderCode?: string;
+    csvFileName?: string;
+  }
 ): string {
+  const sourceBadge =
+    options?.dataSourceKind === 'real_csv'
+      ? `[DỮ LIỆU CSV THỰC TẾ${options.csvFileName ? `: ${options.csvFileName}` : ''}]`
+      : '[DỮ LIỆU MÔ PHỎNG KIỂM THỬ]';
+  const efa =
+    options?.efa !== undefined
+      ? options.efa
+      : runExploratoryFactorAnalysis(project, 'independent');
+
   const lines: string[] = [
     `=== BÁO CÁO KẾT QUẢ PHÂN TÍCH DỮ LIỆU KHẢO SÁT (DATA LAB) ===`,
+    `Nguồn dữ liệu: ${sourceBadge}${options?.orderCode ? ` | Mã đơn: #${options.orderCode}` : ''}`,
     `Tên khảo sát: ${project.title}`,
     `Thang đo Likert: ${project.likertScale} mức | Tổng phản hồi: ${analysis.totalRows} | Mẫu hợp lệ (N): ${analysis.validN}`,
     '',
@@ -1029,8 +1534,51 @@ export function buildApaStatsReportText(
     }
   }
 
+  if (efa) {
+    lines.push(
+      '',
+      `3. PHÂN TÍCH NHÂN TỐ KHÁM PHÁ EFA (PCA + XOAY VARIMAX, PHẠM VI: ${
+        efa.scope === 'independent' ? 'BIẾN ĐỘC LẬP' : 'TOÀN BỘ BIẾN'
+      }):`,
+      `- Hệ số KMO = ${fmtNum(efa.kmo)} (${
+        efa.kmoPassed ? 'Đạt chuẩn 0.50 <= KMO <= 1.00' : 'Chưa đạt < 0.50'
+      }) | Kiểm định Bartlett: Chi-Square(${efa.bartlettDf}) = ${fmtNum(
+        efa.bartlettChiSquare,
+        2
+      )}, Sig. = ${fmtP(efa.bartlettPValue)}`,
+      `- Số nhân tố trích tại Eigenvalue > 1.0: ${
+        efa.extractedFactorCount
+      } nhân tố | Tổng phương sai trích (Total Variance Explained) = ${fmtNum(
+        efa.totalVarianceExplained,
+        2
+      )}% (${efa.variancePassed ? 'Đạt >= 50%' : 'Dưới 50%'})`
+    );
+    for (const row of efa.eigenTable.slice(0, efa.extractedFactorCount)) {
+      lines.push(
+        `    * Nhân tố F${row.factorIndex}: Initial Eigenvalue = ${fmtNum(
+          row.initialEigenvalue
+        )} (${fmtNum(row.initialVariancePercent, 2)}%), Rotated SS Loadings = ${fmtNum(
+          row.rotatedSSLoadings || 0
+        )} (Tích lũy xoay: ${fmtNum(row.rotatedCumulativePercent || 0, 2)}%)`
+      );
+    }
+    lines.push('- Ma trận xoay nhân tố (Rotated Component Matrix - Varimax):');
+    for (const item of efa.rotatedMatrix) {
+      const loadingCols = item.loadings
+        .map((v, idx) => `F${idx + 1}=${Math.abs(v) >= 0.3 ? fmtNum(v) : '<.30'}`)
+        .join(', ');
+      lines.push(
+        `    * ${item.code} (${item.constructCode}): Communality = ${fmtNum(
+          item.communality
+        )} | ${loadingCols} => Hội tụ vào F${item.primaryFactor} (${fmtNum(
+          item.primaryLoading
+        )})`
+      );
+    }
+  }
+
   if (analysis.correlationMatrix) {
-    lines.push('', '3. MA TRẬN TƯƠNG QUAN PEARSON (r, Sig.):');
+    lines.push('', '4. MA TRẬN TƯƠNG QUAN PEARSON (r, Sig.):');
     const codes = analysis.correlationMatrix.constructCodes;
     for (const cA of codes) {
       const rowPairs = codes
@@ -1047,7 +1595,7 @@ export function buildApaStatsReportText(
     const reg = analysis.regression;
     lines.push(
       '',
-      `4. PHÂN TÍCH HỒI QUY TUYẾN TÍNH ĐA BIẾN (Biến phụ thuộc: ${reg.dependentCode} - ${reg.dependentName}, N = ${reg.n}):`,
+      `5. PHÂN TÍCH HỒI QUY TUYẾN TÍNH ĐA BIẾN (Biến phụ thuộc: ${reg.dependentCode} - ${reg.dependentName}, N = ${reg.n}):`,
       `- Model Summary: R = ${fmtNum(reg.r)}, R² = ${fmtNum(
         reg.rSquare
       )}, Adjusted R² = ${fmtNum(reg.adjRSquare)} (mô hình giải thích ${(
@@ -1076,7 +1624,7 @@ export function buildApaStatsReportText(
   }
 
   if (analysis.groupDifferences.length > 0) {
-    lines.push('', '5. KIỂM ĐỊNH KHÁC BIỆT THEO NHÂN KHẨU HỌC (T-TEST / ONE-WAY ANOVA):');
+    lines.push('', '6. KIỂM ĐỊNH KHÁC BIỆT THEO NHÂN KHẨU HỌC (T-TEST / ONE-WAY ANOVA):');
     for (const gd of analysis.groupDifferences) {
       lines.push(
         `- ${gd.demographicLabel} (${gd.testType.toUpperCase()}): ${gd.statLabel}(${
@@ -1093,6 +1641,94 @@ export function buildApaStatsReportText(
   return lines.join('\n');
 }
 
+function escapeDocxText(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Exports the complete SPSS/APA Statistical Analysis (including Cronbach's Alpha,
+ * EFA KMO/Bartlett & Varimax Rotated Matrix, Pearson, and Regression) as a clean .docx file.
+ */
+export async function buildDataLabDocxBlob(
+  project: SurveyProject,
+  analysis: FullStatsAnalysis,
+  options?: {
+    efa?: EfaAnalysisResult | null;
+    dataSourceKind?: DataLabSourceKind;
+    orderCode?: string;
+    csvFileName?: string;
+  }
+): Promise<Blob> {
+  const reportText = buildApaStatsReportText(project, analysis, options);
+  const lines = reportText.split(/\r?\n/);
+
+  const pXml = lines
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        return '<w:p><w:pPr><w:spacing w:before="0" w:after="60"/></w:pPr></w:p>';
+      }
+      const isHeading =
+        trimmed.startsWith('===') || /^\d+\.\s+[A-ZÀ-Ỹ]/.test(trimmed);
+      const isSubBullet = trimmed.startsWith('*') || trimmed.startsWith('-');
+      return `<w:p>
+        <w:pPr>
+          <w:spacing w:before="${isHeading ? 160 : 40}" w:after="60" w:line="276" w:lineRule="auto"/>
+          ${isSubBullet ? '<w:ind w:left="360"/>' : ''}
+        </w:pPr>
+        <w:r>
+          <w:rPr>
+            <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+            ${isHeading ? '<w:b/><w:bCs/>' : ''}
+            <w:sz w:val="${isHeading ? 26 : 24}"/>
+            <w:szCs w:val="${isHeading ? 26 : 24}"/>
+          </w:rPr>
+          <w:t xml:space="preserve">${escapeDocxText(trimmed)}</w:t>
+        </w:r>
+      </w:p>`;
+    })
+    .join('\n');
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${pXml}
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', contentTypesXml);
+  zip.file('_rels/.rels', relsXml);
+  zip.file('word/document.xml', documentXml);
+
+  return zip.generateAsync({
+    type: 'blob',
+    mimeType:
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+}
+
 // ============================================================================
 // 5. Built-in Academic Research Templates
 // ============================================================================
@@ -1102,7 +1738,7 @@ export function createDefaultSurveyProject(): SurveyProject {
     id: `proj_${Date.now()}`,
     title: 'Các nhân tố ảnh hưởng đến Sự hài lòng và Ý định sử dụng dịch vụ số',
     description:
-      'Mô hình 3 biến độc lập (CL, GC, DT) tác động lên biến phụ thuộc (HL) — chuẩn luận văn Kinh tế / Quản trị / Marketing.',
+      'Mô hình 3 biến độc lập (CL, GC, DT) tác động lên biến phụ thuộc (HL) · chuẩn luận văn Kinh tế / Quản trị / Marketing.',
     likertScale: 5,
     demographics: [
       {
@@ -1115,13 +1751,13 @@ export function createDefaultSurveyProject(): SurveyProject {
         id: 'dq_age',
         code: 'DoTuoi',
         label: 'Độ tuổi',
-        options: ['18–22 tuổi', '23–30 tuổi', '31–40 tuổi', 'Trên 40 tuổi'],
+        options: ['18-22 tuổi', '23-30 tuổi', '31-40 tuổi', 'Trên 40 tuổi'],
       },
       {
         id: 'dq_income',
         code: 'ThuNhap',
         label: 'Thu nhập / Chi tiêu tháng',
-        options: ['Dưới 5 triệu', '5–10 triệu', '10–20 triệu', 'Trên 20 triệu'],
+        options: ['Dưới 5 triệu', '5-10 triệu', '10-20 triệu', 'Trên 20 triệu'],
       },
     ],
     constructs: [

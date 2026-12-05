@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User, signOut } from 'firebase/auth';
 import {
   AlertCircle,
@@ -6,6 +6,7 @@ import {
   Calendar,
   Check,
   ClipboardCheck,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -22,6 +23,8 @@ import {
   ShieldCheck,
   TrendingUp,
   Users,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
@@ -57,6 +60,7 @@ import { fetchPayPersonalLedger } from '../../services/apiClient';
 import {
   ZaloTemplateType,
   buildClientZaloMessage,
+  computePaymentStatus,
   copyTextToClipboard,
   evaluateDeadline,
   formatDateTime,
@@ -124,6 +128,55 @@ type AdminTab = AdminTabKey;
 type OrderFilter = 'all' | 'active' | 'urgent' | 'unpaid_balance' | 'completed';
 
 const ADMIN_TAB_STORAGE_KEY = 'assigntrack_admin_tab_v1';
+const ADMIN_SOUND_ALERT_STORAGE_KEY = 'assigntrack_admin_sound_alert_v1';
+
+function playOpsAlertChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 659.25, start: 0, duration: 0.16 },
+      { freq: 987.77, start: 0.13, duration: 0.24 },
+    ];
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note.freq, now + note.start);
+      gain.gain.setValueAtTime(0.0001, now + note.start);
+      gain.gain.exponentialRampToValueAtTime(0.075, now + note.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        now + note.start + note.duration
+      );
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + note.start);
+      osc.stop(now + note.start + note.duration + 0.02);
+    }
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 550);
+  } catch {
+    // Ignore autoplay restrictions
+  }
+}
+
+function getEffectiveOrderDeadline(ord: OrderRecord, isStaffMode: boolean): number {
+  if (
+    isStaffMode &&
+    typeof ord.internalDeadlineAt === 'number' &&
+    ord.internalDeadlineAt > 0
+  ) {
+    return ord.internalDeadlineAt;
+  }
+  return ord.deadlineAt;
+}
 const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
   'calendar',
@@ -197,6 +250,49 @@ export function AdminPortalView({
       return false;
     }
   });
+  const [soundAlertEnabled, setSoundAlertEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ADMIN_SOUND_ALERT_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const soundAlertEnabledRef = useRef(soundAlertEnabled);
+  const knownInquiryIdsRef = useRef<Set<string> | null>(null);
+  const knownRevisionIdsRef = useRef<Set<string> | null>(null);
+  const lastChimeAtRef = useRef(0);
+
+  useEffect(() => {
+    soundAlertEnabledRef.current = soundAlertEnabled;
+  }, [soundAlertEnabled]);
+
+  const triggerOpsChimeIfEnabled = useCallback(() => {
+    if (!soundAlertEnabledRef.current) return;
+    const now = Date.now();
+    if (now - lastChimeAtRef.current < 1500) return;
+    lastChimeAtRef.current = now;
+    playOpsAlertChime();
+  }, []);
+
+  const toggleSoundAlert = () => {
+    setSoundAlertEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(ADMIN_SOUND_ALERT_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (next) {
+        playOpsAlertChime();
+      }
+      onToast(
+        next
+          ? 'Đã bật âm báo khi có phiếu đặt bài hoặc yêu cầu sửa mới.'
+          : 'Đã tắt âm báo trên thanh công cụ.'
+      );
+      return next;
+    });
+  };
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
@@ -366,12 +462,40 @@ export function AdminPortalView({
         }).catch(() => undefined);
       }
     });
-    const unsubRevs = subscribeAllRevisionsAdmin((list) => setRevisions(list));
-    const unsubInquiries = subscribeOrderInquiriesAdmin((list) => setInquiries(list));
+    const unsubRevs = subscribeAllRevisionsAdmin((list) => {
+      if (knownRevisionIdsRef.current === null) {
+        knownRevisionIdsRef.current = new Set(list.map((r) => r.id));
+      } else {
+        const hasNewOpenRev = list.some(
+          (r) => r.status === 'open' && !knownRevisionIdsRef.current?.has(r.id)
+        );
+        knownRevisionIdsRef.current = new Set(list.map((r) => r.id));
+        if (hasNewOpenRev) {
+          triggerOpsChimeIfEnabled();
+        }
+      }
+      setRevisions(list);
+    });
+    const unsubInquiries = subscribeOrderInquiriesAdmin((list) => {
+      if (knownInquiryIdsRef.current === null) {
+        knownInquiryIdsRef.current = new Set(list.map((i) => i.id));
+      } else {
+        const hasNewInquiry = list.some(
+          (i) => i.status === 'new' && !knownInquiryIdsRef.current?.has(i.id)
+        );
+        knownInquiryIdsRef.current = new Set(list.map((i) => i.id));
+        if (hasNewInquiry) {
+          triggerOpsChimeIfEnabled();
+        }
+      }
+      setInquiries(list);
+    });
     const unsubUsers = subscribeAllUsersAdmin((list) => setTeamUsers(list));
     const unsubInvites = subscribeTeamInvitesAdmin((list) => setTeamInvites(list));
 
     return () => {
+      knownRevisionIdsRef.current = null;
+      knownInquiryIdsRef.current = null;
       unsubOrders();
       unsubClients();
       unsubBank();
@@ -381,9 +505,9 @@ export function AdminPortalView({
       unsubUsers();
       unsubInvites();
     };
-  }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin]);
+  }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin, triggerOpsChimeIfEnabled]);
 
-  // Auto-reconcile Pay Personal confirmed payments into Firestore orders & unlock files
+  // Auto-reconcile Pay Personal deposits & full payments into Firestore orders without premature completion
   useEffect(() => {
     if (
       !authReady ||
@@ -400,24 +524,86 @@ export function AdminPortalView({
       const ledger = await fetchPayPersonalLedger();
       if (cancelled) return;
       for (const ord of orders) {
+        if (ord.orderStatus === 'cancelled') continue;
         const entry = ledger[ord.orderCode];
-        if (!entry || !entry.paidConfirmed) continue;
-        if (ord.paymentStatus === 'fully_paid' && ord.orderStatus === 'completed') {
+        if (!entry) continue;
+
+        const ledgerReceived = Math.max(0, Math.round(entry.totalReceived || 0));
+        const currentPaid = Math.max(0, Math.round(ord.paidAmount || 0));
+        if (!entry.paidConfirmed && ledgerReceived <= currentPaid) {
           continue;
         }
+
+        const nextPaid = entry.paidConfirmed
+          ? Math.max(currentPaid, ledgerReceived, Math.max(0, ord.totalAmount || 0))
+          : ledgerReceived;
+        const nextPaymentStatus = entry.paidConfirmed
+          ? ('fully_paid' as const)
+          : computePaymentStatus(ord.totalAmount || 0, nextPaid);
+        const isNowFullyPaid = nextPaymentStatus === 'fully_paid';
+
+        const depositThreshold =
+          ord.depositAmount > 0 ? ord.depositAmount : 1;
+        const depositMet = nextPaid > 0 && nextPaid >= depositThreshold;
+        const hasApprovedFinal = (ord.attachments || []).some(
+          (att) =>
+            att.category === 'final' &&
+            !att.isBackup &&
+            att.qaStatus !== 'pending_qa' &&
+            att.qaStatus !== 'rejected'
+        );
+        const canAutoComplete =
+          ord.stage === 'awaiting_final_payment' || hasApprovedFinal;
+
+        let nextStage: OrderStage = ord.stage;
+        let nextOrderStatus: OrderStatus = ord.orderStatus;
+        let nextProgress = ord.progressPercent;
+
+        if (ord.stage === 'quoted' && depositMet) {
+          nextStage = 'research';
+          nextProgress = Math.max(nextProgress, 25);
+        }
+        if (isNowFullyPaid && canAutoComplete) {
+          nextStage = 'delivered_revision';
+          nextOrderStatus = 'completed';
+          nextProgress = 100;
+        }
+
+        const hasLockedAttachments = (ord.attachments || []).some(
+          (att) => att.isPaymentLocked
+        );
+        const needsPaidChange = nextPaid > currentPaid;
+        const needsPaymentStatusChange = nextPaymentStatus !== ord.paymentStatus;
+        const needsStageOrStatusChange =
+          nextStage !== ord.stage ||
+          nextOrderStatus !== ord.orderStatus ||
+          nextProgress !== ord.progressPercent;
+        const needsUnlockChange = isNowFullyPaid && hasLockedAttachments;
+
+        if (
+          !needsPaidChange &&
+          !needsPaymentStatusChange &&
+          !needsStageOrStatusChange &&
+          !needsUnlockChange
+        ) {
+          continue;
+        }
+
         try {
           await saveOrder(
             {
               ...ord,
-              paymentStatus: 'fully_paid',
-              paidAmount: Math.max(ord.paidAmount || 0, ord.totalAmount || 0),
-              stage: 'delivered_revision',
-              orderStatus: 'completed',
-              progressPercent: 100,
-              attachments: ord.attachments.map((att) => ({
-                ...att,
-                isPaymentLocked: false,
-              })),
+              paidAmount: nextPaid,
+              paymentStatus: nextPaymentStatus,
+              stage: nextStage,
+              orderStatus: nextOrderStatus,
+              progressPercent: nextProgress,
+              attachments: isNowFullyPaid
+                ? (ord.attachments || []).map((att) => ({
+                    ...att,
+                    isPaymentLocked: false,
+                  }))
+                : ord.attachments,
             },
             bankSettings,
             ord.id,
@@ -425,7 +611,9 @@ export function AdminPortalView({
             'admin'
           );
           onToast(
-            `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+            isNowFullyPaid
+              ? `Pay Personal đã xác nhận thanh toán đủ & mở khóa tệp đơn #${ord.orderCode}!`
+              : `Pay Personal đã tự động ghi nhận tiền cọc (${formatVnd(nextPaid)}) cho đơn #${ord.orderCode}!`
           );
         } catch {
           // Non-fatal: retry next interval
@@ -495,7 +683,7 @@ export function AdminPortalView({
       const badge = evaluateDeadline(o.deadlineAt, now, o.orderStatus);
       alertsToSend.push({
         key: dedupeKey,
-        line: `• #${o.orderCode} (${o.subject}) — ${tierLabel} (${badge.countdownText}) · Hạn: ${formatDateTime(
+        line: `• #${o.orderCode} (${o.subject}) - ${tierLabel} (${badge.countdownText}) · Hạn: ${formatDateTime(
           o.deadlineAt
         )}`,
       });
@@ -621,6 +809,7 @@ export function AdminPortalView({
 
   const handleAttachHumanizedDocx = async (order: OrderRecord, file: File) => {
     const existingAttachments = order.attachments || [];
+    const isStaffActor = effectiveRole === 'staff';
 
     const uploaded = await uploadFileToServer(file, {
       isLocked: false,
@@ -641,14 +830,17 @@ export function AdminPortalView({
       previewMaxPages: 999,
       uploadedAt: new Date().toISOString(),
       isBackup: false,
+      qaStatus: isStaffActor ? 'pending_qa' : 'approved',
       ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
     };
 
-    const nextAttachments = await rotateOrderDeliverableAttachments(
-      order.orderCode,
-      existingAttachments,
-      newItem
-    );
+    const nextAttachments = isStaffActor
+      ? [...existingAttachments, newItem]
+      : await rotateOrderDeliverableAttachments(
+          order.orderCode,
+          existingAttachments,
+          newItem
+        );
 
     await saveOrder(
       {
@@ -660,6 +852,8 @@ export function AdminPortalView({
         outlineAndInstructions: order.outlineAndInstructions,
         rubricNotes: order.rubricNotes,
         deadlineAt: order.deadlineAt,
+        internalDeadlineAt: order.internalDeadlineAt,
+        sourceInquiryId: order.sourceInquiryId,
         stage: order.stage,
         progressPercent: order.progressPercent,
         publicStatusNote: order.publicStatusNote,
@@ -681,7 +875,7 @@ export function AdminPortalView({
       bankSettings,
       order.id,
       order.createdAt,
-      effectiveRole === 'staff' ? 'staff' : 'admin'
+      isStaffActor ? 'staff' : 'admin'
     );
   };
 
@@ -691,6 +885,7 @@ export function AdminPortalView({
     opts: { isDraftOnly: boolean; isLocked: boolean; note: string }
   ) => {
     const existingAttachments = order.attachments || [];
+    const isStaffActor = effectiveRole === 'staff';
 
     const isDraft = opts.isDraftOnly;
     const category: AttachmentCategory = isDraft ? 'draft' : 'final';
@@ -717,21 +912,30 @@ export function AdminPortalView({
       previewMaxPages,
       uploadedAt: new Date().toISOString(),
       isBackup: false,
+      qaStatus: isStaffActor ? 'pending_qa' : 'approved',
       ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
     };
 
-    const nextAttachments = await rotateOrderDeliverableAttachments(
-      order.orderCode,
-      existingAttachments,
-      newItem
-    );
+    const nextAttachments = isStaffActor
+      ? [...existingAttachments, newItem]
+      : await rotateOrderDeliverableAttachments(
+          order.orderCode,
+          existingAttachments,
+          newItem
+        );
 
     let nextStage: OrderStage = order.stage;
     let nextStatus: OrderStatus = order.orderStatus;
     let nextProgress = order.progressPercent;
     let nextNote = order.publicStatusNote;
 
-    if (isDraft) {
+    if (isStaffActor) {
+      nextStage = isDraft ? 'drafting' : 'turnitin_check';
+      nextProgress = Math.max(nextProgress, isDraft ? 60 : 80);
+      if (opts.note) {
+        nextNote = opts.note;
+      }
+    } else if (isDraft) {
       nextStage = 'drafting';
       nextProgress = Math.max(nextProgress, 60);
       nextNote =
@@ -765,6 +969,8 @@ export function AdminPortalView({
         outlineAndInstructions: order.outlineAndInstructions,
         rubricNotes: order.rubricNotes,
         deadlineAt: order.deadlineAt,
+        internalDeadlineAt: order.internalDeadlineAt,
+        sourceInquiryId: order.sourceInquiryId,
         stage: nextStage,
         progressPercent: nextProgress,
         publicStatusNote: nextNote,
@@ -787,7 +993,7 @@ export function AdminPortalView({
       bankSettings,
       order.id,
       order.createdAt,
-      effectiveRole === 'staff' ? 'staff' : 'admin'
+      isStaffActor ? 'staff' : 'admin'
     );
   };
 
@@ -825,13 +1031,36 @@ export function AdminPortalView({
     const activeOrders = orders.filter((o) => o.orderStatus === 'active');
     const completedCount = orders.filter((o) => o.orderStatus === 'completed').length;
     const urgentCount = activeOrders.filter((o) => {
-      const info = evaluateDeadline(o.deadlineAt, nowMs, o.orderStatus);
+      const info = evaluateDeadline(
+        getEffectiveOrderDeadline(o, isStaff),
+        nowMs,
+        o.orderStatus
+      );
       return info.level === 'urgent' || info.level === 'overdue';
     }).length;
     const openRevisionsCount = revisions.filter((r) => r.status !== 'resolved').length;
-    const receivable = orders
-      .filter((o) => o.orderStatus !== 'cancelled')
-      .reduce((acc, o) => acc + Math.max(0, o.totalAmount - o.paidAmount), 0);
+    const receivable = isAdmin
+      ? orders
+          .filter((o) => o.orderStatus !== 'cancelled')
+          .reduce((acc, o) => acc + Math.max(0, o.totalAmount - o.paidAmount), 0)
+      : 0;
+    const pendingQaOrdersCount = orders.filter((o) =>
+      (o.attachments || []).some((att) => att.qaStatus === 'pending_qa')
+    ).length;
+
+    let staffPaidPayout = 0;
+    let staffUnpaidPayout = 0;
+    for (const o of orders) {
+      if (o.orderStatus === 'cancelled' && (o.staffPayoutAmount || 0) === 0) {
+        continue;
+      }
+      const payout = Math.max(0, o.staffPayoutAmount || 0);
+      if (o.staffPayoutStatus === 'paid') {
+        staffPaidPayout += payout;
+      } else if (o.orderStatus !== 'cancelled') {
+        staffUnpaidPayout += payout;
+      }
+    }
 
     return {
       activeCount: activeOrders.length,
@@ -839,15 +1068,22 @@ export function AdminPortalView({
       urgentCount,
       openRevisionsCount,
       receivable,
+      pendingQaOrdersCount,
+      staffPaidPayout,
+      staffUnpaidPayout,
     };
-  }, [orders, revisions, nowMs]);
+  }, [orders, revisions, nowMs, isStaff, isAdmin]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       if (filter === 'active' && o.orderStatus !== 'active') return false;
       if (filter === 'completed' && o.orderStatus !== 'completed') return false;
       if (filter === 'urgent') {
-        const info = evaluateDeadline(o.deadlineAt, nowMs, o.orderStatus);
+        const info = evaluateDeadline(
+          getEffectiveOrderDeadline(o, isStaff),
+          nowMs,
+          o.orderStatus
+        );
         if (info.level !== 'urgent' && info.level !== 'overdue') return false;
       }
       if (filter === 'unpaid_balance') {
@@ -865,7 +1101,7 @@ export function AdminPortalView({
         (o.assignedStaffName || '').toLowerCase().includes(q)
       );
     });
-  }, [orders, filter, search, nowMs]);
+  }, [orders, filter, search, nowMs, isStaff]);
 
   const existingOrderCodes = useMemo(() => orders.map((o) => o.orderCode), [orders]);
 
@@ -900,7 +1136,8 @@ export function AdminPortalView({
 
   const newInquiriesCount = inquiries.filter((i) => i.status === 'new').length;
   const ordersTabBadge =
-    (isAdmin ? newInquiriesCount : 0) + metrics.urgentCount;
+    (isAdmin ? newInquiriesCount + metrics.pendingQaOrdersCount : 0) +
+    metrics.urgentCount;
 
   const allNavItems: {
     key: AdminTab;
@@ -1193,14 +1430,40 @@ export function AdminPortalView({
           </div>
 
           {isAdmin && (
-            <button
-              type="button"
-              onClick={openNewOrder}
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tạo đơn mới
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleSoundAlert}
+                title={
+                  soundAlertEnabled
+                    ? 'Đang bật âm báo khi có phiếu mới / yêu cầu sửa mới (Bấm để tắt)'
+                    : 'Đang tắt âm báo (Bấm để bật)'
+                }
+                aria-label={soundAlertEnabled ? 'Tắt âm báo' : 'Bật âm báo'}
+                className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                  soundAlertEnabled
+                    ? 'bg-blue-50 text-[#12489B] border-blue-200 hover:bg-blue-100'
+                    : 'bg-white text-zinc-500 border-zinc-200 hover:bg-zinc-100'
+                }`}
+              >
+                {soundAlertEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {soundAlertEnabled ? 'Âm báo: Bật' : 'Âm báo: Tắt'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={openNewOrder}
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tạo đơn mới
+              </button>
+            </div>
           )}
         </header>
 
@@ -1212,51 +1475,76 @@ export function AdminPortalView({
           {activeTab === 'orders' && (
             <>
               {/* Cohesive Operational Strip */}
-              <div className="bg-white border border-zinc-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/80">
-                <div className="p-4 sm:px-5">
-                  <p className="text-xs text-zinc-500">Đơn đang thực hiện</p>
-                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                    {metrics.activeCount}
-                  </p>
+              {isAdmin ? (
+                <div className="bg-white border border-zinc-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/80">
+                  <div className="p-4 sm:px-5">
+                    <p className="text-xs text-zinc-500">Đơn đang thực hiện</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {metrics.activeCount}
+                    </p>
+                  </div>
+                  <div className="p-4 sm:px-5">
+                    <p className="text-xs text-zinc-500">Sắp hạn (&lt;24h) / Quá hạn</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1">
+                      {metrics.urgentCount}
+                    </p>
+                  </div>
+                  <div className="p-4 sm:px-5">
+                    <p className="text-xs text-zinc-500">Yêu cầu sửa / Chờ duyệt QA</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
+                      {metrics.openRevisionsCount}
+                      {metrics.pendingQaOrdersCount > 0 && (
+                        <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-[#D97706] border border-amber-200 align-middle">
+                          {metrics.pendingQaOrdersCount} đơn chờ QA
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="p-4 sm:px-5">
+                    <p className="text-xs text-zinc-500">Công nợ cần thu</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1">
+                      {formatVnd(metrics.receivable)}
+                    </p>
+                  </div>
                 </div>
-                <div className="p-4 sm:px-5">
-                  <p className="text-xs text-zinc-500">Sắp hạn (&lt;24h) / Quá hạn</p>
-                  <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1">
-                    {metrics.urgentCount}
-                  </p>
-                </div>
-                {isAdmin ? (
-                  <>
+              ) : (
+                <div className="bg-white border border-blue-200/80 rounded-xl overflow-hidden">
+                  <div className="px-4 sm:px-5 py-2.5 bg-[#0B2559] text-white flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold tracking-wide">
+                      Thu nhập & Đơn của tôi
+                    </span>
+                    <span className="text-[11px] text-blue-100 font-mono">
+                      Tổng đã giao: {orders.filter((o) => o.orderStatus !== 'cancelled').length} đơn ({metrics.completedCount} hoàn thành)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/80">
                     <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Yêu cầu sửa chưa xong</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
-                        {metrics.openRevisionsCount}
+                      <p className="text-xs text-zinc-500">Đơn đang nhận</p>
+                      <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                        {metrics.activeCount}
                       </p>
                     </div>
                     <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Công nợ cần thu</p>
+                      <p className="text-xs text-zinc-500">Sắp tới hạn nộp CTV (&lt;24h)</p>
+                      <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1">
+                        {metrics.urgentCount}
+                      </p>
+                    </div>
+                    <div className="p-4 sm:px-5">
+                      <p className="text-xs text-zinc-500">Thù lao chờ tất toán</p>
                       <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1">
-                        {formatVnd(metrics.receivable)}
+                        {formatVnd(metrics.staffUnpaidPayout)}
                       </p>
                     </div>
-                  </>
-                ) : (
-                  <>
                     <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Đơn đã hoàn thành</p>
+                      <p className="text-xs text-zinc-500">Thù lao đã duyệt thanh toán</p>
                       <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1">
-                        {metrics.completedCount}
+                        {formatVnd(metrics.staffPaidPayout)}
                       </p>
                     </div>
-                    <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Tổng đơn được phân công</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
-                        {orders.length}
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
+                  </div>
+                </div>
+              )}
 
               {/* Incoming Client Order Inquiries Inbox (Admin Only) */}
               {isAdmin && (
@@ -1384,9 +1672,15 @@ export function AdminPortalView({
                         <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600">
                           <th className="py-3 px-4">Mã đơn</th>
                           <th className="py-3 px-4">Bài làm & Khách hàng</th>
-                          <th className="py-3 px-4">Deadline</th>
+                          <th className="py-3 px-4">
+                            {isStaff ? 'Hạn nộp CTV' : 'Deadline'}
+                          </th>
                           <th className="py-3 px-4">Tiến độ</th>
-                          {isAdmin && <th className="py-3 px-4 text-right">Công nợ (VNĐ)</th>}
+                          {isAdmin ? (
+                            <th className="py-3 px-4 text-right">Công nợ (VNĐ)</th>
+                          ) : (
+                            <th className="py-3 px-4 text-right">Thù lao của tôi</th>
+                          )}
                           <th className="py-3 px-4 text-right">Thao tác</th>
                         </tr>
                       </thead>
@@ -1395,6 +1689,14 @@ export function AdminPortalView({
                           const stageMeta = getStageMeta(ord.stage);
                           const rem = Math.max(0, ord.totalAmount - ord.paidAmount);
                           const isCopied = copiedOrderCode === ord.orderCode;
+                          const pendingQaCount = (ord.attachments || []).filter(
+                            (att) => att.qaStatus === 'pending_qa'
+                          ).length;
+                          const effectiveDeadline = getEffectiveOrderDeadline(
+                            ord,
+                            isStaff
+                          );
+                          const staffPayout = Math.max(0, ord.staffPayoutAmount || 0);
                           return (
                             <tr
                               key={ord.id}
@@ -1405,27 +1707,37 @@ export function AdminPortalView({
                                 className="py-3 px-4 align-top whitespace-nowrap"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditOrder(ord)}
-                                    className="font-mono text-xs font-semibold text-[#12489B] hover:underline"
-                                  >
-                                    #{ord.orderCode}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyOrderCode(ord.orderCode)}
-                                    title="Chép mã đơn hàng"
-                                    aria-label={`Chép mã đơn ${ord.orderCode}`}
-                                    className="btn-press p-1 text-zinc-400 hover:text-slate-900 rounded"
-                                  >
-                                    {isCopied ? (
-                                      <Check key="check" className="icon-morph w-3.5 h-3.5 text-[#16A34A]" />
-                                    ) : (
-                                      <Copy key="copy" className="icon-morph w-3.5 h-3.5" />
-                                    )}
-                                  </button>
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditOrder(ord)}
+                                      className="font-mono text-xs font-semibold text-[#12489B] hover:underline"
+                                    >
+                                      #{ord.orderCode}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyOrderCode(ord.orderCode)}
+                                      title="Chép mã đơn hàng"
+                                      aria-label={`Chép mã đơn ${ord.orderCode}`}
+                                      className="btn-press p-1 text-zinc-400 hover:text-slate-900 rounded"
+                                    >
+                                      {isCopied ? (
+                                        <Check key="check" className="icon-morph w-3.5 h-3.5 text-[#16A34A]" />
+                                      ) : (
+                                        <Copy key="copy" className="icon-morph w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  </div>
+                                  {pendingQaCount > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-[#D97706] border border-amber-300">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#F5B700]" />
+                                      {isAdmin
+                                        ? `Chờ duyệt QA (${pendingQaCount})`
+                                        : `Đang chờ QA (${pendingQaCount})`}
+                                    </span>
+                                  )}
                                 </div>
                               </td>
 
@@ -1449,11 +1761,17 @@ export function AdminPortalView({
 
                               <td className="py-3 px-4 whitespace-nowrap">
                                 <DeadlineBadge
-                                  deadlineAt={ord.deadlineAt}
+                                  deadlineAt={effectiveDeadline}
                                   nowMs={nowMs}
                                   orderStatus={ord.orderStatus}
                                   compact
                                 />
+                                {isAdmin && ord.internalDeadlineAt && ord.internalDeadlineAt > 0 && (
+                                  <p className="text-[10.5px] font-mono text-zinc-500 mt-1 flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-[#12489B]" />
+                                    CTV: {formatDateTime(ord.internalDeadlineAt)}
+                                  </p>
+                                )}
                               </td>
 
                               <td className="py-3 px-4 min-w-[160px]">
@@ -1473,7 +1791,7 @@ export function AdminPortalView({
                                 </div>
                               </td>
 
-                              {isAdmin && (
+                              {isAdmin ? (
                                 <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums text-xs">
                                   <div className="font-semibold text-slate-900">
                                     {formatVnd(ord.paidAmount)} / {formatVnd(ord.totalAmount)}
@@ -1485,6 +1803,25 @@ export function AdminPortalView({
                                   >
                                     {rem > 0 ? `Thiếu ${formatVnd(rem)}` : 'Đã đủ'}
                                   </div>
+                                </td>
+                              ) : (
+                                <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums text-xs">
+                                  <div className="font-semibold text-slate-900">
+                                    {staffPayout > 0 ? formatVnd(staffPayout) : 'Chờ báo công'}
+                                  </div>
+                                  {staffPayout > 0 && (
+                                    <div
+                                      className={
+                                        ord.staffPayoutStatus === 'paid'
+                                          ? 'text-[#16A34A]'
+                                          : 'text-[#D97706]'
+                                      }
+                                    >
+                                      {ord.staffPayoutStatus === 'paid'
+                                        ? 'Đã thanh toán'
+                                        : 'Chờ tất toán'}
+                                    </div>
+                                  )}
                                 </td>
                               )}
 
@@ -1529,7 +1866,15 @@ export function AdminPortalView({
 
           {activeTab === 'calendar' && (
             <CalendarView
-              orders={orders}
+              orders={
+                isStaff
+                  ? orders.map((o) =>
+                      o.internalDeadlineAt && o.internalDeadlineAt > 0
+                        ? { ...o, deadlineAt: o.internalDeadlineAt }
+                        : o
+                    )
+                  : orders
+              }
               nowMs={nowMs}
               onSelectOrder={openEditOrder}
             />
@@ -1645,6 +1990,7 @@ export function AdminPortalView({
         isOpen={workspaceOpen}
         editingOrder={editingOrder}
         prefillInquiry={prefillInquiry}
+        orders={orders}
         clients={clients}
         teamMembers={teamUsers}
         userRole={effectiveRole || 'staff'}
