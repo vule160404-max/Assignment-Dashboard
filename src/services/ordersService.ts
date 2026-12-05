@@ -37,6 +37,22 @@ import {
   triggerNewOrderInquiryTelegramNotification,
 } from './apiClient';
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 async function commitDeletesInChunks(refs: DocumentReference[]): Promise<void> {
   const CHUNK_SIZE = 450;
   for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
@@ -102,21 +118,6 @@ export async function saveOrder(
 
   const now = new Date().toISOString();
   const id = existingId || `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return value;
-}
 
   const isFullyPaid = orderInput.paymentStatus === 'fully_paid';
   const trimmedAttachments = stripUndefinedDeep(
@@ -127,11 +128,47 @@ function stripUndefinedDeep<T>(value: T): T {
     if (!existingId) {
       throw new Error('Nhân sự không có quyền tạo đơn hàng mới.');
     }
+
+    const existingSnap = await getDoc(doc(db, 'orders', id)).catch(() => null);
+    const existingAttachmentsList: AttachmentItem[] = existingSnap?.exists()
+      ? ((existingSnap.data() as Partial<OrderRecord>).attachments || [])
+      : [];
+    const existingQaMap = new Map<string, AttachmentItem['qaStatus'] | 'legacy_approved'>();
+    for (const prevAtt of existingAttachmentsList) {
+      existingQaMap.set(
+        prevAtt.id,
+        prevAtt.qaStatus ? prevAtt.qaStatus : 'legacy_approved'
+      );
+    }
+
+    const qaGuardedAttachments = stripUndefinedDeep(
+      trimmedAttachments.map((att) => {
+        const isDeliverableOrReport =
+          att.category === 'draft' ||
+          att.category === 'final' ||
+          att.category === 'turnitin';
+        if (!isDeliverableOrReport) {
+          return att;
+        }
+        const prevQa = existingQaMap.get(att.id);
+        if (prevQa === 'legacy_approved') {
+          return att;
+        }
+        if (prevQa === 'approved') {
+          return { ...att, qaStatus: 'approved' as const };
+        }
+        if (prevQa === 'rejected' && att.qaStatus === 'rejected') {
+          return { ...att, qaStatus: 'rejected' as const };
+        }
+        return { ...att, qaStatus: 'pending_qa' as const };
+      })
+    );
+
     const staffOrderUpdate = {
       stage: orderInput.stage,
       progressPercent: Math.min(100, Math.max(0, Math.round(orderInput.progressPercent))),
       publicStatusNote: (orderInput.publicStatusNote || '').slice(0, FIELD_LIMITS.publicNoteMax),
-      attachments: trimmedAttachments,
+      attachments: qaGuardedAttachments,
       updatedAt: now,
     };
 
@@ -145,22 +182,30 @@ function stripUndefinedDeep<T>(value: T): T {
     const sanitizedForPortal = sanitizeOrderForTracking(fullTemp, bankSettings);
 
     try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'orders', id), staffOrderUpdate);
-      batch.update(doc(db, 'trackingPortals', normalizedCode), {
-        stage: staffOrderUpdate.stage,
-        progressPercent: staffOrderUpdate.progressPercent,
-        publicStatusNote: staffOrderUpdate.publicStatusNote,
-        attachments: sanitizedForPortal.attachments,
-        updatedAt: now,
-      });
-      await batch.commit();
+      await updateDoc(doc(db, 'orders', id), staffOrderUpdate);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `orders/${id}`);
     }
 
+    try {
+      await updateDoc(doc(db, 'trackingPortals', normalizedCode), {
+        stage: staffOrderUpdate.stage,
+        progressPercent: staffOrderUpdate.progressPercent,
+        publicStatusNote: staffOrderUpdate.publicStatusNote,
+        attachments: stripUndefinedDeep(sanitizedForPortal.attachments),
+        updatedAt: now,
+      });
+    } catch {
+      await updateDoc(doc(db, 'trackingPortals', normalizedCode), {
+        stage: staffOrderUpdate.stage,
+        progressPercent: staffOrderUpdate.progressPercent,
+        publicStatusNote: staffOrderUpdate.publicStatusNote,
+        updatedAt: now,
+      }).catch(() => undefined);
+    }
+
     await Promise.all(
-      trimmedAttachments.map((att) =>
+      qaGuardedAttachments.map((att) =>
         syncServerFileLock(att.fileIdOrUrl, {
           isLocked: att.sourceType === 'upload' && att.isPaymentLocked && !isFullyPaid,
           category: att.category,
@@ -172,6 +217,16 @@ function stripUndefinedDeep<T>(value: T): T {
     return id;
   }
 
+  const normalizedInternalDeadline =
+    typeof orderInput.internalDeadlineAt === 'number' &&
+    Number.isFinite(orderInput.internalDeadlineAt) &&
+    orderInput.internalDeadlineAt > 0
+      ? Math.round(orderInput.internalDeadlineAt)
+      : undefined;
+  const normalizedSourceInquiryId = orderInput.sourceInquiryId?.trim()
+    ? orderInput.sourceInquiryId.trim().slice(0, 128)
+    : undefined;
+
   const payload: Omit<OrderRecord, 'id'> = {
     orderCode: normalizedCode,
     subject: orderInput.subject.trim().slice(0, FIELD_LIMITS.subjectMax),
@@ -181,6 +236,12 @@ function stripUndefinedDeep<T>(value: T): T {
     outlineAndInstructions: (orderInput.outlineAndInstructions || '').slice(0, FIELD_LIMITS.outlineMax),
     rubricNotes: (orderInput.rubricNotes || '').slice(0, FIELD_LIMITS.rubricMax),
     deadlineAt: orderInput.deadlineAt,
+    ...(normalizedInternalDeadline !== undefined
+      ? { internalDeadlineAt: normalizedInternalDeadline }
+      : {}),
+    ...(normalizedSourceInquiryId !== undefined
+      ? { sourceInquiryId: normalizedSourceInquiryId }
+      : {}),
     stage: orderInput.stage,
     progressPercent: Math.min(100, Math.max(0, Math.round(orderInput.progressPercent))),
     publicStatusNote: (orderInput.publicStatusNote || '').slice(0, FIELD_LIMITS.publicNoteMax),
@@ -246,6 +307,30 @@ export async function updateOrderStaffPayout(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function batchSettleStaffPayouts(orderIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(orderIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  const paidAtIso = new Date(Date.now()).toISOString();
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const orderId of uniqueIds.slice(i, i + CHUNK_SIZE)) {
+        batch.update(doc(db, 'orders', orderId), {
+          staffPayoutStatus: 'paid',
+          staffPayoutPaidAt: paidAtIso,
+          updatedAt: paidAtIso,
+        });
+      }
+      await batch.commit();
+    }
+    return uniqueIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'orders(batchSettleStaffPayouts)');
   }
 }
 
@@ -359,16 +444,20 @@ export async function sendOrderMessage(params: {
   try {
     await setDoc(doc(db, 'trackingPortals', params.orderCode, 'messages', msgId), payload);
     if (params.senderRole === 'client') {
-      triggerClientTelegramNotification({
+      const tgPayload = {
         orderCode: params.orderCode,
-        eventType: 'message',
+        eventType: 'message' as const,
         recordId: msgId,
-      });
+        messagePreview: payload.body.slice(0, 140),
+      };
+      triggerClientTelegramNotification(tgPayload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, colPath);
   }
 }
+
+export const createOrderMessage = sendOrderMessage;
 
 export function subscribeOrderRevisions(
   orderCode: string,
@@ -416,28 +505,35 @@ export function subscribeAllRevisionsAdmin(
 
 export async function createRevisionRequest(
   orderCode: string,
-  message: string
+  message: string,
+  attachments?: AttachmentItem[]
 ): Promise<void> {
   const reqId = `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date().toISOString();
   const path = `trackingPortals/${orderCode}/revisions/${reqId}`;
+  const safeAttachments = Array.isArray(attachments)
+    ? stripUndefinedDeep(attachments.slice(0, FIELD_LIMITS.attachmentsMax))
+    : [];
 
   const payload: Omit<RevisionRequest, 'id'> = {
     orderCode,
     message: message.trim().slice(0, FIELD_LIMITS.revisionMessageMax),
     status: 'open',
     adminReply: '',
+    ...(safeAttachments.length > 0 ? { attachments: safeAttachments } : {}),
     createdAt: now,
     updatedAt: now,
   };
 
   try {
     await setDoc(doc(db, 'trackingPortals', orderCode, 'revisions', reqId), payload);
-    triggerClientTelegramNotification({
+    const tgPayload = {
       orderCode,
-      eventType: 'revision',
+      eventType: 'revision' as const,
       recordId: reqId,
-    });
+      messagePreview: payload.message.slice(0, 140),
+    };
+    triggerClientTelegramNotification(tgPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }

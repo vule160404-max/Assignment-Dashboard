@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Ban,
@@ -87,11 +88,15 @@ export function TeamManagementView({
     [users]
   );
 
-  const assignedCountByUid = useMemo(() => {
-    const map: Record<string, number> = {};
+  const workloadByUid = useMemo(() => {
+    const map: Record<string, { count: number; words: number }> = {};
     orders.forEach((o) => {
       if (o.assignedStaffUid && o.orderStatus === 'active') {
-        map[o.assignedStaffUid] = (map[o.assignedStaffUid] || 0) + 1;
+        const prev = map[o.assignedStaffUid] || { count: 0, words: 0 };
+        map[o.assignedStaffUid] = {
+          count: prev.count + 1,
+          words: prev.words + Math.max(0, o.wordCount || 0),
+        };
       }
     });
     return map;
@@ -332,7 +337,7 @@ export function TeamManagementView({
 
           <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-[11px] text-zinc-500">
-              Chỉ khi nhân sự nhập đúng <span className="font-semibold text-slate-700">Email được mời</span> và <span className="font-semibold text-slate-700">Mã mời (TEAM-XXXXXX)</span> thì việc đăng ký mới thành công.
+              Chỉ khi nhân sự nhập đúng <span className="font-semibold text-slate-700">Email được mời</span> và <span className="font-semibold text-slate-700">Mã mời 60-bit (TEAM-XXXXXX-XXXXXX)</span> thì việc đăng ký mới thành công.
             </p>
             <button
               type="submit"
@@ -349,7 +354,7 @@ export function TeamManagementView({
           <div className="surface-enter bg-blue-50/70 border border-blue-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs font-semibold text-[#12489B]">
-                Mã mời nhân sự mới đã sẵn sàng — Gửi mã này cho cộng tác viên:
+                Mã mời nhân sự mới đã sẵn sàng. Gửi mã này cho cộng tác viên:
               </p>
               <p className="font-mono text-base font-bold text-slate-900">
                 {latestCreatedCode}
@@ -402,7 +407,8 @@ export function TeamManagementView({
               {teamMembers.map((member) => {
                 const isOwnerRow = member.role === 'owner';
                 const isSelf = member.uid === currentUserUid;
-                const activeAssigned = assignedCountByUid[member.uid] || 0;
+                const workload = workloadByUid[member.uid] || { count: 0, words: 0 };
+                const isOverloaded = workload.count >= 3;
                 const isBusy = updatingUid === member.uid;
 
                 return (
@@ -420,15 +426,26 @@ export function TeamManagementView({
                     </td>
 
                     <td className="py-3 px-4 font-mono text-xs tabular-nums text-zinc-600">
-                      {member.phoneNumber || '—'}
+                      {member.phoneNumber || 'Chưa cập nhật'}
                     </td>
 
                     <td className="py-3 px-4 text-xs text-zinc-600">
-                      {member.specialty || '—'}
+                      {member.specialty || 'Chưa cập nhật'}
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-800">
-                      {activeAssigned} đơn
+                    <td className="py-3 px-4 font-mono text-xs tabular-nums">
+                      {isOverloaded ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 text-[#D97706] border border-amber-200 font-semibold whitespace-nowrap">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {workload.count} đơn · {workload.words.toLocaleString('vi-VN')} từ (Quá tải)
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-800 whitespace-nowrap">
+                          {workload.count} đơn · {workload.words.toLocaleString('vi-VN')} từ
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3 px-4">
@@ -661,7 +678,7 @@ export function TeamManagementView({
         ).length;
         const isDeleting = updatingUid === memberToDelete.uid;
 
-        return (
+        const modalNode = (
           <div
             role="dialog"
             aria-modal="true"
@@ -745,6 +762,10 @@ export function TeamManagementView({
             </div>
           </div>
         );
+
+        return typeof document !== 'undefined'
+          ? createPortal(modalNode, document.body)
+          : modalNode;
       })()}
     </div>
   );
