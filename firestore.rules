@@ -79,16 +79,79 @@ service cloud.firestore {
       return val is string && val.size() >= 10 && val.size() <= 40;
     }
 
+    function isValidSavedCodes0to9(list) {
+      return (list.size() <= 0 || isValidOrderCode(list[0]))
+        && (list.size() <= 1 || isValidOrderCode(list[1]))
+        && (list.size() <= 2 || isValidOrderCode(list[2]))
+        && (list.size() <= 3 || isValidOrderCode(list[3]))
+        && (list.size() <= 4 || isValidOrderCode(list[4]))
+        && (list.size() <= 5 || isValidOrderCode(list[5]))
+        && (list.size() <= 6 || isValidOrderCode(list[6]))
+        && (list.size() <= 7 || isValidOrderCode(list[7]))
+        && (list.size() <= 8 || isValidOrderCode(list[8]))
+        && (list.size() <= 9 || isValidOrderCode(list[9]));
+    }
+
+    function isValidSavedCodes10to19(list) {
+      return (list.size() <= 10 || isValidOrderCode(list[10]))
+        && (list.size() <= 11 || isValidOrderCode(list[11]))
+        && (list.size() <= 12 || isValidOrderCode(list[12]))
+        && (list.size() <= 13 || isValidOrderCode(list[13]))
+        && (list.size() <= 14 || isValidOrderCode(list[14]))
+        && (list.size() <= 15 || isValidOrderCode(list[15]))
+        && (list.size() <= 16 || isValidOrderCode(list[16]))
+        && (list.size() <= 17 || isValidOrderCode(list[17]))
+        && (list.size() <= 18 || isValidOrderCode(list[18]))
+        && (list.size() <= 19 || isValidOrderCode(list[19]));
+    }
+
+    function isValidSavedCodes20to29(list) {
+      return (list.size() <= 20 || isValidOrderCode(list[20]))
+        && (list.size() <= 21 || isValidOrderCode(list[21]))
+        && (list.size() <= 22 || isValidOrderCode(list[22]))
+        && (list.size() <= 23 || isValidOrderCode(list[23]))
+        && (list.size() <= 24 || isValidOrderCode(list[24]))
+        && (list.size() <= 25 || isValidOrderCode(list[25]))
+        && (list.size() <= 26 || isValidOrderCode(list[26]))
+        && (list.size() <= 27 || isValidOrderCode(list[27]))
+        && (list.size() <= 28 || isValidOrderCode(list[28]))
+        && (list.size() <= 29 || isValidOrderCode(list[29]));
+    }
+
+    function isValidSavedCodes30to39(list) {
+      return (list.size() <= 30 || isValidOrderCode(list[30]))
+        && (list.size() <= 31 || isValidOrderCode(list[31]))
+        && (list.size() <= 32 || isValidOrderCode(list[32]))
+        && (list.size() <= 33 || isValidOrderCode(list[33]))
+        && (list.size() <= 34 || isValidOrderCode(list[34]))
+        && (list.size() <= 35 || isValidOrderCode(list[35]))
+        && (list.size() <= 36 || isValidOrderCode(list[36]))
+        && (list.size() <= 37 || isValidOrderCode(list[37]))
+        && (list.size() <= 38 || isValidOrderCode(list[38]))
+        && (list.size() <= 39 || isValidOrderCode(list[39]));
+    }
+
+    function isValidSavedCodes40to49(list) {
+      return (list.size() <= 40 || isValidOrderCode(list[40]))
+        && (list.size() <= 41 || isValidOrderCode(list[41]))
+        && (list.size() <= 42 || isValidOrderCode(list[42]))
+        && (list.size() <= 43 || isValidOrderCode(list[43]))
+        && (list.size() <= 44 || isValidOrderCode(list[44]))
+        && (list.size() <= 45 || isValidOrderCode(list[45]))
+        && (list.size() <= 46 || isValidOrderCode(list[46]))
+        && (list.size() <= 47 || isValidOrderCode(list[47]))
+        && (list.size() <= 48 || isValidOrderCode(list[48]))
+        && (list.size() <= 49 || isValidOrderCode(list[49]));
+    }
+
     function isValidSavedOrderCodes(list) {
       return list is list
         && list.size() <= 50
-        && (
-          list.size() == 0
-          || (
-            isValidOrderCode(list[0])
-            && isValidOrderCode(list[list.size() - 1])
-          )
-        );
+        && isValidSavedCodes0to9(list)
+        && isValidSavedCodes10to19(list)
+        && isValidSavedCodes20to29(list)
+        && isValidSavedCodes30to39(list)
+        && isValidSavedCodes40to49(list);
     }
 
     function isValidAttachmentItem(att) {
@@ -103,19 +166,59 @@ service cloud.firestore {
           (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_]+$'))
           || (att.sourceType == 'url' && (att.fileIdOrUrl == '' || att.fileIdOrUrl.matches('^https?://.*')))
         )
-        && att.isPaymentLocked is bool;
+        && att.isPaymentLocked is bool
+        && (!('qaStatus' in att) || att.qaStatus == null || att.qaStatus in ['pending_qa', 'approved', 'rejected']);
+    }
+
+    function isValidAttachments0to9(list) {
+      return (list.size() <= 0 || isValidAttachmentItem(list[0]))
+        && (list.size() <= 1 || isValidAttachmentItem(list[1]))
+        && (list.size() <= 2 || isValidAttachmentItem(list[2]))
+        && (list.size() <= 3 || isValidAttachmentItem(list[3]))
+        && (list.size() <= 4 || isValidAttachmentItem(list[4]))
+        && (list.size() <= 5 || isValidAttachmentItem(list[5]))
+        && (list.size() <= 6 || isValidAttachmentItem(list[6]))
+        && (list.size() <= 7 || isValidAttachmentItem(list[7]))
+        && (list.size() <= 8 || isValidAttachmentItem(list[8]))
+        && (list.size() <= 9 || isValidAttachmentItem(list[9]));
+    }
+
+    function isValidAttachments10to19(list) {
+      return (list.size() <= 10 || isValidAttachmentItem(list[10]))
+        && (list.size() <= 11 || isValidAttachmentItem(list[11]))
+        && (list.size() <= 12 || isValidAttachmentItem(list[12]))
+        && (list.size() <= 13 || isValidAttachmentItem(list[13]))
+        && (list.size() <= 14 || isValidAttachmentItem(list[14]))
+        && (list.size() <= 15 || isValidAttachmentItem(list[15]))
+        && (list.size() <= 16 || isValidAttachmentItem(list[16]))
+        && (list.size() <= 17 || isValidAttachmentItem(list[17]))
+        && (list.size() <= 18 || isValidAttachmentItem(list[18]))
+        && (list.size() <= 19 || isValidAttachmentItem(list[19]));
     }
 
     function isValidAttachmentsList(list) {
       return list is list
         && list.size() <= 20
-        && (
-          list.size() == 0
-          || (
-            isValidAttachmentItem(list[0])
-            && isValidAttachmentItem(list[list.size() - 1])
-          )
-        );
+        && isValidAttachments0to9(list)
+        && isValidAttachments10to19(list);
+    }
+
+    function isValidInquiryAttachments(list) {
+      return list is list
+        && list.size() <= 5
+        && (list.size() <= 0 || isValidAttachmentItem(list[0]))
+        && (list.size() <= 1 || isValidAttachmentItem(list[1]))
+        && (list.size() <= 2 || isValidAttachmentItem(list[2]))
+        && (list.size() <= 3 || isValidAttachmentItem(list[3]))
+        && (list.size() <= 4 || isValidAttachmentItem(list[4]));
+    }
+
+    function isValidRevisionAttachments(list) {
+      return list is list
+        && list.size() <= 3
+        && (list.size() <= 0 || isValidAttachmentItem(list[0]))
+        && (list.size() <= 1 || isValidAttachmentItem(list[1]))
+        && (list.size() <= 2 || isValidAttachmentItem(list[2]));
     }
 
     function isValidBankSnapshot(snap) {
@@ -175,7 +278,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'orderCode', 'subject', 'topic', 'wordCount', 'citationStyle',
-          'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
+          'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'stage',
           'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
           'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
           'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
@@ -190,6 +293,7 @@ service cloud.firestore {
         && (!('outlineAndInstructions' in data) || (data.outlineAndInstructions is string && data.outlineAndInstructions.size() <= 4000))
         && (!('rubricNotes' in data) || (data.rubricNotes is string && data.rubricNotes.size() <= 4000))
         && data.deadlineAt is number && data.deadlineAt > 0
+        && (!('internalDeadlineAt' in data) || data.internalDeadlineAt == null || (data.internalDeadlineAt is int && data.internalDeadlineAt > 0) || (data.internalDeadlineAt is number && data.internalDeadlineAt > 0))
         && data.stage in ['quoted', 'research', 'drafting', 'turnitin_check', 'awaiting_final_payment', 'delivered_revision']
         && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
         && (!('publicStatusNote' in data) || (data.publicStatusNote is string && data.publicStatusNote.size() <= 1000))
@@ -247,6 +351,7 @@ service cloud.firestore {
         && (!('outlineAndInstructions' in data) || (data.outlineAndInstructions is string && data.outlineAndInstructions.size() <= 4000))
         && (!('rubricNotes' in data) || (data.rubricNotes is string && data.rubricNotes.size() <= 4000))
         && data.deadlineAt is number && data.deadlineAt > 0
+        && (!('internalDeadlineAt' in data) || data.internalDeadlineAt == null || (data.internalDeadlineAt is int && data.internalDeadlineAt > 0) || (data.internalDeadlineAt is number && data.internalDeadlineAt > 0))
         && data.stage in ['quoted', 'research', 'drafting', 'turnitin_check', 'awaiting_final_payment', 'delivered_revision']
         && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
         && (!('publicStatusNote' in data) || (data.publicStatusNote is string && data.publicStatusNote.size() <= 1000))
@@ -275,11 +380,12 @@ service cloud.firestore {
 
     function isValidRevisionRequest(data, orderCode) {
       return data.keys().hasAll(['orderCode', 'message', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderCode', 'message', 'status', 'adminReply', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderCode', 'message', 'status', 'adminReply', 'attachments', 'createdAt', 'updatedAt'])
         && data.orderCode == orderCode
         && data.message is string && data.message.size() >= 3 && data.message.size() <= 1500
         && data.status in ['open', 'in_progress', 'resolved']
         && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 1000))
+        && (!('attachments' in data) || isValidRevisionAttachments(data.attachments))
         && isValidTimestampStr(data.createdAt)
         && isValidTimestampStr(data.updatedAt);
     }
@@ -355,7 +461,7 @@ service cloud.firestore {
         && data.citationStyle in ['APA', 'Harvard', 'IEEE', 'MLA', 'Chicago', 'Other']
         && data.deadlineAt is number && data.deadlineAt > 0
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 3000))
-        && (!('attachments' in data) || (isValidAttachmentsList(data.attachments) && data.attachments.size() <= 5))
+        && (!('attachments' in data) || isValidInquiryAttachments(data.attachments))
         && data.status in ['new', 'converted', 'archived']
         && (!('convertedOrderCode' in data) || (data.convertedOrderCode is string && data.convertedOrderCode.size() <= 32))
         && isValidTimestampStr(data.createdAt)
@@ -399,7 +505,10 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'accepted'
           && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.acceptedByUid == uid
         )
-        || isAdmin()
+        || (
+          isAdmin()
+          && (incoming().role != 'owner' || isBootstrappedOwner())
+        )
       );
       allow update: if isValidId(uid) && isValidUserProfile(incoming(), uid)
         && incoming().uid == existing().uid
@@ -408,6 +517,8 @@ service cloud.firestore {
         && (
           (
             isAdmin()
+            && (existing().role != 'owner' || isBootstrappedOwner())
+            && (incoming().role != 'owner' || isBootstrappedOwner())
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'phoneNumber', 'specialty', 'updatedAt'])
           )
           || (
@@ -417,14 +528,19 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'specialty', 'savedOrderCodes', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(uid) && request.auth.uid != uid;
+      allow delete: if isAdmin() && isValidId(uid) && request.auth.uid != uid
+        && (existing().role != 'owner' || isBootstrappedOwner());
     }
 
     match /teamInvites/{inviteCode} {
-      // Exact inviteCode lookup allowed so pre-registration validation can verify email + inviteCode match
-      allow get: if isValidOrderCode(inviteCode);
+      // Pre-registration invite preview allowed only while pending when unauthenticated; once signed in, email must match
+      allow get: if isValidOrderCode(inviteCode) && (
+        (request.auth == null && (resource == null || resource.data.status == 'pending'))
+        || isAdmin()
+        || (isSignedIn() && (resource == null || resource.data.email.lower() == request.auth.token.email.lower()))
+      );
       allow list: if isAdmin()
-        || (isSignedIn() && resource.data.email == request.auth.token.email.lower());
+        || (isSignedIn() && resource.data.email.lower() == request.auth.token.email.lower());
       allow create: if isAdmin()
         && isValidOrderCode(inviteCode)
         && isValidTeamInvite(incoming(), inviteCode)
@@ -472,7 +588,7 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'subject', 'topic', 'wordCount', 'citationStyle',
-              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
+              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'stage',
               'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
               'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
               'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
@@ -510,46 +626,41 @@ service cloud.firestore {
         || (isTeamMember() && settingId in ['aiWriterSettings', 'aiWriterSkills'])
       );
       allow list: if isAdmin();
-      allow create: if isValidId(settingId) && (
-        (isAdmin() && settingId == 'notifications' && isValidNotificationSettings(incoming()))
-        || (isTeamMember() && settingId == 'aiWriterSettings' && isValidAiWriterSettings(incoming()))
-        || (isTeamMember() && settingId == 'aiWriterSkills' && isValidAiWriterSkills(incoming()))
+      allow create: if isAdmin() && isValidId(settingId) && (
+        (settingId == 'notifications' && isValidNotificationSettings(incoming()))
+        || (settingId == 'aiWriterSettings' && isValidAiWriterSettings(incoming()))
+        || (settingId == 'aiWriterSkills' && isValidAiWriterSkills(incoming()))
         || (
-          isAdmin()
-          && settingId != 'notifications'
+          settingId != 'notifications'
           && settingId != 'aiWriterSettings'
           && settingId != 'aiWriterSkills'
           && isValidBankSettings(incoming())
         )
       );
-      allow update: if isValidId(settingId) && (
+      allow update: if isAdmin() && isValidId(settingId) && (
         (
-          isAdmin()
-          && settingId == 'notifications'
+          settingId == 'notifications'
           && isValidNotificationSettings(incoming())
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'telegramNotifyRevision', 'telegramNotifyMessage', 'telegramNotifyDeadline', 'updatedAt'
           ])
         )
         || (
-          isTeamMember()
-          && settingId == 'aiWriterSettings'
+          settingId == 'aiWriterSettings'
           && isValidAiWriterSettings(incoming())
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'activeProvider', 'profilesJson', 'updatedAt', 'updatedByUid'
           ])
         )
         || (
-          isTeamMember()
-          && settingId == 'aiWriterSkills'
+          settingId == 'aiWriterSkills'
           && isValidAiWriterSkills(incoming())
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'skillsJson', 'updatedAt', 'updatedByUid'
           ])
         )
         || (
-          isAdmin()
-          && settingId != 'notifications'
+          settingId != 'notifications'
           && settingId != 'aiWriterSettings'
           && settingId != 'aiWriterSkills'
           && isValidBankSettings(incoming())
@@ -651,8 +762,19 @@ service cloud.firestore {
 
       // 48-hour ephemeral chat messages scoped under trackingPortals/{orderCode}
       match /messages/{msgId} {
-        allow get: if (isAdmin() || isAssignedToPortal(orderCode) || isValidOrderCode(orderCode)) && isValidId(msgId);
-        allow list: if isAdmin() || (isValidOrderCode(orderCode) && resource.data.orderCode == orderCode);
+        allow get: if isValidId(msgId) && (
+          isAdmin()
+          || (
+            (isAssignedToPortal(orderCode) || isValidOrderCode(orderCode))
+            && resource != null
+            && resource.data.expiresAtMs > request.time.toMillis()
+          )
+        );
+        allow list: if isAdmin() || (
+          (isAssignedToPortal(orderCode) || isValidOrderCode(orderCode))
+          && resource.data.orderCode == orderCode
+          && resource.data.expiresAtMs > request.time.toMillis()
+        );
         allow create: if isValidId(msgId)
           && isValidOrderCode(orderCode)
           && isValidOrderMessage(incoming(), orderCode)
@@ -680,7 +802,7 @@ service cloud.firestore {
           && isValidRevisionRequest(incoming(), orderCode)
           && incoming().createdAt == existing().createdAt
           && incoming().orderCode == existing().orderCode
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'attachments', 'updatedAt']);
         allow delete: if isAdmin() && isValidId(reqId);
       }
     }

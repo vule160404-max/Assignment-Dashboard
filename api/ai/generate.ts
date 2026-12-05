@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 export const maxDuration = 60;
 
@@ -40,6 +41,341 @@ interface AiRequestBody {
   response_format?: Record<string, unknown>;
 }
 
+const AI_VAULT_COOKIE_NAME = 'assigntrack_ai_vault';
+const MAX_AI_BODY_BYTES = 6 * 1024 * 1024;
+const MAX_PROMPT_CHARS = 120_000;
+const MAX_OUTPUT_TOKENS = 8192;
+const UPSTREAM_TIMEOUT_MS = 52_000;
+
+const ADMIN_EMAIL = (
+  process.env.ADMIN_OWNER_EMAIL || 'vule160404@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+const REMOVED_LEGACY_EMAIL = 'cycloneielts@gmail.com';
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+const UPLOADS_DIR = process.env.VERCEL
+  ? path.resolve('/tmp', 'assigntrack-uploads')
+  : path.resolve(process.cwd(), 'uploads');
+const AI_KEYS_FILE = path.join(UPLOADS_DIR, '.ai-provider-keys.json');
+
+const ALLOWED_PROVIDER_HOSTS: Record<string, Set<string>> = {
+  perplexity: new Set(['api.perplexity.ai']),
+  gemini: new Set(['generativelanguage.googleapis.com']),
+  openai: new Set(['api.openai.com']),
+  anthropic: new Set(['api.anthropic.com']),
+  custom_openai: new Set([
+    'integrate.api.nvidia.com',
+    'api.openai.com',
+    'openrouter.ai',
+    'api.groq.com',
+    'api.deepseek.com',
+  ]),
+};
+
+const PERPLEXITY_AGENT_PRESETS = new Set([
+  'fast-search',
+  'pro-search',
+  'deep-research',
+  'advanced-deep-research',
+  'low',
+  'medium',
+  'high',
+]);
+
+function cleanEnvValue(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function loadFirebaseConfig(): { projectId: string; databaseId: string } {
+  try {
+    const raw = fs.readFileSync(
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+      'utf8'
+    );
+    const parsed = JSON.parse(raw) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    };
+    return {
+      projectId:
+        parsed.projectId ||
+        process.env.FIREBASE_PROJECT_ID ||
+        'gen-lang-client-0888688386',
+      databaseId:
+        parsed.firestoreDatabaseId ||
+        process.env.FIREBASE_DATABASE_ID ||
+        'ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377',
+    };
+  } catch {
+    return {
+      projectId:
+        process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0888688386',
+      databaseId:
+        process.env.FIREBASE_DATABASE_ID ||
+        'ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377',
+    };
+  }
+}
+
+const FIREBASE_CFG = loadFirebaseConfig();
+
+let cachedCerts: { certs: Record<string, string>; expiresAt: number } = {
+  certs: {},
+  expiresAt: 0,
+};
+
+async function getGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (now < cachedCerts.expiresAt && Object.keys(cachedCerts.certs).length > 0) {
+    return cachedCerts.certs;
+  }
+  const resp = await fetch(GOOGLE_CERTS_URL, {
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Google certs: ${resp.status}`);
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  cachedCerts = { certs, expiresAt: now + ttlMs };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(padded, 'base64').toString('utf8');
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyTeamBearerToken(authHeader?: string): Promise<{
+  authenticated: boolean;
+  authorized: boolean;
+  isAdmin: boolean;
+  uid?: string;
+}> {
+  if (
+    !authHeader ||
+    !authHeader.startsWith('Bearer ') ||
+    !FIREBASE_CFG.projectId
+  ) {
+    return { authenticated: false, authorized: false, isAdmin: false };
+  }
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { authenticated: false, authorized: false, isAdmin: false };
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  }>(payloadB64);
+
+  if (!header || !payload || header.alg !== 'RS256' || !header.kid) {
+    return { authenticated: false, authorized: false, isAdmin: false };
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_CFG.projectId}`;
+  if (
+    payload.aud !== FIREBASE_CFG.projectId ||
+    payload.iss !== expectedIssuer ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300 ||
+    typeof payload.email !== 'string' ||
+    !payload.email ||
+    payload.email_verified !== true
+  ) {
+    return { authenticated: false, authorized: false, isAdmin: false };
+  }
+
+  try {
+    const certs = await getGoogleSecureTokenCerts();
+    const pem = certs[header.kid];
+    if (!pem) return { authenticated: false, authorized: false, isAdmin: false };
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const sigBuf = Buffer.from(
+      sigB64.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64'
+    );
+    if (!verifier.verify(pem, sigBuf)) {
+      return { authenticated: false, authorized: false, isAdmin: false };
+    }
+  } catch {
+    return { authenticated: false, authorized: false, isAdmin: false };
+  }
+
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  if (normalizedEmail === REMOVED_LEGACY_EMAIL) {
+    return { authenticated: true, authorized: false, isAdmin: false };
+  }
+  if (normalizedEmail === ADMIN_EMAIL) {
+    return {
+      authenticated: true,
+      authorized: true,
+      isAdmin: true,
+      uid: payload.sub,
+    };
+  }
+
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_CFG.projectId
+    )}/databases/${encodeURIComponent(
+      FIREBASE_CFG.databaseId
+    )}/documents/users/${encodeURIComponent(payload.sub)}`;
+    const userResp = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!userResp.ok) {
+      return { authenticated: true, authorized: false, isAdmin: false };
+    }
+    const userDoc = (await userResp.json()) as {
+      fields?: {
+        role?: { stringValue?: string };
+        status?: { stringValue?: string };
+      };
+    };
+    const role = userDoc.fields?.role?.stringValue;
+    const status = userDoc.fields?.status?.stringValue;
+    if (status !== 'active') {
+      return { authenticated: true, authorized: false, isAdmin: false };
+    }
+    if (role === 'owner' || role === 'admin') {
+      return {
+        authenticated: true,
+        authorized: true,
+        isAdmin: true,
+        uid: payload.sub,
+      };
+    }
+    if (role === 'staff') {
+      return {
+        authenticated: true,
+        authorized: true,
+        isAdmin: false,
+        uid: payload.sub,
+      };
+    }
+    return { authenticated: true, authorized: false, isAdmin: false };
+  } catch {
+    return { authenticated: true, authorized: false, isAdmin: false };
+  }
+}
+
+function getVaultCipherKey(): Buffer | null {
+  const secret = cleanEnvValue(process.env.VAULT_SECRET);
+  if (secret.length < 16) return null;
+  return crypto.scryptSync(secret, 'assigntrack-vault-salt-2026', 32);
+}
+
+function createR2VaultClient(): { client: S3Client; bucket: string } | null {
+  const accountId = cleanEnvValue(process.env.R2_ACCOUNT_ID);
+  const bucket = cleanEnvValue(process.env.R2_BUCKET || process.env.R2_BUCKET_NAME);
+  const accessKeyId = cleanEnvValue(process.env.R2_ACCESS_KEY_ID);
+  const secretAccessKey = cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY);
+  const explicitEndpoint = cleanEnvValue(process.env.R2_ENDPOINT);
+  let endpoint = '';
+  if (explicitEndpoint) {
+    try {
+      const withScheme = /^https?:\/\//i.test(explicitEndpoint)
+        ? explicitEndpoint
+        : `https://${explicitEndpoint}`;
+      const parsed = new URL(withScheme);
+      if (/\.r2\.cloudflarestorage\.com$/i.test(parsed.hostname)) {
+        endpoint = parsed.origin;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!endpoint && accountId) {
+    endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
+  }
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
+  return {
+    bucket,
+    client: new S3Client({
+      region: 'auto',
+      endpoint,
+      forcePathStyle: true,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId, secretAccessKey },
+    }),
+  };
+}
+
+function resolveSafeBaseUrl(
+  provider: string,
+  rawBaseUrl: string,
+  defaultBase: string
+): string {
+  const allowed = ALLOWED_PROVIDER_HOSTS[provider];
+  if (!allowed) {
+    const err = new Error(
+      `Nhà cung cấp AI "${provider}" không hợp lệ.`
+    ) as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  const trimmed = rawBaseUrl.trim();
+  if (!trimmed) return defaultBase.replace(/\/+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    const err = new Error('Đường dẫn baseUrl không hợp lệ.') as Error & {
+      status?: number;
+    };
+    err.status = 400;
+    throw err;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    (parsed.port && parsed.port !== '443') ||
+    parsed.pathname.includes('..') ||
+    !allowed.has(host)
+  ) {
+    const err = new Error(
+      `Tên miền baseUrl "${host}" không nằm trong danh sách HTTPS cho phép của ${provider}.`
+    ) as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+}
+
 function normalizeInputImages(raw: unknown): Array<{
   dataUrl: string;
   mimeType: string;
@@ -70,29 +406,6 @@ function normalizeInputImages(raw: unknown): Array<{
   return out;
 }
 
-const AI_VAULT_COOKIE_NAME = 'assigntrack_ai_vault';
-const AI_VAULT_CIPHER_KEY = crypto.scryptSync(
-  process.env.VAULT_SECRET ||
-    'assigntrack-server-vault-v1-gen-lang-client-0888688386',
-  'assigntrack-vault-salt-2026',
-  32
-);
-
-const UPLOADS_DIR = process.env.VERCEL
-  ? path.resolve('/tmp', 'assigntrack-uploads')
-  : path.resolve(process.cwd(), 'uploads');
-const AI_KEYS_FILE = path.join(UPLOADS_DIR, '.ai-provider-keys.json');
-
-const PERPLEXITY_AGENT_PRESETS = new Set([
-  'fast-search',
-  'pro-search',
-  'deep-research',
-  'advanced-deep-research',
-  'low',
-  'medium',
-  'high',
-]);
-
 function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -100,17 +413,38 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
 }
 
 async function readJsonBody(
-  req: IncomingMessage & { body?: unknown }
+  req: IncomingMessage & { body?: unknown },
+  maxBytes = MAX_AI_BODY_BYTES
 ): Promise<AiRequestBody> {
   if (req.body && typeof req.body === 'object') {
+    const serialized = JSON.stringify(req.body);
+    if (Buffer.byteLength(serialized, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
     return req.body as AiRequestBody;
   }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as AiRequestBody;
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    const trimmed = req.body.trim();
+    return trimmed ? (JSON.parse(trimmed) as AiRequestBody) : {};
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
@@ -118,7 +452,8 @@ async function readJsonBody(
 }
 
 function decryptVaultSeal(seal?: string | null): StoredAiProviderSecrets {
-  if (!seal || typeof seal !== 'string') return {};
+  const cipherKey = getVaultCipherKey();
+  if (!cipherKey || !seal || typeof seal !== 'string') return {};
   const parts = seal.trim().split('.');
   if (parts.length !== 3) return {};
   try {
@@ -126,11 +461,7 @@ function decryptVaultSeal(seal?: string | null): StoredAiProviderSecrets {
     const tag = Buffer.from(parts[1], 'hex');
     const encrypted = Buffer.from(parts[2], 'hex');
     if (iv.length !== 12 || tag.length !== 16) return {};
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      AI_VAULT_CIPHER_KEY,
-      iv
-    );
+    const decipher = crypto.createDecipheriv('aes-256-gcm', cipherKey, iv);
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([
       decipher.update(encrypted),
@@ -153,7 +484,11 @@ function readVaultFromReq(req: IncomingMessage): StoredAiProviderSecrets {
       const k = pair.slice(0, idx).trim();
       const v = pair.slice(idx + 1).trim();
       if (k === AI_VAULT_COOKIE_NAME && v) {
-        merged = { ...merged, ...decryptVaultSeal(decodeURIComponent(v)) };
+        try {
+          merged = { ...merged, ...decryptVaultSeal(decodeURIComponent(v)) };
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -194,13 +529,45 @@ async function resolveProviderKey(
   const fromHeaders = readVaultFromReq(req);
   const headerKey = (fromHeaders[provider as AiProviderKeyName] || '').trim();
   if (headerKey) return headerKey;
-  try {
-    const raw = await fs.promises.readFile(AI_KEYS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as StoredAiProviderSecrets;
-    const diskKey = (parsed[provider as AiProviderKeyName] || '').trim();
-    if (diskKey) return diskKey;
-  } catch {
-    // ignore
+  if (getVaultCipherKey()) {
+    try {
+      const raw = await fs.promises.readFile(AI_KEYS_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const diskVault =
+        typeof parsed?.encryptedSeal === 'string'
+          ? decryptVaultSeal(parsed.encryptedSeal)
+          : (parsed as StoredAiProviderSecrets);
+      const diskKey = (diskVault?.[provider as AiProviderKeyName] || '').trim();
+      if (diskKey) return diskKey;
+    } catch {
+      // ignore
+    }
+  }
+  const r2 = createR2VaultClient();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.bucket,
+          Key: '.secrets/ai-provider-keys.json',
+        })
+      );
+      const bytes = await resp.Body?.transformToByteArray();
+      if (bytes) {
+        const parsed = JSON.parse(Buffer.from(bytes).toString('utf8')) as Record<
+          string,
+          unknown
+        >;
+        const r2Vault =
+          typeof parsed?.encryptedSeal === 'string'
+            ? decryptVaultSeal(parsed.encryptedSeal)
+            : (parsed as StoredAiProviderSecrets);
+        const r2Key = (r2Vault?.[provider as AiProviderKeyName] || '').trim();
+        if (r2Key) return r2Key;
+      }
+    } catch {
+      // ignore
+    }
   }
   return getEnvKey(provider);
 }
@@ -234,16 +601,41 @@ export default async function handler(
     return;
   }
 
+  const auth = await verifyTeamBearerToken(req.headers.authorization);
+  if (!auth.authorized) {
+    sendJson(res, auth.authenticated ? 403 : 401, {
+      error:
+        'Yêu cầu tài khoản đã xác minh email với quyền Admin hoặc Nhân sự đang hoạt động.',
+    });
+    return;
+  }
+
   let body: AiRequestBody;
   try {
-    body = await readJsonBody(req);
-  } catch {
-    sendJson(res, 400, { error: 'Dữ liệu JSON gửi lên không hợp lệ.' });
+    body = await readJsonBody(req, MAX_AI_BODY_BYTES);
+  } catch (parseErr) {
+    const status =
+      (parseErr as { status?: number })?.status === 413 ? 413 : 400;
+    sendJson(res, status, {
+      error:
+        status === 413
+          ? 'Dữ liệu yêu cầu vượt quá giới hạn 6 MB.'
+          : 'Dữ liệu JSON gửi lên không hợp lệ.',
+    });
     return;
   }
 
   const provider =
-    typeof body.provider === 'string' ? body.provider.trim() : 'perplexity';
+    typeof body.provider === 'string' && body.provider.trim()
+      ? body.provider.trim()
+      : 'perplexity';
+  if (!ALLOWED_PROVIDER_HOSTS[provider]) {
+    sendJson(res, 400, {
+      error: `Nhà cung cấp AI "${provider}" không được hỗ trợ.`,
+    });
+    return;
+  }
+
   const rawApiKey =
     typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const apiKey = await resolveProviderKey(req, provider, rawApiKey);
@@ -267,6 +659,12 @@ export default async function handler(
     typeof body.temperature === 'number'
       ? Math.max(0, Math.min(1.5, body.temperature))
       : 0.4;
+  const requestedMaxTokens =
+    typeof body.maxOutputTokens === 'number' &&
+    Number.isFinite(body.maxOutputTokens) &&
+    body.maxOutputTokens > 0
+      ? Math.min(MAX_OUTPUT_TOKENS, Math.round(body.maxOutputTokens))
+      : undefined;
 
   if (!apiKey) {
     sendJson(res, 400, {
@@ -283,14 +681,27 @@ export default async function handler(
     return;
   }
 
+  if (
+    systemPrompt.length > MAX_PROMPT_CHARS ||
+    userPrompt.length > MAX_PROMPT_CHARS
+  ) {
+    sendJson(res, 413, {
+      error:
+        'Nội dung systemPrompt hoặc userPrompt vượt quá giới hạn tối đa 120.000 ký tự.',
+    });
+    return;
+  }
+
   try {
     if (provider === 'gemini') {
-      const cleanBase = (
-        baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
-      ).replace(/\/+$/, '');
+      const cleanBase = resolveSafeBaseUrl(
+        'gemini',
+        baseUrl,
+        'https://generativelanguage.googleapis.com/v1beta'
+      );
       const url = `${cleanBase}/models/${encodeURIComponent(
         model
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      )}:generateContent`;
 
       const geminiParts: Array<Record<string, unknown>> = [
         { text: userPrompt },
@@ -303,7 +714,10 @@ export default async function handler(
       ];
       const payload: Record<string, unknown> = {
         contents: [{ role: 'user', parts: geminiParts }],
-        generationConfig: { temperature },
+        generationConfig: {
+          temperature,
+          maxOutputTokens: requestedMaxTokens ?? MAX_OUTPUT_TOKENS,
+        },
       };
       if (systemPrompt.trim()) {
         payload.systemInstruction = { parts: [{ text: systemPrompt }] };
@@ -311,8 +725,12 @@ export default async function handler(
 
       const resp = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
       const data = (await resp.json().catch(() => ({}))) as Record<
         string,
@@ -340,7 +758,7 @@ export default async function handler(
       return;
     }
 
-    // Helper: Perplexity Search API (POST https://api.perplexity.ai/search — ~1-2s, 0 LLM tokens)
+    // Helper: Perplexity Search API (POST https://api.perplexity.ai/search)
     const runPerplexitySearchApi = async (rawQueryInput: string) => {
       const queries = rawQueryInput
         .split(/\r?\n/)
@@ -402,7 +820,6 @@ export default async function handler(
       };
     };
 
-    // Perplexity Search API (explicitly chosen)
     const isPerplexitySearchApi =
       provider === 'perplexity' &&
       (schema === 'search' || model === 'perplexity-search');
@@ -428,10 +845,15 @@ export default async function handler(
       return;
     }
 
-    // Perplexity Agent API (POST https://api.perplexity.ai/v1/agent)
-    // Uses SSE streaming + bounded max_steps + hard safety deadline so it NEVER hits Vercel's 60s HTTP 504!
+    const isPerplexityMessagesSchema =
+      provider === 'perplexity' &&
+      (schema === 'messages' ||
+        /\/orchestrator\/?$/i.test(baseUrl) ||
+        /\/messages\/?$/i.test(baseUrl));
+
     const isPerplexityAgentSchema =
       provider === 'perplexity' &&
+      !isPerplexityMessagesSchema &&
       schema !== 'sonar' &&
       !/^sonar/i.test(model);
 
@@ -460,11 +882,7 @@ export default async function handler(
       const reqPayload: Record<string, unknown> = {
         input: agentInput,
         max_output_tokens:
-          typeof body.maxOutputTokens === 'number' && body.maxOutputTokens > 0
-            ? Math.min(8192, Math.round(body.maxOutputTokens))
-            : isResearchStep
-            ? 1800
-            : 4096,
+          requestedMaxTokens ?? (isResearchStep ? 1800 : 4096),
       };
       if (systemPrompt.trim()) {
         reqPayload.instructions = systemPrompt.trim();
@@ -494,13 +912,10 @@ export default async function handler(
           reqPayload.max_steps = 3;
         } else if (body.enableWebSearch !== false) {
           reqPayload.tools = [{ type: 'web_search' }];
-          // Cap tool loop to 3 steps so Agent web_search NEVER loops 60+ seconds!
           reqPayload.max_steps = 3;
         } else {
-          // Pure writing step (no web search): single-step fast generation
           reqPayload.max_steps = 1;
         }
-        // Keep native reasoning models (like perplexity/glm-5.3-flash) fast & responsive
         const desiredEffort =
           body.reasoningEffort ||
           (/glm-5\.3/i.test(trimmedTarget) ? 'low' : undefined);
@@ -509,8 +924,6 @@ export default async function handler(
         }
       }
 
-      // Hard internal deadline safely below Vercel's 60s maxDuration:
-      // 25s for Step 1 research (leaves plenty of time for instant /search fallback), 50s for writing
       const deadlineMs = isResearchStep ? 25_000 : 50_000;
       const controller = new AbortController();
       const timeoutHandle = setTimeout(() => controller.abort(), deadlineMs);
@@ -536,7 +949,6 @@ export default async function handler(
           signal: controller.signal,
         });
 
-        // If a model does not accept `reasoning`, immediately retry cleanly without it
         if (httpResp.status === 400 && reqPayload.reasoning) {
           const retryPayload = { ...reqPayload };
           delete retryPayload.reasoning;
@@ -552,7 +964,6 @@ export default async function handler(
           });
         }
 
-        // If a non-vision model rejects multimodal `input_image` with HTTP 400, gracefully fall back to text-only
         if (httpResp.status === 400 && inputImages.length > 0) {
           const textOnlyPayload: Record<string, unknown> = {
             ...reqPayload,
@@ -653,7 +1064,6 @@ export default async function handler(
               }
             }
           } catch (readErr) {
-            // If deadline hit AFTER we already streamed substantial text, keep what we have instead of crashing!
             if (streamedText.trim().length < 120) {
               throw readErr;
             }
@@ -731,7 +1141,6 @@ export default async function handler(
             .toLowerCase()
             .includes('aborted');
 
-        // Seamless automatic fallback to Perplexity Search API (/search) if Step 1 Agent timed out!
         if (isResearchStep && (isTimeout || (errObj?.status || 0) >= 500)) {
           try {
             const fallbackQuery =
@@ -750,7 +1159,7 @@ export default async function handler(
             });
             return;
           } catch {
-            // Fall through to clean error below
+            // fall through
           }
         }
 
@@ -778,18 +1187,16 @@ export default async function handler(
       }
     }
 
-    const isPerplexityMessagesSchema =
-      provider === 'perplexity' &&
-      (schema === 'messages' ||
-        /\/orchestrator\/?$/i.test(baseUrl) ||
-        /\/messages\/?$/i.test(baseUrl));
-
     if (provider === 'anthropic' || isPerplexityMessagesSchema) {
       const defaultMessagesBase =
         provider === 'perplexity'
           ? 'https://api.perplexity.ai/orchestrator'
           : 'https://api.anthropic.com/v1';
-      const cleanBase = (baseUrl || defaultMessagesBase).replace(/\/+$/, '');
+      const cleanBase = resolveSafeBaseUrl(
+        provider,
+        baseUrl,
+        defaultMessagesBase
+      );
       const url = cleanBase.endsWith('/messages')
         ? cleanBase
         : cleanBase.endsWith('/v1')
@@ -813,7 +1220,7 @@ export default async function handler(
 
       const payload: Record<string, unknown> = {
         model,
-        max_tokens: 8192,
+        max_tokens: requestedMaxTokens ?? MAX_OUTPUT_TOKENS,
         temperature,
         messages: [{ role: 'user', content: anthropicContent }],
       };
@@ -834,6 +1241,7 @@ export default async function handler(
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
       const data = (await resp.json().catch(() => ({}))) as Record<
         string,
@@ -865,9 +1273,11 @@ export default async function handler(
       provider === 'perplexity'
         ? 'https://api.perplexity.ai'
         : 'https://api.openai.com/v1';
-    const cleanBase = (baseUrl || defaultBaseByProvider)
-      .replace(/\/+$/, '')
-      .replace(/\/chat\/completions$/i, '');
+    const cleanBase = resolveSafeBaseUrl(
+      provider,
+      baseUrl,
+      defaultBaseByProvider
+    ).replace(/\/chat\/completions$/i, '');
 
     let url = '';
     if (provider === 'perplexity') {
@@ -910,7 +1320,9 @@ export default async function handler(
         model: resolvedModel,
         messages,
         temperature,
+        max_tokens: requestedMaxTokens ?? 4096,
       }),
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
 
     const rawText = await resp.text().catch(() => '');
@@ -931,7 +1343,7 @@ export default async function handler(
 
       if (isNvidiaNim && (resp.status === 401 || resp.status === 403)) {
         sendJson(res, resp.status, {
-          error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Key hiện tại dài ${apiKey.length} ký tự (chuẩn NVIDIA NIM là 70 ký tự).`,
+          error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Vui lòng kiểm tra lại API Key trong Cài đặt AI.`,
         });
         return;
       }
@@ -993,11 +1405,21 @@ export default async function handler(
         : undefined,
     });
   } catch (err) {
-    sendJson(res, 502, {
-      error:
-        err instanceof Error
-          ? `Lỗi kết nối tới API Chatbot: ${err.message}`
-          : 'Không thể kết nối tới máy chủ AI Chatbot.',
+    const errObj = err as { status?: number; name?: string; message?: string };
+    if (errObj?.status === 400) {
+      sendJson(res, 400, { error: errObj.message || 'Yêu cầu AI không hợp lệ.' });
+      return;
+    }
+    const isTimeout =
+      errObj?.name === 'AbortError' ||
+      errObj?.name === 'TimeoutError' ||
+      String(errObj?.message || '').toLowerCase().includes('timeout');
+    sendJson(res, isTimeout ? 504 : 502, {
+      error: isTimeout
+        ? `API Chatbot (${provider}) phản hồi quá thời gian cho phép (52 giây).`
+        : err instanceof Error
+        ? `Lỗi kết nối tới API Chatbot: ${err.message}`
+        : 'Không thể kết nối tới máy chủ AI Chatbot.',
     });
   }
 }

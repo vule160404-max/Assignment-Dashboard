@@ -5,9 +5,40 @@
   "functions": {
     "api/**/*.ts": {
       "maxDuration": 60,
-      "includeFiles": "{extension/hix-bridge/**,firebase-applet-config.json}"
+      "includeFiles": "firebase-applet-config.json"
     }
   },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        },
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://img.vietqr.io https://*.googleapis.com https://*.googleusercontent.com blob: data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://securetoken.google.com https://accounts.google.com https://api.crossref.org https://api.openalex.org https://*.wikipedia.org blob: data:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/files/(.*)",
@@ -15,10 +46,6 @@
     },
     {
       "source": "/api/health",
-      "destination": "/api/server"
-    },
-    {
-      "source": "/api/hix/(.*)",
       "destination": "/api/server"
     },
     {

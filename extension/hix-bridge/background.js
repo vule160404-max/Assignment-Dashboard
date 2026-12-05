@@ -10,12 +10,37 @@ const APP_URL_PATTERNS = [
   'http://127.0.0.1:3000/*',
   'https://assigntrack.site/*',
   'https://*.assigntrack.site/*',
-  'https://*.run.app/*',
-  'https://*.vercel.app/*',
-  'https://*.pages.dev/*',
-  'https://*.web.app/*',
-  'https://*.firebaseapp.com/*',
+  'https://assignment-dashboard.vercel.app/*',
 ];
+
+function isTrustedMessageSender(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return false;
+  const rawUrl = String(sender.url || sender.tab?.url || '').trim();
+  if (!rawUrl) return false;
+  if (rawUrl.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.host === 'localhost:3000' || parsed.host === '127.0.0.1:3000')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:' || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'assigntrack.site' || host.endsWith('.assigntrack.site')) {
+      return true;
+    }
+    if (/^assignment-dashboard[a-z0-9-]*\.vercel\.app$/i.test(host)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 async function autoInjectExistingTabs() {
   try {
@@ -127,8 +152,17 @@ async function sendToHixTabWithAutoInject(tabId, message) {
   }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) {
+    return false;
+  }
+
+  if (!isTrustedMessageSender(sender)) {
+    sendResponse({
+      ok: false,
+      errorCode: 'UNTRUSTED_SENDER_ORIGIN',
+      error: 'Nguồn trang gọi Extension không được cấp phép.',
+    });
     return false;
   }
 

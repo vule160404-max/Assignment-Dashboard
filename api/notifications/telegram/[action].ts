@@ -1,11 +1,23 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const UPLOADS_DIR = process.env.VERCEL
   ? path.resolve('/tmp', 'assigntrack-uploads')
   : path.resolve(process.cwd(), 'uploads');
-const PREFS_FILE = path.join(UPLOADS_DIR, '.telegram-prefs.json');
+const PREFS_FILE = path.join(UPLOADS_DIR, '.notification-prefs.json');
+const MAX_JSON_BYTES = 512 * 1024;
+
+const ADMIN_EMAIL = (
+  process.env.ADMIN_OWNER_EMAIL || 'vule160404@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+const REMOVED_LEGACY_EMAIL = 'cycloneielts@gmail.com';
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
 interface StoredNotificationPrefs {
   telegramNotifyRevision: boolean;
@@ -21,33 +33,12 @@ const DEFAULT_PREFS: StoredNotificationPrefs = {
   updatedAt: '',
 };
 
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
+const ipEventWindows = new Map<string, number[]>();
+const orderCooldowns = new Map<string, number>();
+const notifiedRecordIds = new Map<string, number>();
 
-async function readJsonBody(
-  req: IncomingMessage & { body?: unknown }
-): Promise<Record<string, unknown>> {
-  if (req.method === 'GET' || req.method === 'HEAD') return {};
-  if (req.body && typeof req.body === 'object') {
-    return req.body as Record<string, unknown>;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as Record<string, unknown>;
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
-  return JSON.parse(raw) as Record<string, unknown>;
-}
-
-function stripOuterQuotes(val: string): string {
-  const trimmed = val.trim();
+function stripOuterQuotes(val?: string): string {
+  const trimmed = (val || '').trim();
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
     (trimmed.startsWith("'") && trimmed.endsWith("'"))
@@ -55,6 +46,444 @@ function stripOuterQuotes(val: string): string {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function loadFirebaseConfig(): { projectId: string; databaseId: string } {
+  try {
+    const raw = fs.readFileSync(
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+      'utf8'
+    );
+    const parsed = JSON.parse(raw) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    };
+    return {
+      projectId:
+        parsed.projectId ||
+        process.env.FIREBASE_PROJECT_ID ||
+        'gen-lang-client-0888688386',
+      databaseId:
+        parsed.firestoreDatabaseId ||
+        process.env.FIREBASE_DATABASE_ID ||
+        'ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377',
+    };
+  } catch {
+    return {
+      projectId:
+        process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0888688386',
+      databaseId:
+        process.env.FIREBASE_DATABASE_ID ||
+        'ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377',
+    };
+  }
+}
+
+const FIREBASE_CFG = loadFirebaseConfig();
+
+function createR2Client(): { client: S3Client; bucket: string } | null {
+  const accountId = stripOuterQuotes(process.env.R2_ACCOUNT_ID);
+  const bucket = stripOuterQuotes(
+    process.env.R2_BUCKET || process.env.R2_BUCKET_NAME
+  );
+  const accessKeyId = stripOuterQuotes(process.env.R2_ACCESS_KEY_ID);
+  const secretAccessKey = stripOuterQuotes(process.env.R2_SECRET_ACCESS_KEY);
+  const explicitEndpoint = stripOuterQuotes(process.env.R2_ENDPOINT);
+  let endpoint = '';
+  if (explicitEndpoint) {
+    try {
+      const withScheme = /^https?:\/\//i.test(explicitEndpoint)
+        ? explicitEndpoint
+        : `https://${explicitEndpoint}`;
+      const parsed = new URL(withScheme);
+      if (/\.r2\.cloudflarestorage\.com$/i.test(parsed.hostname)) {
+        endpoint = parsed.origin;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!endpoint && accountId) {
+    endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
+  }
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
+  return {
+    bucket,
+    client: new S3Client({
+      region: 'auto',
+      endpoint,
+      forcePathStyle: true,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId, secretAccessKey },
+    }),
+  };
+}
+
+let cachedCerts: { certs: Record<string, string>; expiresAt: number } = {
+  certs: {},
+  expiresAt: 0,
+};
+
+async function getGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (now < cachedCerts.expiresAt && Object.keys(cachedCerts.certs).length > 0) {
+    return cachedCerts.certs;
+  }
+  const resp = await fetch(GOOGLE_CERTS_URL, {
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Google certs: ${resp.status}`);
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  cachedCerts = { certs, expiresAt: now + ttlMs };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(padded, 'base64').toString('utf8');
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyFirebaseIdToken(authHeader?: string): Promise<{
+  validJwt: boolean;
+  authorized: boolean;
+  isAdmin: boolean;
+  uid?: string;
+  token?: string;
+}> {
+  if (
+    !authHeader ||
+    !authHeader.startsWith('Bearer ') ||
+    !FIREBASE_CFG.projectId
+  ) {
+    return { validJwt: false, authorized: false, isAdmin: false };
+  }
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { validJwt: false, authorized: false, isAdmin: false };
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  }>(payloadB64);
+
+  if (!header || !payload || header.alg !== 'RS256' || !header.kid) {
+    return { validJwt: false, authorized: false, isAdmin: false };
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_CFG.projectId}`;
+  if (
+    payload.aud !== FIREBASE_CFG.projectId ||
+    payload.iss !== expectedIssuer ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300
+  ) {
+    return { validJwt: false, authorized: false, isAdmin: false };
+  }
+
+  try {
+    const certs = await getGoogleSecureTokenCerts();
+    const pem = certs[header.kid];
+    if (!pem) return { validJwt: false, authorized: false, isAdmin: false };
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const sigBuf = Buffer.from(
+      sigB64.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64'
+    );
+    if (!verifier.verify(pem, sigBuf)) {
+      return { validJwt: false, authorized: false, isAdmin: false };
+    }
+  } catch {
+    return { validJwt: false, authorized: false, isAdmin: false };
+  }
+
+  if (
+    typeof payload.email !== 'string' ||
+    !payload.email ||
+    payload.email_verified !== true
+  ) {
+    return {
+      validJwt: true,
+      authorized: false,
+      isAdmin: false,
+      uid: payload.sub,
+      token,
+    };
+  }
+
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  if (normalizedEmail === REMOVED_LEGACY_EMAIL) {
+    return { validJwt: true, authorized: false, isAdmin: false, uid: payload.sub };
+  }
+  if (normalizedEmail === ADMIN_EMAIL) {
+    return {
+      validJwt: true,
+      authorized: true,
+      isAdmin: true,
+      uid: payload.sub,
+      token,
+    };
+  }
+
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_CFG.projectId
+    )}/databases/${encodeURIComponent(
+      FIREBASE_CFG.databaseId
+    )}/documents/users/${encodeURIComponent(payload.sub)}`;
+    const userResp = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!userResp.ok) {
+      return {
+        validJwt: true,
+        authorized: false,
+        isAdmin: false,
+        uid: payload.sub,
+        token,
+      };
+    }
+    const userDoc = (await userResp.json()) as {
+      fields?: {
+        role?: { stringValue?: string };
+        status?: { stringValue?: string };
+      };
+    };
+    const role = userDoc.fields?.role?.stringValue;
+    const status = userDoc.fields?.status?.stringValue;
+    if (status !== 'active') {
+      return {
+        validJwt: true,
+        authorized: false,
+        isAdmin: false,
+        uid: payload.sub,
+        token,
+      };
+    }
+    if (role === 'owner' || role === 'admin') {
+      return {
+        validJwt: true,
+        authorized: true,
+        isAdmin: true,
+        uid: payload.sub,
+        token,
+      };
+    }
+    if (role === 'staff') {
+      return {
+        validJwt: true,
+        authorized: true,
+        isAdmin: false,
+        uid: payload.sub,
+        token,
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    validJwt: true,
+    authorized: false,
+    isAdmin: false,
+    uid: payload.sub,
+    token,
+  };
+}
+
+let cachedServiceToken: { token: string; expiresAt: number } = {
+  token: '',
+  expiresAt: 0,
+};
+
+async function getFirestoreAdminAccessToken(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedServiceToken.token && now < cachedServiceToken.expiresAt) {
+    return cachedServiceToken.token;
+  }
+
+  let clientEmail = stripOuterQuotes(process.env.FIREBASE_CLIENT_EMAIL);
+  let privateKey = stripOuterQuotes(process.env.FIREBASE_PRIVATE_KEY).replace(
+    /\\n/g,
+    '\n'
+  );
+
+  const rawSaJson =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ||
+    '';
+  if (rawSaJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawSaJson) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.client_email && parsed.private_key) {
+        clientEmail = parsed.client_email;
+        privateKey = parsed.private_key;
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  if (!clientEmail || !privateKey) return null;
+
+  try {
+    const iat = Math.floor(now / 1000);
+    const exp = iat + 3300;
+    const toBase64Url = (obj: unknown) =>
+      Buffer.from(JSON.stringify(obj), 'utf8')
+        .toString('base64')
+        .replace(/=/g, '')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_');
+
+    const unsigned = `${toBase64Url({ alg: 'RS256', typ: 'JWT' })}.${toBase64Url({
+      iss: clientEmail,
+      sub: clientEmail,
+      aud: 'https://oauth2.googleapis.com/token',
+      scope: 'https://www.googleapis.com/auth/datastore',
+      iat,
+      exp,
+    })}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(unsigned);
+    signer.end();
+    const sig = signer
+      .sign(privateKey)
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+
+    const resp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: `${unsigned}.${sig}`,
+      }).toString(),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) return null;
+    cachedServiceToken = {
+      token: data.access_token,
+      expiresAt: now + Math.max(60, (data.expires_in || 3600) - 120) * 1000,
+    };
+    return data.access_token;
+  } catch {
+    return null;
+  }
+}
+
+function getClientIp(req: IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(fwd)
+    ? fwd[0]
+    : typeof fwd === 'string'
+    ? fwd.split(',')[0]
+    : req.socket?.remoteAddress || 'unknown';
+  return (raw || 'unknown').trim().slice(0, 80);
+}
+
+function checkSlidingIpRateLimit(
+  bucketKey: string,
+  maxHits: number,
+  windowMs: number
+): boolean {
+  const now = Date.now();
+  if (ipEventWindows.size > 5000) {
+    for (const [k, list] of ipEventWindows.entries()) {
+      const fresh = list.filter((t) => now - t < windowMs);
+      if (fresh.length === 0) ipEventWindows.delete(k);
+      else ipEventWindows.set(k, fresh);
+    }
+  }
+  const prev = ipEventWindows.get(bucketKey) || [];
+  const fresh = prev.filter((t) => now - t < windowMs);
+  if (fresh.length >= maxHits) {
+    ipEventWindows.set(bucketKey, fresh);
+    return false;
+  }
+  fresh.push(now);
+  ipEventWindows.set(bucketKey, fresh);
+  return true;
+}
+
+function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+async function readJsonBody(
+  req: IncomingMessage & { body?: unknown },
+  maxBytes = MAX_JSON_BYTES
+): Promise<Record<string, unknown>> {
+  if (req.method === 'GET' || req.method === 'HEAD') return {};
+  if (req.body && typeof req.body === 'object') {
+    const serialized = JSON.stringify(req.body);
+    if (Buffer.byteLength(serialized, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    const trimmed = req.body.trim();
+    return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+  }
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  return JSON.parse(raw) as Record<string, unknown>;
 }
 
 function inspectTelegramEnv(): {
@@ -85,6 +514,19 @@ function escapeTelegramHtml(raw: string): string {
     .replace(/>/g, '&gt;');
 }
 
+function formatSafeMessagePreview(raw: string, maxChars = 150): string {
+  const normalized = raw
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return '';
+  const sliced =
+    normalized.length > maxChars
+      ? `${normalized.slice(0, maxChars - 3).trimEnd()}...`
+      : normalized;
+  return escapeTelegramHtml(sliced);
+}
+
 function formatTelegramApiError(status: number, description?: string): string {
   const desc = (description || '').trim();
   const lower = desc.toLowerCase();
@@ -107,6 +549,32 @@ function formatTelegramApiError(status: number, description?: string): string {
 }
 
 async function getNotificationPrefs(): Promise<StoredNotificationPrefs> {
+  const r2 = createR2Client();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.bucket,
+          Key: 'meta/_notification-prefs.json',
+        })
+      );
+      const bytes = await resp.Body?.transformToByteArray();
+      if (bytes) {
+        const parsed = JSON.parse(
+          Buffer.from(bytes).toString('utf8')
+        ) as Partial<StoredNotificationPrefs>;
+        return {
+          telegramNotifyRevision: parsed.telegramNotifyRevision !== false,
+          telegramNotifyMessage: parsed.telegramNotifyMessage !== false,
+          telegramNotifyDeadline: parsed.telegramNotifyDeadline !== false,
+          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
   try {
     const raw = await fs.promises.readFile(PREFS_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoredNotificationPrefs>;
@@ -124,8 +592,23 @@ async function getNotificationPrefs(): Promise<StoredNotificationPrefs> {
 async function saveNotificationPrefs(
   prefs: StoredNotificationPrefs
 ): Promise<void> {
-  await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
-  await fs.promises.writeFile(PREFS_FILE, JSON.stringify(prefs), 'utf8');
+  const r2 = createR2Client();
+  if (r2) {
+    await r2.client.send(
+      new PutObjectCommand({
+        Bucket: r2.bucket,
+        Key: 'meta/_notification-prefs.json',
+        Body: JSON.stringify(prefs),
+        ContentType: 'application/json',
+      })
+    );
+  }
+  try {
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs.promises.writeFile(PREFS_FILE, JSON.stringify(prefs), 'utf8');
+  } catch {
+    // ignore read-only /tmp errors when R2 succeeded
+  }
 }
 
 async function dispatchTelegramHtml(
@@ -152,6 +635,7 @@ async function dispatchTelegramHtml(
           parse_mode: 'HTML',
           disable_web_page_preview: true,
         }),
+        signal: AbortSignal.timeout(8000),
       }
     );
     if (!resp.ok) {
@@ -175,7 +659,9 @@ async function dispatchTelegramHtml(
   }
 }
 
-function resolveAction(req: IncomingMessage & { query?: Record<string, string | string[]> }): string {
+function resolveAction(
+  req: IncomingMessage & { query?: Record<string, string | string[]> }
+): string {
   const qAction = req.query?.action;
   if (typeof qAction === 'string' && qAction.trim()) {
     return qAction.trim().toLowerCase();
@@ -189,7 +675,10 @@ function resolveAction(req: IncomingMessage & { query?: Record<string, string | 
 }
 
 export default async function handler(
-  req: IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> },
+  req: IncomingMessage & {
+    body?: unknown;
+    query?: Record<string, string | string[]>;
+  },
   res: ServerResponse
 ): Promise<void> {
   if (req.method === 'OPTIONS') {
@@ -199,21 +688,27 @@ export default async function handler(
   }
 
   const action = resolveAction(req);
-  const authHeader =
-    typeof req.headers.authorization === 'string' &&
-    req.headers.authorization.startsWith('Bearer ')
-      ? req.headers.authorization.trim()
-      : '';
-
   const isPublicClientAction =
     action === 'new-inquiry' || action === 'client-event';
 
-  if (!authHeader && !isPublicClientAction) {
-    sendJson(res, 401, {
-      ok: false,
-      error: 'Yêu cầu đăng nhập hợp lệ để thao tác với Telegram Bot.',
-    });
-    return;
+  const verifiedAuth = await verifyFirebaseIdToken(req.headers.authorization);
+
+  if (!isPublicClientAction) {
+    if (!verifiedAuth.authorized) {
+      sendJson(res, verifiedAuth.validJwt ? 403 : 401, {
+        ok: false,
+        error:
+          'Yêu cầu tài khoản đã xác minh email với quyền Admin hoặc Nhân sự đang hoạt động.',
+      });
+      return;
+    }
+    if (action === 'preferences' && !verifiedAuth.isAdmin) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'Chỉ Admin đã xác minh email mới có quyền cập nhật tùy chọn Telegram.',
+      });
+      return;
+    }
   }
 
   // 1. GET /api/notifications/telegram/status
@@ -283,9 +778,17 @@ export default async function handler(
 
   let body: Record<string, unknown> = {};
   try {
-    body = await readJsonBody(req);
-  } catch {
-    sendJson(res, 400, { ok: false, error: 'Dữ liệu JSON không hợp lệ.' });
+    body = await readJsonBody(req, MAX_JSON_BYTES);
+  } catch (parseErr) {
+    const status =
+      (parseErr as { status?: number })?.status === 413 ? 413 : 400;
+    sendJson(res, status, {
+      ok: false,
+      error:
+        status === 413
+          ? 'Dữ liệu gửi lên vượt quá giới hạn 512 KB.'
+          : 'Dữ liệu JSON không hợp lệ.',
+    });
     return;
   }
 
@@ -360,6 +863,12 @@ export default async function handler(
     return;
   }
 
+  const now = Date.now();
+  for (const [k, ts] of notifiedRecordIds.entries()) {
+    if (now - ts > 30 * 60 * 1000) notifiedRecordIds.delete(k);
+  }
+  const clientIp = getClientIp(req);
+
   // 5. POST /api/notifications/telegram/client-event
   if (action === 'client-event') {
     const env = inspectTelegramEnv();
@@ -389,6 +898,15 @@ export default async function handler(
       return;
     }
 
+    if (!checkSlidingIpRateLimit(`evt:${clientIp}`, 8, 5 * 60 * 1000)) {
+      sendJson(res, 429, {
+        ok: false,
+        throttled: true,
+        error: 'Gửi sự kiện thông báo quá nhanh. Vui lòng thử lại sau ít phút.',
+      });
+      return;
+    }
+
     const prefs = await getNotificationPrefs();
     if (eventType === 'revision' && !prefs.telegramNotifyRevision) {
       sendJson(res, 200, { ok: true, skipped: true });
@@ -399,15 +917,142 @@ export default async function handler(
       return;
     }
 
+    const dedupeKey = `${orderCode}:${eventType}:${recordId}`;
+    if (notifiedRecordIds.has(dedupeKey)) {
+      sendJson(res, 200, { ok: true, deduplicated: true });
+      return;
+    }
+
+    const cooldownKey = `${orderCode}:${eventType}`;
+    const lastSent = orderCooldowns.get(cooldownKey) || 0;
+    if (now - lastSent < 8000) {
+      sendJson(res, 200, { ok: true, throttled: true });
+      return;
+    }
+
+    const subCol = eventType === 'revision' ? 'revisions' : 'messages';
+    const recordUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_CFG.projectId
+    )}/databases/${encodeURIComponent(
+      FIREBASE_CFG.databaseId
+    )}/documents/trackingPortals/${encodeURIComponent(
+      orderCode
+    )}/${subCol}/${encodeURIComponent(recordId)}`;
+
+    let verifiedSenderName = 'Khách hàng';
+    let verifiedRawText = '';
+
+    try {
+      const saToken = await getFirestoreAdminAccessToken();
+      const restHeaders: Record<string, string> = {};
+      if (saToken) {
+        restHeaders.Authorization = `Bearer ${saToken}`;
+      } else if (verifiedAuth.validJwt && verifiedAuth.token) {
+        restHeaders.Authorization = `Bearer ${verifiedAuth.token}`;
+      }
+
+      const recordResp = await fetch(recordUrl, {
+        headers: restHeaders,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!recordResp.ok) {
+        sendJson(res, 404, {
+          ok: false,
+          error: 'Không tìm thấy bản ghi sự kiện hợp lệ trên Firestore.',
+        });
+        return;
+      }
+
+      const docJson = (await recordResp.json()) as {
+        fields?: {
+          orderCode?: { stringValue?: string };
+          senderRole?: { stringValue?: string };
+          senderName?: { stringValue?: string };
+          body?: { stringValue?: string };
+          message?: { stringValue?: string };
+          createdAt?: { stringValue?: string };
+          createdAtMs?: { integerValue?: string; doubleValue?: number };
+        };
+      };
+
+      const fields = docJson.fields;
+      if (!fields || fields.orderCode?.stringValue !== orderCode) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Dữ liệu đơn hàng không khớp với bản ghi Firestore.',
+        });
+        return;
+      }
+
+      if (eventType === 'message') {
+        if (fields.senderRole?.stringValue !== 'client') {
+          sendJson(res, 200, { ok: true, skipped: true });
+          return;
+        }
+        const createdMs = Number(
+          fields.createdAtMs?.integerValue ||
+            fields.createdAtMs?.doubleValue ||
+            0
+        );
+        if (
+          !Number.isFinite(createdMs) ||
+          Math.abs(now - createdMs) > 10 * 60 * 1000
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Sự kiện đã quá thời hạn thông báo.',
+          });
+          return;
+        }
+        verifiedSenderName = (
+          fields.senderName?.stringValue || 'Khách hàng'
+        ).slice(0, 60);
+        verifiedRawText = fields.body?.stringValue || '';
+      } else {
+        const createdMs = Date.parse(fields.createdAt?.stringValue || '');
+        if (
+          !Number.isFinite(createdMs) ||
+          Math.abs(now - createdMs) > 10 * 60 * 1000
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Sự kiện đã quá thời hạn thông báo.',
+          });
+          return;
+        }
+        verifiedRawText = fields.message?.stringValue || '';
+      }
+    } catch {
+      sendJson(res, 502, {
+        ok: false,
+        error: 'Không thể xác thực sự kiện với Firestore.',
+      });
+      return;
+    }
+
+    const messagePreview = formatSafeMessagePreview(
+      verifiedRawText ||
+        (typeof body.messagePreview === 'string' ? body.messagePreview : ''),
+      150
+    );
+    if (!messagePreview) {
+      sendJson(res, 400, { ok: false, error: 'Nội dung thông báo trống.' });
+      return;
+    }
+
+    notifiedRecordIds.set(dedupeKey, now);
+    orderCooldowns.set(cooldownKey, now);
+
     const header =
       eventType === 'revision'
         ? `<b>AssignTrack · Yêu cầu chỉnh sửa mới (#${escapeTelegramHtml(orderCode)})</b>`
         : `<b>AssignTrack · Tin nhắn mới từ khách hàng (#${escapeTelegramHtml(orderCode)})</b>`;
     const html = [
       header,
+      `Người gửi: <b>${escapeTelegramHtml(verifiedSenderName)}</b>`,
+      `Nội dung: <i>"${messagePreview}"</i>`,
       `Mã sự kiện: <code>${escapeTelegramHtml(recordId)}</code>`,
       `Thời gian: ${new Date().toLocaleString('vi-VN')}`,
-      'Vui lòng mở Cổng Admin để xem chi tiết và phản hồi khách hàng.',
     ].join('\n');
 
     const result = await dispatchTelegramHtml(html);
@@ -419,7 +1064,7 @@ export default async function handler(
     return;
   }
 
-  // 6. POST /api/notifications/telegram/new-inquiry (public guest order form submission)
+  // 6. POST /api/notifications/telegram/new-inquiry
   if (action === 'new-inquiry') {
     const env = inspectTelegramEnv();
     if (!env.hasToken || !env.hasChatId) {
@@ -427,43 +1072,54 @@ export default async function handler(
       return;
     }
 
+    const inquiryId =
+      typeof body.inquiryId === 'string'
+        ? body.inquiryId.trim().slice(0, 128)
+        : '';
     const inquiryCode =
       typeof body.inquiryCode === 'string'
         ? body.inquiryCode.trim().toUpperCase().slice(0, 32)
         : '';
-    const customerName =
+    let customerName =
       typeof body.customerName === 'string'
         ? body.customerName.trim().slice(0, 120)
         : '';
-    const contactInfo =
+    let contactInfo =
       typeof body.contactInfo === 'string'
         ? body.contactInfo.trim().slice(0, 160)
         : '';
-    const serviceType =
+    let serviceType =
       typeof body.serviceType === 'string'
         ? body.serviceType.trim().slice(0, 100)
         : '';
-    const subject =
+    let subject =
       typeof body.subject === 'string' ? body.subject.trim().slice(0, 120) : '';
-    const topic =
+    let topic =
       typeof body.topic === 'string' ? body.topic.trim().slice(0, 240) : '';
-    const wordCount =
+    let wordCount =
       typeof body.wordCount === 'number' && Number.isFinite(body.wordCount)
         ? Math.max(0, Math.round(body.wordCount))
         : 0;
-    const citationStyle =
+    let citationStyle =
       typeof body.citationStyle === 'string'
         ? body.citationStyle.trim().slice(0, 30)
         : 'APA';
-    const deadlineAt =
+    let deadlineAt =
       typeof body.deadlineAt === 'number' && Number.isFinite(body.deadlineAt)
         ? body.deadlineAt
         : 0;
-    const notes =
-      typeof body.notes === 'string' ? body.notes.trim().slice(0, 600) : '';
+    let notes =
+      typeof body.notes === 'string'
+        ? body.notes.trim().slice(0, 600)
+        : typeof body.messagePreview === 'string'
+        ? body.messagePreview.trim().slice(0, 600)
+        : '';
     const attachmentNames = Array.isArray(body.attachmentNames)
       ? body.attachmentNames
-          .filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
+          .filter(
+            (n: unknown): n is string =>
+              typeof n === 'string' && n.trim().length > 0
+          )
           .slice(0, 5)
           .map((n: string) => n.trim().slice(0, 120))
       : [];
@@ -471,6 +1127,7 @@ export default async function handler(
     if (
       !inquiryCode ||
       !/^[A-Z0-9-]{4,32}$/.test(inquiryCode) ||
+      (inquiryId && !/^[a-zA-Z0-9_-]{4,128}$/.test(inquiryId)) ||
       !customerName ||
       !contactInfo ||
       !subject ||
@@ -482,6 +1139,145 @@ export default async function handler(
       });
       return;
     }
+
+    const dedupeKey = `inq:${inquiryId || inquiryCode}`;
+    if (notifiedRecordIds.has(dedupeKey)) {
+      sendJson(res, 200, { ok: true, deduplicated: true });
+      return;
+    }
+
+    if (!checkSlidingIpRateLimit(`inq:${clientIp}`, 5, 10 * 60 * 1000)) {
+      sendJson(res, 429, {
+        ok: false,
+        throttled: true,
+        error: 'Gửi phiếu đăng ký quá nhanh. Vui lòng thử lại sau ít phút.',
+      });
+      return;
+    }
+
+    // Verify inquiry record on Firestore REST API when Service Account or Admin token is available
+    const adminBearer =
+      (await getFirestoreAdminAccessToken()) ||
+      (verifiedAuth.isAdmin && verifiedAuth.token ? verifiedAuth.token : null);
+
+    if (adminBearer) {
+      try {
+        type InquiryRestFields = Record<
+          string,
+          { stringValue?: string; integerValue?: string; doubleValue?: number }
+        >;
+        let verifiedFields: InquiryRestFields | null = null;
+
+        if (inquiryId) {
+          const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            FIREBASE_CFG.projectId
+          )}/databases/${encodeURIComponent(
+            FIREBASE_CFG.databaseId
+          )}/documents/orderInquiries/${encodeURIComponent(inquiryId)}`;
+          const docResp = await fetch(docUrl, {
+            headers: { Authorization: `Bearer ${adminBearer}` },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!docResp.ok) {
+            sendJson(res, 404, {
+              ok: false,
+              error: 'Không tìm thấy phiếu đăng ký hợp lệ trên Firestore.',
+            });
+            return;
+          }
+          const docJson = (await docResp.json()) as {
+            fields?: InquiryRestFields;
+          };
+          verifiedFields = docJson.fields || null;
+        } else {
+          const queryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            FIREBASE_CFG.projectId
+          )}/databases/${encodeURIComponent(
+            FIREBASE_CFG.databaseId
+          )}/documents:runQuery`;
+          const queryResp = await fetch(queryUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminBearer}`,
+            },
+            body: JSON.stringify({
+              structuredQuery: {
+                from: [{ collectionId: 'orderInquiries' }],
+                where: {
+                  fieldFilter: {
+                    field: { fieldPath: 'inquiryCode' },
+                    op: 'EQUAL',
+                    value: { stringValue: inquiryCode },
+                  },
+                },
+                limit: 1,
+              },
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (queryResp.ok) {
+            const rows = (await queryResp.json()) as Array<{
+              document?: { fields?: InquiryRestFields };
+            }>;
+            verifiedFields = rows[0]?.document?.fields || null;
+          }
+        }
+
+        if (
+          !verifiedFields ||
+          verifiedFields.inquiryCode?.stringValue !== inquiryCode ||
+          verifiedFields.status?.stringValue !== 'new'
+        ) {
+          sendJson(res, 404, {
+            ok: false,
+            error: 'Phiếu đăng ký không tồn tại hoặc không hợp lệ trên Firestore.',
+          });
+          return;
+        }
+
+        const createdMs = Date.parse(verifiedFields.createdAt?.stringValue || '');
+        if (
+          !Number.isFinite(createdMs) ||
+          Math.abs(now - createdMs) > 15 * 60 * 1000
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Phiếu đăng ký đã quá thời hạn gửi thông báo mới.',
+          });
+          return;
+        }
+
+        customerName = verifiedFields.customerName?.stringValue || customerName;
+        contactInfo = verifiedFields.contactInfo?.stringValue || contactInfo;
+        serviceType = verifiedFields.serviceType?.stringValue || serviceType;
+        subject = verifiedFields.subject?.stringValue || subject;
+        topic = verifiedFields.topic?.stringValue || topic;
+        notes = verifiedFields.notes?.stringValue ?? notes;
+        const dbWordCount = Number(
+          verifiedFields.wordCount?.integerValue ||
+            verifiedFields.wordCount?.doubleValue ||
+            wordCount
+        );
+        if (Number.isFinite(dbWordCount)) wordCount = dbWordCount;
+        const dbDeadline = Number(
+          verifiedFields.deadlineAt?.integerValue ||
+            verifiedFields.deadlineAt?.doubleValue ||
+            deadlineAt
+        );
+        if (Number.isFinite(dbDeadline)) deadlineAt = dbDeadline;
+        citationStyle =
+          verifiedFields.citationStyle?.stringValue || citationStyle;
+      } catch {
+        sendJson(res, 502, {
+          ok: false,
+          error: 'Không thể đối chiếu phiếu đăng ký với Firestore.',
+        });
+        return;
+      }
+    }
+
+    notifiedRecordIds.set(dedupeKey, now);
 
     const deadlineStr =
       deadlineAt > 0
@@ -495,29 +1291,33 @@ export default async function handler(
           })
         : 'Chưa xác định';
 
+    const previewSnippet = formatSafeMessagePreview(notes || topic, 150);
+
     const lines = [
-      `🆕 <b>AssignTrack · ĐƠN ĐĂNG KÝ MỚI (#${escapeTelegramHtml(inquiryCode)})</b>`,
-      `👤 <b>Khách hàng:</b> ${escapeTelegramHtml(customerName)}`,
-      `📱 <b>Liên hệ (Zalo/FB):</b> <code>${escapeTelegramHtml(contactInfo)}</code>`,
-      `📌 <b>Dịch vụ:</b> ${escapeTelegramHtml(serviceType || 'Hỗ trợ học thuật')}`,
-      `📚 <b>Môn học:</b> ${escapeTelegramHtml(subject)}`,
-      `📝 <b>Đề tài:</b> ${escapeTelegramHtml(topic)}`,
-      `📏 <b>Độ dài & Chuẩn:</b> ${wordCount > 0 ? `${wordCount.toLocaleString('vi-VN')} từ` : 'Chưa rõ'} · ${escapeTelegramHtml(citationStyle)}`,
-      `⏰ <b>Deadline:</b> ${escapeTelegramHtml(deadlineStr)}`,
+      `<b>AssignTrack · ĐƠN ĐĂNG KÝ MỚI (#${escapeTelegramHtml(inquiryCode)})</b>`,
+      `Khách hàng: <b>${escapeTelegramHtml(customerName)}</b>`,
+      `Liên hệ (Zalo/FB): <code>${escapeTelegramHtml(contactInfo)}</code>`,
+      `Dịch vụ: ${escapeTelegramHtml(serviceType || 'Hỗ trợ học thuật')}`,
+      `Môn học: ${escapeTelegramHtml(subject)}`,
+      `Đề tài: ${escapeTelegramHtml(topic)}`,
+      `Độ dài & Chuẩn: ${
+        wordCount > 0 ? `${wordCount.toLocaleString('vi-VN')} từ` : 'Chưa rõ'
+      } · ${escapeTelegramHtml(citationStyle)}`,
+      `Deadline: ${escapeTelegramHtml(deadlineStr)}`,
     ];
     if (attachmentNames.length > 0) {
       lines.push(
-        `📎 <b>Tệp đề bài đính kèm (${attachmentNames.length}):</b> ${escapeTelegramHtml(
+        `Tệp đề bài (${attachmentNames.length}): ${escapeTelegramHtml(
           attachmentNames.join(', ')
         )}`
       );
     }
-    if (notes) {
-      lines.push(`💬 <b>Ghi chú:</b> ${escapeTelegramHtml(notes)}`);
+    if (previewSnippet) {
+      lines.push(`Ghi chú khách nhắn: <i>"${previewSnippet}"</i>`);
     }
     lines.push(
       '',
-      '👉 Mở <b>Cổng Admin → Tab Đơn hàng → Đơn đăng ký mới</b> để duyệt và tạo đơn trực tiếp.'
+      'Mở <b>Cổng Admin -&gt; Tab Đơn hàng -&gt; Đơn đăng ký mới</b> để duyệt và tạo đơn trực tiếp.'
     );
 
     const result = await dispatchTelegramHtml(lines.join('\n'));
@@ -529,5 +1329,8 @@ export default async function handler(
     return;
   }
 
-  sendJson(res, 404, { ok: false, error: `Unknown Telegram action: ${action}` });
+  sendJson(res, 404, {
+    ok: false,
+    error: `Unknown Telegram action: ${action}`,
+  });
 }

@@ -90,11 +90,11 @@ const SOURCE_BADGE_COLORS = [
   '#059669',
   '#DB2777',
   '#EA580C',
-  '#4F46E5',
+  '#12489B',
 ];
 
 const POLITE_HEADERS = {
-  'User-Agent': 'AssignTrackAcademicChecker/1.0 (mailto:vule160404@gmail.com)',
+  'User-Agent': 'AssignTrackAcademicChecker/1.0 (mailto:support@assigntrack.app)',
   Accept: 'application/json',
 };
 
@@ -169,35 +169,180 @@ function buildTrigrams(tokens: string[]): Set<string> {
   return set;
 }
 
+function collectQuotedSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+
+  const doubleRe = /"([^"”\n]{10,})"|“([^”\n]{10,})”|«([^»\n]{10,})»/g;
+  let m: RegExpExecArray | null;
+  while ((m = doubleRe.exec(text)) !== null) {
+    const inner = m[1] ?? m[2] ?? m[3] ?? '';
+    if (countWords(inner) >= 4 || inner.trim().length >= 20) {
+      spans.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  const singleRe =
+    /(?:^|(?<=[\s([,:;-]))'(.+?)'(?=$|[\s.,;:!?)\]-])|(?:^|(?<=[\s([,:;-]))‘(.+?)’(?=$|[\s.,;:!?)\]-])/gu;
+  while ((m = singleRe.exec(text)) !== null) {
+    const inner = m[1] ?? m[2] ?? '';
+    if (countWords(inner) >= 8) {
+      spans.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  return spans;
+}
+
 function splitParagraphIntoSentences(paragraph: string): string[] {
-  const placeholder = '__DOT__';
+  const dotPlaceholder = '__DOT__';
+  const qBangPlaceholder = '__QBANG__';
+  const qMarkPlaceholder = '__QMARK__';
   let masked = paragraph.trim();
   if (!masked) return [];
 
-  for (const pat of PROTECTED_ABBR_PATTERNS) {
-    masked = masked.replace(pat, (m) => m.replace(/\./g, placeholder));
+  const quoteSpans = collectQuotedSpans(masked);
+  if (quoteSpans.length > 0) {
+    const sorted = [...quoteSpans].sort((a, b) => b[0] - a[0]);
+    for (const [start, end] of sorted) {
+      if (end - start > 650) continue;
+      const segment = masked
+        .slice(start, end)
+        .replace(/\./g, dotPlaceholder)
+        .replace(/!/g, qBangPlaceholder)
+        .replace(/\?/g, qMarkPlaceholder);
+      masked = masked.slice(0, start) + segment + masked.slice(end);
+    }
   }
-  masked = masked.replace(/(\d)\.(\d)/g, `$1${placeholder}$2`);
-  masked = masked.replace(/\b([A-Z])\./g, `$1${placeholder}`);
 
-  const rawChunks = masked.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ"“(\[])/);
+  for (const pat of PROTECTED_ABBR_PATTERNS) {
+    masked = masked.replace(pat, (m) => m.replace(/\./g, dotPlaceholder));
+  }
+  masked = masked.replace(/(\d)\.(\d)/g, `$1${dotPlaceholder}$2`);
+  masked = masked.replace(/\b([A-Z])\./g, `$1${dotPlaceholder}`);
+
+  const rawChunks = masked.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ"“'‘(\[])/);
   return rawChunks
-    .map((s) => s.replace(new RegExp(placeholder, 'g'), '.').trim())
+    .map((s) =>
+      s
+        .replace(new RegExp(dotPlaceholder, 'g'), '.')
+        .replace(new RegExp(qBangPlaceholder, 'g'), '!')
+        .replace(new RegExp(qMarkPlaceholder, 'g'), '?')
+        .trim()
+    )
     .filter((s) => s.length > 0);
 }
 
 function isReferenceSectionHeading(paragraph: string): boolean {
-  const clean = paragraph.replace(/^#+\s*/, '').trim();
-  return /^(references|bibliography|works\s+cited|reference\s+list|tài\s+liệu\s+tham\s+khảo)(\s*\(.*\))?$/i.test(
+  const clean = paragraph
+    .replace(/^#+\s*/, '')
+    .replace(
+      /^(?:(?:section|chapter|part|phần|mục|chương)\s+)?(?:[ivxlcdm]+|\d+(?:\.\d+)*)[.):\s-]+\s*/i,
+      ''
+    )
+    .replace(/\s*[:.-]+$/, '')
+    .trim();
+  if (!clean || clean.length > 100) return false;
+  return /^(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited|literature\s+cited|academic\s+references|tài\s+liệu\s+tham\s+khảo|danh\s+mục\s+tài\s+liệu\s+tham\s+khảo|nguồn\s+tham\s+khảo|tài\s+liệu\s+trích\s+dẫn)(?:\s*\([^)]{0,40}\))?$/i.test(
     clean
   );
 }
 
+function isAppendixHeading(paragraph: string): boolean {
+  const clean = paragraph
+    .replace(/^#+\s*/, '')
+    .replace(
+      /^(?:(?:section|chapter|part|phần|mục|chương)\s+)?(?:[ivxlcdm]+|\d+(?:\.\d+)*)[.):\s-]+\s*/i,
+      ''
+    )
+    .trim();
+  if (!clean || clean.length > 120 || countWords(clean) > 14) return false;
+  return /^(?:appendix|appendices|annex|annexes|phụ\s+lục|danh\s+mục\s+phụ\s+lục)(?:\b[\sA-Z0-9:.-].*)?$/i.test(
+    clean
+  );
+}
+
+function isLikelyBibliographyEntry(paragraph: string): boolean {
+  const trimmed = paragraph.trim();
+  const wc = countWords(trimmed);
+  if (wc < 5 || wc > 95) return false;
+
+  const startsLikeCitation =
+    /^(?:\[\d{1,3}\]|\d{1,3}[.)])\s+[A-ZÀ-Ỹ]/u.test(trimmed) ||
+    /^[A-ZÀ-Ỹ][\p{L}'’-]{1,35},\s*(?:[A-Z]\.\s*|[A-ZÀ-Ỹ][\p{L}'’-]+)/u.test(
+      trimmed
+    );
+
+  const hasYearMarker =
+    /\(\s*(?:19|20)\d{2}[a-z]?(?:\s*,[^)]{1,24})?\s*\)|\b(?:19|20)\d{2}[a-z]?[.,;)\s]|\(\s*n\.d\.\s*\)/i.test(
+      trimmed
+    );
+  const hasDoiOrUrl =
+    /(?:https?:\/\/|doi:\s*10\.|10\.\d{4,9}\/|available\s+at:|retrieved\s+from|accessed\s+\d|truy\s+cập)/i.test(
+      trimmed
+    );
+  const hasPubMeta =
+    /(?:\bpp?\.\s*\d+\s*[-–]\s*\d+|\bvol\.\s*\d+|\bno\.\s*\d+|\b\d+\(\d+\)\s*,|\bedition\b|\bpress\b|\bpublisher\b|\bnxb\b|\bnhà\s+xuất\s+bản\b|\btạp\s+chí\b)/i.test(
+      trimmed
+    );
+
+  if (startsLikeCitation && (hasYearMarker || hasDoiOrUrl || hasPubMeta)) {
+    return true;
+  }
+  return hasYearMarker && (hasDoiOrUrl || hasPubMeta);
+}
+
+function detectTrailingReferenceParagraphs(paragraphs: string[]): Set<number> {
+  const excluded = new Set<number>();
+  if (paragraphs.length < 4) return excluded;
+  if (paragraphs.some((p) => isReferenceSectionHeading(p))) {
+    return excluded;
+  }
+
+  let tailEnd = paragraphs.length - 1;
+  for (let i = Math.floor(paragraphs.length * 0.4); i < paragraphs.length; i++) {
+    if (isAppendixHeading(paragraphs[i])) {
+      tailEnd = i - 1;
+      break;
+    }
+  }
+  if (tailEnd < 2) return excluded;
+
+  const candidateIndices: number[] = [];
+  let nonRefStreak = 0;
+  const minScanIndex = Math.max(1, Math.floor(paragraphs.length * 0.35));
+
+  for (let idx = tailEnd; idx >= minScanIndex; idx--) {
+    const para = paragraphs[idx];
+    const isShortUrlContinuation =
+      countWords(para) <= 6 && /^(?:https?:\/\/|doi:)/i.test(para.trim());
+    if (isLikelyBibliographyEntry(para) || isShortUrlContinuation) {
+      candidateIndices.push(idx);
+      nonRefStreak = 0;
+    } else {
+      nonRefStreak += 1;
+      if (nonRefStreak >= 1) break;
+    }
+  }
+
+  const realEntries = candidateIndices.filter((i) =>
+    isLikelyBibliographyEntry(paragraphs[i])
+  );
+  if (realEntries.length >= 3) {
+    for (const idx of candidateIndices) {
+      excluded.add(idx);
+    }
+  }
+  return excluded;
+}
+
 function isMostlyQuotedSentence(sentence: string): boolean {
-  const quotedMatches = sentence.match(/["“][^"”]{10,}["”]/g);
-  if (!quotedMatches) return false;
-  const quotedLen = quotedMatches.reduce((sum, q) => sum + q.length, 0);
-  return quotedLen / Math.max(1, sentence.length) >= 0.55;
+  const spans = collectQuotedSpans(sentence);
+  if (spans.length === 0) return false;
+  let coveredChars = 0;
+  for (const [s, e] of spans) {
+    coveredChars += Math.max(0, e - s);
+  }
+  return coveredChars / Math.max(1, sentence.length) >= 0.5;
 }
 
 function reconstructOpenAlexAbstract(
@@ -241,7 +386,7 @@ async function queryCrossrefForSentence(
   try {
     const url = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(
       query
-    )}&rows=2&mailto=vule160404@gmail.com&select=DOI,title,author,published,container-title,abstract,URL`;
+    )}&rows=2&mailto=support@assigntrack.app&select=DOI,title,author,published,container-title,abstract,URL`;
     const resp = await fetch(url, {
       headers: POLITE_HEADERS,
       signal: AbortSignal.timeout(4500),
@@ -303,7 +448,7 @@ async function queryOpenAlexForSentence(
   try {
     const url = `https://api.openalex.org/works?search=${encodeURIComponent(
       query
-    )}&per-page=2&mailto=vule160404@gmail.com&select=id,doi,title,publication_year,primary_location,authorships,abstract_inverted_index`;
+    )}&per-page=2&mailto=support@assigntrack.app&select=id,doi,title,publication_year,primary_location,authorships,abstract_inverted_index`;
     const resp = await fetch(url, {
       headers: POLITE_HEADERS,
       signal: AbortSignal.timeout(4500),
@@ -386,7 +531,7 @@ async function queryWikipediaForSentence(
         const tokens = normalizeWords(corpusText);
         return {
           key: `wiki:${lang}:${item.pageid || title.toLowerCase()}`,
-          title: `${title} — Wikipedia (${lang.toUpperCase()})`,
+          title: `${title} - Wikipedia (${lang.toUpperCase()})`,
           authorOrVenue: `${lang}.wikipedia.org`,
           url: `https://${lang}.wikipedia.org/?curid=${item.pageid || ''}`,
           sourceType: 'internet' as const,
@@ -451,6 +596,9 @@ async function analyzeDocumentIntegrity(
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
 
+  const trailingRefParagraphs = excludeReferences
+    ? detectTrailingReferenceParagraphs(paragraphs)
+    : new Set<number>();
   let inReferenceSection = false;
   const parsedSentences: AnalyzedSentence[] = [];
   const paragraphSentenceLengths: number[][] = [];
@@ -458,16 +606,42 @@ async function analyzeDocumentIntegrity(
   paragraphs.forEach((para, pIdx) => {
     if (isReferenceSectionHeading(para)) {
       inReferenceSection = true;
+    } else if (inReferenceSection && isAppendixHeading(para)) {
+      inReferenceSection = false;
     }
 
+    const paraQuoteSpans = excludeQuotes ? collectQuotedSpans(para) : [];
     const sents = splitParagraphIntoSentences(para);
     const lengthsInPara: number[] = [];
+    let searchCursor = 0;
 
     sents.forEach((sentText, sIdx) => {
       const wc = countWords(sentText);
-      const isExcludedRef = excludeReferences && inReferenceSection;
+      const isExcludedRef =
+        excludeReferences &&
+        (inReferenceSection || trailingRefParagraphs.has(pIdx));
+
+      let isInsideParaMultiSentQuote = false;
+      if (excludeQuotes && !isExcludedRef && paraQuoteSpans.length > 0) {
+        const pos = para.indexOf(sentText, searchCursor);
+        if (pos !== -1) {
+          const sentEnd = pos + sentText.length;
+          searchCursor = pos + 1;
+          let overlap = 0;
+          for (const [qs, qe] of paraQuoteSpans) {
+            const ov = Math.min(sentEnd, qe) - Math.max(pos, qs);
+            if (ov > 0) overlap += ov;
+          }
+          if (overlap / Math.max(1, sentText.length) >= 0.5) {
+            isInsideParaMultiSentQuote = true;
+          }
+        }
+      }
+
       const isExcludedQ =
-        excludeQuotes && !isExcludedRef && isMostlyQuotedSentence(sentText);
+        excludeQuotes &&
+        !isExcludedRef &&
+        (isInsideParaMultiSentQuote || isMostlyQuotedSentence(sentText));
 
       if (!isExcludedRef && !isExcludedQ && wc >= 4) {
         lengthsInPara.push(wc);
@@ -718,7 +892,7 @@ async function analyzeDocumentIntegrity(
         reasons.push(
           `Độ dài các câu trong đoạn quá đồng đều (độ lệch chuẩn ${pStd.toFixed(
             1
-          )} từ — Burstiness thấp)`
+          )} từ - Burstiness thấp)`
         );
       } else if (pStd >= 8.5) {
         aiScore -= 14;
@@ -842,6 +1016,48 @@ interface AnalyzeRequestBody {
   excludeQuotes?: boolean;
 }
 
+const MAX_CHECK_JSON_BYTES = 512 * 1024;
+const CHECK_RATE_WINDOW_MS = 10 * 60 * 1000;
+const CHECK_RATE_MAX_HITS = 10;
+const checkIpTimestamps = new Map<string, number[]>();
+
+function getClientIp(req: IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(fwd)
+    ? fwd[0]
+    : typeof fwd === 'string'
+    ? fwd.split(',')[0]
+    : req.socket?.remoteAddress || 'unknown';
+  return (raw || 'unknown').trim().slice(0, 80);
+}
+
+function checkAnalyzeRateLimit(ip: string): {
+  allowed: boolean;
+  retryAfterSec: number;
+} {
+  const now = Date.now();
+  if (checkIpTimestamps.size > 5000) {
+    for (const [k, arr] of checkIpTimestamps.entries()) {
+      const fresh = arr.filter((t) => now - t < CHECK_RATE_WINDOW_MS);
+      if (fresh.length === 0) checkIpTimestamps.delete(k);
+      else checkIpTimestamps.set(k, fresh);
+    }
+  }
+  const prev = checkIpTimestamps.get(ip) || [];
+  const fresh = prev.filter((t) => now - t < CHECK_RATE_WINDOW_MS);
+  if (fresh.length >= CHECK_RATE_MAX_HITS) {
+    checkIpTimestamps.set(ip, fresh);
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((fresh[0] + CHECK_RATE_WINDOW_MS - now) / 1000)
+    );
+    return { allowed: false, retryAfterSec };
+  }
+  fresh.push(now);
+  checkIpTimestamps.set(ip, fresh);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -849,17 +1065,38 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
 }
 
 async function readJsonBody(
-  req: IncomingMessage & { body?: unknown }
+  req: IncomingMessage & { body?: unknown },
+  maxBytes = MAX_CHECK_JSON_BYTES
 ): Promise<AnalyzeRequestBody> {
   if (req.body && typeof req.body === 'object') {
+    const serialized = JSON.stringify(req.body);
+    if (Buffer.byteLength(serialized, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
     return req.body as AnalyzeRequestBody;
   }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as AnalyzeRequestBody;
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    const trimmed = req.body.trim();
+    return trimmed ? (JSON.parse(trimmed) as AnalyzeRequestBody) : {};
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
@@ -881,11 +1118,28 @@ export default async function handler(
     return;
   }
 
+  const rateGate = checkAnalyzeRateLimit(getClientIp(req));
+  if (!rateGate.allowed) {
+    res.setHeader('Retry-After', String(rateGate.retryAfterSec));
+    sendJson(res, 429, {
+      error:
+        'Bạn đã sử dụng hết giới hạn 10 lượt kiểm tra trong 10 phút. Vui lòng đợi ít phút rồi thử lại.',
+    });
+    return;
+  }
+
   let body: AnalyzeRequestBody;
   try {
-    body = await readJsonBody(req);
-  } catch {
-    sendJson(res, 400, { error: 'Dữ liệu JSON gửi lên không hợp lệ.' });
+    body = await readJsonBody(req, MAX_CHECK_JSON_BYTES);
+  } catch (parseErr) {
+    const status =
+      (parseErr as { status?: number })?.status === 413 ? 413 : 400;
+    sendJson(res, status, {
+      error:
+        status === 413
+          ? 'Dữ liệu gửi lên vượt quá giới hạn tối đa 512 KB.'
+          : 'Dữ liệu JSON gửi lên không hợp lệ.',
+    });
     return;
   }
 

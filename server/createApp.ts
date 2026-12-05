@@ -375,6 +375,11 @@ export interface OrderPaymentLedgerEntry {
   updatedAt: string;
 }
 
+export interface PayPersonalLedgerStore {
+  orders: Record<string, OrderPaymentLedgerEntry>;
+  unmatchedTransactions: PayPersonalTxRecord[];
+}
+
 const DEFAULT_PAY_PERSONAL_CONFIG: PayPersonalWebhookConfig = {
   enabled: true,
   authType: 'hmac',
@@ -448,9 +453,35 @@ function withLedgerLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function getPayPersonalLedger(): Promise<
-  Record<string, OrderPaymentLedgerEntry>
-> {
+function normalizePayPersonalLedgerRaw(raw: unknown): PayPersonalLedgerStore {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { orders: {}, unmatchedTransactions: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const unmatchedTransactions = Array.isArray(obj.unmatchedTransactions)
+    ? (obj.unmatchedTransactions as PayPersonalTxRecord[]).slice(0, 50)
+    : [];
+  const orders: Record<string, OrderPaymentLedgerEntry> = {};
+
+  if (obj.orders && typeof obj.orders === 'object' && !Array.isArray(obj.orders)) {
+    for (const [k, v] of Object.entries(obj.orders as Record<string, unknown>)) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && 'orderCode' in v) {
+        orders[k] = v as OrderPaymentLedgerEntry;
+      }
+    }
+  }
+
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'orders' || k === 'unmatchedTransactions') continue;
+    if (v && typeof v === 'object' && !Array.isArray(v) && 'orderCode' in v) {
+      orders[k] = v as OrderPaymentLedgerEntry;
+    }
+  }
+
+  return { orders, unmatchedTransactions };
+}
+
+async function getPayPersonalLedgerStore(): Promise<PayPersonalLedgerStore> {
   if (r2Client && r2Config) {
     try {
       const resp = await r2Client.send(
@@ -460,31 +491,43 @@ async function getPayPersonalLedger(): Promise<
         })
       );
       const buf = await streamToBuffer(resp.Body);
-      return JSON.parse(buf.toString('utf8')) as Record<
-        string,
-        OrderPaymentLedgerEntry
-      >;
+      return normalizePayPersonalLedgerRaw(JSON.parse(buf.toString('utf8')));
     } catch {
-      return {};
+      return { orders: {}, unmatchedTransactions: [] };
     }
   }
   try {
     const raw = await fs.promises.readFile(PAY_PERSONAL_LEDGER_FILE, 'utf8');
-    return JSON.parse(raw) as Record<string, OrderPaymentLedgerEntry>;
+    return normalizePayPersonalLedgerRaw(JSON.parse(raw));
   } catch {
-    return {};
+    return { orders: {}, unmatchedTransactions: [] };
   }
 }
 
-async function savePayPersonalLedger(
-  ledger: Record<string, OrderPaymentLedgerEntry>
+async function getPayPersonalLedger(): Promise<
+  Record<string, OrderPaymentLedgerEntry>
+> {
+  const store = await getPayPersonalLedgerStore();
+  return store.orders;
+}
+
+async function savePayPersonalLedgerStore(
+  store: PayPersonalLedgerStore
 ): Promise<void> {
+  const serialized = JSON.stringify(
+    {
+      orders: store.orders,
+      unmatchedTransactions: store.unmatchedTransactions.slice(0, 50),
+    },
+    null,
+    2
+  );
   if (r2Client && r2Config) {
     await r2Client.send(
       new PutObjectCommand({
         Bucket: r2Config.bucket,
         Key: 'meta/_pay-personal-ledger.json',
-        Body: JSON.stringify(ledger),
+        Body: serialized,
         ContentType: 'application/json',
       })
     );
@@ -492,7 +535,7 @@ async function savePayPersonalLedger(
   }
   ensureLocalUploadsDir();
   const tmpPath = `${PAY_PERSONAL_LEDGER_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.promises.writeFile(tmpPath, JSON.stringify(ledger, null, 2), 'utf8');
+  await fs.promises.writeFile(tmpPath, serialized, 'utf8');
   await fs.promises.rename(tmpPath, PAY_PERSONAL_LEDGER_FILE);
 }
 
@@ -585,19 +628,21 @@ type AiProviderKeyName =
 type StoredAiProviderSecrets = Partial<Record<AiProviderKeyName, string>>;
 
 const AI_VAULT_COOKIE_NAME = 'assigntrack_ai_vault';
-const AI_VAULT_CIPHER_KEY = crypto.scryptSync(
-  process.env.VAULT_SECRET ||
-    'assigntrack-server-vault-v1-gen-lang-client-0888688386',
-  'assigntrack-vault-salt-2026',
-  32
-);
+
+function getAiVaultCipherKey(): Buffer | null {
+  const secret = cleanEnvValue(process.env.VAULT_SECRET);
+  if (secret.length < 16) return null;
+  return crypto.scryptSync(secret, 'assigntrack-vault-salt-2026', 32);
+}
 
 let memoryAiSecretsVault: StoredAiProviderSecrets = {};
 
 function encryptAiVaultSeal(secrets: StoredAiProviderSecrets): string {
+  const cipherKey = getAiVaultCipherKey();
+  if (!cipherKey) return '';
   try {
     const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', AI_VAULT_CIPHER_KEY, iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', cipherKey, iv);
     const json = JSON.stringify(secrets);
     const encrypted = Buffer.concat([
       cipher.update(json, 'utf8'),
@@ -611,7 +656,8 @@ function encryptAiVaultSeal(secrets: StoredAiProviderSecrets): string {
 }
 
 function decryptAiVaultSeal(seal?: string | null): StoredAiProviderSecrets {
-  if (!seal || typeof seal !== 'string') return {};
+  const cipherKey = getAiVaultCipherKey();
+  if (!cipherKey || !seal || typeof seal !== 'string') return {};
   const parts = seal.trim().split('.');
   if (parts.length !== 3) return {};
   try {
@@ -619,11 +665,7 @@ function decryptAiVaultSeal(seal?: string | null): StoredAiProviderSecrets {
     const tag = Buffer.from(parts[1], 'hex');
     const encrypted = Buffer.from(parts[2], 'hex');
     if (iv.length !== 12 || tag.length !== 16) return {};
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      AI_VAULT_CIPHER_KEY,
-      iv
-    );
+    const decipher = crypto.createDecipheriv('aes-256-gcm', cipherKey, iv);
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([
       decipher.update(encrypted),
@@ -685,14 +727,18 @@ async function getStoredAiProviderSecrets(
 ): Promise<StoredAiProviderSecrets> {
   const fromHeaders = extractVaultFromRequestHeaders(req);
   let fromDisk: StoredAiProviderSecrets = {};
-  try {
-    const raw = await fs.promises.readFile(AI_KEYS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as StoredAiProviderSecrets;
-    if (parsed && typeof parsed === 'object') {
-      fromDisk = parsed;
+  if (getAiVaultCipherKey()) {
+    try {
+      const raw = await fs.promises.readFile(AI_KEYS_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof parsed?.encryptedSeal === 'string') {
+        fromDisk = decryptAiVaultSeal(parsed.encryptedSeal);
+      } else if (parsed && typeof parsed === 'object') {
+        fromDisk = parsed as StoredAiProviderSecrets;
+      }
+    } catch {
+      // ignore missing local file
     }
-  } catch {
-    // ignore missing local file
   }
 
   let fromR2: StoredAiProviderSecrets = {};
@@ -705,9 +751,11 @@ async function getStoredAiProviderSecrets(
         })
       );
       const buf = await streamToBuffer(resp.Body);
-      const parsed = JSON.parse(buf.toString('utf8')) as StoredAiProviderSecrets;
-      if (parsed && typeof parsed === 'object') {
-        fromR2 = parsed;
+      const parsed = JSON.parse(buf.toString('utf8')) as Record<string, unknown>;
+      if (typeof parsed?.encryptedSeal === 'string') {
+        fromR2 = decryptAiVaultSeal(parsed.encryptedSeal);
+      } else if (parsed && typeof parsed === 'object') {
+        fromR2 = parsed as StoredAiProviderSecrets;
       }
     } catch {
       // ignore R2 read error and fall back gracefully
@@ -730,17 +778,22 @@ async function saveStoredAiProviderSecrets(
 ): Promise<string> {
   memoryAiSecretsVault = { ...next };
   const seal = res ? setVaultCookieOnResponse(res, next) : encryptAiVaultSeal(next);
+  const storedPayload = seal
+    ? JSON.stringify({ encryptedSeal: seal }, null, 2)
+    : JSON.stringify(next, null, 2);
 
-  try {
-    ensureLocalUploadsDir();
-    const tmpPath = `${AI_KEYS_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    await fs.promises.writeFile(tmpPath, JSON.stringify(next, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    await fs.promises.rename(tmpPath, AI_KEYS_FILE);
-  } catch {
-    // Never fail if /tmp is read-only or unavailable
+  if (seal) {
+    try {
+      ensureLocalUploadsDir();
+      const tmpPath = `${AI_KEYS_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      await fs.promises.writeFile(tmpPath, storedPayload, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      await fs.promises.rename(tmpPath, AI_KEYS_FILE);
+    } catch {
+      // Never fail if /tmp is read-only or unavailable
+    }
   }
 
   if (r2Client && r2Config) {
@@ -749,7 +802,7 @@ async function saveStoredAiProviderSecrets(
         new PutObjectCommand({
           Bucket: r2Config.bucket,
           Key: r2AiProviderSecretsKey(),
-          Body: Buffer.from(JSON.stringify(next, null, 2), 'utf8'),
+          Body: Buffer.from(storedPayload, 'utf8'),
           ContentType: 'application/json',
         })
       );
@@ -1048,7 +1101,12 @@ interface FirebaseJwtPayload {
 interface VerifiedTeamResult {
   authorized: boolean;
   isAdmin: boolean;
+  isOwner?: boolean;
+  isRevoked?: boolean;
+  isRemovedLegacy?: boolean;
+  validJwt?: boolean;
   uid?: string;
+  token?: string;
 }
 
 interface FirestoreUserDocRest {
@@ -1066,17 +1124,19 @@ async function verifyTeamBearerToken(
     !authHeader.startsWith('Bearer ') ||
     !FIREBASE_PROJECT_ID
   ) {
-    return { authorized: false, isAdmin: false };
+    return { authorized: false, isAdmin: false, validJwt: false };
   }
   const token = authHeader.slice(7).trim();
   const parts = token.split('.');
-  if (parts.length !== 3) return { authorized: false, isAdmin: false };
+  if (parts.length !== 3) {
+    return { authorized: false, isAdmin: false, validJwt: false };
+  }
 
   const [headerB64, payloadB64, sigB64] = parts;
   const header = decodeBase64UrlJson<FirebaseJwtHeader>(headerB64);
   const payload = decodeBase64UrlJson<FirebaseJwtPayload>(payloadB64);
   if (!header || !payload || header.alg !== 'RS256' || !header.kid) {
-    return { authorized: false, isAdmin: false };
+    return { authorized: false, isAdmin: false, validJwt: false };
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1090,16 +1150,15 @@ async function verifyTeamBearerToken(
     typeof payload.iat !== 'number' ||
     payload.iat > nowSec + 300 ||
     typeof payload.email !== 'string' ||
-    !payload.email ||
-    payload.email_verified !== true
+    !payload.email
   ) {
-    return { authorized: false, isAdmin: false };
+    return { authorized: false, isAdmin: false, validJwt: false };
   }
 
   try {
     const certs = await getGoogleSecureTokenCerts();
     const pem = certs[header.kid];
-    if (!pem) return { authorized: false, isAdmin: false };
+    if (!pem) return { authorized: false, isAdmin: false, validJwt: false };
 
     const verifier = crypto.createVerify('RSA-SHA256');
     verifier.update(`${headerB64}.${payloadB64}`);
@@ -1109,19 +1168,45 @@ async function verifyTeamBearerToken(
       'base64'
     );
     if (!verifier.verify(pem, sigBuf)) {
-      return { authorized: false, isAdmin: false };
+      return { authorized: false, isAdmin: false, validJwt: false };
     }
   } catch {
-    return { authorized: false, isAdmin: false };
+    return { authorized: false, isAdmin: false, validJwt: false };
   }
 
   const normalizedTokenEmail = payload.email.trim().toLowerCase();
   if (normalizedTokenEmail === REMOVED_LEGACY_EMAIL) {
-    return { authorized: false, isAdmin: false };
+    return {
+      authorized: false,
+      isAdmin: false,
+      isOwner: false,
+      isRevoked: true,
+      isRemovedLegacy: true,
+      validJwt: true,
+      uid: payload.sub,
+    };
+  }
+
+  if (payload.email_verified !== true) {
+    return {
+      authorized: false,
+      isAdmin: false,
+      isOwner: false,
+      validJwt: true,
+      uid: payload.sub,
+      token,
+    };
   }
 
   if (normalizedTokenEmail === ADMIN_EMAIL) {
-    return { authorized: true, isAdmin: true, uid: payload.sub };
+    return {
+      authorized: true,
+      isAdmin: true,
+      isOwner: true,
+      validJwt: true,
+      uid: payload.sub,
+      token,
+    };
   }
 
   try {
@@ -1132,25 +1217,65 @@ async function verifyTeamBearerToken(
     )}/documents/users/${encodeURIComponent(payload.sub)}`;
     const userResp = await fetch(docUrl, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6000),
     });
     if (!userResp.ok) {
-      return { authorized: false, isAdmin: false };
+      return {
+        authorized: false,
+        isAdmin: false,
+        validJwt: true,
+        uid: payload.sub,
+        token,
+      };
     }
     const userDoc = (await userResp.json()) as FirestoreUserDocRest;
     const role = userDoc.fields?.role?.stringValue;
     const status = userDoc.fields?.status?.stringValue;
     if (status !== 'active') {
-      return { authorized: false, isAdmin: false };
+      return {
+        authorized: false,
+        isAdmin: false,
+        isRevoked: status === 'suspended',
+        validJwt: true,
+        uid: payload.sub,
+        token,
+      };
     }
     if (role === 'owner' || role === 'admin') {
-      return { authorized: true, isAdmin: true, uid: payload.sub };
+      return {
+        authorized: true,
+        isAdmin: true,
+        isOwner: role === 'owner',
+        validJwt: true,
+        uid: payload.sub,
+        token,
+      };
     }
     if (role === 'staff') {
-      return { authorized: true, isAdmin: false, uid: payload.sub };
+      return {
+        authorized: true,
+        isAdmin: false,
+        isOwner: false,
+        validJwt: true,
+        uid: payload.sub,
+        token,
+      };
     }
-    return { authorized: false, isAdmin: false };
+    return {
+      authorized: false,
+      isAdmin: false,
+      validJwt: true,
+      uid: payload.sub,
+      token,
+    };
   } catch {
-    return { authorized: false, isAdmin: false };
+    return {
+      authorized: false,
+      isAdmin: false,
+      validJwt: true,
+      uid: payload.sub,
+      token,
+    };
   }
 }
 
@@ -1250,6 +1375,429 @@ function isAllowedUpload(filename: string, mimeType: string): boolean {
   );
 }
 
+function validateUploadMagicBytes(filename: string, headBytes: Buffer): boolean {
+  if (!headBytes || headBytes.length === 0) return false;
+  const ext = path.extname(filename).toLowerCase();
+
+  // Reject Windows PE (MZ) and Linux ELF binaries unconditionally
+  if (
+    (headBytes.length >= 2 && headBytes[0] === 0x4d && headBytes[1] === 0x5a) ||
+    (headBytes.length >= 4 &&
+      headBytes[0] === 0x7f &&
+      headBytes[1] === 0x45 &&
+      headBytes[2] === 0x4c &&
+      headBytes[3] === 0x46)
+  ) {
+    return false;
+  }
+
+  const asciiHead = headBytes
+    .subarray(0, 16)
+    .toString('utf8')
+    .trimStart()
+    .toLowerCase();
+  if (
+    asciiHead.startsWith('<script') ||
+    asciiHead.startsWith('<html') ||
+    asciiHead.startsWith('<!doctype html') ||
+    asciiHead.startsWith('<svg')
+  ) {
+    return false;
+  }
+
+  switch (ext) {
+    case '.pdf':
+      return headBytes.subarray(0, 8).toString('latin1').includes('%PDF-');
+    case '.docx':
+    case '.xlsx':
+    case '.pptx':
+    case '.zip':
+      return (
+        headBytes.length >= 4 &&
+        headBytes[0] === 0x50 &&
+        headBytes[1] === 0x4b &&
+        (headBytes[2] === 0x03 ||
+          headBytes[2] === 0x05 ||
+          headBytes[2] === 0x07) &&
+        (headBytes[3] === 0x04 ||
+          headBytes[3] === 0x06 ||
+          headBytes[3] === 0x08)
+      );
+    case '.doc':
+    case '.xls':
+    case '.ppt':
+      return (
+        (headBytes.length >= 4 &&
+          headBytes[0] === 0xd0 &&
+          headBytes[1] === 0xcf &&
+          headBytes[2] === 0x11 &&
+          headBytes[3] === 0xe0) ||
+        asciiHead.startsWith('{\\rtf')
+      );
+    case '.rtf':
+      return asciiHead.startsWith('{\\rtf');
+    case '.rar':
+      return (
+        headBytes.length >= 6 &&
+        headBytes[0] === 0x52 &&
+        headBytes[1] === 0x61 &&
+        headBytes[2] === 0x72 &&
+        headBytes[3] === 0x21 &&
+        headBytes[4] === 0x1a &&
+        headBytes[5] === 0x07
+      );
+    case '.png':
+      return (
+        headBytes.length >= 8 &&
+        headBytes[0] === 0x89 &&
+        headBytes[1] === 0x50 &&
+        headBytes[2] === 0x4e &&
+        headBytes[3] === 0x47 &&
+        headBytes[4] === 0x0d &&
+        headBytes[5] === 0x0a &&
+        headBytes[6] === 0x1a &&
+        headBytes[7] === 0x0a
+      );
+    case '.jpg':
+    case '.jpeg':
+      return (
+        headBytes.length >= 3 &&
+        headBytes[0] === 0xff &&
+        headBytes[1] === 0xd8 &&
+        headBytes[2] === 0xff
+      );
+    case '.webp':
+      return (
+        headBytes.length >= 12 &&
+        headBytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        headBytes.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    case '.txt':
+    case '.csv': {
+      const isUtf16Bom =
+        headBytes.length >= 2 &&
+        ((headBytes[0] === 0xff && headBytes[1] === 0xfe) ||
+          (headBytes[0] === 0xfe && headBytes[1] === 0xff));
+      if (isUtf16Bom) return true;
+      return !headBytes.subarray(0, 16).includes(0x00);
+    }
+    default:
+      return false;
+  }
+}
+
+const FORBIDDEN_R2_KEY_PREFIXES = ['.secrets/', 'meta/', 'meta_pending/'];
+const TEAM_R2_KEY_REGEX =
+  /^(?:orders\/[A-Z0-9_-]+\/(?:latest|backup|brief|turnitin|draft|final|attachment)|files)\/[a-zA-Z0-9_]+(?:\.[a-z0-9]{1,12})?$/;
+const GUEST_INQUIRY_R2_KEY_REGEX =
+  /^inquiries\/[A-Z0-9_-]+\/[a-zA-Z0-9_]+(?:\.[a-z0-9]{1,12})?$/;
+
+const EPHEMERAL_PRESIGN_SECRET = crypto.randomBytes(32);
+
+function getPresignHmacKey(): Buffer {
+  const seed =
+    cleanEnvValue(process.env.VAULT_SECRET) ||
+    r2Config?.secretAccessKey ||
+    cleanEnvValue(process.env.PAY_PERSONAL_WEBHOOK_SECRET);
+  if (seed) {
+    return crypto.scryptSync(seed, 'assigntrack-r2-presign-v1', 32);
+  }
+  return EPHEMERAL_PRESIGN_SECRET;
+}
+
+interface PendingPresignPayload {
+  scope: 'team' | 'inquiry';
+  fileId: string;
+  storedName: string;
+  r2Key: string;
+  mimeType: string;
+  maxBytes: number;
+  exp: number;
+}
+
+function signPresignToken(payload: PendingPresignPayload): string {
+  const bodyB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString(
+    'base64url'
+  );
+  const sig = crypto
+    .createHmac('sha256', getPresignHmacKey())
+    .update(bodyB64)
+    .digest('base64url');
+  return `${bodyB64}.${sig}`;
+}
+
+function verifyPresignToken(
+  token: string,
+  expected: {
+    scope: 'team' | 'inquiry';
+    fileId: string;
+    storedName: string;
+    r2Key: string;
+  }
+): boolean {
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return false;
+  const [bodyB64, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getPresignHmacKey())
+    .update(bodyB64)
+    .digest('base64url');
+  if (!timingSafeEqualUtf8(sig, expectedSig)) return false;
+  const parsed = decodeBase64UrlJson<PendingPresignPayload>(bodyB64);
+  if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+    return false;
+  }
+  return (
+    parsed.scope === expected.scope &&
+    parsed.fileId === expected.fileId &&
+    parsed.storedName === expected.storedName &&
+    parsed.r2Key === expected.r2Key
+  );
+}
+
+const memoryPendingPresigns = new Map<string, PendingPresignPayload>();
+
+async function savePendingPresignMeta(
+  payload: PendingPresignPayload
+): Promise<void> {
+  memoryPendingPresigns.set(payload.fileId, payload);
+  if (r2Client && r2Config) {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: r2Config.bucket,
+        Key: `meta_pending/${payload.fileId}.json`,
+        Body: JSON.stringify(payload),
+        ContentType: 'application/json',
+      })
+    );
+  }
+}
+
+async function verifyAndConsumePendingPresign(
+  presignToken: unknown,
+  expected: {
+    scope: 'team' | 'inquiry';
+    fileId: string;
+    storedName: string;
+    r2Key: string;
+  }
+): Promise<boolean> {
+  if (typeof presignToken === 'string' && presignToken.trim()) {
+    if (!verifyPresignToken(presignToken, expected)) return false;
+    memoryPendingPresigns.delete(expected.fileId);
+    if (r2Client && r2Config) {
+      r2Client
+        .send(
+          new DeleteObjectCommand({
+            Bucket: r2Config.bucket,
+            Key: `meta_pending/${expected.fileId}.json`,
+          })
+        )
+        .catch(() => undefined);
+    }
+    return true;
+  }
+
+  let pending: PendingPresignPayload | null =
+    memoryPendingPresigns.get(expected.fileId) || null;
+  if (!pending && r2Client && r2Config) {
+    try {
+      const resp = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: `meta_pending/${expected.fileId}.json`,
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      pending = JSON.parse(buf.toString('utf8')) as PendingPresignPayload;
+    } catch {
+      pending = null;
+    }
+  }
+
+  if (!pending || typeof pending.exp !== 'number' || pending.exp < Date.now()) {
+    return false;
+  }
+  const matched =
+    pending.scope === expected.scope &&
+    pending.fileId === expected.fileId &&
+    pending.storedName === expected.storedName &&
+    pending.r2Key === expected.r2Key;
+  if (!matched) return false;
+
+  memoryPendingPresigns.delete(expected.fileId);
+  if (r2Client && r2Config) {
+    r2Client
+      .send(
+        new DeleteObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: `meta_pending/${expected.fileId}.json`,
+        })
+      )
+      .catch(() => undefined);
+  }
+  return true;
+}
+
+function escapeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildLockedImageSvgPreview(
+  originalName: string,
+  sizeBytes: number
+): string {
+  const safeDisplay = escapeXmlEntities(
+    originalName.replace(/[\u2013\u2014]/g, '-').slice(0, 72)
+  );
+  const sizeKb = Math.max(1, Math.round(sizeBytes / 1024)).toLocaleString(
+    'vi-VN'
+  );
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-label="BẢN XEM TRƯỚC - ĐANG KHÓA CHỜ THANH TOÁN">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B2559" />
+      <stop offset="100%" stop-color="#12489B" />
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="640" fill="url(#bg)" rx="20" />
+  <rect width="960" height="640" fill="url(#grid)" rx="20" />
+  <rect x="80" y="96" width="800" height="448" rx="18" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
+  <rect x="230" y="176" width="500" height="44" rx="22" fill="#F5B700" />
+  <text x="480" y="204" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#0B2559">BẢN XEM TRƯỚC - ĐANG KHÓA CHỜ THANH TOÁN</text>
+  <text x="480" y="294" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" fill="#FFFFFF">${safeDisplay}</text>
+  <text x="480" y="338" text-anchor="middle" font-family="monospace" font-size="16" fill="#DBEAFE">Dung lượng tệp gốc: ${sizeKb} KB · Độ phân giải gốc được bảo vệ</text>
+  <text x="480" y="408" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" fill="#E2E8F0">Hoàn tất thanh toán đơn hàng để mở khóa xem và tải ảnh Poster / Infographic chất lượng gốc.</text>
+</svg>`;
+}
+
+const expressIpWindows = new Map<string, number[]>();
+
+function getExpressClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(fwd)
+    ? fwd[0]
+    : typeof fwd === 'string'
+    ? fwd.split(',')[0]
+    : req.ip || req.socket?.remoteAddress || 'unknown';
+  return (raw || 'unknown').trim().slice(0, 80);
+}
+
+function checkExpressIpRateLimit(
+  bucketKey: string,
+  maxHits: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  if (expressIpWindows.size > 5000) {
+    for (const [k, tsList] of expressIpWindows.entries()) {
+      const fresh = tsList.filter((t) => now - t < windowMs);
+      if (fresh.length === 0) expressIpWindows.delete(k);
+      else expressIpWindows.set(k, fresh);
+    }
+  }
+  const prev = expressIpWindows.get(bucketKey) || [];
+  const fresh = prev.filter((t) => now - t < windowMs);
+  if (fresh.length >= maxHits) {
+    expressIpWindows.set(bucketKey, fresh);
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((fresh[0] + windowMs - now) / 1000)
+    );
+    return { allowed: false, retryAfterSec };
+  }
+  fresh.push(now);
+  expressIpWindows.set(bucketKey, fresh);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+let cachedServerSaToken: { token: string; expiresAt: number } = {
+  token: '',
+  expiresAt: 0,
+};
+
+async function getFirestoreServiceAccountToken(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedServerSaToken.token && now < cachedServerSaToken.expiresAt) {
+    return cachedServerSaToken.token;
+  }
+  let clientEmail = cleanEnvValue(process.env.FIREBASE_CLIENT_EMAIL);
+  let privateKey = cleanEnvValue(process.env.FIREBASE_PRIVATE_KEY).replace(
+    /\\n/g,
+    '\n'
+  );
+  const rawSa =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ||
+    '';
+  if (rawSa.trim()) {
+    try {
+      const parsed = JSON.parse(rawSa) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.client_email && parsed.private_key) {
+        clientEmail = parsed.client_email;
+        privateKey = parsed.private_key;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!clientEmail || !privateKey) return null;
+  try {
+    const iat = Math.floor(now / 1000);
+    const exp = iat + 3300;
+    const unsigned = `${Buffer.from(
+      JSON.stringify({ alg: 'RS256', typ: 'JWT' })
+    ).toString('base64url')}.${Buffer.from(
+      JSON.stringify({
+        iss: clientEmail,
+        sub: clientEmail,
+        aud: 'https://oauth2.googleapis.com/token',
+        scope: 'https://www.googleapis.com/auth/datastore',
+        iat,
+        exp,
+      })
+    ).toString('base64url')}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(unsigned);
+    signer.end();
+    const sig = signer.sign(privateKey).toString('base64url');
+    const resp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: `${unsigned}.${sig}`,
+      }).toString(),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) return null;
+    cachedServerSaToken = {
+      token: data.access_token,
+      expiresAt: now + Math.max(60, (data.expires_in || 3600) - 120) * 1000,
+    };
+    return data.access_token;
+  } catch {
+    return null;
+  }
+}
+
 function parseCategory(raw: unknown): FileCategory {
   if (raw === 'turnitin' || raw === 'draft' || raw === 'final') return raw;
   return 'brief';
@@ -1282,9 +1830,10 @@ async function buildTrimmedPdfBuffer(
 export function createApiApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(['/api/ai/generate', '/api/ai/perplexity/agent'], express.json({ limit: '6mb' }));
   app.use(
     express.json({
-      limit: '1mb',
+      limit: '512kb',
       verify: (req, _res, buf) => {
         (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
       },
@@ -1293,6 +1842,7 @@ export function createApiApp(): express.Express {
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Permissions-Policy',
@@ -1304,14 +1854,14 @@ export function createApiApp(): express.Express {
   // Authenticated session role verification (avoids exposing ADMIN_EMAIL in frontend bundle)
   app.post('/api/auth/session-verify', async (req, res) => {
     const verified = await verifyTeamBearerToken(req.headers.authorization);
-    if (!verified.authorized) {
-      res.json({ ok: true, isOwner: false, isRevoked: false });
-      return;
-    }
     res.json({
       ok: true,
-      isOwner: verified.isAdmin,
-      isRevoked: false,
+      authorized: verified.authorized,
+      isAdmin: verified.isAdmin,
+      isOwner: Boolean(verified.isOwner),
+      isRevoked: Boolean(verified.isRevoked),
+      isRemovedLegacy: Boolean(verified.isRemovedLegacy),
+      uid: verified.uid,
     });
   });
 
@@ -1568,23 +2118,23 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
+  function formatTelegramMessagePreview(raw: string, maxChars = 150): string {
+    const normalized = raw
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!normalized) return '';
+    const sliced =
+      normalized.length > maxChars
+        ? `${normalized.slice(0, maxChars - 3).trimEnd()}...`
+        : normalized;
+    return escapeTelegramHtml(sliced);
+  }
+
   app.post('/api/notifications/telegram/client-event', async (req, res) => {
     const cfg = resolveTelegramConfig();
     if (!cfg) {
       res.json({ ok: false, skipped: true });
-      return;
-    }
-
-    const authHeader =
-      typeof req.headers.authorization === 'string' &&
-      req.headers.authorization.startsWith('Bearer ')
-        ? req.headers.authorization.trim()
-        : '';
-    if (!authHeader) {
-      res.status(401).json({
-        ok: false,
-        error: 'Yêu cầu đăng nhập để gửi thông báo sự kiện.',
-      });
       return;
     }
 
@@ -1609,6 +2159,21 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const clientIp = getExpressClientIp(req);
+    const ipGate = checkExpressIpRateLimit(
+      `tg_evt:${clientIp}`,
+      8,
+      5 * 60 * 1000
+    );
+    if (!ipGate.allowed) {
+      res.status(429).json({
+        ok: false,
+        throttled: true,
+        error: 'Gửi sự kiện thông báo quá nhanh. Vui lòng thử lại sau ít phút.',
+      });
+      return;
+    }
+
     // Respect Admin notification toggles stored on server
     const prefs = await getNotificationPrefs();
     if (eventType === 'revision' && !prefs.telegramNotifyRevision) {
@@ -1621,9 +2186,8 @@ export function createApiApp(): express.Express {
     }
 
     const now = Date.now();
-    // Prune stale dedupe entries
     for (const [k, ts] of notifiedRecordIds.entries()) {
-      if (now - ts > 15 * 60 * 1000) notifiedRecordIds.delete(k);
+      if (now - ts > 30 * 60 * 1000) notifiedRecordIds.delete(k);
     }
     const dedupeKey = `${orderCode}:${eventType}:${recordId}`;
     if (notifiedRecordIds.has(dedupeKey)) {
@@ -1643,11 +2207,21 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    // Verify exact Firestore record exists, is fresh (<10 min), and extract authentic content
     let verifiedSenderName = 'Khách hàng';
     let verifiedSummary = '';
     const subCol = eventType === 'revision' ? 'revisions' : 'messages';
     try {
+      const saToken = await getFirestoreServiceAccountToken();
+      const verifiedCaller = await verifyTeamBearerToken(
+        req.headers.authorization
+      );
+      const restHeaders: Record<string, string> = {};
+      if (saToken) {
+        restHeaders.Authorization = `Bearer ${saToken}`;
+      } else if (verifiedCaller.validJwt && verifiedCaller.token) {
+        restHeaders.Authorization = `Bearer ${verifiedCaller.token}`;
+      }
+
       const recordUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
         FIREBASE_PROJECT_ID
       )}/databases/${encodeURIComponent(
@@ -1656,7 +2230,8 @@ export function createApiApp(): express.Express {
         orderCode
       )}/${subCol}/${encodeURIComponent(recordId)}`;
       const recordResp = await fetch(recordUrl, {
-        headers: { Authorization: authHeader },
+        headers: restHeaders,
+        signal: AbortSignal.timeout(6000),
       });
       if (!recordResp.ok) {
         res.status(404).json({ ok: false, error: 'Không tìm thấy bản ghi sự kiện hợp lệ.' });
@@ -1693,21 +2268,22 @@ export function createApiApp(): express.Express {
           return;
         }
         verifiedSenderName = (fields.senderName?.stringValue || 'Khách hàng').slice(0, 60);
-        verifiedSummary = (fields.body?.stringValue || '').slice(0, 600);
+        verifiedSummary = fields.body?.stringValue || '';
       } else {
         const createdMs = Date.parse(fields.createdAt?.stringValue || '');
         if (!Number.isFinite(createdMs) || Math.abs(now - createdMs) > 10 * 60 * 1000) {
           res.status(400).json({ ok: false, error: 'Sự kiện đã quá thời hạn thông báo.' });
           return;
         }
-        verifiedSummary = (fields.message?.stringValue || '').slice(0, 600);
+        verifiedSummary = fields.message?.stringValue || '';
       }
     } catch {
       res.status(502).json({ ok: false, error: 'Không thể xác thực sự kiện với Firestore.' });
       return;
     }
 
-    if (!verifiedSummary) {
+    const messagePreview = formatTelegramMessagePreview(verifiedSummary, 150);
+    if (!messagePreview) {
       res.status(400).json({ ok: false, error: 'Nội dung thông báo trống.' });
       return;
     }
@@ -1720,40 +2296,280 @@ export function createApiApp(): express.Express {
         : `Tin nhắn mới từ khách · Đơn #${orderCode}`;
     const html = [
       `<b>${escapeTelegramHtml(header)}</b>`,
-      `Người gửi: ${escapeTelegramHtml(verifiedSenderName)}`,
-      `Nội dung: ${escapeTelegramHtml(verifiedSummary)}`,
+      `Người gửi: <b>${escapeTelegramHtml(verifiedSenderName)}</b>`,
+      `Nội dung: <i>"${messagePreview}"</i>`,
+      `Mã sự kiện: <code>${escapeTelegramHtml(recordId)}</code>`,
     ].join('\n');
 
     const result = await dispatchTelegramHtml(html);
     res.json({ ok: result.ok });
   });
 
-  app.get('/api/extension/hix-bridge.zip', async (_req, res) => {
-    const extDir = path.resolve(process.cwd(), 'extension', 'hix-bridge');
-    try {
-      const files = await fs.promises.readdir(extDir);
-      const zip = new JSZip();
-      for (const fileName of files) {
-        const fullPath = path.join(extDir, fileName);
-        const stat = await fs.promises.stat(fullPath);
-        if (stat.isFile()) {
-          const content = await fs.promises.readFile(fullPath);
-          zip.file(fileName, content);
-        }
-      }
-      const buffer = await zip.generateAsync({
-        type: 'nodebuffer',
-        compression: 'DEFLATE',
-      });
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="assigntrack-hix-bridge.zip"'
-      );
-      res.send(buffer);
-    } catch {
-      res.status(500).json({ error: 'Không thể đóng gói Chrome Extension.' });
+  app.post('/api/notifications/telegram/new-inquiry', async (req, res) => {
+    const cfg = resolveTelegramConfig();
+    if (!cfg) {
+      res.json({ ok: false, skipped: true });
+      return;
     }
+
+    const inquiryId =
+      typeof req.body?.inquiryId === 'string'
+        ? req.body.inquiryId.trim().slice(0, 128)
+        : '';
+    const inquiryCode =
+      typeof req.body?.inquiryCode === 'string'
+        ? req.body.inquiryCode.trim().toUpperCase().slice(0, 32)
+        : '';
+    let customerName =
+      typeof req.body?.customerName === 'string'
+        ? req.body.customerName.trim().slice(0, 120)
+        : '';
+    let contactInfo =
+      typeof req.body?.contactInfo === 'string'
+        ? req.body.contactInfo.trim().slice(0, 160)
+        : '';
+    let serviceType =
+      typeof req.body?.serviceType === 'string'
+        ? req.body.serviceType.trim().slice(0, 100)
+        : '';
+    let subject =
+      typeof req.body?.subject === 'string'
+        ? req.body.subject.trim().slice(0, 120)
+        : '';
+    let topic =
+      typeof req.body?.topic === 'string'
+        ? req.body.topic.trim().slice(0, 240)
+        : '';
+    let wordCount =
+      typeof req.body?.wordCount === 'number' &&
+      Number.isFinite(req.body.wordCount)
+        ? Math.max(0, Math.round(req.body.wordCount))
+        : 0;
+    let citationStyle =
+      typeof req.body?.citationStyle === 'string'
+        ? req.body.citationStyle.trim().slice(0, 30)
+        : 'APA';
+    let deadlineAt =
+      typeof req.body?.deadlineAt === 'number' &&
+      Number.isFinite(req.body.deadlineAt)
+        ? req.body.deadlineAt
+        : 0;
+    let notes =
+      typeof req.body?.notes === 'string'
+        ? req.body.notes.trim().slice(0, 600)
+        : '';
+    const attachmentNames = Array.isArray(req.body?.attachmentNames)
+      ? req.body.attachmentNames
+          .filter(
+            (n: unknown): n is string =>
+              typeof n === 'string' && n.trim().length > 0
+          )
+          .slice(0, 5)
+          .map((n: string) => n.trim().slice(0, 120))
+      : [];
+
+    if (
+      !inquiryCode ||
+      !/^[A-Z0-9-]{4,32}$/.test(inquiryCode) ||
+      (inquiryId && !/^[a-zA-Z0-9_-]{4,128}$/.test(inquiryId)) ||
+      !customerName ||
+      !contactInfo ||
+      !subject ||
+      !topic
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'Thiếu thông tin bắt buộc của phiếu đăng ký.',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    for (const [k, ts] of notifiedRecordIds.entries()) {
+      if (now - ts > 30 * 60 * 1000) notifiedRecordIds.delete(k);
+    }
+    const dedupeKey = `inq:${inquiryId || inquiryCode}`;
+    if (notifiedRecordIds.has(dedupeKey)) {
+      res.json({ ok: true, deduplicated: true });
+      return;
+    }
+
+    const clientIp = getExpressClientIp(req);
+    const ipGate = checkExpressIpRateLimit(
+      `tg_inq:${clientIp}`,
+      5,
+      10 * 60 * 1000
+    );
+    if (!ipGate.allowed) {
+      res.status(429).json({
+        ok: false,
+        throttled: true,
+        error: 'Gửi phiếu đăng ký quá nhanh. Vui lòng thử lại sau ít phút.',
+      });
+      return;
+    }
+
+    const saToken = await getFirestoreServiceAccountToken();
+    const verifiedCaller = await verifyTeamBearerToken(
+      req.headers.authorization
+    );
+    const adminBearer =
+      saToken ||
+      (verifiedCaller.isAdmin && verifiedCaller.token
+        ? verifiedCaller.token
+        : null);
+
+    if (adminBearer && FIREBASE_PROJECT_ID) {
+      try {
+        type InquiryRestFields = Record<
+          string,
+          { stringValue?: string; integerValue?: string; doubleValue?: number }
+        >;
+        let verifiedFields: InquiryRestFields | null = null;
+
+        if (inquiryId) {
+          const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            FIREBASE_PROJECT_ID
+          )}/databases/${encodeURIComponent(
+            FIRESTORE_DATABASE_ID
+          )}/documents/orderInquiries/${encodeURIComponent(inquiryId)}`;
+          const docResp = await fetch(docUrl, {
+            headers: { Authorization: `Bearer ${adminBearer}` },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!docResp.ok) {
+            res.status(404).json({
+              ok: false,
+              error: 'Không tìm thấy phiếu đăng ký hợp lệ trên Firestore.',
+            });
+            return;
+          }
+          const docJson = (await docResp.json()) as {
+            fields?: InquiryRestFields;
+          };
+          verifiedFields = docJson.fields || null;
+        } else {
+          const queryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            FIREBASE_PROJECT_ID
+          )}/databases/${encodeURIComponent(
+            FIRESTORE_DATABASE_ID
+          )}/documents:runQuery`;
+          const queryResp = await fetch(queryUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminBearer}`,
+            },
+            body: JSON.stringify({
+              structuredQuery: {
+                from: [{ collectionId: 'orderInquiries' }],
+                where: {
+                  fieldFilter: {
+                    field: { fieldPath: 'inquiryCode' },
+                    op: 'EQUAL',
+                    value: { stringValue: inquiryCode },
+                  },
+                },
+                limit: 1,
+              },
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (queryResp.ok) {
+            const rows = (await queryResp.json()) as Array<{
+              document?: { fields?: InquiryRestFields };
+            }>;
+            verifiedFields = rows[0]?.document?.fields || null;
+          }
+        }
+
+        if (
+          !verifiedFields ||
+          verifiedFields.inquiryCode?.stringValue !== inquiryCode ||
+          verifiedFields.status?.stringValue !== 'new'
+        ) {
+          res.status(404).json({
+            ok: false,
+            error: 'Phiếu đăng ký không tồn tại hoặc không hợp lệ trên Firestore.',
+          });
+          return;
+        }
+
+        const createdMs = Date.parse(verifiedFields.createdAt?.stringValue || '');
+        if (
+          !Number.isFinite(createdMs) ||
+          Math.abs(now - createdMs) > 15 * 60 * 1000
+        ) {
+          res.status(400).json({
+            ok: false,
+            error: 'Phiếu đăng ký đã quá thời hạn gửi thông báo mới.',
+          });
+          return;
+        }
+
+        customerName = verifiedFields.customerName?.stringValue || customerName;
+        contactInfo = verifiedFields.contactInfo?.stringValue || contactInfo;
+        serviceType = verifiedFields.serviceType?.stringValue || serviceType;
+        subject = verifiedFields.subject?.stringValue || subject;
+        topic = verifiedFields.topic?.stringValue || topic;
+        notes = verifiedFields.notes?.stringValue ?? notes;
+      } catch {
+        res.status(502).json({
+          ok: false,
+          error: 'Không thể đối chiếu phiếu đăng ký với Firestore.',
+        });
+        return;
+      }
+    }
+
+    notifiedRecordIds.set(dedupeKey, now);
+
+    const deadlineStr =
+      deadlineAt > 0
+        ? new Date(deadlineAt).toLocaleString('vi-VN', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : 'Chưa xác định';
+    const previewSnippet = formatTelegramMessagePreview(notes || topic, 150);
+
+    const lines = [
+      `<b>AssignTrack · ĐƠN ĐĂNG KÝ MỚI (#${escapeTelegramHtml(inquiryCode)})</b>`,
+      `Khách hàng: <b>${escapeTelegramHtml(customerName)}</b>`,
+      `Liên hệ (Zalo/FB): <code>${escapeTelegramHtml(contactInfo)}</code>`,
+      `Dịch vụ: ${escapeTelegramHtml(serviceType || 'Hỗ trợ học thuật')}`,
+      `Môn học: ${escapeTelegramHtml(subject)}`,
+      `Đề tài: ${escapeTelegramHtml(topic)}`,
+      `Độ dài & Chuẩn: ${
+        wordCount > 0 ? `${wordCount.toLocaleString('vi-VN')} từ` : 'Chưa rõ'
+      } · ${escapeTelegramHtml(citationStyle)}`,
+      `Deadline: ${escapeTelegramHtml(deadlineStr)}`,
+    ];
+    if (attachmentNames.length > 0) {
+      lines.push(
+        `Tệp đề bài (${attachmentNames.length}): ${escapeTelegramHtml(
+          attachmentNames.join(', ')
+        )}`
+      );
+    }
+    if (previewSnippet) {
+      lines.push(`Ghi chú khách nhắn: <i>"${previewSnippet}"</i>`);
+    }
+    lines.push(
+      '',
+      'Mở <b>Cổng Admin -&gt; Tab Đơn hàng -&gt; Đơn đăng ký mới</b> để duyệt và tạo đơn trực tiếp.'
+    );
+
+    const result = await dispatchTelegramHtml(lines.join('\n'));
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Upload assignment files or bank QR images (Admin or Active Staff)
@@ -1789,6 +2605,17 @@ export function createApiApp(): express.Express {
         'latin1'
       ).toString('utf8');
       const mimeType = req.file.mimetype || 'application/octet-stream';
+
+      if (
+        !isAllowedUpload(originalName, mimeType) ||
+        !validateUploadMagicBytes(originalName, req.file.buffer.subarray(0, 16))
+      ) {
+        res.status(400).json({
+          error: 'Nội dung tệp tải lên không khớp với định dạng cho phép.',
+        });
+        return;
+      }
+
       const targetR2Key = buildR2ObjectKey(
         storedName,
         orderCode || undefined,
@@ -1818,23 +2645,9 @@ export function createApiApp(): express.Express {
         await saveFileMeta(meta);
       } catch (err) {
         console.error('File upload storage error:', err);
-        const s3Err = err as {
-          name?: string;
-          Code?: string;
-          message?: string;
-          $metadata?: { httpStatusCode?: number };
-        };
-        const errCode = s3Err?.Code || s3Err?.name || '';
-        const httpCode = s3Err?.$metadata?.httpStatusCode;
-        const r2Diag = r2Config
-          ? ` | Host: ${r2Config.endpoint.replace(/^https?:\/\//i, '')} | Bucket: ${r2Config.bucket} | AccessKey: ${r2Config.accessKeyId.length} ký tự (chuẩn 32) | SecretKey: ${r2Config.secretAccessKey.length} ký tự (chuẩn 64)`
-          : '';
-        const safeDetail = errCode
-          ? ` (${errCode}${httpCode ? ` / HTTP ${httpCode}` : ''}${r2Diag})`
-          : '';
         res.status(500).json({
           error: r2Config
-            ? `Không thể lưu tệp lên Cloudflare R2${safeDetail}. Vui lòng kiểm tra cấu hình Bucket/Key.`
+            ? 'Không thể lưu tệp lên bộ nhớ đám mây. Vui lòng thử lại hoặc kiểm tra cấu hình máy chủ.'
             : 'Không thể lưu tệp lên máy chủ.',
         });
         return;
@@ -1907,8 +2720,21 @@ export function createApiApp(): express.Express {
         expiresIn: 300,
       });
 
+      const pendingPayload: PendingPresignPayload = {
+        scope: 'team',
+        fileId,
+        storedName,
+        r2Key: targetR2Key,
+        mimeType,
+        maxBytes: 25 * 1024 * 1024,
+        exp: Date.now() + 15 * 60 * 1000,
+      };
+      const presignToken = signPresignToken(pendingPayload);
+      await savePendingPresignMeta(pendingPayload);
+
       res.json({
         uploadUrl,
+        presignToken,
         fileId,
         storedName,
         fileName,
@@ -1944,7 +2770,6 @@ export function createApiApp(): express.Express {
       typeof req.body?.mimeType === 'string' && req.body.mimeType.trim()
         ? req.body.mimeType.trim()
         : 'application/octet-stream';
-    const sizeBytes = Number(req.body?.sizeBytes) || 0;
     const category = parseCategory(req.body?.category);
     const orderCode = sanitizeOrderCodeForR2(req.body?.orderCode);
     const rawRole = typeof req.body?.versionRole === 'string' ? req.body.versionRole.trim() : '';
@@ -1959,26 +2784,102 @@ export function createApiApp(): express.Express {
       !/^[a-zA-Z0-9_]+$/.test(fileId) ||
       !storedName ||
       path.basename(storedName) !== storedName ||
-      !fileName
+      !fileName ||
+      !isAllowedUpload(fileName, mimeType) ||
+      sanitizeExt(fileName) !== sanitizeExt(storedName)
     ) {
       res.status(400).json({ error: 'Thông tin tệp xác nhận không hợp lệ.' });
       return;
     }
 
+    const lowerKey = explicitR2Key.toLowerCase();
+    if (
+      explicitR2Key.includes('..') ||
+      FORBIDDEN_R2_KEY_PREFIXES.some((p) => lowerKey.startsWith(p)) ||
+      !TEAM_R2_KEY_REGEX.test(explicitR2Key) ||
+      !explicitR2Key.endsWith(`/${storedName}`)
+    ) {
+      res.status(403).json({ error: 'Đường dẫn lưu trữ R2 không hợp lệ.' });
+      return;
+    }
+
+    const existingMeta = await getFileMeta(fileId);
+    if (existingMeta) {
+      res.status(409).json({
+        error: 'Mã tệp đã tồn tại, không cho phép ghi đè.',
+      });
+      return;
+    }
+
+    const validSession = await verifyAndConsumePendingPresign(
+      req.body?.presignToken,
+      {
+        scope: 'team',
+        fileId,
+        storedName,
+        r2Key: explicitR2Key,
+      }
+    );
+    if (!validSession) {
+      res.status(403).json({
+        error: 'Phiên xác nhận tải tệp không hợp lệ hoặc đã hết hạn.',
+      });
+      return;
+    }
+
     try {
-      await r2Client.send(
+      const headResp = await r2Client.send(
         new HeadObjectCommand({
           Bucket: r2Config.bucket,
           Key: explicitR2Key,
         })
       );
 
+      const actualSize = Number(headResp.ContentLength ?? 0);
+      if (actualSize <= 0 || actualSize > 25 * 1024 * 1024) {
+        await r2Client
+          .send(
+            new DeleteObjectCommand({
+              Bucket: r2Config.bucket,
+              Key: explicitR2Key,
+            })
+          )
+          .catch(() => undefined);
+        res.status(413).json({
+          error: 'Kích thước tệp trên bộ nhớ vượt quá giới hạn 25 MB.',
+        });
+        return;
+      }
+
+      const rangeResp = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: explicitR2Key,
+          Range: 'bytes=0-15',
+        })
+      );
+      const headBytes = await streamToBuffer(rangeResp.Body);
+      if (!validateUploadMagicBytes(fileName, headBytes)) {
+        await r2Client
+          .send(
+            new DeleteObjectCommand({
+              Bucket: r2Config.bucket,
+              Key: explicitR2Key,
+            })
+          )
+          .catch(() => undefined);
+        res.status(400).json({
+          error: 'Nội dung tệp tải lên không khớp với định dạng khai báo.',
+        });
+        return;
+      }
+
       const meta: StoredFileMeta = {
         fileId,
         storedName,
         originalName: fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: actualSize,
         isLocked: Boolean(req.body?.isLocked),
         category,
         previewMaxPages: Math.max(
@@ -2001,7 +2902,7 @@ export function createApiApp(): express.Express {
         fileId,
         fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: actualSize,
         url: `/api/files/${fileId}`,
         r2Key: explicitR2Key,
         storageProvider: 'cloudflare-r2',
@@ -2009,7 +2910,7 @@ export function createApiApp(): express.Express {
     } catch (err) {
       console.error('Confirm R2 upload error:', err);
       res.status(404).json({
-        error: 'Không tìm thấy tệp trên Cloudflare R2 để xác nhận.',
+        error: 'Không tìm thấy tệp trên bộ nhớ đám mây để xác nhận.',
       });
     }
   });
@@ -2019,6 +2920,18 @@ export function createApiApp(): express.Express {
     '/api/files/public-inquiry-upload',
     upload.single('file'),
     async (req, res) => {
+      const ipGate = checkExpressIpRateLimit(
+        `pub_up:${getExpressClientIp(req)}`,
+        20,
+        60 * 60 * 1000
+      );
+      if (!ipGate.allowed) {
+        res.status(429).json({
+          error: 'Bạn đã tải quá nhiều tệp trong thời gian ngắn. Vui lòng thử lại sau.',
+        });
+        return;
+      }
+
       if (!req.file) {
         res.status(400).json({ error: 'Không có tệp đề bài nào được gửi lên.' });
         return;
@@ -2030,10 +2943,13 @@ export function createApiApp(): express.Express {
       ).toString('utf8');
       const mimeType = req.file.mimetype || 'application/octet-stream';
 
-      if (!isAllowedUpload(originalName, mimeType)) {
+      if (
+        !isAllowedUpload(originalName, mimeType) ||
+        !validateUploadMagicBytes(originalName, req.file.buffer.subarray(0, 16))
+      ) {
         res.status(400).json({
           error:
-            'Định dạng tệp không được hỗ trợ. Vui lòng chọn PDF, Word, Excel, PowerPoint, ảnh hoặc file nén ZIP.',
+            'Định dạng hoặc nội dung tệp không hợp lệ. Vui lòng chọn PDF, Word, Excel, PowerPoint, ảnh hoặc file nén ZIP.',
         });
         return;
       }
@@ -2096,6 +3012,18 @@ export function createApiApp(): express.Express {
 
   // Public guest direct-to-R2 presigned upload (for brief files > 4.5 MB on Vercel, up to 20 MB)
   app.post('/api/files/public-inquiry-presign', async (req, res) => {
+    const ipGate = checkExpressIpRateLimit(
+      `pub_up:${getExpressClientIp(req)}`,
+      20,
+      60 * 60 * 1000
+    );
+    if (!ipGate.allowed) {
+      res.status(429).json({
+        error: 'Bạn đã tải quá nhiều tệp trong thời gian ngắn. Vui lòng thử lại sau.',
+      });
+      return;
+    }
+
     if (!r2Client || !r2Config) {
       res.status(501).json({
         error: 'Cloudflare R2 chưa được cấu hình cho tải lên trực tiếp.',
@@ -2140,8 +3068,22 @@ export function createApiApp(): express.Express {
       const uploadUrl = await getSignedUrl(r2Client, command, {
         expiresIn: 300,
       });
+
+      const pendingPayload: PendingPresignPayload = {
+        scope: 'inquiry',
+        fileId,
+        storedName,
+        r2Key: targetR2Key,
+        mimeType,
+        maxBytes: 20 * 1024 * 1024,
+        exp: Date.now() + 15 * 60 * 1000,
+      };
+      const presignToken = signPresignToken(pendingPayload);
+      await savePendingPresignMeta(pendingPayload);
+
       res.json({
         uploadUrl,
+        presignToken,
         fileId,
         storedName,
         fileName,
@@ -2176,12 +3118,10 @@ export function createApiApp(): express.Express {
       typeof req.body?.mimeType === 'string' && req.body.mimeType.trim()
         ? req.body.mimeType.trim()
         : 'application/octet-stream';
-    const sizeBytes = Number(req.body?.sizeBytes) || 0;
     const inquiryTag =
       sanitizeOrderCodeForR2(req.body?.inquiryCode) || 'INQUIRY';
     const explicitR2Key =
-      typeof req.body?.r2Key === 'string' &&
-      req.body.r2Key.trim().startsWith('inquiries/')
+      typeof req.body?.r2Key === 'string' && req.body.r2Key.trim()
         ? req.body.r2Key.trim()
         : `inquiries/${inquiryTag}/${storedName}`;
 
@@ -2189,26 +3129,102 @@ export function createApiApp(): express.Express {
       !/^[a-zA-Z0-9_]+$/.test(fileId) ||
       !storedName ||
       path.basename(storedName) !== storedName ||
-      !fileName
+      !fileName ||
+      !isAllowedUpload(fileName, mimeType) ||
+      sanitizeExt(fileName) !== sanitizeExt(storedName)
     ) {
       res.status(400).json({ error: 'Thông tin tệp xác nhận không hợp lệ.' });
       return;
     }
 
+    const lowerKey = explicitR2Key.toLowerCase();
+    if (
+      explicitR2Key.includes('..') ||
+      FORBIDDEN_R2_KEY_PREFIXES.some((p) => lowerKey.startsWith(p)) ||
+      !GUEST_INQUIRY_R2_KEY_REGEX.test(explicitR2Key) ||
+      !explicitR2Key.endsWith(`/${storedName}`)
+    ) {
+      res.status(403).json({ error: 'Đường dẫn lưu trữ R2 không hợp lệ.' });
+      return;
+    }
+
+    const existingMeta = await getFileMeta(fileId);
+    if (existingMeta) {
+      res.status(409).json({
+        error: 'Mã tệp đã tồn tại, không cho phép ghi đè.',
+      });
+      return;
+    }
+
+    const validSession = await verifyAndConsumePendingPresign(
+      req.body?.presignToken,
+      {
+        scope: 'inquiry',
+        fileId,
+        storedName,
+        r2Key: explicitR2Key,
+      }
+    );
+    if (!validSession) {
+      res.status(403).json({
+        error: 'Phiên xác nhận tải tệp đề bài không hợp lệ hoặc đã hết hạn.',
+      });
+      return;
+    }
+
     try {
-      await r2Client.send(
+      const headResp = await r2Client.send(
         new HeadObjectCommand({
           Bucket: r2Config.bucket,
           Key: explicitR2Key,
         })
       );
 
+      const actualSize = Number(headResp.ContentLength ?? 0);
+      if (actualSize <= 0 || actualSize > 25 * 1024 * 1024) {
+        await r2Client
+          .send(
+            new DeleteObjectCommand({
+              Bucket: r2Config.bucket,
+              Key: explicitR2Key,
+            })
+          )
+          .catch(() => undefined);
+        res.status(413).json({
+          error: 'Kích thước tệp đề bài vượt quá giới hạn cho phép.',
+        });
+        return;
+      }
+
+      const rangeResp = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: r2Config.bucket,
+          Key: explicitR2Key,
+          Range: 'bytes=0-15',
+        })
+      );
+      const headBytes = await streamToBuffer(rangeResp.Body);
+      if (!validateUploadMagicBytes(fileName, headBytes)) {
+        await r2Client
+          .send(
+            new DeleteObjectCommand({
+              Bucket: r2Config.bucket,
+              Key: explicitR2Key,
+            })
+          )
+          .catch(() => undefined);
+        res.status(400).json({
+          error: 'Nội dung tệp đề bài không khớp với định dạng khai báo.',
+        });
+        return;
+      }
+
       const meta: StoredFileMeta = {
         fileId,
         storedName,
         originalName: fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: actualSize,
         isLocked: false,
         category: 'brief',
         previewMaxPages: 20,
@@ -2225,7 +3241,7 @@ export function createApiApp(): express.Express {
         fileId,
         fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: actualSize,
         url: `/api/files/${fileId}`,
         r2Key: explicitR2Key,
         storageProvider: 'cloudflare-r2',
@@ -2233,7 +3249,7 @@ export function createApiApp(): express.Express {
     } catch (err) {
       console.error('Public inquiry confirm R2 error:', err);
       res.status(404).json({
-        error: 'Không tìm thấy tệp trên Cloudflare R2 để xác nhận.',
+        error: 'Không tìm thấy tệp trên bộ nhớ đám mây để xác nhận.',
       });
     }
   });
@@ -2334,13 +3350,50 @@ export function createApiApp(): express.Express {
     const isTeamAuthorized = teamAuth.authorized;
 
     try {
+      const MAX_DOCX_XML_BYTES = 15 * 1024 * 1024;
+      const readSafeZipXml = async (
+        entry: JSZip.JSZipObject | null,
+        limitBytes = MAX_DOCX_XML_BYTES
+      ): Promise<string> => {
+        if (!entry) return '';
+        const internalData = (
+          entry as unknown as { _data?: { uncompressedSize?: number } }
+        )._data;
+        if (
+          typeof internalData?.uncompressedSize === 'number' &&
+          (internalData.uncompressedSize < 0 ||
+            internalData.uncompressedSize > limitBytes)
+        ) {
+          const zErr = new Error('DOCX_UNCOMPRESSED_LIMIT') as Error & {
+            code?: string;
+          };
+          zErr.code = 'DOCX_UNCOMPRESSED_LIMIT';
+          throw zErr;
+        }
+        const bytes = await entry.async('uint8array');
+        if (bytes.byteLength > limitBytes) {
+          const zErr = new Error('DOCX_UNCOMPRESSED_LIMIT') as Error & {
+            code?: string;
+          };
+          zErr.code = 'DOCX_UNCOMPRESSED_LIMIT';
+          throw zErr;
+        }
+        return new TextDecoder('utf-8').decode(bytes);
+      };
+
       const zip = await JSZip.loadAsync(fileBuffer);
+      if (Object.keys(zip.files).length > 2000) {
+        res.status(413).json({
+          error: 'Cấu trúc tệp Word vượt quá giới hạn an toàn để xem trước.',
+        });
+        return;
+      }
       const docXmlFile = zip.file('word/document.xml');
       if (!docXmlFile) {
         res.status(422).json({ error: 'Tệp Word (.docx) không hợp lệ.' });
         return;
       }
-      const xml = await docXmlFile.async('string');
+      const xml = await readSafeZipXml(docXmlFile, MAX_DOCX_XML_BYTES);
 
       const decodeXml = (s: string) =>
         s
@@ -2376,7 +3429,10 @@ export function createApiApp(): express.Express {
       };
 
       // Detect document default font family from styles.xml or document.xml
-      const stylesXml = (await zip.file('word/styles.xml')?.async('string')) || '';
+      const stylesXml = await readSafeZipXml(
+        zip.file('word/styles.xml'),
+        4 * 1024 * 1024
+      ).catch(() => '');
       const fontMatch =
         stylesXml.match(/<w:rFonts\b[^>]*w:ascii="([^"]+)"/i) ||
         xml.match(/<w:rFonts\b[^>]*w:ascii="([^"]+)"/i);
@@ -2597,6 +3653,12 @@ export function createApiApp(): express.Express {
         pages: responsePages,
       });
     } catch (err) {
+      if ((err as { code?: string })?.code === 'DOCX_UNCOMPRESSED_LIMIT') {
+        res.status(413).json({
+          error: 'Nội dung giải nén của tệp Word vượt quá giới hạn an toàn 15 MB.',
+        });
+        return;
+      }
       console.error('DOCX preview parse error:', err);
       res.status(500).json({ error: 'Không thể tạo bản xem trước cho tệp Word này.' });
     }
@@ -2652,6 +3714,29 @@ export function createApiApp(): express.Express {
           error:
             'Tài liệu đang khóa tải xuống; chỉ hỗ trợ xem trước PDF, DOCX hoặc Ảnh Poster.',
         });
+        return;
+      }
+
+      if (
+        isImage &&
+        effectiveLocked &&
+        (meta.previewMaxPages || 2) < 999
+      ) {
+        const previewSvg = buildLockedImageSvgPreview(
+          meta.originalName,
+          meta.sizeBytes
+        );
+        res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'"
+        );
+        res.setHeader(
+          'Content-Disposition',
+          'inline; filename="preview-locked.svg"'
+        );
+        res.send(Buffer.from(previewSvg, 'utf8'));
         return;
       }
 
@@ -2727,7 +3812,12 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, configured });
   });
 
-  app.post('/api/ai/keys', requireTeamAuth, async (req, res) => {
+  app.get('/api/ai/keys', requireAdminAuth, async (req, res) => {
+    const configured = await getConfiguredAiProvidersStatus(req);
+    res.json({ ok: true, configured });
+  });
+
+  app.post('/api/ai/keys', requireAdminAuth, async (req, res) => {
     try {
       const allowedProviders: AiProviderKeyName[] = [
         'perplexity',
@@ -2762,9 +3852,9 @@ export function createApiApp(): express.Express {
         }
       }
 
-      const vaultSeal = await saveStoredAiProviderSecrets(next, res);
+      await saveStoredAiProviderSecrets(next, res);
       const configured = await getConfiguredAiProvidersStatus(req);
-      res.json({ ok: true, configured, vaultSeal });
+      res.json({ ok: true, configured });
     } catch (err) {
       res.status(500).json({
         ok: false,
@@ -2776,11 +3866,69 @@ export function createApiApp(): express.Express {
     }
   });
 
+  const ALLOWED_PROVIDER_HOSTS: Record<string, Set<string>> = {
+    perplexity: new Set(['api.perplexity.ai']),
+    gemini: new Set(['generativelanguage.googleapis.com']),
+    openai: new Set(['api.openai.com']),
+    anthropic: new Set(['api.anthropic.com']),
+    custom_openai: new Set([
+      'integrate.api.nvidia.com',
+      'api.openai.com',
+      'openrouter.ai',
+      'api.groq.com',
+      'api.deepseek.com',
+    ]),
+  };
+
+  function resolveSafeAiBaseUrl(
+    provider: string,
+    rawBaseUrl: string,
+    defaultBase: string
+  ): string {
+    const allowed = ALLOWED_PROVIDER_HOSTS[provider];
+    if (!allowed) {
+      const err = new Error(
+        `Nhà cung cấp AI "${provider}" không hợp lệ.`
+      ) as Error & { status?: number };
+      err.status = 400;
+      throw err;
+    }
+    const trimmed = rawBaseUrl.trim();
+    if (!trimmed) return defaultBase.replace(/\/+$/, '');
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      const err = new Error('Đường dẫn baseUrl không hợp lệ.') as Error & {
+        status?: number;
+      };
+      err.status = 400;
+      throw err;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      (parsed.port && parsed.port !== '443') ||
+      parsed.pathname.includes('..') ||
+      !allowed.has(host)
+    ) {
+      const err = new Error(
+        `Tên miền baseUrl "${host}" không nằm trong danh sách HTTPS cho phép của ${provider}.`
+      ) as Error & { status?: number };
+      err.status = 400;
+      throw err;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  }
+
   // Perplexity Orchestrator API: Tier-Aware Model Catalog & Allowlist (GET /orchestrator/v1/models)
   const handlePerplexityModelsCatalog = async (req: Request, res: Response) => {
     const rawKey =
       typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    if (rawKey) {
+    const teamAuth = res.locals.teamAuth as VerifiedTeamResult | undefined;
+    if (rawKey && teamAuth?.isAdmin) {
       const current = await getStoredAiProviderSecrets(req);
       await saveStoredAiProviderSecrets({ ...current, perplexity: rawKey }, res);
     }
@@ -2804,6 +3952,7 @@ export function createApiApp(): express.Express {
           Authorization: `Bearer ${apiKey}`,
           Accept: 'application/json',
         },
+        signal: AbortSignal.timeout(20_000),
       });
       const rawText = await resp.text().catch(() => '');
       let data: Record<string, unknown> = {};
@@ -2898,6 +4047,7 @@ export function createApiApp(): express.Express {
 
     const reqPayload: Record<string, unknown> = {
       input: params.input,
+      max_output_tokens: 4096,
     };
 
     if (params.instructions?.trim()) {
@@ -2943,7 +4093,8 @@ export function createApiApp(): express.Express {
       }
       const client = new PerplexityCtor({
         apiKey: params.apiKey,
-        maxRetries: 2,
+        maxRetries: 1,
+        timeout: 52_000,
       });
       response = (await client.responses.create({
         ...reqPayload,
@@ -2964,6 +4115,7 @@ export function createApiApp(): express.Express {
           Authorization: `Bearer ${params.apiKey}`,
         },
         body: JSON.stringify({ ...reqPayload, stream: false }),
+        signal: AbortSignal.timeout(52_000),
       });
       const rawJson = (await httpResp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!httpResp.ok) {
@@ -3019,7 +4171,8 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/perplexity/agent', requireTeamAuth, async (req, res) => {
     const rawApiKey =
       typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    if (rawApiKey) {
+    const teamAuth = res.locals.teamAuth as VerifiedTeamResult | undefined;
+    if (rawApiKey && teamAuth?.isAdmin) {
       const current = await getStoredAiProviderSecrets(req);
       await saveStoredAiProviderSecrets({ ...current, perplexity: rawApiKey }, res);
     }
@@ -3039,8 +4192,21 @@ export function createApiApp(): express.Express {
         : typeof req.body?.userPrompt === 'string'
         ? req.body.userPrompt.trim()
         : '';
+    const instructionsRaw =
+      typeof req.body?.instructions === 'string'
+        ? req.body.instructions
+        : typeof req.body?.systemPrompt === 'string'
+        ? req.body.systemPrompt
+        : '';
     if (!input) {
       res.status(400).json({ ok: false, error: 'Trường input không được để trống.' });
+      return;
+    }
+    if (input.length > 120_000 || instructionsRaw.length > 120_000) {
+      res.status(413).json({
+        ok: false,
+        error: 'Nội dung prompt hoặc chỉ dẫn vượt quá giới hạn 120.000 ký tự.',
+      });
       return;
     }
 
@@ -3097,10 +4263,19 @@ export function createApiApp(): express.Express {
   // Multi-Provider AI Chatbot Proxy (Perplexity Agent API / Orchestrator, Gemini, OpenAI, Anthropic Claude, Custom OpenAI-Compatible)
   app.post('/api/ai/generate', requireTeamAuth, async (req, res) => {
     const provider =
-      typeof req.body?.provider === 'string' ? req.body.provider.trim() : 'perplexity';
+      typeof req.body?.provider === 'string' && req.body.provider.trim()
+        ? req.body.provider.trim()
+        : 'perplexity';
+    if (!ALLOWED_PROVIDER_HOSTS[provider]) {
+      res.status(400).json({
+        error: `Nhà cung cấp AI "${provider}" không được hỗ trợ.`,
+      });
+      return;
+    }
     const rawApiKey =
       typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    if (rawApiKey) {
+    const teamAuth = res.locals.teamAuth as VerifiedTeamResult | undefined;
+    if (rawApiKey && teamAuth?.isAdmin) {
       const current = await getStoredAiProviderSecrets(req);
       await saveStoredAiProviderSecrets(
         {
@@ -3133,6 +4308,12 @@ export function createApiApp(): express.Express {
       typeof req.body?.temperature === 'number'
         ? Math.max(0, Math.min(1.5, req.body.temperature))
         : 0.4;
+    const requestedMaxTokens =
+      typeof req.body?.maxOutputTokens === 'number' &&
+      Number.isFinite(req.body.maxOutputTokens) &&
+      req.body.maxOutputTokens > 0
+        ? Math.min(8192, Math.round(req.body.maxOutputTokens))
+        : undefined;
 
     if (!apiKey) {
       res.status(400).json({
@@ -3147,14 +4328,24 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    if (systemPrompt.length > 120_000 || userPrompt.length > 120_000) {
+      res.status(413).json({
+        error:
+          'Nội dung systemPrompt hoặc userPrompt vượt quá giới hạn tối đa 120.000 ký tự.',
+      });
+      return;
+    }
+
     try {
       if (provider === 'gemini') {
-        const cleanBase = (
-          baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
-        ).replace(/\/+$/, '');
+        const cleanBase = resolveSafeAiBaseUrl(
+          'gemini',
+          baseUrl,
+          'https://generativelanguage.googleapis.com/v1beta'
+        );
         const url = `${cleanBase}/models/${encodeURIComponent(
           model
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        )}:generateContent`;
 
         const payload: Record<string, unknown> = {
           contents: [
@@ -3165,6 +4356,7 @@ export function createApiApp(): express.Express {
           ],
           generationConfig: {
             temperature,
+            maxOutputTokens: requestedMaxTokens ?? 8192,
           },
         };
         if (systemPrompt.trim()) {
@@ -3175,8 +4367,12 @@ export function createApiApp(): express.Express {
 
         const resp = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(52_000),
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
         if (!resp.ok) {
@@ -3247,6 +4443,7 @@ export function createApiApp(): express.Express {
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(searchPayload),
+          signal: AbortSignal.timeout(15_000),
         });
         const rawJson = (await httpResp.json().catch(() => ({}))) as {
           id?: string;
@@ -3291,8 +4488,15 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const isPerplexityMessagesSchema =
+        provider === 'perplexity' &&
+        (schema === 'messages' ||
+          /\/orchestrator\/?$/i.test(baseUrl) ||
+          /\/messages\/?$/i.test(baseUrl));
+
       const isPerplexityAgentSchema =
         provider === 'perplexity' &&
+        !isPerplexityMessagesSchema &&
         schema !== 'sonar' &&
         !/^sonar/i.test(model);
 
@@ -3377,18 +4581,16 @@ export function createApiApp(): express.Express {
         }
       }
 
-      const isPerplexityMessagesSchema =
-        provider === 'perplexity' &&
-        (schema === 'messages' ||
-          /\/orchestrator\/?$/i.test(baseUrl) ||
-          /\/messages\/?$/i.test(baseUrl));
-
       if (provider === 'anthropic' || isPerplexityMessagesSchema) {
         const defaultMessagesBase =
           provider === 'perplexity'
             ? 'https://api.perplexity.ai/orchestrator'
             : 'https://api.anthropic.com/v1';
-        const cleanBase = (baseUrl || defaultMessagesBase).replace(/\/+$/, '');
+        const cleanBase = resolveSafeAiBaseUrl(
+          provider,
+          baseUrl,
+          defaultMessagesBase
+        );
         const url = cleanBase.endsWith('/messages')
           ? cleanBase
           : cleanBase.endsWith('/v1')
@@ -3397,7 +4599,7 @@ export function createApiApp(): express.Express {
 
         const payload: Record<string, unknown> = {
           model,
-          max_tokens: 8192,
+          max_tokens: requestedMaxTokens ?? 8192,
           temperature,
           messages: [{ role: 'user', content: userPrompt }],
         };
@@ -3418,6 +4620,7 @@ export function createApiApp(): express.Express {
           method: 'POST',
           headers,
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(52_000),
         });
         if (retryAfterHeader) {
           res.setHeader('Retry-After', retryAfterHeader);
@@ -3494,9 +4697,11 @@ export function createApiApp(): express.Express {
         provider === 'perplexity'
           ? 'https://api.perplexity.ai/orchestrator/v1'
           : 'https://api.openai.com/v1';
-      const cleanBase = (baseUrl || defaultBaseByProvider)
-        .replace(/\/+$/, '')
-        .replace(/\/chat\/completions$/i, '');
+      const cleanBase = resolveSafeAiBaseUrl(
+        provider,
+        baseUrl,
+        defaultBaseByProvider
+      ).replace(/\/chat\/completions$/i, '');
 
       let url = '';
       if (provider === 'perplexity') {
@@ -3563,7 +4768,9 @@ export function createApiApp(): express.Express {
           model: resolvedModel,
           messages,
           temperature,
+          max_tokens: requestedMaxTokens ?? 4096,
         }),
+        signal: AbortSignal.timeout(52_000),
       });
       if (retryAfterHeader) {
         res.setHeader('Retry-After', retryAfterHeader);
@@ -3617,7 +4824,7 @@ export function createApiApp(): express.Express {
 
         if (isNvidiaNim && (resp.status === 401 || resp.status === 403)) {
           res.status(resp.status).json({
-            error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Lưu ý: Một API Key NVIDIA NIM tiêu chuẩn có 70 ký tự (bắt đầu bằng "nvapi-" theo sau là 64 ký tự). Key bạn đang nhập có ${apiKey.length} ký tự — hãy kiểm tra xem khi Copy trên build.nvidia.com có bị thiếu vài ký tự ở cuối hoặc Key đã hết hạn không.`,
+            error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Vui lòng kiểm tra lại API Key trong Cài đặt AI.`,
           });
           return;
         }
@@ -3692,17 +4899,43 @@ export function createApiApp(): express.Express {
           : undefined,
       });
     } catch (err) {
-      res.status(502).json({
-        error:
-          err instanceof Error
-            ? `Lỗi kết nối tới API Chatbot: ${err.message}`
-            : 'Không thể kết nối tới máy chủ AI Chatbot.',
+      const errObj = err as { status?: number; name?: string; message?: string };
+      if (errObj?.status === 400) {
+        res.status(400).json({
+          error: errObj.message || 'Yêu cầu AI không hợp lệ.',
+        });
+        return;
+      }
+      const isTimeout =
+        errObj?.name === 'AbortError' ||
+        errObj?.name === 'TimeoutError' ||
+        String(errObj?.message || '').toLowerCase().includes('timeout');
+      res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? `API Chatbot (${provider}) phản hồi quá thời gian cho phép (52 giây).`
+          : err instanceof Error
+          ? `Lỗi kết nối tới API Chatbot: ${err.message}`
+          : 'Không thể kết nối tới máy chủ AI Chatbot.',
       });
     }
   });
 
   // Intermediary Plagiarism (Crossref + OpenAlex + Wikipedia) & AI Forensics Checker
   app.post('/api/check/analyze', async (req, res) => {
+    const ipGate = checkExpressIpRateLimit(
+      `chk:${getExpressClientIp(req)}`,
+      10,
+      10 * 60 * 1000
+    );
+    if (!ipGate.allowed) {
+      res.setHeader('Retry-After', String(ipGate.retryAfterSec));
+      res.status(429).json({
+        error:
+          'Bạn đã sử dụng hết giới hạn 10 lượt kiểm tra trong 10 phút. Vui lòng đợi ít phút rồi thử lại.',
+      });
+      return;
+    }
+
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (text.length < 40) {
       res.status(400).json({
@@ -3893,15 +5126,6 @@ export function createApiApp(): express.Express {
       cfg.codePrefixes
     );
 
-    if (!orderCode) {
-      res.json({
-        success: true,
-        matched: false,
-        message: 'No order code found in transfer content.',
-      });
-      return;
-    }
-
     const txKey = String(
       body.id || body.messageId || body.referenceCode || body.reference_code || `${Date.now()}_${amount}`
     );
@@ -3910,12 +5134,62 @@ export function createApiApp(): express.Express {
       body.transactionDate || body.transaction_date || new Date().toISOString()
     );
 
+    if (!orderCode) {
+      const { recordedUnmatched } = await withLedgerLock(async () => {
+        const store = await getPayPersonalLedgerStore();
+        const alreadyUnmatched = store.unmatchedTransactions.some(
+          (t) => t.txKey === txKey
+        );
+        if (!alreadyUnmatched) {
+          store.unmatchedTransactions.unshift({
+            txKey,
+            amount,
+            gateway,
+            referenceCode,
+            transactionDate,
+            content: content.slice(0, 500),
+            receivedAt: new Date().toISOString(),
+          });
+          store.unmatchedTransactions = store.unmatchedTransactions.slice(0, 50);
+          await savePayPersonalLedgerStore(store);
+        }
+        return { recordedUnmatched: !alreadyUnmatched };
+      });
+
+      if (recordedUnmatched) {
+        const rawPreview = escapeTelegramHtml(
+          content.replace(/[\u2013\u2014]/g, '-').slice(0, 400) ||
+            '(Không có nội dung chuyển khoản)'
+        );
+        await dispatchTelegramHtml(
+          [
+            '<b>PAY PERSONAL · GIAO DỊCH CHƯA KHỚP MÃ ĐƠN</b>',
+            `• Số tiền vừa nhận: <b>+${amount.toLocaleString('vi-VN')} VNĐ</b> (${escapeTelegramHtml(gateway)})`,
+            `• Mã tham chiếu: <code>${escapeTelegramHtml(referenceCode)}</code>`,
+            `• Nội dung chuyển khoản thô: <code>${rawPreview}</code>`,
+            '• Trạng thái: Đã lưu vào sổ <b>unmatchedTransactions</b> trên máy chủ để Admin đối soát thủ công.',
+          ].join('\n')
+        );
+      }
+
+      res.json({
+        success: true,
+        ok: true,
+        matched: false,
+        recordedUnmatched,
+        message:
+          'No order code found in transfer content; saved to unmatchedTransactions.',
+      });
+      return;
+    }
+
     const portalAmounts = await fetchPortalExpectedRemainingVnd(orderCode);
     const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
 
     const { existing, alreadyRecorded, isNowFullyPaid } = await withLedgerLock(
       async () => {
-        const ledger = await getPayPersonalLedger();
+        const store = await getPayPersonalLedgerStore();
+        const ledger = store.orders;
         const current: OrderPaymentLedgerEntry = ledger[orderCode] || {
           orderCode,
           totalReceived: 0,
@@ -3954,7 +5228,8 @@ export function createApiApp(): express.Express {
         current.updatedAt = new Date().toISOString();
 
         ledger[orderCode] = current;
-        await savePayPersonalLedger(ledger);
+        store.orders = ledger;
+        await savePayPersonalLedgerStore(store);
         return { existing: current, alreadyRecorded: seen, isNowFullyPaid: confirmed };
       }
     );
@@ -4065,8 +5340,12 @@ export function createApiApp(): express.Express {
   });
 
   app.get('/api/payments/ledger', requireAdminAuth, async (_req, res) => {
-    const ledger = await getPayPersonalLedger();
-    res.json({ ok: true, ledger });
+    const store = await getPayPersonalLedgerStore();
+    res.json({
+      ok: true,
+      ledger: store.orders,
+      unmatchedTransactions: store.unmatchedTransactions,
+    });
   });
 
   // Multer & upload validation error handler

@@ -13,11 +13,7 @@
     "http://127.0.0.1:3000/*",
     "https://assigntrack.site/*",
     "https://*.assigntrack.site/*",
-    "https://*.run.app/*",
-    "https://*.vercel.app/*",
-    "https://*.pages.dev/*",
-    "https://*.web.app/*",
-    "https://*.firebaseapp.com/*"
+    "https://assignment-dashboard.vercel.app/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -33,11 +29,7 @@
         "http://127.0.0.1:3000/*",
         "https://assigntrack.site/*",
         "https://*.assigntrack.site/*",
-        "https://*.run.app/*",
-        "https://*.vercel.app/*",
-        "https://*.pages.dev/*",
-        "https://*.web.app/*",
-        "https://*.firebaseapp.com/*"
+        "https://assignment-dashboard.vercel.app/*"
       ],
       "js": ["bridge.js"],
       "run_at": "document_idle"

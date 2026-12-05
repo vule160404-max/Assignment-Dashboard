@@ -88,7 +88,7 @@ const SOURCE_BADGE_COLORS = [
   '#059669', // Emerald
   '#DB2777', // Pink
   '#EA580C', // Orange
-  '#4F46E5', // Indigo
+  '#12489B', // Royal Academic Blue
 ];
 
 const POLITE_HEADERS: Record<string, string> =
@@ -172,36 +172,184 @@ function buildTrigrams(tokens: string[]): Set<string> {
   return set;
 }
 
+function collectQuotedSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+
+  // 1. Standard double quotes & guillemets ("...", “...”, «...»)
+  const doubleRe = /"([^"”\n]{10,})"|“([^”\n]{10,})”|«([^»\n]{10,})»/g;
+  let m: RegExpExecArray | null;
+  while ((m = doubleRe.exec(text)) !== null) {
+    const inner = m[1] ?? m[2] ?? m[3] ?? '';
+    if (countWords(inner) >= 4 || inner.trim().length >= 20) {
+      spans.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  // 2. UK / AU Harvard single quotes ('...' / ‘...’ with >= 8 words, ignoring contractions like don't / firm's)
+  const singleRe =
+    /(?:^|(?<=[\s([,:;-]))'(.+?)'(?=$|[\s.,;:!?)\]-])|(?:^|(?<=[\s([,:;-]))‘(.+?)’(?=$|[\s.,;:!?)\]-])/gu;
+  while ((m = singleRe.exec(text)) !== null) {
+    const inner = m[1] ?? m[2] ?? '';
+    if (countWords(inner) >= 8) {
+      spans.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  return spans;
+}
+
 function splitParagraphIntoSentences(paragraph: string): string[] {
-  const placeholder = '__DOT__';
+  const dotPlaceholder = '__DOT__';
+  const qBangPlaceholder = '__QBANG__';
+  const qMarkPlaceholder = '__QMARK__';
   let masked = paragraph.trim();
   if (!masked) return [];
 
+  // Preserve multi-sentence quotations (up to 650 chars) as cohesive quoted units
+  const quoteSpans = collectQuotedSpans(masked);
+  if (quoteSpans.length > 0) {
+    const sorted = [...quoteSpans].sort((a, b) => b[0] - a[0]);
+    for (const [start, end] of sorted) {
+      if (end - start > 650) continue;
+      const segment = masked
+        .slice(start, end)
+        .replace(/\./g, dotPlaceholder)
+        .replace(/!/g, qBangPlaceholder)
+        .replace(/\?/g, qMarkPlaceholder);
+      masked = masked.slice(0, start) + segment + masked.slice(end);
+    }
+  }
+
   for (const pat of PROTECTED_ABBR_PATTERNS) {
-    masked = masked.replace(pat, (m) => m.replace(/\./g, placeholder));
+    masked = masked.replace(pat, (m) => m.replace(/\./g, dotPlaceholder));
   }
   // Protect decimal numbers (e.g. 3.14, 12.5%) and initials (A. B.)
-  masked = masked.replace(/(\d)\.(\d)/g, `$1${placeholder}$2`);
-  masked = masked.replace(/\b([A-Z])\./g, `$1${placeholder}`);
+  masked = masked.replace(/(\d)\.(\d)/g, `$1${dotPlaceholder}$2`);
+  masked = masked.replace(/\b([A-Z])\./g, `$1${dotPlaceholder}`);
 
-  const rawChunks = masked.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ"“(\[])/);
+  const rawChunks = masked.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ"“'‘(\[])/);
   return rawChunks
-    .map((s) => s.replace(new RegExp(placeholder, 'g'), '.').trim())
+    .map((s) =>
+      s
+        .replace(new RegExp(dotPlaceholder, 'g'), '.')
+        .replace(new RegExp(qBangPlaceholder, 'g'), '!')
+        .replace(new RegExp(qMarkPlaceholder, 'g'), '?')
+        .trim()
+    )
     .filter((s) => s.length > 0);
 }
 
 function isReferenceSectionHeading(paragraph: string): boolean {
-  const clean = paragraph.replace(/^#+\s*/, '').trim();
-  return /^(references|bibliography|works\s+cited|reference\s+list|tài\s+liệu\s+tham\s+khảo)(\s*\(.*\))?$/i.test(
+  const clean = paragraph
+    .replace(/^#+\s*/, '')
+    .replace(
+      /^(?:(?:section|chapter|part|phần|mục|chương)\s+)?(?:[ivxlcdm]+|\d+(?:\.\d+)*)[.):\s-]+\s*/i,
+      ''
+    )
+    .replace(/\s*[:.-]+$/, '')
+    .trim();
+  if (!clean || clean.length > 100) return false;
+  return /^(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited|literature\s+cited|academic\s+references|tài\s+liệu\s+tham\s+khảo|danh\s+mục\s+tài\s+liệu\s+tham\s+khảo|nguồn\s+tham\s+khảo|tài\s+liệu\s+trích\s+dẫn)(?:\s*\([^)]{0,40}\))?$/i.test(
     clean
   );
 }
 
+function isAppendixHeading(paragraph: string): boolean {
+  const clean = paragraph
+    .replace(/^#+\s*/, '')
+    .replace(
+      /^(?:(?:section|chapter|part|phần|mục|chương)\s+)?(?:[ivxlcdm]+|\d+(?:\.\d+)*)[.):\s-]+\s*/i,
+      ''
+    )
+    .trim();
+  if (!clean || clean.length > 120 || countWords(clean) > 14) return false;
+  return /^(?:appendix|appendices|annex|annexes|phụ\s+lục|danh\s+mục\s+phụ\s+lục)(?:\b[\sA-Z0-9:.-].*)?$/i.test(
+    clean
+  );
+}
+
+function isLikelyBibliographyEntry(paragraph: string): boolean {
+  const trimmed = paragraph.trim();
+  const wc = countWords(trimmed);
+  if (wc < 5 || wc > 95) return false;
+
+  const startsLikeCitation =
+    /^(?:\[\d{1,3}\]|\d{1,3}[.)])\s+[A-ZÀ-Ỹ]/u.test(trimmed) ||
+    /^[A-ZÀ-Ỹ][\p{L}'’-]{1,35},\s*(?:[A-Z]\.\s*|[A-ZÀ-Ỹ][\p{L}'’-]+)/u.test(
+      trimmed
+    );
+
+  const hasYearMarker =
+    /\(\s*(?:19|20)\d{2}[a-z]?(?:\s*,[^)]{1,24})?\s*\)|\b(?:19|20)\d{2}[a-z]?[.,;)\s]|\(\s*n\.d\.\s*\)/i.test(
+      trimmed
+    );
+  const hasDoiOrUrl =
+    /(?:https?:\/\/|doi:\s*10\.|10\.\d{4,9}\/|available\s+at:|retrieved\s+from|accessed\s+\d|truy\s+cập)/i.test(
+      trimmed
+    );
+  const hasPubMeta =
+    /(?:\bpp?\.\s*\d+\s*[-–]\s*\d+|\bvol\.\s*\d+|\bno\.\s*\d+|\b\d+\(\d+\)\s*,|\bedition\b|\bpress\b|\bpublisher\b|\bnxb\b|\bnhà\s+xuất\s+bản\b|\btạp\s+chí\b)/i.test(
+      trimmed
+    );
+
+  if (startsLikeCitation && (hasYearMarker || hasDoiOrUrl || hasPubMeta)) {
+    return true;
+  }
+  return hasYearMarker && (hasDoiOrUrl || hasPubMeta);
+}
+
+function detectTrailingReferenceParagraphs(paragraphs: string[]): Set<number> {
+  const excluded = new Set<number>();
+  if (paragraphs.length < 4) return excluded;
+  if (paragraphs.some((p) => isReferenceSectionHeading(p))) {
+    return excluded;
+  }
+
+  let tailEnd = paragraphs.length - 1;
+  for (let i = Math.floor(paragraphs.length * 0.4); i < paragraphs.length; i++) {
+    if (isAppendixHeading(paragraphs[i])) {
+      tailEnd = i - 1;
+      break;
+    }
+  }
+  if (tailEnd < 2) return excluded;
+
+  const candidateIndices: number[] = [];
+  let nonRefStreak = 0;
+  const minScanIndex = Math.max(1, Math.floor(paragraphs.length * 0.35));
+
+  for (let idx = tailEnd; idx >= minScanIndex; idx--) {
+    const para = paragraphs[idx];
+    const isShortUrlContinuation =
+      countWords(para) <= 6 && /^(?:https?:\/\/|doi:)/i.test(para.trim());
+    if (isLikelyBibliographyEntry(para) || isShortUrlContinuation) {
+      candidateIndices.push(idx);
+      nonRefStreak = 0;
+    } else {
+      nonRefStreak += 1;
+      if (nonRefStreak >= 1) break;
+    }
+  }
+
+  const realEntries = candidateIndices.filter((i) =>
+    isLikelyBibliographyEntry(paragraphs[i])
+  );
+  if (realEntries.length >= 3) {
+    for (const idx of candidateIndices) {
+      excluded.add(idx);
+    }
+  }
+  return excluded;
+}
+
 function isMostlyQuotedSentence(sentence: string): boolean {
-  const quotedMatches = sentence.match(/["“][^"”]{10,}["”]/g);
-  if (!quotedMatches) return false;
-  const quotedLen = quotedMatches.reduce((sum, q) => sum + q.length, 0);
-  return quotedLen / Math.max(1, sentence.length) >= 0.55;
+  const spans = collectQuotedSpans(sentence);
+  if (spans.length === 0) return false;
+  let coveredChars = 0;
+  for (const [s, e] of spans) {
+    coveredChars += Math.max(0, e - s);
+  }
+  return coveredChars / Math.max(1, sentence.length) >= 0.5;
 }
 
 function reconstructOpenAlexAbstract(
@@ -378,7 +526,7 @@ async function queryWikipediaForSentence(
         const tokens = normalizeWords(corpusText);
         return {
           key: `wiki:${lang}:${item.pageid || title.toLowerCase()}`,
-          title: `${title} — Wikipedia (${lang.toUpperCase()})`,
+          title: `${title} - Wikipedia (${lang.toUpperCase()})`,
           authorOrVenue: `${lang}.wikipedia.org`,
           url: `https://${lang}.wikipedia.org/?curid=${item.pageid || ''}`,
           sourceType: 'internet' as const,
@@ -444,6 +592,9 @@ export async function analyzeDocumentIntegrity(
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
 
+  const trailingRefParagraphs = excludeReferences
+    ? detectTrailingReferenceParagraphs(paragraphs)
+    : new Set<number>();
   let inReferenceSection = false;
   const parsedSentences: AnalyzedSentence[] = [];
   const paragraphSentenceLengths: number[][] = [];
@@ -451,15 +602,42 @@ export async function analyzeDocumentIntegrity(
   paragraphs.forEach((para, pIdx) => {
     if (isReferenceSectionHeading(para)) {
       inReferenceSection = true;
+    } else if (inReferenceSection && isAppendixHeading(para)) {
+      inReferenceSection = false;
     }
 
+    const paraQuoteSpans = excludeQuotes ? collectQuotedSpans(para) : [];
     const sents = splitParagraphIntoSentences(para);
     const lengthsInPara: number[] = [];
+    let searchCursor = 0;
 
     sents.forEach((sentText, sIdx) => {
       const wc = countWords(sentText);
-      const isExcludedRef = excludeReferences && inReferenceSection;
-      const isExcludedQ = excludeQuotes && !isExcludedRef && isMostlyQuotedSentence(sentText);
+      const isExcludedRef =
+        excludeReferences &&
+        (inReferenceSection || trailingRefParagraphs.has(pIdx));
+
+      let isInsideParaMultiSentQuote = false;
+      if (excludeQuotes && !isExcludedRef && paraQuoteSpans.length > 0) {
+        const pos = para.indexOf(sentText, searchCursor);
+        if (pos !== -1) {
+          const sentEnd = pos + sentText.length;
+          searchCursor = pos + 1;
+          let overlap = 0;
+          for (const [qs, qe] of paraQuoteSpans) {
+            const ov = Math.min(sentEnd, qe) - Math.max(pos, qs);
+            if (ov > 0) overlap += ov;
+          }
+          if (overlap / Math.max(1, sentText.length) >= 0.5) {
+            isInsideParaMultiSentQuote = true;
+          }
+        }
+      }
+
+      const isExcludedQ =
+        excludeQuotes &&
+        !isExcludedRef &&
+        (isInsideParaMultiSentQuote || isMostlyQuotedSentence(sentText));
 
       if (!isExcludedRef && !isExcludedQ && wc >= 4) {
         lengthsInPara.push(wc);
@@ -721,7 +899,7 @@ export async function analyzeDocumentIntegrity(
         reasons.push(
           `Độ dài các câu trong đoạn quá đồng đều (độ lệch chuẩn ${pStd.toFixed(
             1
-          )} từ — Burstiness thấp)`
+          )} từ - Burstiness thấp)`
         );
       } else if (pStd >= 8.5) {
         aiScore -= 14;
