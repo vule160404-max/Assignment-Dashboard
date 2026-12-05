@@ -30,8 +30,9 @@ function decodeHtmlEntities(str) {
     .replace(/&quot;/gi, '"')
     .replace(/&#039;/g, "'")
     .replace(/&apos;/gi, "'")
-    .replace(/&ndash;/gi, '–')
-    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '-')
+    .replace(/&mdash;/gi, '-')
+    .replace(/[\u2013\u2014]/g, '-')
     .replace(/&rsquo;/gi, '’')
     .replace(/&lsquo;/gi, '‘')
     .replace(/&rdquo;/gi, '”')
@@ -53,7 +54,7 @@ function stripTags(html) {
 function normalizeUrlForFetch(rawUrl) {
   let clean = decodeHtmlEntities(rawUrl).trim();
   // Keep original query or try canonical without Jetpack proxy first if possible
-  const jetpackMatch = clean.match(/^https?:\/\/i\d\.wp\.com\/(drnhanh\.com\/[^?#]+)/i);
+  const jetpackMatch = clean.match(/^https?:\/\/i\d\.wp\.com\/([^/?#]+\/[^?#]+)/i);
   if (jetpackMatch) {
     return {
       primary: `https://${jetpackMatch[1]}`,
@@ -239,13 +240,23 @@ async function main() {
   await fs.mkdir(MEDIA_DIR, { recursive: true });
   await fs.mkdir(ARTICLES_DIR, { recursive: true });
 
-  console.log('1. Fetching all sample posts from drnhanh.com WP REST API...');
+  const sourceWpApi = String(process.env.SAMPLE_SOURCE_WP_API || '').trim();
+  if (!sourceWpApi) {
+    throw new Error(
+      'Missing SAMPLE_SOURCE_WP_API environment variable (expected WordPress REST endpoint for sample posts).'
+    );
+  }
+
+  console.log('1. Fetching all sample posts from SAMPLE_SOURCE_WP_API...');
   const rawPosts = [];
   for (let page = 1; page <= 5; page++) {
-    const res = await fetch(
-      `https://drnhanh.com/wp-json/wp/v2/sample?per_page=50&page=${page}&_embed=1`,
-      { headers: { 'User-Agent': 'Mozilla/5.0' } }
-    );
+    const endpointUrl = new URL(sourceWpApi);
+    endpointUrl.searchParams.set('per_page', '50');
+    endpointUrl.searchParams.set('page', String(page));
+    endpointUrl.searchParams.set('_embed', '1');
+    const res = await fetch(endpointUrl.toString(), {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
     if (!res.ok) {
       if (res.status === 400) break;
       throw new Error(`WP API failed on page ${page}: ${res.status}`);

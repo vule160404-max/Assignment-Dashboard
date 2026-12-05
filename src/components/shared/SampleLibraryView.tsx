@@ -51,7 +51,24 @@ const ITEMS_PER_PAGE = 10;
 const FEATURED_SCHOOL_LIMIT = 7;
 
 type AttachmentFilter = 'all' | 'tables' | 'images' | 'appendix' | 'references';
+type GradeFilter = 'all' | 'HD' | 'DI' | 'CR';
 type SortMode = 'default' | 'longest' | 'richest';
+
+const GRADE_PRIORITY: Record<string, number> = {
+  HD: 3,
+  DI: 2,
+  CR: 1,
+};
+
+function compareSampleRepresentative(
+  a: SampleCatalogItem,
+  b: SampleCatalogItem
+): number {
+  const rankA = GRADE_PRIORITY[(a.gradeLabel || 'HD').toUpperCase()] || 0;
+  const rankB = GRADE_PRIORITY[(b.gradeLabel || 'HD').toUpperCase()] || 0;
+  if (rankA !== rankB) return rankA - rankB;
+  return (a.wordCount || 0) - (b.wordCount || 0);
+}
 
 function buildPaginationWindow(current: number, total: number): Array<number | 'ellipsis'> {
   if (total <= 7) {
@@ -107,6 +124,7 @@ export function SampleLibraryView({
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [majorFilter, setMajorFilter] = useState<string>('all');
   const [countryFilter, setCountryFilter] = useState<string>('all');
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
   const [attachmentFilter, setAttachmentFilter] = useState<AttachmentFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [currentPage, setCurrentPage] = useState(1);
@@ -150,11 +168,14 @@ export function SampleLibraryView({
   useEffect(() => {
     if (!pendingCourseCode || items.length === 0) return;
     const upper = pendingCourseCode.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-    const matched = items.find(
+    const candidates = items.filter(
       (i) => i.courseCode.replace(/[^A-Z0-9]/gi, '').toUpperCase() === upper
     );
-    if (matched) {
-      setSelectedSlug(matched.slug);
+    if (candidates.length > 0) {
+      const best = [...candidates].sort((a, b) =>
+        compareSampleRepresentative(b, a)
+      )[0];
+      setSelectedSlug(best.slug);
     } else {
       setSearchQuery(pendingCourseCode);
     }
@@ -277,24 +298,27 @@ export function SampleLibraryView({
     [schools]
   );
 
-  // Unique course-code sniper chips
+  // Unique course-code sniper chips (selecting best representative per course code)
   const sniperCourseCodes = useMemo(() => {
-    const seen = new Set<string>();
-    const result: Array<{ code: string; slug: string; school: string; title: string }> = [];
+    const bestByCode = new Map<string, SampleCatalogItem>();
     for (const item of items) {
       if (!item.courseCode) continue;
       if (schoolFilter !== 'all' && item.school !== schoolFilter) continue;
-      const upper = item.courseCode.toUpperCase();
-      if (seen.has(upper)) continue;
-      seen.add(upper);
-      result.push({
+      const upper = item.courseCode.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (!upper) continue;
+      const existing = bestByCode.get(upper);
+      if (!existing || compareSampleRepresentative(item, existing) > 0) {
+        bestByCode.set(upper, item);
+      }
+    }
+    return Array.from(bestByCode.values())
+      .slice(0, 16)
+      .map((item) => ({
         code: item.courseCode,
         slug: item.slug,
         school: getShortSchoolName(item.school),
         title: item.title,
-      });
-    }
-    return result.slice(0, 16);
+      }));
   }, [items, schoolFilter]);
 
   const majors = useMemo(() => {
@@ -327,6 +351,10 @@ export function SampleLibraryView({
       if (schoolFilter !== 'all' && item.school !== schoolFilter) return false;
       if (majorFilter !== 'all' && item.major !== majorFilter) return false;
       if (countryFilter !== 'all' && item.country !== countryFilter) return false;
+      if (gradeFilter !== 'all') {
+        const normalizedGrade = (item.gradeLabel || 'HD').toUpperCase();
+        if (normalizedGrade !== gradeFilter) return false;
+      }
       if (attachmentFilter === 'tables' && item.tableCount === 0) return false;
       if (attachmentFilter === 'images' && item.imageCount === 0) return false;
       if (attachmentFilter === 'appendix' && !item.hasAppendix) return false;
@@ -366,6 +394,7 @@ export function SampleLibraryView({
     schoolFilter,
     majorFilter,
     countryFilter,
+    gradeFilter,
     attachmentFilter,
     sortMode,
   ]);
@@ -375,6 +404,7 @@ export function SampleLibraryView({
     schoolFilter !== 'all' ||
     majorFilter !== 'all' ||
     countryFilter !== 'all' ||
+    gradeFilter !== 'all' ||
     attachmentFilter !== 'all' ||
     sortMode !== 'default';
 
@@ -383,6 +413,7 @@ export function SampleLibraryView({
     setSchoolFilter('all');
     setMajorFilter('all');
     setCountryFilter('all');
+    setGradeFilter('all');
     setAttachmentFilter('all');
     setSortMode('default');
     setCurrentPage(1);
@@ -834,6 +865,21 @@ export function SampleLibraryView({
                       {m.name} ({m.count})
                     </option>
                   ))}
+                </select>
+
+                <select
+                  value={gradeFilter}
+                  onChange={(e) => {
+                    setGradeFilter(e.target.value as GradeFilter);
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Lọc theo bậc điểm"
+                  className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 font-medium text-slate-700 focus:outline-none focus:border-[#12489B]"
+                >
+                  <option value="all">Tất cả bậc điểm</option>
+                  <option value="HD">HD (80%+)</option>
+                  <option value="DI">DI (70-79%)</option>
+                  <option value="CR">CR (60-69%)</option>
                 </select>
 
                 <select

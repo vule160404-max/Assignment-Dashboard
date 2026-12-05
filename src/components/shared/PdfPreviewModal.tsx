@@ -1,9 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
-import { Download, ExternalLink, Eye, Lock, X } from 'lucide-react';
-import { getSafeExternalUrl } from '../../lib/utils';
+import { AlertTriangle, Check, Copy, Download, ExternalLink, Eye, Lock, X } from 'lucide-react';
+import { copyTextToClipboard, getSafeExternalUrl } from '../../lib/utils';
 import { getAdminAuthHeaders } from '../../services/firestoreService';
 import { AttachmentItem } from '../../types/domain';
+
+export function isInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Zalo|FBAN|FBAV|Messenger|Instagram|Line/i.test(
+    navigator.userAgent || ''
+  );
+}
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -14,6 +22,8 @@ interface PdfPreviewModalProps {
   attachment: AttachmentItem | null;
   isFullyPaid: boolean;
   isAdmin: boolean;
+  orderCode?: string;
+  onToast?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -69,6 +79,8 @@ export function PdfPreviewModal({
   attachment,
   isFullyPaid,
   isAdmin,
+  orderCode,
+  onToast,
   onClose,
 }: PdfPreviewModalProps) {
   const [pages, setPages] = useState<RenderedPage[]>([]);
@@ -78,6 +90,8 @@ export function PdfPreviewModal({
   const [imageObjectUrl, setImageObjectUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [copiedLookupLink, setCopiedLookupLink] = useState(false);
+  const inAppBrowser = useMemo(() => !isAdmin && isInAppWebView(), [isAdmin]);
 
   const isPaymentLockedForViewer =
     !isAdmin && Boolean(attachment?.isPaymentLocked) && !isFullyPaid;
@@ -334,9 +348,23 @@ export function PdfPreviewModal({
     };
   }, [attachment, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isClearPreviewUnlocked, isTurnitinCappedForViewer]);
 
-  if (!attachment) return null;
+  if (!attachment || typeof document === 'undefined') return null;
 
   const canDownload = isAdmin || !attachment.isPaymentLocked || isFullyPaid;
+
+  const handleCopyLookupUrl = async () => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://assigntrack.site';
+    const lookupUrl = orderCode
+      ? `${origin}/tra-cuu?code=${encodeURIComponent(orderCode)}`
+      : `${origin}/tra-cuu`;
+    const ok = await copyTextToClipboard(lookupUrl);
+    if (ok) {
+      setCopiedLookupLink(true);
+      onToast?.('Đã sao chép link tra cứu! Hãy mở Safari / Chrome và dán link để tải tệp.');
+      window.setTimeout(() => setCopiedLookupLink(false), 2200);
+    }
+  };
 
   const handleDownload = async () => {
     if (!canDownload) return;
@@ -396,7 +424,7 @@ export function PdfPreviewModal({
 
   const hiddenPagesCount = Math.max(0, originalTotalPages - pages.length);
 
-  return (
+  const modalNode = (
     <div
       role="dialog"
       aria-modal="true"
@@ -451,6 +479,33 @@ export function PdfPreviewModal({
             </button>
           </div>
         </div>
+
+        {inAppBrowser && (
+          <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="flex items-start gap-2 leading-snug">
+              <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+              <span>
+                Đang mở trong trình duyệt ứng dụng (Zalo / Messenger). Hãy bấm nút{' '}
+                <strong>...</strong> góc trên chọn{' '}
+                <strong>&quot;Mở bằng Safari / Chrome&quot;</strong> để tải tệp{' '}
+                <code className="font-mono">.docx</code> /{' '}
+                <code className="font-mono">.pdf</code> không bị chặn.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyLookupUrl()}
+              className="btn-press self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-[#0B2559] font-semibold hover:bg-amber-100/60 whitespace-nowrap shrink-0"
+            >
+              {copiedLookupLink ? (
+                <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[#12489B]" />
+              )}
+              <span>{copiedLookupLink ? 'Đã sao chép link' : 'Sao chép link tra cứu'}</span>
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-5 bg-zinc-100/90 space-y-5">
           {isPdf && loading && (
@@ -881,4 +936,6 @@ export function PdfPreviewModal({
       </div>
     </div>
   );
+
+  return createPortal(modalNode, document.body);
 }

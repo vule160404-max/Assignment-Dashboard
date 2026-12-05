@@ -401,6 +401,30 @@ async function main() {
   }
 
   // 4. Generate Individual Course-Code Sniper Pages (dist/samples/<slug>/index.html)
+  // Pre-select the single best representative sample per courseCode (HD > DI > CR, then highest wordCount)
+  const GRADE_PRIORITY = { HD: 3, DI: 2, CR: 1 };
+  const compareCourseRepresentative = (cand, best) => {
+    const candRank =
+      GRADE_PRIORITY[String(cand.gradeLabel || 'HD').toUpperCase()] || 0;
+    const bestRank =
+      GRADE_PRIORITY[String(best.gradeLabel || 'HD').toUpperCase()] || 0;
+    if (candRank !== bestRank) return candRank - bestRank;
+    return Number(cand.wordCount || 0) - Number(best.wordCount || 0);
+  };
+
+  const bestSlugByCourseCode = new Map();
+  for (const item of uniqueItems) {
+    if (!item.courseCode) continue;
+    const cleanCodeLower = String(item.courseCode)
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase();
+    if (!cleanCodeLower) continue;
+    const existingBest = bestSlugByCourseCode.get(cleanCodeLower);
+    if (!existingBest || compareCourseRepresentative(item, existingBest) > 0) {
+      bestSlugByCourseCode.set(cleanCodeLower, item);
+    }
+  }
+
   let generatedSampleCount = 0;
   for (const item of uniqueItems) {
     const articlePath = path.join(SAMPLES_PUBLIC_DIR, 'articles', `${item.slug}.json`);
@@ -577,12 +601,15 @@ async function main() {
     await fs.writeFile(path.join(outSampleDir, 'index.html'), pageHtml, 'utf8');
     generatedSampleCount++;
 
-    // Also generate ultra-clean /course/<courseCode> static entry (canonicalized to /samples/<slug>)
+    // Also generate ultra-clean /course/<courseCode> static entry for the best representative only
     if (item.courseCode) {
       const cleanCodeLower = String(item.courseCode)
         .replace(/[^a-zA-Z0-9]/g, '')
         .toLowerCase();
-      if (cleanCodeLower) {
+      if (
+        cleanCodeLower &&
+        bestSlugByCourseCode.get(cleanCodeLower)?.slug === item.slug
+      ) {
         const courseAliasDir = path.join(DIST_DIR, 'course', cleanCodeLower);
         await fs.mkdir(courseAliasDir, { recursive: true });
         await fs.writeFile(path.join(courseAliasDir, 'index.html'), pageHtml, 'utf8');
