@@ -992,12 +992,12 @@ export function HeroWorkspacePreview({
                       </div>
 
                       {/* Editorial Harvard References (Newsreader Hanging Indent, 1.5px Left Hairline, Zero Boxes) */}
-                      <div className="pt-3 border-t border-[#E6EEF8] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="font-serif text-[14.5px] font-semibold tracking-[-0.01em] text-[#0F172A]">
+                      <div className="pt-3 border-t border-[#E6EEF8] space-y-2 font-['Newsreader',Georgia,serif]">
+                        <div className="flex items-center justify-between gap-2 font-['Newsreader',Georgia,serif]">
+                          <h4 className="font-['Newsreader',Georgia,serif] text-[14.5px] font-semibold tracking-[-0.01em] text-[#0F172A]">
                             {currentSample.referencesHeading}
                           </h4>
-                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F766E]">
+                          <span className="inline-flex items-center gap-1 font-sans text-[10.5px] font-medium text-[#0F766E]">
                             <CircleVerifySvg className="w-3 h-3 shrink-0" />
                             <span>
                               {currentSample.lang === 'vi'
@@ -1007,15 +1007,17 @@ export function HeroWorkspacePreview({
                           </span>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-col gap-1.5 font-['Newsreader',Georgia,serif]">
                           {currentSample.references.map((ref) => {
                             const isLit = highlightedRefId === ref.id;
                             return (
                               <div
                                 key={ref.id}
                                 onClick={() => setHighlightedRefId(ref.id)}
-                                className={`ref-harvard cursor-pointer ${
-                                  isLit ? 'ref-harvard-lit' : ''
+                                className={`font-['Newsreader',Georgia,serif] text-[12.6px] leading-[1.56] pl-5 -indent-3.5 border-l-[1.5px] transition-[color,border-color] duration-200 cursor-pointer ${
+                                  isLit
+                                    ? 'text-[#0F172A] border-l-[#12489B]'
+                                    : 'text-[#52627A] border-l-transparent hover:text-[#1E293B]'
                                 }`}
                               >
                                 <span>{ref.authorsYear}</span>

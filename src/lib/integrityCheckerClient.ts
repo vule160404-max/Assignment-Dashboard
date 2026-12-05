@@ -6,6 +6,7 @@ import {
   type IntegrityCheckOptions,
   type MatchedSourceItem,
 } from '../../server/integrityAnalyzer';
+import { getSafeExternalUrl } from './utils';
 
 export type {
   AnalyzedSentence,
@@ -135,8 +136,16 @@ export function openPrintableIntegrityReport(
   const sourcesRows =
     report.sources.length > 0
       ? report.sources
-          .map(
-            (src) => `
+          .map((src) => {
+            const safeUrl = getSafeExternalUrl(src.url);
+            const safeLinkHtml = safeUrl
+              ? ` · <a href="${escapeHtml(
+                  safeUrl
+                )}" target="_blank" rel="noopener noreferrer" style="color:#12489B;">${escapeHtml(
+                  safeUrl
+                )}</a>`
+              : '';
+            return `
           <tr>
             <td style="padding:8px 10px;border-bottom:1px solid #e4e4e7;">
               <span style="display:inline-block;background:${src.badgeColor};color:#fff;font-weight:700;font-size:11px;padding:2px 6px;border-radius:4px;">${src.id}</span>
@@ -147,15 +156,13 @@ export function openPrintableIntegrityReport(
               )}</div>
               <div style="font-size:11px;color:#64748b;margin-top:2px;">${escapeHtml(
                 src.authorOrVenue
-              )}${src.year ? ` (${escapeHtml(src.year)})` : ''} · <a href="${escapeHtml(
-              src.url
-            )}" style="color:#12489B;">${escapeHtml(src.url)}</a></div>
+              )}${src.year ? ` (${escapeHtml(src.year)})` : ''}${safeLinkHtml}</div>
             </td>
             <td style="padding:8px 10px;border-bottom:1px solid #e4e4e7;text-align:right;font-family:monospace;font-weight:700;color:#0f172a;">
               ${src.similarityPercent}%
             </td>
-          </tr>`
-          )
+          </tr>`;
+          })
           .join('')
       : `<tr><td colspan="3" style="padding:14px;text-align:center;color:#64748b;font-size:12px;">Không phát hiện nguồn trùng lặp đáng kể trong cơ sở dữ liệu Crossref, OpenAlex & Internet.</td></tr>`;
 

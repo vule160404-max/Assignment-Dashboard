@@ -23,6 +23,7 @@ import {
   runIntegrityCheck,
 } from '../../lib/integrityCheckerClient';
 import { countWords, parseDocxFile } from '../../lib/wordHumanizer';
+import { getSafeExternalUrl } from '../../lib/utils';
 
 interface ClientIntegrityCheckerViewProps {
   onToast: (msg: string) => void;
@@ -1089,16 +1090,21 @@ export function ClientIntegrityCheckerView({
                                 · {src.matchedWordCount} từ (
                                 {src.matchedSentenceCount} câu)
                               </span>
-                              <a
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 font-semibold text-[#12489B] hover:underline shrink-0"
-                              >
-                                <span>Xem nguồn</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
+                              {(() => {
+                                const safeSrcUrl = getSafeExternalUrl(src.url);
+                                return safeSrcUrl ? (
+                                  <a
+                                    href={safeSrcUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 font-semibold text-[#12489B] hover:underline shrink-0"
+                                  >
+                                    <span>Xem nguồn</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                ) : null;
+                              })()}
                             </div>
                           </div>
                         );

@@ -69,6 +69,14 @@ export function getSchoolHubUrl(schoolName: string): string {
   return `${SITE_ORIGIN}${getSchoolHubPath(schoolName)}`;
 }
 
+function safeDecodeURIComponent(val: string): string {
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return val;
+  }
+}
+
 export function parseSampleRouteFromLocation(loc: Location = window.location): SampleRouteState {
   const pathname = loc.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(loc.search);
@@ -76,7 +84,7 @@ export function parseSampleRouteFromLocation(loc: Location = window.location): S
   // Clean path: /samples/<slug>
   const sampleMatch = pathname.match(/^\/samples\/([^/]+)$/i);
   if (sampleMatch) {
-    const slug = decodeURIComponent(sampleMatch[1]);
+    const slug = safeDecodeURIComponent(sampleMatch[1]);
     if (slug && !['articles', 'logos', 'media', 'index.json'].includes(slug.toLowerCase())) {
       return {
         isSamplesRoute: true,
@@ -90,7 +98,7 @@ export function parseSampleRouteFromLocation(loc: Location = window.location): S
   // Clean short alias: /course/<course-code>
   const courseMatch = pathname.match(/^\/course\/([^/]+)$/i);
   if (courseMatch) {
-    const code = decodeURIComponent(courseMatch[1]).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const code = safeDecodeURIComponent(courseMatch[1]).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
     if (code) {
       return {
         isSamplesRoute: true,
@@ -104,7 +112,7 @@ export function parseSampleRouteFromLocation(loc: Location = window.location): S
   // Clean path: /uni/<school-slug>
   const uniMatch = pathname.match(/^\/uni\/([^/]+)$/i);
   if (uniMatch) {
-    const schoolSlug = decodeURIComponent(uniMatch[1]).toLowerCase();
+    const schoolSlug = safeDecodeURIComponent(uniMatch[1]).toLowerCase();
     if (schoolSlug) {
       return {
         isSamplesRoute: true,
