@@ -82,7 +82,7 @@ export function QuickOrderModal({
               </span>
               <span className="inline-flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-amber-300" />
-                Cứu bài gấp 12h–24h
+                Cứu bài gấp 12h-24h
               </span>
               <span className="inline-flex items-center gap-1">
                 <FileText className="w-3.5 h-3.5 text-emerald-300" />
@@ -95,7 +95,7 @@ export function QuickOrderModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng cửa sổ đặt bài"
-            title="Đóng (ESC) — quay lại ngay trang đang xem"
+            title="Đóng (ESC) · quay lại ngay trang đang xem"
             className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold shrink-0 transition-colors"
           >
             <span>Đóng</span>

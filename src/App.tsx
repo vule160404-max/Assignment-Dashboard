@@ -334,7 +334,7 @@ export default function App() {
         setRoleGatePage(page);
         persistPortalMode('select', { page });
       }}
-      onSelectClient={(options) => handleSwitchToClient(undefined, options)}
+      onSelectClient={(options) => handleSwitchToClient(options?.code, options)}
       onSelectAdmin={handleSwitchToAdmin}
     />
   );

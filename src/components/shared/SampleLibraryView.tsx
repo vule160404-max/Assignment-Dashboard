@@ -231,7 +231,7 @@ export function SampleLibraryView({
         )
       ).slice(0, 6);
       syncDocumentSeoMeta({
-        title: `Bài Mẫu Assignment ${schoolFilter} (${shortUni}) — ${uniCount} Mã Môn Chuẩn HD | AssignTrack`,
+        title: `Bài Mẫu Assignment ${schoolFilter} (${shortUni}) · ${uniCount} Mã Môn Chuẩn HD | AssignTrack`,
         description: `Tổng hợp ${uniCount} bài mẫu Assignment, Essay, Report đạt HD/DI tại ${schoolFilter}${
           uniCodes.length > 0 ? ` (gồm mã môn ${uniCodes.join(', ')})` : ''
         }. Xem phân tích Rubric và đặt bài viết mới độc bản 0% Turnitin & AI.`,
@@ -456,7 +456,7 @@ export function SampleLibraryView({
 
   return (
     <div className="bg-[#F6F8FC] min-h-[calc(100vh-4rem)] pb-20">
-      {/* Split Editorial Academic Header — Deep Midnight Navy + Architectural 2x2 Ledger */}
+      {/* Split Editorial Academic Header: Deep Midnight Navy + Architectural 2x2 Ledger */}
       <section className="relative overflow-hidden bg-[#081C44] text-white border-b border-white/10">
         <div
           aria-hidden="true"
@@ -795,7 +795,7 @@ export function SampleLibraryView({
                             handleOpenSample(entry.slug);
                           }
                         }}
-                        title={`${entry.code} — ${entry.title}`}
+                        title={`${entry.code} · ${entry.title}`}
                         className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-[#0B2559] border border-slate-200/90 hover:border-[#0B2559] text-[11.5px] font-mono font-semibold text-slate-800 hover:text-white transition-colors"
                       >
                         <span>{entry.code}</span>

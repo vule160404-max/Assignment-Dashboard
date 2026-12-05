@@ -179,7 +179,7 @@ export function SampleReaderView({
               '@type': 'ListItem',
               position: 4,
               name: currentMeta.courseCode
-                ? `${currentMeta.courseCode} — ${currentMeta.title}`
+                ? `${currentMeta.courseCode} · ${currentMeta.title}`
                 : currentMeta.title,
               item: canonicalUrl,
             },
@@ -352,8 +352,8 @@ export function SampleReaderView({
   return (
     <div className="bg-[#F4F7FB] min-h-[calc(100vh-4rem)] pb-16">
       {/* Top Reader Breadcrumb & Controls Bar */}
-      <div className="bg-white border-b border-slate-200/90 sticky top-16 z-20">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+      <div className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-[68px] z-20">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
           <a
             href="/samples"
             onClick={(e) => {
@@ -617,7 +617,7 @@ export function SampleReaderView({
                   <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-snug">
                     {currentMeta.courseCode &&
                     !currentMeta.title.toUpperCase().includes(currentMeta.courseCode.toUpperCase())
-                      ? `${currentMeta.courseCode} – ${currentMeta.title}`
+                      ? `${currentMeta.courseCode} · ${currentMeta.title}`
                       : currentMeta.title}
                   </h1>
 
@@ -721,7 +721,7 @@ export function SampleReaderView({
                     <span className="font-bold">Cảnh báo Turnitin Repository:</span> Bài mẫu{' '}
                     <span className="font-mono font-bold">{courseBadgeText}</span> này đã lưu vết
                     trên kho đối chiếu học thuật quốc tế. Nộp lại hoặc tự viết đè lên khung cũ sẽ
-                    báo trùng lặp <span className="font-bold">75% – 100%</span>.
+                    báo trùng lặp <span className="font-bold">75% - 100%</span>.
                   </div>
                 </div>
               </div>
@@ -770,7 +770,7 @@ export function SampleReaderView({
                   {!isFullUnlocked && slicedPreview.lockedWordCount > 0 && (
                     <div
                       id="sniper-unlock-gate"
-                      className={`seo-paywall-locked relative mt-2 rounded-3xl overflow-hidden border transition-all duration-300 ${
+                      className={`seo-paywall-locked relative mt-2 rounded-3xl overflow-hidden border transition-[border-color,box-shadow] duration-300 ${
                         gatePulse
                           ? 'border-[#F59E0B] ring-4 ring-amber-300/40'
                           : 'border-[#163B82]/25'
@@ -804,7 +804,7 @@ export function SampleReaderView({
                               <>
                                 <Moon className="w-3.5 h-3.5" />
                                 <span>
-                                  Ca trực đêm đang mở · Nhận cứu gấp môn {courseBadgeText} (12h–24h)
+                                  Ca trực đêm đang mở · Nhận cứu gấp môn {courseBadgeText} (12h-24h)
                                 </span>
                               </>
                             ) : (
@@ -865,7 +865,7 @@ export function SampleReaderView({
                           <button
                             type="button"
                             onClick={handleTriggerPrefilledOrder}
-                            className="btn-press flex-1 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#F59E0B] to-[#EA580C] hover:from-[#D97706] hover:to-[#C2410C] text-white text-xs sm:text-sm font-bold shadow-[0_12px_28px_rgba(234,88,12,0.38)] transition-all"
+                            className="btn-press flex-1 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#F59E0B] to-[#EA580C] hover:from-[#D97706] hover:to-[#C2410C] text-white text-xs sm:text-sm font-bold shadow-[0_12px_28px_rgba(234,88,12,0.38)]"
                           >
                             <span>
                               Nhận bài viết mới độc bản cho môn {courseBadgeText}
@@ -995,7 +995,7 @@ export function SampleReaderView({
                         onSelectSample(rel.slug);
                       }
                     }}
-                    className="group rounded-2xl border border-slate-200/90 hover:border-[#12489B] bg-slate-50/60 hover:bg-white p-3.5 flex flex-col justify-between gap-2 transition-all"
+                    className="group rounded-2xl border border-slate-200/90 hover:border-[#12489B] bg-slate-50/60 hover:bg-white p-3.5 flex flex-col justify-between gap-2 transition-[border-color,background-color,box-shadow]"
                   >
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
@@ -1161,7 +1161,7 @@ export function SampleReaderView({
               Nhận bài viết mới độc bản kỳ hiện tại theo chuẩn {shortSchool}
             </h3>
             <p className="text-xs text-slate-200/90 leading-relaxed">
-              Tự động điền sẵn mã môn <strong className="text-white">{courseBadgeText}</strong> vào phiếu đăng ký — cam kết không đụng hàng bài mẫu, kèm báo cáo Turnitin &amp; AI 0%.
+              Tự động điền sẵn mã môn <strong className="text-white">{courseBadgeText}</strong> vào phiếu đăng ký · cam kết không đụng hàng bài mẫu, kèm báo cáo Turnitin &amp; AI 0%.
             </p>
             <button
               type="button"

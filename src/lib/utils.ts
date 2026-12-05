@@ -94,7 +94,7 @@ export function evaluateDeadline(
   if (totalHours <= 72) {
     return {
       level: 'due_soon',
-      label: 'Còn 24–72h',
+      label: 'Còn 24-72h',
       countdownText,
       colorClass: 'text-[#D97706]',
       surfaceClass: 'bg-amber-50 text-[#D97706] border-amber-200',
@@ -368,7 +368,7 @@ export function buildClientZaloMessage(
     return [
       `Chào ${order.clientDisplayName || 'bạn'}, mình gửi thông tin xác nhận đơn & link theo dõi tiến độ bài làm:`,
       `• Mã đơn: #${order.orderCode}`,
-      `• Môn / Chủ đề: ${order.subject} — ${order.topic} (${order.wordCount.toLocaleString('vi-VN')} từ)`,
+      `• Môn / Chủ đề: ${order.subject} · ${order.topic} (${order.wordCount.toLocaleString('vi-VN')} từ)`,
       `• Deadline: ${formatDateTime(order.deadlineAt)}`,
       `• Tổng chi phí: ${formatVnd(order.totalAmount)} | Cần cọc trước: ${formatVnd(order.depositAmount)}`,
       `• Link theo dõi tiến độ & xem QR cọc: ${trackingUrl}`,

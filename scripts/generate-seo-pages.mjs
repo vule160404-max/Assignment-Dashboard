@@ -96,19 +96,25 @@ function inferCitation(item) {
   return 'APA';
 }
 
+function cleanSeoText(str) {
+  return String(str || '')
+    .replace(/\s*[\u2013\u2014]\s*/g, ' · ')
+    .replace(/[\u201C\u201D]/g, '"');
+}
+
 function buildSampleSeoTitle(item) {
   const shortSchool = getShortSchoolName(item.school);
   const grade = item.gradeLabel || 'HD';
   if (item.courseCode) {
-    const cleanName = item.title
+    const cleanName = cleanSeoText(item.title)
       .replace(new RegExp(`\\b${item.courseCode}\\b`, 'gi'), '')
       .replace(/\bSample\s*(HD|DI|CR)?\b/gi, '')
-      .replace(/^[\s–—-]+|[\s–—-]+$/g, '')
-      .replace(/\s*[–—-]\s*[–—-]\s*/g, ' – ')
+      .replace(/^[\s\u2013\u2014·-]+|[\s\u2013\u2014·-]+$/g, '')
+      .replace(/\s*[\u2013\u2014·-]\s*[\u2013\u2014·-]\s*/g, ' · ')
       .trim();
-    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} — Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
+    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
   }
-  return `${item.title} — Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
+  return `${cleanSeoText(item.title)} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
 }
 
 function buildSampleSeoDescription(item) {
@@ -140,7 +146,7 @@ function buildCourseFaqs(item) {
     },
     {
       question: `AssignTrack hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
-      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3–7 ngày hoặc hỗ trợ ca gấp 12h–24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
+      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
     },
   ];
 }
@@ -238,7 +244,7 @@ async function main() {
 
   const homeSemanticHtml = `
     <main style="max-width:1120px;margin:0 auto;padding:32px 16px;font-family:sans-serif">
-      <h1>AssignTrack — Hỗ trợ Assignment, Essay &amp; Luận văn Đại học Quốc tế chuẩn High Distinction</h1>
+      <h1>AssignTrack · Hỗ trợ Assignment, Essay &amp; Luận văn Đại học Quốc tế chuẩn High Distinction</h1>
       <p>Viết bài đúng chuyên ngành, bám sát Marking Rubric từng môn học tại RMIT, Swinburne, Melbourne, Deakin, Coventry, Northampton và các đại học Anh, Úc, Mỹ, Canada.</p>
       <nav aria-label="Danh mục học thuật">
         <a href="/samples">Kho 122+ Bài Mẫu &amp; Phân Tích Mã Môn Học Quốc Tế</a>
@@ -256,7 +262,7 @@ async function main() {
 
   const enhancedHomeHtml = injectSeoIntoShell(shellHtml, {
     title:
-      'AssignTrack — Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction',
+      'AssignTrack · Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction',
     description:
       'Viết bài Assignment, Essay, Report & Luận văn đúng chuyên ngành, bám sát Rubric RMIT, Swinburne, Melbourne, UK/Úc/Mỹ. Cam kết 100% nguồn trích dẫn thật, tặng báo cáo Turnitin & AI 0%.',
     canonicalUrl: `${SITE_ORIGIN}/`,
@@ -306,8 +312,8 @@ async function main() {
               .map(
                 (it) =>
                   `<li><a href="/samples/${escapeHtml(it.slug)}">${
-                    it.courseCode ? `<strong>${escapeHtml(it.courseCode)}</strong> — ` : ''
-                  }${escapeHtml(it.title)} (${escapeHtml(it.school)} · ${Number(
+                    it.courseCode ? `<strong>${escapeHtml(it.courseCode)}</strong> · ` : ''
+                  }${escapeHtml(cleanSeoText(it.title))} (${escapeHtml(it.school)} · ${Number(
                     it.wordCount || 0
                   ).toLocaleString('vi-VN')} từ)</a></li>`
               )
@@ -337,7 +343,7 @@ async function main() {
       changefreq: 'weekly',
     });
 
-    const uniTitle = `Bài Mẫu Assignment ${uni.name} (${shortUni}) — ${uniItems.length} Mã Môn Chuẩn HD | AssignTrack`;
+    const uniTitle = `Bài Mẫu Assignment ${uni.name} (${shortUni}) · ${uniItems.length} Mã Môn Chuẩn HD | AssignTrack`;
     const uniDesc = `Tổng hợp ${uniItems.length} bài mẫu Assignment, Essay, Report đạt HD/DI tại ${uni.name}${
       uniCodes.length > 0 ? ` (gồm mã môn ${uniCodes.join(', ')})` : ''
     }. Xem phân tích Rubric và đặt bài viết mới độc bản 0% Turnitin & AI.`;
@@ -360,7 +366,7 @@ async function main() {
             '@type': 'ListItem',
             position: idx + 1,
             url: `${SITE_ORIGIN}/samples/${encodeURIComponent(it.slug)}`,
-            name: it.courseCode ? `${it.courseCode} — ${it.title}` : it.title,
+            name: it.courseCode ? `${it.courseCode} · ${cleanSeoText(it.title)}` : cleanSeoText(it.title),
           })),
         },
       },
@@ -378,8 +384,8 @@ async function main() {
               .map(
                 (it) =>
                   `<li><a href="/samples/${escapeHtml(it.slug)}">${
-                    it.courseCode ? `<strong>${escapeHtml(it.courseCode)}</strong> — ` : ''
-                  }${escapeHtml(it.title)} (${escapeHtml(it.major)} · ${
+                    it.courseCode ? `<strong>${escapeHtml(it.courseCode)}</strong> · ` : ''
+                  }${escapeHtml(cleanSeoText(it.title))} (${escapeHtml(it.major)} · ${
                     it.gradeLabel || 'HD'
                   } · ${Number(it.wordCount || 0).toLocaleString('vi-VN')} từ)</a></li>`
               )
@@ -439,7 +445,7 @@ async function main() {
             {
               '@type': 'ListItem',
               position: 4,
-              name: item.courseCode ? `${item.courseCode} — ${item.title}` : item.title,
+              name: item.courseCode ? `${item.courseCode} · ${cleanSeoText(item.title)}` : cleanSeoText(item.title),
               item: canonicalUrl,
             },
           ],
@@ -492,8 +498,8 @@ async function main() {
           <header>
             <h1>${escapeHtml(
               item.courseCode && !item.title.toUpperCase().includes(item.courseCode.toUpperCase())
-                ? `${item.courseCode} – ${item.title}`
-                : item.title
+                ? `${item.courseCode} · ${cleanSeoText(item.title)}`
+                : cleanSeoText(item.title)
             )}</h1>
             <p>Trường: <strong>${escapeHtml(item.school)}</strong> · Ngành: <strong>${escapeHtml(
               item.major
@@ -522,7 +528,7 @@ async function main() {
 
           <section class="seo-paywall-locked">
             <h2>Nhận bài viết mới độc bản 100% cho kỳ học hiện tại của môn ${escapeHtml(codeLabel)}</h2>
-            <p>65% nội dung phân tích chuyên sâu, bảng kết quả và danh mục References đang được khóa bảo vệ. Không sao chép trực tiếp bài mẫu công khai để tránh trùng lặp Turnitin — đặt viết bài mới độc bản bám sát Rubric kỳ hiện tại tại AssignTrack (0% Turnitin &amp; AI).</p>
+            <p>65% nội dung phân tích chuyên sâu, bảng kết quả và danh mục References đang được khóa bảo vệ. Không sao chép trực tiếp bài mẫu công khai để tránh trùng lặp Turnitin · đặt viết bài mới độc bản bám sát Rubric kỳ hiện tại tại AssignTrack (0% Turnitin &amp; AI).</p>
           </section>
 
           <section>
@@ -546,8 +552,8 @@ async function main() {
                       .map(
                         (r) =>
                           `<li><a href="/samples/${escapeHtml(r.slug)}">${
-                            r.courseCode ? `${escapeHtml(r.courseCode)} — ` : ''
-                          }${escapeHtml(r.title)}</a></li>`
+                            r.courseCode ? `${escapeHtml(r.courseCode)} · ` : ''
+                          }${escapeHtml(cleanSeoText(r.title))}</a></li>`
                       )
                       .join('\n')}
                   </ul>

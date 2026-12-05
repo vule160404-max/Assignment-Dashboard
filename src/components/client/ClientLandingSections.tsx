@@ -241,8 +241,8 @@ export function ClientLandingSections({
                 <span className="w-9 h-9 rounded-xl bg-slate-100 text-[#0B2559] flex items-center justify-center shrink-0">
                   <FileCheck2 className="w-4 h-4" />
                 </span>
-                <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-mono text-[11px] font-semibold">
-                  Xử lý gấp 6h–24h
+                <span className="px-2.5 py-0.5 rounded-md bg-[#E6F6EE] border border-[#B8E6CF] text-[#0D8A52] font-mono text-[11px] font-semibold">
+                  Xử lý gấp 6h-24h
                 </span>
               </div>
 

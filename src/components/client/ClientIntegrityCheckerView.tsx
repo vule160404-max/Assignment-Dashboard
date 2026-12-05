@@ -400,7 +400,7 @@ export function ClientIntegrityCheckerView({
             </div>
           </div>
 
-          {/* Workspace Body — File Upload OR Direct Text Paste */}
+          {/* Workspace Body: File Upload OR Direct Text Paste */}
           <div
             className="p-5 sm:p-6 space-y-5"
             onPaste={(e) => {
@@ -632,12 +632,12 @@ export function ClientIntegrityCheckerView({
                   {
                     code: '01',
                     title: '100% Người thật trực tiếp viết bài',
-                    desc: 'Biên soạn hoàn toàn bởi Thạc sĩ & Nghiên cứu sinh chuyên ngành — tuyệt đối không dùng AI sinh bài tự động.',
+                    desc: 'Biên soạn hoàn toàn bởi Thạc sĩ & Nghiên cứu sinh chuyên ngành · tuyệt đối không dùng AI sinh bài tự động.',
                   },
                   {
                     code: '02',
                     title: 'Đa dạng mọi khối ngành học thuật',
-                    desc: 'Kinh tế, Tài chính, Quản trị – Marketing, CNTT & Dữ liệu (SPSS/R/SmartPLS), Luật, Giáo dục & Kỹ thuật.',
+                    desc: 'Kinh tế, Tài chính, Quản trị - Marketing, CNTT & Dữ liệu (SPSS/R/SmartPLS), Luật, Giáo dục & Kỹ thuật.',
                   },
                   {
                     code: '03',
@@ -674,7 +674,7 @@ export function ClientIntegrityCheckerView({
                 Cần báo cáo Turnitin chính thức giống hệt giảng viên?
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Hỗ trợ xuất 02 file báo cáo gốc (Similarity + AI Writing) trên tài khoản No-Repository — tuyệt đối không lưu bài vào kho trường.
+                Hỗ trợ xuất 02 file báo cáo gốc (Similarity + AI Writing) trên tài khoản No-Repository · tuyệt đối không lưu bài vào kho trường.
               </p>
               <a
                 href="https://zalo.me/0916045202"
@@ -826,7 +826,7 @@ export function ClientIntegrityCheckerView({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-violet-200/75 border border-violet-400" />
-                Pha trộn (38–64%)
+                Pha trộn (38-64%)
               </span>
             </div>
           </div>

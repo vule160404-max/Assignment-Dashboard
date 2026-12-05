@@ -251,7 +251,7 @@ export function PaymentQrCard({
                 }
                 className="btn-press inline-flex items-center gap-1.5 font-mono font-semibold text-slate-900 hover:text-[#12489B] tabular-nums"
               >
-                <span>{bankSnapshot.accountNumber || '—'}</span>
+                <span>{bankSnapshot.accountNumber || '-'}</span>
                 {bankSnapshot.accountNumber && renderCopyIcon('acc')}
               </button>
             </div>
@@ -259,7 +259,7 @@ export function PaymentQrCard({
             <div className="flex items-center justify-between gap-3">
               <span className="text-zinc-500 shrink-0">Chủ tài khoản</span>
               <span className="font-semibold text-slate-900 uppercase text-right">
-                {bankSnapshot.accountName || '—'}
+                {bankSnapshot.accountName || '-'}
               </span>
             </div>
 

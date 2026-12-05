@@ -404,7 +404,7 @@ export function ClientOrderFormView({
             </div>
             <div className="flex items-center gap-2 text-slate-100">
               <Clock className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Nhận cứu bài gấp 12h – 24h đúng hạn</span>
+              <span>Nhận cứu bài gấp 12h - 24h đúng hạn</span>
             </div>
             <div className="flex items-center gap-2 text-slate-100">
               <FileText className="w-4 h-4 text-emerald-300 shrink-0" />

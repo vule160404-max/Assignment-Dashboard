@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   Lock,
@@ -44,14 +45,14 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [initialTab, onClose]);
 
-  if (!initialTab) return null;
+  if (!initialTab || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Chính sách và điều khoản AssignTrack"
-      className="modal-backdrop fixed inset-0 z-[110] bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="modal-backdrop fixed inset-0 z-[110] bg-[#071636]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -154,7 +155,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Áp dụng cho các đơn hàng đăng ký gói có cam kết mức điểm (<em>Standard 55–64</em>, <em>Premium 65–74</em>, <em>Ultra Distinction 75–85+</em>).
+                    Áp dụng cho các đơn hàng đăng ký gói có cam kết mức điểm (<em>Standard 55-64</em>, <em>Premium 65-74</em>, <em>Ultra Distinction 75-85+</em>).
                   </li>
                   <li>
                     Nếu điểm số thực tế thấp hơn mức cam kết của gói đã chọn (và bài nộp không bị khách hàng tự ý sửa sai lệch nội dung), AssignTrack sẽ hoàn trả từ <strong>30% đến 100%</strong> giá trị đơn hàng tương ứng với mức chênh lệch bậc điểm theo thỏa thuận đơn hàng.
@@ -187,7 +188,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                   5. Quy trình &amp; Thời gian Hoàn tiền
                 </h3>
                 <p>
-                  Gửi yêu cầu kèm <strong>Mã đơn hàng</strong> và chứng từ liên quan qua Zalo <strong>0916.045.202</strong> hoặc Facebook Messenger chính thức. AssignTrack xác minh trong <strong>24–48 giờ làm việc</strong> và thực hiện chuyển khoản hoàn tiền trong vòng <strong>1–3 ngày làm việc</strong> sau khi thống nhất phương án.
+                  Gửi yêu cầu kèm <strong>Mã đơn hàng</strong> và chứng từ liên quan qua Zalo <strong>0916.045.202</strong> hoặc Facebook Messenger chính thức. AssignTrack xác minh trong <strong>24-48 giờ làm việc</strong> và thực hiện chuyển khoản hoàn tiền trong vòng <strong>1-3 ngày làm việc</strong> sau khi thống nhất phương án.
                 </p>
               </section>
             </>
@@ -286,13 +287,13 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Bước 1 — Tiếp nhận &amp; Báo giá:</strong> Khách hàng điền phiếu đăng ký kèm đầy đủ đề bài, Rubric, số từ, chuẩn trích dẫn và hạn nộp. Tư vấn viên báo giá rõ ràng trước khi triển khai.
+                    <strong>Bước 1 · Tiếp nhận &amp; Báo giá:</strong> Khách hàng điền phiếu đăng ký kèm đầy đủ đề bài, Rubric, số từ, chuẩn trích dẫn và hạn nộp. Tư vấn viên báo giá rõ ràng trước khi triển khai.
                   </li>
                   <li>
-                    <strong>Bước 2 — Đặt cọc &amp; Cấp Mã đơn:</strong> Đơn hàng chính thức được khởi động khi khách hàng hoàn tất đặt cọc theo thỏa thuận và nhận <strong>Mã đơn hàng (Passcode)</strong> theo dõi tiến độ 6 mốc.
+                    <strong>Bước 2 · Đặt cọc &amp; Cấp Mã đơn:</strong> Đơn hàng chính thức được khởi động khi khách hàng hoàn tất đặt cọc theo thỏa thuận và nhận <strong>Mã đơn hàng (Passcode)</strong> theo dõi tiến độ 6 mốc.
                   </li>
                   <li>
-                    <strong>Bước 3 — Xem trước &amp; Tất toán:</strong> Khi bài hoàn thành, khách hàng xem trước chất lượng bản thảo và báo cáo kiểm tra đạo văn trên Portal; sau khi tất toán phần còn lại, hệ thống mở khóa tải bản hoàn chỉnh.
+                    <strong>Bước 3 · Xem trước &amp; Tất toán:</strong> Khi bài hoàn thành, khách hàng xem trước chất lượng bản thảo và báo cáo kiểm tra đạo văn trên Portal; sau khi tất toán phần còn lại, hệ thống mở khóa tải bản hoàn chỉnh.
                   </li>
                 </ul>
               </section>
@@ -320,7 +321,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                     Toàn bộ giao diện, nội dung bài viết và tài liệu mẫu hiển thị trên website AssignTrack thuộc quyền sở hữu của AssignTrack. Đối với bài viết đặt riêng, quyền sử dụng được chuyển giao hoàn toàn cho khách hàng sau khi tất toán 100%.
                   </li>
                   <li>
-                    <strong>Thời gian hỗ trợ:</strong> 08:00 – 23:30 hằng ngày (GMT+7) qua Zalo chính thức <strong>0916.045.202</strong> và trang Facebook Messenger của AssignTrack.
+                    <strong>Thời gian hỗ trợ:</strong> 08:00 - 23:30 hằng ngày (GMT+7) qua Zalo chính thức <strong>0916.045.202</strong> và trang Facebook Messenger của AssignTrack.
                   </li>
                 </ul>
               </section>
@@ -329,19 +330,20 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-zinc-50 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-zinc-500">
+        <div className="px-6 py-3.5 bg-[#F4F8FE] border-t border-[#D5E2F6] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-[#475874]">
             Cập nhật lần cuối: 2026 · Hỗ trợ Zalo: 0916.045.202
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="btn-press px-4 py-1.5 rounded-full bg-[#0B2559] hover:bg-[#12489B] text-white font-bold"
+            className="btn-oxford px-4 py-1.5 rounded-full text-xs font-bold"
           >
             Đã hiểu &amp; Đóng
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

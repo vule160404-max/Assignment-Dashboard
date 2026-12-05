@@ -163,7 +163,7 @@ export function openPrintableIntegrityReport(
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
-  <title>Báo cáo Kiểm định Đạo văn & AI — ${escapeHtml(report.reportId)}</title>
+  <title>Báo cáo Kiểm định Đạo văn & AI · ${escapeHtml(report.reportId)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 32px; color: #0f172a; background: #fff; }
     @media print { body { margin: 16mm; } .no-print { display: none; } }

@@ -221,6 +221,16 @@ export function ClientPortalView({
   }, [initialTab]);
 
   useEffect(() => {
+    if (!initialOrderCode) return;
+    const norm = normalizeOrderCode(initialOrderCode);
+    if (norm) {
+      setCodeInput(norm);
+      setActiveCode(norm);
+      setHomeTabState('lookup');
+    }
+  }, [initialOrderCode]);
+
+  useEffect(() => {
     const onPopState = () => {
       const parsed = parseAppRoute(window.location);
       if (parsed.mode === 'client') {
@@ -244,7 +254,7 @@ export function ClientPortalView({
       syncDocumentSeoMeta({
         title: 'Kiểm tra Đạo văn & Dấu vết AI miễn phí | AssignTrack',
         description:
-          'Công cụ quét sơ bộ tỷ lệ trùng lặp và văn phong AI miễn phí từng câu — không lưu bài viết vào hệ thống.',
+          'Công cụ quét sơ bộ tỷ lệ trùng lặp và văn phong AI miễn phí từng câu · không lưu bài viết vào hệ thống.',
         canonicalUrl: getCanonicalClientUrl('checker'),
       });
     } else if (homeTab === 'order') {
@@ -534,7 +544,7 @@ export function ClientPortalView({
       titlePrefix: 'Đăng ký đặt bài &',
       titleHighlight: 'Nhận báo giá trong 15 phút',
       subtitle:
-        'Đính kèm trực tiếp đề bài và Marking Rubric — chuyên viên phân tích yêu cầu, báo giá minh bạch và cấp Mã đơn theo dõi 24/7.',
+        'Đính kèm trực tiếp đề bài và Marking Rubric · chuyên viên phân tích yêu cầu, báo giá minh bạch và cấp Mã đơn theo dõi 24/7.',
       badges: [
         'Báo giá rõ ràng trước khi làm',
         'Bảo mật thông tin tuyệt đối',
@@ -590,9 +600,14 @@ export function ClientPortalView({
             setHomeTab('order');
           }
         }}
-        onOpenLookup={() => {
-          handleResetLookup();
-          setHomeTab('lookup');
+        onOpenLookup={(code) => {
+          if (code) {
+            setHomeTab('lookup');
+            void openOrderByCode(code);
+          } else {
+            handleResetLookup();
+            setHomeTab('lookup');
+          }
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenChecker={() => {
@@ -721,7 +736,7 @@ export function ClientPortalView({
                             Mẫu: ASG-2026-XXX
                           </span>
                         </div>
-                        <div className="flex flex-col sm:flex-row gap-2 p-1.5 bg-slate-50 border border-slate-200/90 rounded-xl focus-within:bg-white focus-within:border-[#0B2559] focus-within:ring-4 focus-within:ring-[#0B2559]/8 transition-all">
+                        <div className="flex flex-col sm:flex-row gap-2 p-1.5 bg-slate-50 border border-slate-200/90 rounded-xl focus-within:bg-white focus-within:border-[#0B2559] focus-within:ring-4 focus-within:ring-[#0B2559]/8 transition-[background-color,border-color,box-shadow]">
                           <div className="relative flex-1">
                             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <input
@@ -729,7 +744,7 @@ export function ClientPortalView({
                               value={codeInput}
                               onChange={(e) => setCodeInput(e.target.value)}
                               placeholder="VD: ASG-2026-001"
-                              className="w-full pl-9 pr-3 py-2 text-sm font-mono font-semibold uppercase bg-transparent border-0 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none"
+                              className="w-full pl-9 pr-3 py-2 text-[16px] sm:text-sm font-mono font-semibold uppercase bg-transparent border-0 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none"
                             />
                           </div>
                           <button
@@ -1414,7 +1429,7 @@ export function ClientPortalView({
             <div className="space-y-1.5">
               <BrandLogo />
               <p className="text-xs text-zinc-500 max-w-md">
-                AssignTrack — Nền tảng hỗ trợ học thuật, kiểm định đạo văn &amp; theo dõi tiến độ minh bạch dành cho sinh viên.
+                AssignTrack · Nền tảng hỗ trợ học thuật, kiểm định đạo văn &amp; theo dõi tiến độ minh bạch dành cho sinh viên.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-5 text-xs font-semibold text-slate-600">

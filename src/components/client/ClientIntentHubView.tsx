@@ -1,11 +1,12 @@
 import {
-  ArrowRight,
-  ArrowUpRight,
-  KeyRound,
-  PenLine,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+  ArrowRightHairlineSvg,
+  ArrowUpRightHairlineSvg,
+  CircleVerifySvg,
+  ManuscriptEssaySvg,
+  PasscodeKeySvg,
+  ScholarNibSvg,
+  ShieldNonRepoSvg,
+} from '../shared/AcademicIcons';
 import { RevealOnScroll } from '../shared/RevealOnScroll';
 
 interface ClientIntentHubViewProps {
@@ -23,39 +24,40 @@ export function ClientIntentHubView({
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-2 max-w-xl">
-          <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#12489B]">
-            Cổng dịch vụ học thuật
+          <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#12489B]">
+            CỔNG DỊCH VỤ HỌC THUẬT · TRUY CẬP TRỰC TIẾP
           </div>
-          <h2 className="text-2xl sm:text-4xl font-semibold tracking-[-0.025em] text-slate-900">
-            Mọi thao tác trong một điểm chạm
+          <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.022em] text-[#0A162E]">
+            Mọi thao tác trong{' '}
+            <em className="italic text-[#12489B] hero-em-highlight">một điểm chạm</em>
           </h2>
         </div>
-        <p className="text-sm text-slate-600 max-w-sm">
-          Chọn đúng nhu cầu để gửi đề bài, mở không gian đơn hàng hoặc kiểm tra bài làm ngay.
+        <p className="text-sm text-[#586882] max-w-sm leading-relaxed">
+          Chọn đúng nhu cầu để gửi đề bài, mở không gian theo dõi đơn hàng hoặc quét kiểm tra văn bản ngay.
         </p>
       </div>
 
-      {/* 3 Clean Jenni-style Hairline Bento Cards */}
+      {/* 3 Oxford Sapphire Porcelain Bento Cards */}
       <RevealOnScroll>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
           {/* Card 1: Đặt bài mới */}
-          <div className="motion-card-lift rounded-2xl bg-white border border-slate-200/90 hover:border-[#12489B]/40 p-6 flex flex-col justify-between gap-6 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
+          <div className="motion-card-lift rounded-2xl bg-white border border-[#D5E2F6] hover:border-[#12489B] p-5 sm:p-6 flex flex-col justify-between gap-6 shadow-[0_6px_24px_rgba(11,37,89,0.04)]">
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="w-10 h-10 rounded-xl bg-[#0B2559] text-white flex items-center justify-center">
-                  <PenLine className="w-4 h-4" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="w-10 h-10 rounded-xl bg-[#0B2559] text-white flex items-center justify-center shrink-0 shadow-[0_2px_0_#051230]">
+                  <ManuscriptEssaySvg className="w-4 h-4" />
                 </span>
-                <span className="text-[11px] font-semibold text-[#12489B] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
-                  Từ 299K
+                <span className="font-mono text-[11px] font-medium text-[#12489B] border-b border-[#12489B]/40 pb-0.5">
+                  Từ 299K · SLA 15p
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-semibold text-[#0A162E]">
                   Đặt bài mới chuẩn Rubric
                 </h3>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-                  Gửi đề bài để nhận báo giá trong 15 phút. Kèm báo cáo Turnitin &amp; nguồn DOI thật.
+                <p className="text-xs sm:text-[13px] text-[#586882] leading-relaxed">
+                  Gửi đề bài để nhận báo giá trong 15 phút. Kèm báo cáo Turnitin Non-Repo &amp; nguồn DOI thật.
                 </p>
               </div>
             </div>
@@ -63,30 +65,30 @@ export function ClientIntentHubView({
             <button
               type="button"
               onClick={() => onSelectOrder()}
-              className="btn-press w-full py-2.5 px-4 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="pill-cta-primary w-full min-h-[42px] py-2.5 px-4 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>Gửi đề bài ngay</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <ArrowUpRightHairlineSvg className="w-3 h-3" />
             </button>
           </div>
 
           {/* Card 2: Tra cứu đơn */}
-          <div className="motion-card-lift rounded-2xl bg-white border border-slate-200/90 hover:border-[#12489B]/40 p-6 flex flex-col justify-between gap-6 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
+          <div className="motion-card-lift rounded-2xl bg-white border border-[#D5E2F6] hover:border-[#12489B] p-5 sm:p-6 flex flex-col justify-between gap-6 shadow-[0_6px_24px_rgba(11,37,89,0.04)]">
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="w-10 h-10 rounded-xl bg-slate-100 text-[#0B2559] border border-slate-200/80 flex items-center justify-center">
-                  <KeyRound className="w-4 h-4" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="w-10 h-10 rounded-xl bg-[#EBF2FE] text-[#0B2559] border border-[#C4D5F0] flex items-center justify-center shrink-0">
+                  <PasscodeKeySvg className="w-4 h-4" />
                 </span>
-                <span className="text-[11px] font-medium text-slate-500">
+                <span className="font-mono text-[11px] font-medium text-[#586882]">
                   Passcode 24/7
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-semibold text-[#0A162E]">
                   Tra cứu đơn hàng trực tuyến
                 </h3>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                <p className="text-xs sm:text-[13px] text-[#586882] leading-relaxed">
                   Nhập mã đơn để theo dõi 6 mốc tiến độ, xem trước bản nháp và tải file Final.
                 </p>
               </div>
@@ -95,30 +97,31 @@ export function ClientIntentHubView({
             <button
               type="button"
               onClick={onSelectLookup}
-              className="btn-press w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="pill-cta-secondary w-full min-h-[42px] py-2.5 px-4 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>Mở mã đơn hàng</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRightHairlineSvg className="w-3.5 h-3.5 text-[#12489B]" />
             </button>
           </div>
 
           {/* Card 3: Giảm AI & Đạo văn */}
-          <div className="motion-card-lift rounded-2xl bg-white border border-slate-200/90 hover:border-[#D97706]/50 p-6 flex flex-col justify-between gap-6 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
+          <div className="motion-card-lift rounded-2xl bg-white border border-[#D5E2F6] hover:border-[#12489B] p-5 sm:p-6 flex flex-col justify-between gap-6 shadow-[0_6px_24px_rgba(11,37,89,0.04)]">
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="w-10 h-10 rounded-xl bg-amber-50 text-[#D97706] border border-amber-200/80 flex items-center justify-center">
-                  <Sparkles className="w-4 h-4" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="w-10 h-10 rounded-xl bg-[#EBF2FE] text-[#12489B] border border-[#C4D5F0] flex items-center justify-center shrink-0">
+                  <ScholarNibSvg className="w-4 h-4" />
                 </span>
-                <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full">
-                  Cứu gấp 24h
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E]">
+                  <CircleVerifySvg className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cứu gấp 12h - 24h</span>
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-semibold text-[#0A162E]">
                   Giảm tỷ lệ AI &amp; Turnitin
                 </h3>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+                <p className="text-xs sm:text-[13px] text-[#586882] leading-relaxed">
                   Biên tập thủ công câu chữ học thuật xuống dưới 10%, giữ nguyên luận điểm gốc.
                 </p>
               </div>
@@ -127,33 +130,34 @@ export function ClientIntentHubView({
             <button
               type="button"
               onClick={() => onSelectOrder('Giảm tỷ lệ đạo văn & AI (Humanize)')}
-              className="btn-press w-full py-2.5 px-4 rounded-xl border border-amber-300 bg-amber-50/60 hover:bg-amber-100/80 text-amber-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="pill-cta-secondary w-full min-h-[42px] py-2.5 px-4 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>Đặt chỉnh sửa AI ngay</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRightHairlineSvg className="w-3.5 h-3.5 text-[#12489B]" />
             </button>
           </div>
         </div>
       </RevealOnScroll>
 
-      {/* Clean Single-Row Free Checker Strip */}
+      {/* Single-Row Free Checker Strip */}
       <RevealOnScroll delayMs={60}>
-        <div className="rounded-2xl bg-[#FCFCFF] border border-slate-200/90 px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <span className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200/80 text-[#12489B] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4 h-4" />
+        <div className="rounded-2xl bg-white border border-[#C4D5F0] px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_4px_16px_rgba(11,37,89,0.04)]">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#EBF2FE] border border-[#C4D5F0] text-[#12489B] flex items-center justify-center shrink-0">
+              <ShieldNonRepoSvg className="w-4 h-4" />
             </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h3 className="text-sm font-semibold text-[#0A162E]">
                   Kiểm tra Đạo văn &amp; Văn phong AI miễn phí
                 </h3>
-                <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Free · Tức thì
+                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-[#0F766E]">
+                  <CircleVerifySvg className="w-3 h-3 shrink-0" />
+                  <span>Free · Tức thì</span>
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Tải file .docx / .txt để quét nhanh từng câu — Không lưu trữ bài vào dữ liệu.
+              <p className="text-xs text-[#586882] mt-0.5">
+                Tải file .docx / .txt để quét nhanh từng câu · Không lưu trữ bài vào dữ liệu.
               </p>
             </div>
           </div>
@@ -161,10 +165,10 @@ export function ClientIntentHubView({
           <button
             type="button"
             onClick={onSelectChecker}
-            className="btn-press shrink-0 px-4 py-2 rounded-xl border border-slate-200 hover:border-[#12489B] bg-white hover:bg-blue-50/40 text-slate-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="pill-cta-secondary shrink-0 min-h-[42px] px-4 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <span>Mở công cụ Check Free</span>
-            <ArrowRight className="w-3.5 h-3.5 text-[#12489B]" />
+            <ArrowRightHairlineSvg className="w-3.5 h-3.5 text-[#12489B]" />
           </button>
         </div>
       </RevealOnScroll>

@@ -54,6 +54,21 @@ let catalogPromise: Promise<SampleCatalogIndex> | null = null;
 const articleCache = new Map<string, SampleArticleDetail>();
 const inFlightArticles = new Map<string, Promise<SampleArticleDetail>>();
 
+function cleanPublicEditorialText(value: string): string {
+  if (!value) return value;
+  return value
+    .replace(/\s*[\u2013\u2014]\s*/g, ' · ')
+    .replace(/[\u201C\u201D]/g, '"');
+}
+
+function sanitizeCatalogItem<T extends SampleCatalogItem>(item: T): T {
+  return {
+    ...item,
+    title: cleanPublicEditorialText(item.title),
+    excerpt: cleanPublicEditorialText(item.excerpt),
+  };
+}
+
 export function fetchSampleCatalog(forceReload = false): Promise<SampleCatalogIndex> {
   if (!forceReload && catalogPromise) {
     return catalogPromise;
@@ -68,7 +83,10 @@ export function fetchSampleCatalog(forceReload = false): Promise<SampleCatalogIn
       if (!data || !Array.isArray(data.items)) {
         throw new Error('Dữ liệu danh mục bài mẫu không hợp lệ');
       }
-      return data;
+      return {
+        ...data,
+        items: data.items.map(sanitizeCatalogItem),
+      };
     })
     .catch((err) => {
       catalogPromise = null;
@@ -97,7 +115,16 @@ export function fetchSampleArticle(slug: string): Promise<SampleArticleDetail> {
       if (!res.ok) {
         throw new Error(`Không thể tải nội dung bài mẫu (HTTP ${res.status})`);
       }
-      const data = (await res.json()) as SampleArticleDetail;
+      const rawData = (await res.json()) as SampleArticleDetail;
+      const data: SampleArticleDetail = {
+        ...sanitizeCatalogItem(rawData),
+        toc: Array.isArray(rawData.toc)
+          ? rawData.toc.map((t) => ({ ...t, text: cleanPublicEditorialText(t.text) }))
+          : [],
+        html: rawData.html
+          ? rawData.html.replace(/[\u2013\u2014]/g, '-').replace(/[\u201C\u201D]/g, '"')
+          : rawData.html,
+      };
       articleCache.set(slug, data);
       inFlightArticles.delete(slug);
       return data;

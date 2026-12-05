@@ -160,14 +160,15 @@ export function inferPreferredCitationStyle(item: SampleCatalogItem): CitationSt
 
 export function buildOrderPrefillFromSample(item: SampleCatalogItem): OrderPrefillData {
   const shortSchool = getShortSchoolName(item.school);
-  const codePrefix = item.courseCode ? `${item.courseCode} — ` : '';
+  const codePrefix = item.courseCode ? `${item.courseCode} · ` : '';
   const roundedWords = Math.max(
     1000,
     Math.round((item.wordCount || 2000) / 250) * 250
   );
   const citationStyle = inferPreferredCitationStyle(item);
   const cleanTitle = item.title
-    .replace(/\s*[–—-]\s*Sample\s*(HD|DI|CR)?/gi, '')
+    .replace(/\s*[\u2013\u2014-]\s*Sample\s*(HD|DI|CR)?/gi, '')
+    .replace(/[\u2013\u2014]/g, ' · ')
     .trim();
 
   return {
@@ -182,8 +183,8 @@ export function buildOrderPrefillFromSample(item: SampleCatalogItem): OrderPrefi
       item.courseCode || item.slug
     } · ${item.school}]. Yêu cầu bài làm mới hoàn toàn 100%, số liệu/case study cập nhật theo đề kỳ hiện tại, kèm báo cáo Turnitin & AI 0%.`,
     sourceBadge: item.courseCode
-      ? `Mã môn mục tiêu: ${item.courseCode} · ${shortSchool} — Viết mới độc bản 100%`
-      : `Môn học: ${cleanTitle} · ${shortSchool} — Viết mới độc bản 100%`,
+      ? `Mã môn mục tiêu: ${item.courseCode} · ${shortSchool} · Viết mới độc bản 100%`
+      : `Môn học: ${cleanTitle} · ${shortSchool} · Viết mới độc bản 100%`,
   };
 }
 
@@ -194,12 +195,13 @@ export function buildSampleSeoTitle(item: SampleCatalogItem): string {
     const cleanName = item.title
       .replace(new RegExp(`\\b${item.courseCode}\\b`, 'gi'), '')
       .replace(/\bSample\s*(HD|DI|CR)?\b/gi, '')
-      .replace(/^[\s–—-]+|[\s–—-]+$/g, '')
-      .replace(/\s*[–—-]\s*[–—-]\s*/g, ' – ')
+      .replace(/^[\s\u2013\u2014-]+|[\s\u2013\u2014-]+$/g, '')
+      .replace(/\s*[\u2013\u2014-]\s*[\u2013\u2014-]\s*/g, ' · ')
+      .replace(/[\u2013\u2014]/g, ' · ')
       .trim();
-    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} — Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
+    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
   }
-  return `${item.title} — Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
+  return `${item.title} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
 }
 
 export function buildSampleSeoDescription(item: SampleCatalogItem): string {
@@ -231,7 +233,7 @@ export function buildCourseRubricBreakdown(
       title: `Khung lập luận chuẩn chấm điểm ${shortSchool}`,
       detail: topSections
         ? `Bố cục triển khai mạch lạc qua ${toc.length} phần: ${topSections}.`
-        : `Triển khai trực diện câu hỏi đề bài (${item.wordCount.toLocaleString('vi-VN')} từ), phân bổ tỷ trọng Mở bài 10% – Phân tích trọng tâm 75% – Kết luận & Khuyến nghị 15%.`,
+        : `Triển khai trực diện câu hỏi đề bài (${item.wordCount.toLocaleString('vi-VN')} từ), phân bổ tỷ trọng Mở bài 10% - Phân tích trọng tâm 75% - Kết luận & Khuyến nghị 15%.`,
       weightLabel: '40% điểm Rubric',
     },
     {
@@ -244,7 +246,7 @@ export function buildCourseRubricBreakdown(
     },
     {
       title: `Độ sạch nguồn trích dẫn & Rủi ro Turnitin (${codeLabel})`,
-      detail: `Định dạng chuẩn ${inferPreferredCitationStyle(item)} với nguồn peer-reviewed thật. Lưu ý: Bài mẫu công khai đã lưu vết trên kho đối chiếu toàn cầu — cần làm bài độc bản theo Case Study kỳ mới để đạt 0% AI & Similarity an toàn.`,
+      detail: `Định dạng chuẩn ${inferPreferredCitationStyle(item)} với nguồn peer-reviewed thật. Lưu ý: Bài mẫu công khai đã lưu vết trên kho đối chiếu toàn cầu · cần làm bài độc bản theo Case Study kỳ mới để đạt 0% AI & Similarity an toàn.`,
       weightLabel: '25% điểm Rubric',
     },
   ];
@@ -269,7 +271,7 @@ export function buildCourseSeoFaqs(item: SampleCatalogItem): CourseFaqItem[] {
     },
     {
       question: `AssignTrack hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
-      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3–7 ngày hoặc hỗ trợ ca gấp 12h–24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
+      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
     },
   ];
 }

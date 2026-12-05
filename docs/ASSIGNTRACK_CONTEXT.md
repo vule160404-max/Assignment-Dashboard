@@ -52,29 +52,29 @@
 
 ## 2. Nhận diện thương hiệu & Hệ thống thiết kế (Design System)
 
-### 2.1. Tài nguyên Logo (`public/assets/` & `index.html` & `BrandLogo.tsx`)
-- `public/assets/assigntrack-logo.png` (`512×512` PNG nền trong suốt — dùng cho `<BrandLogo />`).
-- `public/assets/assigntrack-favicon.png` (`192×192` PNG nền trong suốt — favicon tab trình duyệt).
-- `public/assets/assigntrack-og.png` (`512×512` PNG nền trắng — `apple-touch-icon` và `og:image` khi chia sẻ link).
-- `<BrandLogo />` dùng `text-[#0B2559]` cho **Assign** và `text-[#D97706]` cho **Track**.
+### 2.1. Tài nguyên Logo (`public/favicon.svg`, `public/assets/` & `BrandLogo.tsx`)
+- `public/favicon.svg` & `public/assets/assigntrack-icon.svg` + `assigntrack-icon-on-dark.svg` — Biểu trưng vector `Scholar Nib & Star A` chính thức.
+- `public/assets/assigntrack-logo.png` & `public/assets/assigntrack-favicon.png` (`1024×1024` PNG sắc nét).
+- `public/assets/assigntrack-og.png` (`2400×640` PNG ngang — `apple-touch-icon` và `og:image` khi chia sẻ link).
+- `<BrandLogo />` hiển thị huy hiệu `Scholar Nib & Star A` kèm wordmark `Newsreader` **Assign***Track* (`text-[#0A162E]` + *`text-[#12489B]`* trên nền sáng; bản đảo màu `text-[#FFFFFF]` + *`text-[#93C5FD]`* trên nền `#071636` tối).
 
-### 2.2. Bảng màu chính thức (Bắt buộc đồng bộ với Logo)
+### 2.2. Bảng màu chính thức (Oxford Sapphire & Brilliant Airy)
 | Vai trò | Mã màu / Token Tailwind | Ghi chú sử dụng |
 | :--- | :--- | :--- |
-| **Deep Academic Navy** | `#0B2559` (đậm `#07183B`, hover `#081B42`) | Nền khối Cam kết cốt lõi, chữ tiêu đề phụ, nút hover tối |
-| **Royal Academic Blue (Primary)** | `#12489B` (hover `#0E3A7D`, sáng `#1D5CC0`) | Màu chủ đạo nút CTA, link, tab active, progress bar, border focus |
-| **Warm Scholar Gold (Accent)** | `#F5B700`, `#D97706`, `#B45309`, trên nền tối `#FDE047` | Điểm nhấn huy hiệu, thanh viền trên, số liệu nổi bật |
-| **Soft Surface Tints** | `blue-50` (`#EFF6FF`), `blue-100`, `blue-200`, `blue-300` | Nền badge, ô đang chọn, focus ring |
+| **Deep Academic Navy** | `#0B2559` (khối tương phản 10% `#071636`, đáy nút `#051230`) | Nền khối Cam kết cốt lõi, Footer `#071636`, nút chính `.pill-cta-primary` |
+| **Royal Academic Blue (Primary)** | `#12489B` (sáng trên nền tối `#93C5FD`, highlight `#D6E6FF`) | Màu chủ đạo nút CTA, link DOI, vệt bút highlight `#D6E6FF`, vạch lề trái |
+| **Porcelain & Airy Surfaces** | `#FFFFFF` / `#F8FAFF` / `#F4F8FE` / `#EBF2FE` | Bề mặt phân lớp sáng thoáng, Floating Capsule Header kính mờ `blur(14px)` |
+| **Whisper-Quiet Verification** | `#0F766E` (chữ mảnh + icon SVG nét mảnh `1.25px - 1.5px`) | Xác thực `DOI Checked` / `Rubric Aligned` tinh tế, không đóng hộp pill màu thô |
 | **Semantic Status Colors** | `emerald-*` / `#16A34A` (đạt/đã thanh toán), `amber-*` (cảnh báo), `rose-*` / `#DC2626` (lỗi/trùng nguồn cao) | Không trộn lẫn ý nghĩa trạng thái |
 
 > **Cấm tái sử dụng bảng màu tím/indigo cũ (`#4338CA`, `#3730A3`, `#4F46E5`, `#6366F1`, `#EEF2FF`, `#F5F3FF`, `indigo-*`).**
-> **Ngoại lệ ngữ nghĩa duy nhất được giữ lại:** 3 class `violet-*` đánh dấu câu pha trộn AI trong `ClientIntegrityCheckerView.tsx` (huy hiệu `mixed`, chú giải `Pha trộn (38–64%)`, tô sáng câu trong bài) cùng `#7C3AED` / `#ede9fe` trong báo cáo in HTML (`src/lib/integrityCheckerClient.ts`) để phân biệt trực quan với highlight đỏ (`rose`) và vàng (`amber`).
+> **Ngoại lệ ngữ nghĩa duy nhất được giữ lại:** 3 class `violet-*` đánh dấu câu pha trộn AI trong `ClientIntegrityCheckerView.tsx` (huy hiệu `mixed`, chú giải `Pha trộn (38-64%)`, tô sáng câu trong bài) cùng `#7C3AED` / `#ede9fe` trong báo cáo in HTML (`src/lib/integrityCheckerClient.ts`) để phân biệt trực quan với highlight đỏ (`rose`) và vàng (`amber`).
 
 ### 2.3. Typography & Motion (`index.html`, `src/index.css`)
-- **Fonts:** Headings `Plus Jakarta Sans`, Body `DM Sans`, Code/Mã đơn/Tiền tệ `JetBrains Mono` kết hợp `.tabular-nums`.
-- **Ambient Surface:** `.client-ambient-bg` tạo nền `#f8fafc` với quầng Royal Blue + Scholar Gold + lưới chấm Navy `24px`.
-- **Motion Classes:** `.btn-press` (`scale(0.97)` on `:active`), `.card-interactive` (nhấc `-2px` và bóng đổ Navy khi hover chuột), `.surface-enter`, `.popover-enter`, `.tab-panel-enter`, `.progress-fill` (`scaleX`), tôn trọng `prefers-reduced-motion: reduce`.
-- **Quy tắc cứng:** Tuyệt đối không dùng `transition: all` / `transition-all` hay `scale(0)`.
+- **Fonts:** Headings & Editorial Manuscript `Newsreader`, UI & Tiếng Việt `Be Vietnam Pro`, Code/Mã đơn/DOI/Tiền tệ `JetBrains Mono` kết hợp `.tabular-nums`.
+- **Floating Capsule & Hero Surfaces:** `.capsule-glass` (`blur(14px)`), `.pill-cta-primary` & `.pill-cta-secondary` (nút viên thuốc đáy vật lý lún lò xo), `.fan-card` (5 thẻ xòe quạt nghiêng nhẹ đồng bộ thanh tiêu điểm), khung MacBook `BUSM2570` gõ tay trên lớp nháp mờ `#CBD5E1` với con trỏ mảnh `.ink-caret` (`1.5px`), và `.concierge-pill` gọn lịch sự góc phải dưới (gỡ bỏ hoàn toàn popup FOMO ảo).
+- **Motion Classes:** `.btn-press` (`scale(0.97)` on `:active`), `.card-interactive`, `.surface-enter`, `.popover-enter`, `.tab-panel-enter`, `.progress-fill` (`scaleX`), tôn trọng `prefers-reduced-motion: reduce`.
+- **Quy tắc cứng:** Tuyệt đối không dùng `transition: all` / `transition-all`, `scale(0)`, dấu gạch ngang dài AI (`—` / `–`) hay ngoặc kép cong (`“”`) trên giao diện công khai.
 
 ---
 
