@@ -15,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { sanitizeOrderForTracking } from '../lib/utils';
+import { isValidOrderCode, sanitizeOrderForTracking } from '../lib/utils';
 import {
   AttachmentItem,
   BankSettings,
@@ -365,6 +365,7 @@ export async function deleteOrder(order: OrderRecord): Promise<void> {
 export async function fetchTrackingPortalOnce(
   orderCode: string
 ): Promise<TrackingPortalRecord | null> {
+  if (!isValidOrderCode(orderCode)) return null;
   const path = `trackingPortals/${orderCode}`;
   try {
     const snap = await getDoc(doc(db, 'trackingPortals', orderCode));
@@ -379,6 +380,10 @@ export function subscribeTrackingPortal(
   orderCode: string,
   onData: (portal: TrackingPortalRecord | null) => void
 ): () => void {
+  if (!isValidOrderCode(orderCode)) {
+    onData(null);
+    return () => {};
+  }
   const path = `trackingPortals/${orderCode}`;
   return onSnapshot(
     doc(db, 'trackingPortals', orderCode),
@@ -394,12 +399,22 @@ export function subscribeOrderMessages(
   isAdminMode: boolean,
   onData: (messages: OrderMessage[]) => void
 ): () => void {
+  if (!isValidOrderCode(orderCode)) {
+    onData([]);
+    return () => {};
+  }
   const colPath = `trackingPortals/${orderCode}/messages`;
-  const q = query(
-    collection(db, 'trackingPortals', orderCode, 'messages'),
-    where('orderCode', '==', orderCode),
-    orderBy('createdAtMs', 'asc')
-  );
+  const q = isAdminMode
+    ? query(
+        collection(db, 'trackingPortals', orderCode, 'messages'),
+        where('orderCode', '==', orderCode),
+        orderBy('createdAtMs', 'asc')
+      )
+    : query(
+        collection(db, 'trackingPortals', orderCode, 'messages'),
+        where('expiresAtMs', '>', Date.now() + 5000),
+        orderBy('expiresAtMs', 'asc')
+      );
 
   return onSnapshot(
     q,
@@ -463,6 +478,10 @@ export function subscribeOrderRevisions(
   orderCode: string,
   onData: (revisions: RevisionRequest[]) => void
 ): () => void {
+  if (!isValidOrderCode(orderCode)) {
+    onData([]);
+    return () => {};
+  }
   const colPath = `trackingPortals/${orderCode}/revisions`;
   const q = query(
     collection(db, 'trackingPortals', orderCode, 'revisions'),
@@ -512,7 +531,7 @@ export async function createRevisionRequest(
   const now = new Date().toISOString();
   const path = `trackingPortals/${orderCode}/revisions/${reqId}`;
   const safeAttachments = Array.isArray(attachments)
-    ? stripUndefinedDeep(attachments.slice(0, FIELD_LIMITS.attachmentsMax))
+    ? stripUndefinedDeep(attachments.slice(0, 3))
     : [];
 
   const payload: Omit<RevisionRequest, 'id'> = {
@@ -572,7 +591,15 @@ export async function createOrderInquiry(input: {
 }): Promise<OrderInquiry> {
   const inquiryId = `inq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const year = new Date().getFullYear();
-  const suffix = String(Math.floor(1000 + Math.random() * 9000));
+  const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const randBytes = new Uint8Array(6);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < randBytes.length; i++) randBytes[i] = Math.floor(Math.random() * 256);
+  }
+  let suffix = '';
+  for (let i = 0; i < randBytes.length; i++) suffix += codeAlphabet[randBytes[i] & 31];
   const inquiryCode = input.inquiryCode || `REQ-${year}-${suffix}`;
   const now = new Date().toISOString();
   const path = `orderInquiries/${inquiryId}`;

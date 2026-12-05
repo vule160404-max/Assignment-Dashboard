@@ -665,6 +665,9 @@ export function ClientOrderFormView({
               onChange={(e) => setServiceType(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-zinc-200 bg-zinc-50/40 focus:bg-white focus:outline-none focus:border-[#12489B] font-medium text-slate-800"
             >
+              {serviceType && !ORDER_INQUIRY_SERVICES.includes(serviceType) && (
+                <option value={serviceType}>{serviceType}</option>
+              )}
               {ORDER_INQUIRY_SERVICES.map((srv) => (
                 <option key={srv} value={srv}>
                   {srv}

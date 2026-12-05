@@ -71,6 +71,7 @@ import {
   loadRecentInquiries,
   SavedRecentInquiry,
 } from './ClientOrderFormView';
+import type { OrderPrefillData } from '../../lib/sampleSeo';
 import {
   ClientLandingSections,
   ClientValuePropCard,
@@ -263,11 +264,12 @@ interface ClientPortalViewProps {
   initialOrderCode?: string;
   initialTab?: ClientPortalTab;
   initialServiceType?: string;
+  initialOrderPrefill?: OrderPrefillData;
   nowMs: number;
   onSwitchToAdmin: () => void;
   onBackToRoleSelect?: () => void;
   onOpenSamples?: () => void;
-  onOpenOrderModal?: (serviceType?: string) => void;
+  onOpenOrderModal?: (serviceType?: string, prefill?: OrderPrefillData) => void;
   onToast: (msg: string) => void;
 }
 
@@ -282,6 +284,7 @@ export function ClientPortalView({
   initialOrderCode = '',
   initialTab,
   initialServiceType,
+  initialOrderPrefill,
   nowMs,
   onSwitchToAdmin,
   onBackToRoleSelect,
@@ -290,16 +293,22 @@ export function ClientPortalView({
   onToast,
 }: ClientPortalViewProps) {
   const initialResolvedCode = useMemo(() => {
-    if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
+    if (initialOrderCode) {
+      const normInit = normalizeOrderCode(initialOrderCode.slice(0, 128));
+      return isValidOrderCode(normInit) ? normInit : '';
+    }
     if (typeof window !== 'undefined') {
       const urlParam = new URLSearchParams(window.location.search).get('code');
       if (urlParam) {
-        const norm = normalizeOrderCode(urlParam);
-        if (norm) return norm;
+        const norm = normalizeOrderCode(urlParam.slice(0, 128));
+        if (norm && isValidOrderCode(norm)) return norm;
       }
     }
     try {
-      return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
+      const stored = normalizeOrderCode(
+        (sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '').slice(0, 128)
+      );
+      return isValidOrderCode(stored) ? stored : '';
     } catch {
       return '';
     }
@@ -325,6 +334,15 @@ export function ClientPortalView({
   const [activePolicyTab, setActivePolicyTab] = useState<PolicyTabKey | null>(
     null
   );
+  const [orderFormPrefill, setOrderFormPrefill] = useState<
+    OrderPrefillData | undefined
+  >(initialOrderPrefill);
+
+  useEffect(() => {
+    if (initialOrderPrefill) {
+      setOrderFormPrefill(initialOrderPrefill);
+    }
+  }, [initialOrderPrefill]);
 
   const [homeTab, setHomeTabState] = useState<ClientPortalTab>(() => {
     if (initialResolvedCode) return 'lookup';
@@ -358,8 +376,8 @@ export function ClientPortalView({
 
   useEffect(() => {
     if (!initialOrderCode) return;
-    const norm = normalizeOrderCode(initialOrderCode);
-    if (norm) {
+    const norm = normalizeOrderCode(initialOrderCode.slice(0, 128));
+    if (norm && isValidOrderCode(norm)) {
       setCodeInput(norm);
       setActiveCode(norm);
       setHomeTabState('lookup');
@@ -379,7 +397,7 @@ export function ClientPortalView({
       const parsed = parseAppRoute(window.location);
       if (parsed.mode === 'client') {
         setHomeTabState(parsed.clientTab);
-        setActiveCode(parsed.orderCode);
+        setActiveCode(isValidOrderCode(parsed.orderCode) ? parsed.orderCode : '');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -441,7 +459,7 @@ export function ClientPortalView({
   const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
 
   useEffect(() => {
-    if (!activeCode) {
+    if (!activeCode || !isValidOrderCode(activeCode)) {
       setPortal(null);
       setRevisions([]);
       setServerPaymentStatus(null);
@@ -903,6 +921,7 @@ export function ClientPortalView({
                 <div className="surface-enter">
                   <ClientOrderFormView
                     defaultServiceType={initialServiceType}
+                    orderPrefill={orderFormPrefill}
                     onGoToLookup={() => setHomeTab('lookup')}
                     onToast={onToast}
                   />
@@ -913,7 +932,18 @@ export function ClientPortalView({
             if (homeTab === 'checker') {
               return (
                 <div className="surface-enter">
-                  <ClientIntegrityCheckerView onToast={onToast} />
+                  <ClientIntegrityCheckerView
+                    onToast={onToast}
+                    onOpenQuickOrder={(prefill) => {
+                      setOrderFormPrefill(prefill);
+                      if (onOpenOrderModal) {
+                        onOpenOrderModal(prefill.serviceType, prefill);
+                      } else {
+                        setHomeTab('order');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                  />
                 </div>
               );
             }

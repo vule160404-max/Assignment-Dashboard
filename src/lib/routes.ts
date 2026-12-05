@@ -1,6 +1,6 @@
 import type { ClientPortalTab } from '../components/client/ClientPortalView';
 import { SITE_ORIGIN, parseSampleRouteFromLocation } from './sampleSeo';
-import { normalizeOrderCode } from './utils';
+import { isValidOrderCode, normalizeOrderCode } from './utils';
 
 export type PortalMode = 'select' | 'admin' | 'client';
 
@@ -57,7 +57,8 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
   const lowerPath = pathname.toLowerCase();
   const params = new URLSearchParams(loc.search);
   const codeParam = params.get('code') || '';
-  const normalizedCode = codeParam ? normalizeOrderCode(codeParam) : '';
+  const candidateCode = codeParam ? normalizeOrderCode(codeParam.slice(0, 128)) : '';
+  const normalizedCode = isValidOrderCode(candidateCode) ? candidateCode : '';
   const portalParam = params.get('portal');
   const tabParam = params.get('tab');
 
@@ -120,7 +121,7 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
   }
 
   // 4. Backwards compatibility for legacy ?code=, ?portal=, ?tab= links
-  if (normalizedCode) {
+  if (codeParam) {
     return {
       mode: 'client',
       rolePage: 'home',

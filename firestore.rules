@@ -278,7 +278,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'orderCode', 'subject', 'topic', 'wordCount', 'citationStyle',
-          'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'stage',
+          'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'sourceInquiryId', 'stage',
           'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
           'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
           'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
@@ -294,6 +294,7 @@ service cloud.firestore {
         && (!('rubricNotes' in data) || (data.rubricNotes is string && data.rubricNotes.size() <= 4000))
         && data.deadlineAt is number && data.deadlineAt > 0
         && (!('internalDeadlineAt' in data) || data.internalDeadlineAt == null || (data.internalDeadlineAt is int && data.internalDeadlineAt > 0) || (data.internalDeadlineAt is number && data.internalDeadlineAt > 0))
+        && (!('sourceInquiryId' in data) || data.sourceInquiryId == null || (data.sourceInquiryId is string && data.sourceInquiryId.size() <= 128))
         && data.stage in ['quoted', 'research', 'drafting', 'turnitin_check', 'awaiting_final_payment', 'delivered_revision']
         && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
         && (!('publicStatusNote' in data) || (data.publicStatusNote is string && data.publicStatusNote.size() <= 1000))
@@ -588,7 +589,7 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'subject', 'topic', 'wordCount', 'citationStyle',
-              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'stage',
+              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'internalDeadlineAt', 'sourceInquiryId', 'stage',
               'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
               'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
               'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
@@ -772,7 +773,6 @@ service cloud.firestore {
         );
         allow list: if isAdmin() || (
           (isAssignedToPortal(orderCode) || isValidOrderCode(orderCode))
-          && resource.data.orderCode == orderCode
           && resource.data.expiresAtMs > request.time.toMillis()
         );
         allow create: if isValidId(msgId)

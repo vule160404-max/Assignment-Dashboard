@@ -98,6 +98,7 @@ export default function App() {
     initialRoute.clientTab
   );
   const [clientInitialServiceType, setClientInitialServiceType] = useState<string | undefined>(undefined);
+  const [clientInitialPrefill, setClientInitialPrefill] = useState<OrderPrefillData | undefined>(undefined);
   const [roleGatePage, setRoleGatePage] = useState<'home' | 'samples'>(
     initialRoute.rolePage
   );
@@ -302,6 +303,7 @@ export default function App() {
       : options?.tab || 'lookup';
     setClientInitialTab(nextTab);
     setClientInitialServiceType(options?.serviceType);
+    setClientInitialPrefill(options?.orderPrefill);
     setMode('client');
     persistPortalMode('client', {
       code: normalized || undefined,
@@ -345,11 +347,12 @@ export default function App() {
         initialOrderCode={clientInitialCode}
         initialTab={clientInitialTab}
         initialServiceType={clientInitialServiceType}
+        initialOrderPrefill={clientInitialPrefill}
         nowMs={nowMs}
         onSwitchToAdmin={handleSwitchToAdmin}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
         onOpenSamples={() => handleBackToRoleSelect('samples')}
-        onOpenOrderModal={(svc) => openQuickOrderModal(svc, undefined)}
+        onOpenOrderModal={(svc, prefill) => openQuickOrderModal(svc, prefill)}
         onToast={showToast}
       />
     );
