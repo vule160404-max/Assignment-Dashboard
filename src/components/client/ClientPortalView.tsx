@@ -179,6 +179,10 @@ export function ClientPortalView({
   onOpenOrderModal,
   onToast,
 }: ClientPortalViewProps) {
+  const resolvedStartTab: ClientPortalTab = initialOrderCode
+    ? 'lookup'
+    : initialTab || parseAppRoute(window.location).clientTab;
+
   const [codeInput, setCodeInput] = useState(() => {
     if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
     try {
@@ -189,6 +193,7 @@ export function ClientPortalView({
   });
   const [activeCode, setActiveCode] = useState(() => {
     if (initialOrderCode) return normalizeOrderCode(initialOrderCode);
+    if (resolvedStartTab !== 'lookup') return '';
     try {
       return sessionStorage.getItem(ACTIVE_PASSCODE_SESSION_KEY) || '';
     } catch {
@@ -208,17 +213,17 @@ export function ClientPortalView({
     null
   );
 
-  const [homeTab, setHomeTabState] = useState<ClientPortalTab>(() => {
-    if (initialOrderCode) return 'lookup';
-    if (initialTab) return initialTab;
-    return parseAppRoute(window.location).clientTab;
-  });
+  const [homeTab, setHomeTabState] = useState<ClientPortalTab>(resolvedStartTab);
 
   useEffect(() => {
     if (initialTab) {
       setHomeTabState(initialTab);
+      if (initialTab !== 'lookup' && !initialOrderCode) {
+        setActiveCode('');
+        setPortal(null);
+      }
     }
-  }, [initialTab]);
+  }, [initialTab, initialOrderCode]);
 
   useEffect(() => {
     if (!initialOrderCode) return;
@@ -227,6 +232,11 @@ export function ClientPortalView({
       setCodeInput(norm);
       setActiveCode(norm);
       setHomeTabState('lookup');
+      try {
+        sessionStorage.setItem(ACTIVE_PASSCODE_SESSION_KEY, norm);
+      } catch {
+        // ignore storage errors
+      }
     }
   }, [initialOrderCode]);
 
@@ -578,7 +588,8 @@ export function ClientPortalView({
   };
 
   const currentHero = tabHeroMeta[homeTab];
-  const showHeroBanner = !portal && !(activeCode && loading);
+  const showHeroBanner =
+    !portal && !(activeCode && loading) && homeTab !== 'checker';
 
   return (
     <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A] flex flex-col">
@@ -699,11 +710,7 @@ export function ClientPortalView({
             }
 
             if (homeTab === 'checker') {
-              return (
-                <div className="surface-enter">
-                  <ClientIntegrityCheckerView onToast={onToast} />
-                </div>
-              );
+              return <ClientIntegrityCheckerView onToast={onToast} />;
             }
 
             return (

@@ -75,38 +75,38 @@ interface SpotlightFeature {
 
 const HERO_SPOTLIGHTS: SpotlightFeature[] = [
   {
-    tag: 'SLA 15 PHÚT',
-    title: 'Báo giá riêng theo Marking Rubric trong 15 phút',
-    desc: 'Tải đề bài không cần tạo tài khoản; Thạc sĩ đúng chuyên ngành đọc trọng số Rubric và lên cấu trúc lập luận chuẩn HD.',
-    ctaLabel: 'Gửi Rubric ngay',
+    tag: 'BÁO GIÁ 15 PHÚT',
+    title: 'Gửi đề bài nhận báo giá trọn gói chỉ sau 15 phút',
+    desc: 'Chuyên gia đọc kỹ yêu cầu môn học, tư vấn mức điểm phù hợp ngân sách và cam kết không phát sinh chi phí.',
+    ctaLabel: 'Nhận báo giá ngay',
     actionType: 'order',
   },
   {
-    tag: '100% LIVE DOI',
-    title: 'Trích dẫn thực chứng từ Scopus, ScienceDirect, Emerald & IEEE',
-    desc: 'Khung bản thảo BUSM2570 ngay bên dưới cho phép đối chiếu trực tiếp từng câu viết tay của Thạc sĩ với link DOI gốc.',
-    ctaLabel: 'Xem khung BUSM2570',
+    tag: '100% VIẾT TAY',
+    title: 'Thạc sĩ đúng chuyên ngành trực tiếp làm bài · Không dùng AI',
+    desc: 'Bài làm lập luận tự nhiên, trích dẫn sách báo khoa học có thật 100% giúp bạn tự tin trước mọi đợt chấm điểm.',
+    ctaLabel: 'Xem bài viết mẫu',
     actionType: 'workbench',
   },
   {
-    tag: 'CHECK FREE',
-    title: 'Quét sơ bộ văn phong AI & trùng lặp hoàn toàn miễn phí',
-    desc: 'Kéo thả file .docx hoặc .txt để kiểm tra nhanh từng câu ngay trên trình duyệt mà không lưu dữ liệu lên hệ thống.',
-    ctaLabel: 'Mở Check AI Free',
+    tag: 'MIỄN PHÍ',
+    title: 'Tự kiểm tra tỷ lệ AI & trùng lặp trước khi nộp bài',
+    desc: 'Tải file Word hoặc dán bài viết để rà soát nhanh ngay trên trình duyệt, hoàn toàn miễn phí và không lưu bài.',
+    ctaLabel: 'Kiểm tra miễn phí',
     actionType: 'checker',
   },
   {
     tag: '122+ BÀI MẪU',
-    title: 'Thư viện 122+ Bài mẫu phân tích theo Mã môn & 25 Đại học',
-    desc: 'Tra cứu trực tiếp bài mẫu đạt Distinction & High Distinction tại RMIT (67 bài), Swinburne, Deakin, Melbourne, Coventry.',
-    ctaLabel: 'Khám phá kho mẫu',
+    title: 'Đọc thử miễn phí 122+ bài mẫu điểm cao từ 25 trường Đại học',
+    desc: 'Tham khảo cách trình bày và lập luận thực tế của các bài đạt điểm Giỏi & Xuất sắc tại RMIT, Swinburne, Melbourne.',
+    ctaLabel: 'Xem kho bài mẫu',
     actionType: 'samples',
   },
   {
-    tag: 'ZERO TRACE',
-    title: 'Ẩn danh bằng Passcode & Kiểm định Turnitin Không Lưu Kho',
-    desc: 'Xuất đủ 02 báo cáo PDF gốc (Similarity + AI 0%) qua kênh Non-Repository nên bài nộp thật lên Canvas an toàn tuyệt đối.',
-    ctaLabel: 'Tra cứu Passcode',
+    tag: 'AN TOÀN 100%',
+    title: 'Bảo mật tuyệt đối thông tin cá nhân & An toàn khi nộp trường',
+    desc: 'Không cần lộ tên thật hay tài khoản trường. Tặng kèm báo cáo kiểm tra Turnitin sạch, không bị lưu bài vào hệ thống.',
+    ctaLabel: 'Theo dõi đơn hàng',
     actionType: 'lookup',
   },
 ];
@@ -126,98 +126,98 @@ const UNI_MARQUEE_LOGOS = [
 
 const PIPELINE_STEPS = [
   {
-    stepNum: 'BƯỚC 01 · 60 GIÂY',
-    title: 'Gửi Đề bài & Rubric ẩn danh',
-    lead: 'Không cần tạo tài khoản hay để lại tên thật:',
-    body: 'Bạn chỉ tải file đề bài cùng bảng chấm điểm Marking Rubric, hệ thống lập tức cấp mã khóa Passcode riêng trên trình duyệt của bạn.',
-    artifact: 'Đầu ra: Mã Passcode AT-XXXX',
+    stepNum: 'BƯỚC 01 · 1 PHÚT',
+    title: 'Gửi đề bài & yêu cầu',
+    lead: 'Nhanh gọn, không cần đăng ký tài khoản:',
+    body: 'Bạn chỉ cần gửi file đề bài và hướng dẫn chấm điểm của môn học, hệ thống cấp ngay một mã riêng để bạn theo dõi tiến độ.',
+    artifact: 'Nhận mã theo dõi riêng',
   },
   {
     stepNum: 'BƯỚC 02 · 15 PHÚT',
-    title: 'Thạc sĩ phân tích & Báo giá',
-    lead: 'Đúng chuyên ngành ngay từ phút thứ 15:',
-    body: 'Thạc sĩ phụ trách môn đọc kỹ trọng số từng phần trong Rubric và gửi báo giá trọn gói cố định, không phát sinh chi phí ẩn.',
-    artifact: 'Đầu ra: Báo giá & Lộ trình MSc',
+    title: 'Nhận báo giá trọn gói',
+    lead: 'Báo giá rõ ràng ngay từ đầu:',
+    body: 'Thạc sĩ đúng chuyên ngành đọc kỹ yêu cầu môn học và gửi mức phí trọn gói cố định, cam kết không phát sinh thêm chi phí.',
+    artifact: 'Báo giá cố định · Rõ ràng',
   },
   {
-    stepNum: 'BƯỚC 03 · THEO DÕI SỐNG',
-    title: 'Duyệt Outline & Nguồn DOI',
-    lead: 'Kiểm soát tiến độ minh bạch:',
-    body: 'Bạn xem trước dàn ý chi tiết (Outline), bản thảo từng chặng và danh sách tạp chí Q1 Scopus / DOI ngay trong Cổng tra cứu đơn.',
-    artifact: 'Đầu ra: Outline + Danh mục DOI',
+    stepNum: 'BƯỚC 03 · THEO DÕI',
+    title: 'Xem trước dàn ý & bản nháp',
+    lead: 'Chủ động kiểm tra bài viết từng chặng:',
+    body: 'Bạn được duyệt trước dàn ý và xem trước bản thảo ngay trên web để góp ý chỉnh sửa trước khi thanh toán hoàn tất.',
+    artifact: 'Xem trước bản thảo trên web',
   },
   {
-    stepNum: 'BƯỚC 04 · BÀN GIAO',
-    title: 'Nhận bài + Turnitin Non-Repo',
-    lead: 'Sẵn sàng nộp thẳng lên cổng trường:',
-    body: 'Bàn giao file Word định dạng chuẩn Harvard/APA kèm 02 báo cáo PDF Turnitin Similarity & AI 0% quét chế độ không lưu kho.',
-    artifact: 'Đầu ra: DOCX Final + 02 PDF Gốc',
+    stepNum: 'BƯỚC 04 · NHẬN BÀI',
+    title: 'Nhận bài sạch AI & đạo văn',
+    lead: 'Sẵn sàng nộp bài tự tin 100%:',
+    body: 'Bàn giao file Word căn chỉnh chuẩn đẹp kèm báo cáo kiểm tra Turnitin sạch (không bị lưu bài) và hỗ trợ sửa miễn phí theo góp ý giảng viên.',
+    artifact: 'File Word + Báo cáo Turnitin sạch',
   },
 ];
 
 const COMPARISON_ASSIGNTRACK = [
-  '100% do đội ngũ Thạc sĩ chuyên ngành trực tiếp viết · KHÔNG dùng AI viết bài',
-  'Phủ đủ đa dạng ngành: Kinh tế, Tài chính, Marketing, CNTT/Dữ liệu, Luật, Y sinh',
-  'Nguồn học thuật DOI / peer-reviewed có thật, bám sát Marking Rubric từng môn',
-  'Kiểm định Turnitin không lưu kho, AI 0% & bảo hành chỉnh sửa miễn phí',
+  '100% Thạc sĩ đúng chuyên ngành trực tiếp viết tay · nói không với AI',
+  'Nhận đủ các ngành: Kinh tế, Tài chính, Marketing, CNTT, Dữ liệu, Luật, Y sinh',
+  'Sách báo tham khảo có thật 100%, bám sát yêu cầu chấm điểm từng môn',
+  'Tặng báo cáo Turnitin không lưu bài, AI 0% & sửa bài miễn phí đến khi ưng ý',
 ];
 
 const MASTER_WRITER_DISCIPLINES = [
-  { field: 'Kinh tế & Tài chính', degree: 'ThS. Finance / Economics' },
-  { field: 'Quản trị & Marketing', degree: 'ThS. MBA / Strategic Mgmt' },
-  { field: 'CNTT & Dữ liệu (SPSS/R)', degree: 'ThS. Data Science / CS' },
-  { field: 'Luật & Xã hội học', degree: 'ThS. LL.M / Social Sciences' },
-  { field: 'Kỹ thuật & Y sinh', degree: 'ThS. Engineering / Biomedical' },
-  { field: 'Giáo dục & Ngôn ngữ', degree: 'ThS. TESOL / Education' },
+  { field: 'Kinh tế & Tài chính', degree: 'Thạc sĩ Tài chính - Kinh tế' },
+  { field: 'Quản trị & Marketing', degree: 'Thạc sĩ Quản trị Kinh doanh' },
+  { field: 'CNTT & Phân tích dữ liệu', degree: 'Thạc sĩ Khoa học Dữ liệu' },
+  { field: 'Luật & Xã hội học', degree: 'Thạc sĩ Luật & Xã hội' },
+  { field: 'Kỹ thuật & Y sinh', degree: 'Thạc sĩ Kỹ thuật - Y sinh' },
+  { field: 'Giáo dục & Ngôn ngữ', degree: 'Thạc sĩ Giáo dục Quốc tế' },
 ];
 
 const COMPARISON_GENERIC_AI = [
-  'Dễ tự bịa tên tác giả, năm xuất bản và đường dẫn DOI không tồn tại',
-  'Câu văn máy móc, lập luận hời hợt · thường dính 60-100% cờ AI Detector',
-  'Không phân tích đúng trọng số Rubric hay định dạng bảng biểu theo chuẩn trường',
-  'Không có đội ngũ chuyên môn bảo hành khi giảng viên yêu cầu giải trình',
+  'Thường tự bịa tên sách báo, tác giả và đường link không có thật',
+  'Câu văn máy móc, ý tứ chung chung · dễ bị giảng viên phát hiện dùng AI',
+  'Không bám sát yêu cầu riêng của từng trường hay cách trình bày bảng biểu',
+  'Không có người thật đồng hành sửa bài khi giảng viên yêu cầu chỉnh lại',
 ];
 
 const PACKAGES = [
   {
     name: 'Standard',
-    badge: 'Tiêu chuẩn',
+    badge: 'Tiết kiệm',
     score: '65% - 74%',
-    gradeLabel: 'Pass / Credit',
-    tagline: 'Đúng trọng tâm đề bài, cấu trúc mạch lạc và nguồn trích dẫn hợp lệ.',
+    gradeLabel: 'Mức Đạt - Khá (Pass / Credit)',
+    tagline: 'Đúng trọng tâm đề bài, trình bày rõ ràng và tài liệu tham khảo đầy đủ.',
     serviceType: 'Viết mới Assignment / Essay / Report',
     features: [
-      'Bám sát Marking Rubric cơ bản của môn học',
-      'Nguồn học thuật chuẩn APA / Harvard / IEEE',
-      'Kèm báo cáo Turnitin & chỉnh sửa miễn phí 1 lần',
+      'Làm đúng đầy đủ các ý trong yêu cầu đề bài',
+      'Trích dẫn tài liệu chuẩn theo quy định của trường',
+      'Tặng báo cáo kiểm tra đạo văn & hỗ trợ chỉnh sửa miễn phí',
     ],
     featured: false,
   },
   {
     name: 'Premium',
-    badge: 'Phổ biến nhất',
+    badge: 'Được chọn nhiều nhất',
     score: '75% - 84%',
-    gradeLabel: 'Distinction Target',
-    tagline: 'Phân tích phản biện sâu (Critical Analysis) và dẫn chứng học thuật Q1/Q2.',
+    gradeLabel: 'Mức Giỏi (Distinction)',
+    tagline: 'Lập luận sắc bén, phân tích sâu và dẫn chứng thực tế thuyết phục.',
     serviceType: 'Viết mới Assignment / Essay / Report',
     features: [
-      'Writer chuyên ngành lập luận phản biện đa chiều',
-      'Tích hợp bảng số liệu, mô hình thực tế & DOI mới nhất',
-      'Cam kết Turnitin < 10%, AI 0% & bảo hành theo feedback',
+      'Thạc sĩ chuyên ngành phân tích sâu và lập luận chặt chẽ',
+      'Bổ sung bảng biểu, số liệu minh họa & nguồn tài liệu mới nhất',
+      'Cam kết Turnitin dưới 10%, AI 0% & sửa miễn phí theo góp ý giảng viên',
     ],
     featured: true,
   },
   {
     name: 'Ultra Premium',
-    badge: 'Cứu gấp 24h · HD',
+    badge: 'Điểm Xuất sắc · Nhận gấp 24h',
     score: '85%+',
-    gradeLabel: 'High Distinction',
-    tagline: 'Chuyên gia đầu ngành trực tiếp triển khai hoặc xử lý ca gấp sát giờ nộp.',
+    gradeLabel: 'Mức Xuất sắc (High Distinction)',
+    tagline: 'Chuyên gia giàu kinh nghiệm nhất trực tiếp làm bài hoặc xử lý đơn gấp sát giờ nộp.',
     serviceType: 'Luận văn / Dissertation / Khóa luận',
     features: [
-      'Ưu tiên ghép Writer Top-tier hoàn thành đúng deadline gấp',
-      'Chạy định lượng SPSS / R / SmartPLS & giải thích chuyên sâu',
-      'Hỗ trợ 1-1 xuyên suốt cho tới khi giảng viên chấm điểm xong',
+      'Ưu tiên chuyên gia đầu ngành hoàn thành chuẩn chỉnh cả đơn gấp',
+      'Hỗ trợ chạy số liệu SPSS / R / SmartPLS & giải thích dễ hiểu',
+      'Đồng hành 1 kèm 1 xuyên suốt tới khi bạn nộp bài xong xuôi',
     ],
     featured: false,
   },
@@ -227,182 +227,182 @@ const SERVICES = [
   {
     code: '01',
     icon: ManuscriptEssaySvg,
-    title: 'Tiểu luận & Case Study Quốc tế',
-    desc: 'Viết mới 100% Essay, Report, Reflective Journal chuẩn văn phong Anh - Úc - Mỹ.',
+    title: 'Viết Assignment, Tiểu luận & Báo cáo',
+    desc: 'Viết mới hoàn toàn Essay, Report, Case Study bằng tiếng Anh hoặc tiếng Việt theo đúng chuẩn trường.',
     serviceType: 'Viết mới Assignment / Essay / Report',
-    tags: ['RMIT · Swinburne', 'Harvard · APA 7th', 'Tiếng Anh / Tiếng Việt'],
+    tags: ['RMIT · Swinburne · Úc/Anh', 'Đúng chuẩn trích dẫn', 'Tiếng Anh & Tiếng Việt'],
   },
   {
     code: '02',
     icon: MortarboardSvg,
-    title: 'Khóa luận & Luận văn Thạc sĩ',
-    desc: 'Triển khai trọn bộ từ Proposal, Literature Review đến hoàn thiện chương thảo luận.',
+    title: 'Khóa luận Tốt nghiệp & Luận văn Thạc sĩ',
+    desc: 'Đồng hành trọn gói từ chọn đề tài, lập đề cương đến hoàn thiện toàn bộ các chương.',
     serviceType: 'Luận văn / Dissertation / Khóa luận',
-    tags: ['Proposal · Capstone', 'Master Thesis', 'Chuẩn định dạng trường'],
+    tags: ['Đề cương · Trọn gói', 'Đại học & Cao học', 'Căn chỉnh chuẩn đẹp'],
   },
   {
     code: '03',
     icon: QuantChartSvg,
-    title: 'Phân tích Dữ liệu SPSS · R · SmartPLS',
-    desc: 'Làm sạch dữ liệu, chạy hồi quy OLS, SEM, EFA/CFA và xuất bảng phân tích chuẩn.',
+    title: 'Xử lý Số liệu Khảo sát (SPSS · R · SmartPLS)',
+    desc: 'Làm sạch bảng hỏi, chạy phân tích thống kê và viết phần nhận xét kết quả dễ hiểu.',
     serviceType: 'Luận văn / Dissertation / Khóa luận',
-    tags: ['SPSS · Stata · R', 'SmartPLS · SEM', 'Kèm file Output gốc'],
+    tags: ['SPSS · Stata · R', 'SmartPLS', 'Giao kèm file số liệu gốc'],
   },
   {
     code: '04',
     icon: ShieldNonRepoSvg,
-    title: 'Giảm AI & Kiểm định Turnitin',
-    desc: 'Biên tập thủ công câu chữ tự nhiên, hạ tỷ lệ AI/Similarity mà không làm biến nghĩa.',
+    title: 'Sửa bài Giảm AI & Giảm Đạo văn Turnitin',
+    desc: 'Viết lại thủ công các đoạn vướng AI hoặc trùng lặp cao thành văn phong tự nhiên, giữ nguyên ý chính.',
     serviceType: 'Giảm tỷ lệ đạo văn & AI (Humanize)',
-    tags: ['AI 0% Turnitin', 'Non-repository', 'Trả kết quả sau 5 phút'],
+    tags: ['Đưa AI về 0%', 'Không lưu bài khi quét', 'Nhận xử lý gấp trong ngày'],
   },
 ];
 
 const FAQ_TOPIC_FILTERS: { key: FaqTopicKey; label: string; count: string }[] = [
-  { key: 'all', label: 'Tất cả', count: '06' },
-  { key: 'security', label: 'Bảo mật & Turnitin', count: '02' },
-  { key: 'workflow', label: 'Tiến độ & Bảo hành', count: '02' },
-  { key: 'academic', label: 'Nguồn DOI & Bài mẫu', count: '02' },
+  { key: 'all', label: 'Tất cả', count: '6' },
+  { key: 'security', label: 'Bảo mật & An toàn', count: '2' },
+  { key: 'workflow', label: 'Thời gian & Sửa bài', count: '2' },
+  { key: 'academic', label: 'Chất lượng & Bài mẫu', count: '2' },
 ];
 
 const FAQS: FaqItemData[] = [
   {
     num: '01',
     topic: 'security',
-    tag: 'Passcode',
-    q: 'Thông tin đặt bài có được bảo mật tuyệt đối không?',
+    tag: 'Bảo mật',
+    q: 'Thông tin đặt bài của tôi có được giữ kín tuyệt đối không?',
     leadText:
-      'Có. Bạn không cần để lộ họ tên thật với người viết. Mọi trao đổi và file bài làm chỉ gắn với ',
-    highlightPhrase: 'mã đơn Passcode bảo mật ẩn danh 100%',
-    tailText: ' lưu riêng trên máy của bạn.',
+      'Có. Bạn không cần cung cấp tên thật hay mã số sinh viên cho người viết. Mọi trao đổi và nhận bài đều qua ',
+    highlightPhrase: 'mã đơn riêng tư bảo mật 100%',
+    tailText: ' chỉ một mình bạn nắm giữ.',
     plainAnswer:
-      'Có. Bạn không cần để lộ họ tên thật với người viết. Mọi trao đổi và file bài làm chỉ gắn với mã đơn Passcode bảo mật ẩn danh 100% lưu riêng trên máy của bạn.',
-    proofBadge: 'ZERO-PII VAULT',
-    proofTitle: 'Khóa Truy Cập Ẩn Danh Một Chiều',
+      'Có. Bạn không cần cung cấp tên thật hay mã số sinh viên cho người viết. Mọi trao đổi và nhận bài đều qua mã đơn riêng tư bảo mật 100% chỉ một mình bạn nắm giữ.',
+    proofBadge: 'ẨN DANH 100%',
+    proofTitle: 'Giữ Kín Hoàn Toàn Thông Tin Sinh Viên',
     proofDiagram:
-      'Tải đề bài -> Cấp mã AT-8942-X tại trình duyệt -> Tách biệt hoàn toàn Họ tên & MSSV.',
+      'Gửi đề bài -> Nhận mã theo dõi riêng -> Hoàn toàn tách biệt tên thật & trường học.',
     proofSummary:
-      'Ngay cả đội ngũ Thạc sĩ biên soạn cũng chỉ làm việc trên mã môn và Rubric kỹ thuật, bảo vệ danh tính sinh viên 100%.',
+      'Người viết chỉ nhận nội dung đề bài để làm việc, tuyệt đối không biết thông tin cá nhân của bạn.',
     proofRows: [
-      { label: 'Họ tên, SĐT & Trường học', value: 'Ẩn 100% với Writer', accent: 'teal' },
-      { label: 'Cổng theo dõi đơn hàng', value: 'Khóa mã Passcode riêng', accent: 'blue' },
-      { label: 'Lưu trữ đám mây R2', value: 'Tự xóa sạch sau 30 ngày', accent: 'teal' },
+      { label: 'Họ tên, SĐT & Trường học', value: 'Giữ kín 100%', accent: 'teal' },
+      { label: 'Theo dõi & Tải bài làm', value: 'Bằng mã đơn riêng', accent: 'blue' },
+      { label: 'Tệp bài làm sau khi xong', value: 'Tự động xóa sau 30 ngày', accent: 'teal' },
     ],
-    proofActionLabel: 'Mở cổng tra cứu Passcode',
+    proofActionLabel: 'Mở trang tra cứu đơn',
     proofActionType: 'lookup',
   },
   {
     num: '02',
     topic: 'security',
-    tag: 'Zero-Trace',
-    q: 'Check Turnitin có làm bài bị lưu vào kho dữ liệu trường không?',
-    leadText: 'Không bao giờ. AssignTrack sử dụng luồng kiểm tra ',
-    highlightPhrase: 'Non-Repository chính hãng không lưu kho',
-    tailText: ' nên tuyệt đối không lưu vết bài làm vào hệ thống đối chiếu của bất kỳ trường Đại học nào.',
+    tag: 'An toàn',
+    q: 'Kiểm tra Turnitin trước ở đây có sợ bị lưu bài vào hệ thống trường không?',
+    leadText: 'Hoàn toàn không. AssignTrack kiểm tra bằng ',
+    highlightPhrase: 'chế độ riêng không lưu bài vào kho dữ liệu',
+    tailText: ' nên khi bạn nộp bài thật lên trường sẽ mới tinh 100%, không bao giờ bị báo trùng lặp lại.',
     plainAnswer:
-      'Không bao giờ. AssignTrack sử dụng luồng kiểm tra Non-Repository chính hãng không lưu kho nên tuyệt đối không lưu vết bài làm vào hệ thống đối chiếu của bất kỳ trường Đại học nào.',
-    proofBadge: '0% LƯU KHO',
-    proofTitle: 'Cơ Chế Quét Độc Lập Không Lưu Vết',
+      'Hoàn toàn không. AssignTrack kiểm tra bằng chế độ riêng không lưu bài vào kho dữ liệu nên khi bạn nộp bài thật lên trường sẽ mới tinh 100%, không bao giờ bị báo trùng lặp lại.',
+    proofBadge: 'KHÔNG LƯU BÀI',
+    proofTitle: 'Kiểm Tra Turnitin Sạch · An Toàn Khi Nộp Trường',
     proofDiagram:
-      'File bài làm -> API Instructor Non-Repo -> Xuất 02 PDF -> Tự hủy bản lưu (0% khớp lại trên Canvas).',
+      'Kiểm tra bài viết -> Xuất 2 file kết quả PDF -> Xóa ngay bản quét (an toàn 100% khi nộp trường).',
     proofSummary:
-      'Khác với tài khoản Student trôi nổi tự đẩy bài vào kho chung toàn cầu, kênh Non-Repository của AssignTrack giữ bài làm mới tinh 100% khi bạn nộp thật.',
+      'Khác với các trang quét trôi nổi dễ làm lộ hoặc lưu bài vào kho chung, bài làm tại AssignTrack luôn an toàn tuyệt đối khi nộp thật.',
     proofRows: [
-      { label: 'Chế độ quét Turnitin', value: 'Instructor Non-Repo', accent: 'teal' },
-      { label: 'Lưu vết kho toàn cầu', value: '0% Trace Saved', accent: 'teal' },
-      { label: 'Báo cáo bàn giao kèm bài', value: '02 File PDF Gốc', accent: 'blue' },
+      { label: 'Chế độ kiểm tra Turnitin', value: 'Không lưu vào kho chung', accent: 'teal' },
+      { label: 'Khi nộp bài thật lên trường', value: 'An toàn 100%', accent: 'teal' },
+      { label: 'Báo cáo gửi kèm bài làm', value: 'Đủ 2 file Đạo văn & AI', accent: 'blue' },
     ],
-    proofActionLabel: 'Thử công cụ Check AI Free',
+    proofActionLabel: 'Thử kiểm tra miễn phí',
     proofActionType: 'checker',
   },
   {
     num: '03',
     topic: 'workflow',
-    tag: 'SLA 15p',
-    q: 'Mất bao lâu để nhận báo giá và bản nháp đầu tiên?',
-    leadText: 'Sau khi gửi đề qua Phiếu đặt nhanh, đội ngũ học thuật đọc Rubric và ',
-    highlightPhrase: 'phản hồi báo giá trong 15 phút',
-    tailText: '. Tiến độ chuẩn từ 3 đến 7 ngày hoặc hỗ trợ luồng ưu tiên gấp 12h - 24h.',
+    tag: 'Nhanh chóng',
+    q: 'Mất bao lâu để nhận báo giá và nhận bài hoàn chỉnh?',
+    leadText: 'Sau khi bạn gửi đề bài, chuyên viên sẽ xem kỹ yêu cầu và ',
+    highlightPhrase: 'gửi báo giá trọn gói trong 15 phút',
+    tailText: '. Thời gian làm bài thông thường từ 3 đến 7 ngày, hoặc nhận làm gấp trong 12h - 24h.',
     plainAnswer:
-      'Sau khi gửi đề qua Phiếu đặt nhanh, đội ngũ học thuật đọc Rubric và phản hồi báo giá trong 15 phút. Tiến độ chuẩn từ 3 đến 7 ngày hoặc hỗ trợ luồng ưu tiên gấp 12h - 24h.',
-    proofBadge: 'SLA < 15 PHÚT',
-    proofTitle: 'Cam Kết Phản Hồi & Lộ Trình 6 Mốc',
+      'Sau khi bạn gửi đề bài, chuyên viên sẽ xem kỹ yêu cầu và gửi báo giá trọn gói trong 15 phút. Thời gian làm bài thông thường từ 3 đến 7 ngày, hoặc nhận làm gấp trong 12h - 24h.',
+    proofBadge: 'BÁO GIÁ 15 PHÚT',
+    proofTitle: 'Phản Hồi Nhanh & Cam Kết Đúng Hạn',
     proofDiagram:
-      '00:00 Gửi Rubric -> 00:15 Nhận báo giá cố định -> Duyệt Outline -> Bàn giao trước hạn nộp.',
+      'Gửi đề bài -> Báo giá sau 15 phút -> Xem trước bản thảo -> Nhận bài hoàn chỉnh trước hạn.',
     proofSummary:
-      'Hỗ trợ cả lộ trình tiêu chuẩn 3 - 7 ngày lẫn kênh cấp tốc 12h - 24h cho các môn gấp cuối kỳ tại RMIT, Swinburne, Melbourne.',
+      'Dù là bài tập dài ngày hay đơn cần gấp qua đêm sát giờ nộp, chúng tôi luôn chủ động giao sớm để bạn kịp đọc lại.',
     proofRows: [
-      { label: 'Thẩm định đề & Báo giá', value: 'Trong 15 phút', accent: 'blue' },
-      { label: 'Tiến độ tiêu chuẩn', value: '3 - 7 ngày (6 mốc)', accent: 'blue' },
-      { label: 'Ca trực cứu gấp đêm', value: '12h - 24h đúng hạn', accent: 'teal' },
+      { label: 'Xem đề & Báo giá trọn gói', value: 'Trong 15 phút', accent: 'blue' },
+      { label: 'Thời gian làm tiêu chuẩn', value: '3 - 7 ngày', accent: 'blue' },
+      { label: 'Hỗ trợ đơn cần gấp', value: '12h - 24h đúng hẹn', accent: 'teal' },
     ],
   },
   {
     num: '04',
     topic: 'workflow',
     tag: 'Bảo hành',
-    q: 'Nếu giảng viên góp ý thì có được chỉnh sửa thêm không?',
+    q: 'Nếu giảng viên góp ý hoặc cần sửa thêm thì có mất phí không?',
     leadText: 'Tất cả đơn hàng đều được ',
-    highlightPhrase: 'bảo hành chỉnh sửa miễn phí theo phạm vi Rubric ban đầu',
-    tailText: '. Bạn đính kèm nhận xét của giảng viên ngay trong Cổng theo dõi đơn.',
+    highlightPhrase: 'chỉnh sửa miễn phí theo đúng yêu cầu đề bài ban đầu',
+    tailText: '. Bạn chỉ cần nhắn nội dung giảng viên góp ý ngay trong trang theo dõi đơn.',
     plainAnswer:
-      'Tất cả đơn hàng đều được bảo hành chỉnh sửa miễn phí theo phạm vi Rubric ban đầu. Bạn đính kèm nhận xét của giảng viên ngay trong Cổng theo dõi đơn.',
-    proofBadge: 'RUBRIC WARRANTY',
-    proofTitle: 'Bảo Hành Tinh Chỉnh Theo Nhận Xét Giảng Viên',
+      'Tất cả đơn hàng đều được chỉnh sửa miễn phí theo đúng yêu cầu đề bài ban đầu. Bạn chỉ cần nhắn nội dung giảng viên góp ý ngay trong trang theo dõi đơn.',
+    proofBadge: 'SỬA MIỄN PHÍ',
+    proofTitle: 'Đồng Hành Chỉnh Sửa Đến Khi Bạn Ưng Ý',
     proofDiagram:
-      'Nhận feedback nháp -> Đánh dấu trong Cổng đơn -> Thạc sĩ phụ trách sửa miễn phí trong ngày.',
+      'Nhận góp ý từ giảng viên -> Gửi yêu cầu trên web -> Thạc sĩ phụ trách sửa lại miễn phí trong ngày.',
     proofSummary:
-      'Đồng hành xuyên suốt từ bản Outline, bản Draft giữa kỳ cho tới khi bạn hoàn tất bản Final đạt đúng kỳ vọng Rubric.',
+      'Chúng tôi đồng hành cùng bạn từ lúc lên dàn ý, gửi bản nháp cho đến khi hoàn tất bài nộp cuối cùng.',
     proofRows: [
-      { label: 'Chi phí chỉnh sửa Rubric', value: 'Miễn phí 0đ', accent: 'teal' },
-      { label: 'Thời hạn tiếp nhận bảo hành', value: '07 ngày sau bàn giao', accent: 'blue' },
-      { label: 'Người xử lý chỉnh sửa', value: 'Đúng Thạc sĩ phụ trách', accent: 'blue' },
+      { label: 'Chi phí chỉnh sửa theo đề', value: 'Miễn phí 0đ', accent: 'teal' },
+      { label: 'Thời gian hỗ trợ bảo hành', value: '7 ngày sau khi giao bài', accent: 'blue' },
+      { label: 'Người trực tiếp chỉnh sửa', value: 'Đúng Thạc sĩ đã viết bài', accent: 'blue' },
     ],
   },
   {
     num: '05',
     topic: 'academic',
-    tag: 'Live DOI',
-    q: 'Nguồn tài liệu tham khảo có đảm bảo có thật 100% không?',
-    leadText: 'Mọi bài làm đều trích xuất từ cơ sở dữ liệu học thuật thật (',
-    highlightPhrase: 'ScienceDirect, Emerald, IEEE, Scopus, Springer',
-    tailText: ') kèm đầy đủ mã DOI và liên kết đối chiếu trực tiếp.',
+    tag: 'Nguồn thật',
+    q: 'Tài liệu tham khảo trong bài có đảm bảo là sách báo thật 100% không?',
+    leadText: 'Chắc chắn 100%. Mọi nguồn trích dẫn đều lấy từ ',
+    highlightPhrase: 'tạp chí và sách khoa học uy tín có thật',
+    tailText: ' kèm đường dẫn gốc rõ ràng để giảng viên bấm vào kiểm tra bất cứ lúc nào.',
     plainAnswer:
-      'Mọi bài làm đều trích xuất từ cơ sở dữ liệu học thuật thật (ScienceDirect, Emerald, IEEE, Scopus, Springer) kèm đầy đủ mã DOI và liên kết đối chiếu trực tiếp.',
-    proofBadge: 'CROSSREF LIVE',
-    proofTitle: 'Đối Chiếu Trực Tiếp Tạp Chí Q1 / Q2 Thật',
+      'Chắc chắn 100%. Mọi nguồn trích dẫn đều lấy từ tạp chí và sách khoa học uy tín có thật kèm đường dẫn gốc rõ ràng để giảng viên bấm vào kiểm tra bất cứ lúc nào.',
+    proofBadge: '100% NGUỒN THẬT',
+    proofTitle: 'Không Bao Giờ Có Nguồn Ảo Do AI Tự Bịa',
     proofDiagram:
-      'Trích dẫn Harvard/APA -> Quét mã DOI Crossref -> Xác thực tạp chí Scopus / IEEE / Emerald.',
+      'Tìm bài báo khoa học thật -> Trích dẫn đúng chuẩn trường -> Đính kèm đường dẫn gốc kiểm tra được ngay.',
     proofSummary:
-      'Loại bỏ triệt để rủi ro nguồn ảo (hallucinated references) thường gặp ở công cụ AI; giảng viên bấm link DOI mở ra đúng bài báo gốc.',
+      'Loại bỏ hoàn toàn nỗi lo bị trừ điểm nặng hoặc kỷ luật vì trích dẫn nguồn giả mạo thường gặp khi dùng ChatGPT.',
     proofRows: [
-      { label: 'Nguồn tạp chí học thuật', value: 'Scopus · Q1/Q2 · IEEE', accent: 'blue' },
-      { label: 'Xác thực đường dẫn DOI', value: '100% Cross-Checked', accent: 'teal' },
-      { label: 'Trích dẫn ảo / Hallucination', value: '0 Detected', accent: 'teal' },
+      { label: 'Nguồn sách & Tạp chí khoa học', value: 'Uy tín · Có thật 100%', accent: 'blue' },
+      { label: 'Đường dẫn kiểm tra bài gốc', value: 'Mở xem được ngay', accent: 'teal' },
+      { label: 'Tài liệu ảo / Bịa nguồn', value: 'Tuyệt đối 0%', accent: 'teal' },
     ],
   },
   {
     num: '06',
     topic: 'academic',
-    tag: '122+ Mẫu',
-    q: 'Tôi muốn xem trước bài mẫu hoặc dùng công cụ Check AI thử trước được không?',
-    leadText: 'Hoàn toàn được. Bạn mở đọc miễn phí ',
-    highlightPhrase: '122+ bài mẫu từ 25 trường Đại học',
-    tailText: ' hoặc tải tệp quét thử ngay bằng công cụ Check AI Free trên thanh điều hướng.',
+    tag: '122+ Bài mẫu',
+    q: 'Tôi có được xem thử bài mẫu hoặc kiểm tra đạo văn miễn phí trước không?',
+    leadText: 'Hoàn toàn được. Bạn có thể đọc miễn phí ',
+    highlightPhrase: '122+ bài mẫu điểm cao từ 25 trường Đại học',
+    tailText: ' hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
     plainAnswer:
-      'Hoàn toàn được. Bạn mở đọc miễn phí 122+ bài mẫu từ 25 trường Đại học hoặc tải tệp quét thử ngay bằng công cụ Check AI Free trên thanh điều hướng.',
-    proofBadge: 'OPEN ARCHIVE',
-    proofTitle: 'Trải Nghiệm Thực Tế Trước Khi Đặt Bài',
+      'Hoàn toàn được. Bạn có thể đọc miễn phí 122+ bài mẫu điểm cao từ 25 trường Đại học hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
+    proofBadge: 'XEM MIỄN PHÍ',
+    proofTitle: 'Xem Chất Lượng Thực Tế Trước Khi Quyết Định',
     proofDiagram:
-      'Kho 122+ bài mẫu phân loại theo Mã môn & Trường ĐH + Công cụ Check AI miễn phí đầu trang.',
+      'Đọc thử 122+ bài mẫu thực tế của các trường + Tự quét kiểm tra bài viết miễn phí trên web.',
     proofSummary:
-      'Bạn có thể tự kiểm chứng văn phong học thuật của đội ngũ qua 67 bài mẫu RMIT, Melbourne, Deakin, Coventry trước khi gửi đề.',
+      'Bạn dễ dàng tự đánh giá cách hành văn, lập luận và trình bày của đội ngũ qua hàng trăm bài mẫu đạt điểm Giỏi & Xuất sắc.',
     proofRows: [
-      { label: 'Thư viện bài mẫu mở', value: '122+ bài · 25 trường', accent: 'blue' },
-      { label: 'Quét sơ bộ Đạo văn & AI', value: 'Miễn phí trên Web', accent: 'teal' },
-      { label: 'Đặt bài mới theo mã môn', value: 'Độc bản 100%', accent: 'teal' },
+      { label: 'Kho bài mẫu mở công khai', value: '122+ bài · 25 trường', accent: 'blue' },
+      { label: 'Công cụ kiểm tra Đạo văn & AI', value: 'Miễn phí 100%', accent: 'teal' },
+      { label: 'Khi đặt làm bài mới', value: 'Viết mới riêng 100%', accent: 'teal' },
     ],
-    proofActionLabel: 'Mở kho 122+ Bài mẫu HD',
+    proofActionLabel: 'Xem kho 122+ bài mẫu',
     proofActionType: 'samples',
   },
 ];
@@ -441,8 +441,6 @@ const HOME_JSON_LD = {
   ],
 };
 
-const VAULT_UNIS = ['RMIT', 'MELB', 'SWIN', 'DEAK', 'UNSW'];
-
 function VerificationSealIcon({ topic }: { topic: Exclude<FaqTopicKey, 'all'> }) {
   if (topic === 'security') {
     return <ShieldNonRepoSvg className="w-5 h-5 text-[#12489B]" />;
@@ -474,7 +472,6 @@ export function RoleSelectionGate({
   const [displayedSpotlightIdx, setDisplayedSpotlightIdx] = useState(0);
 
   const [activePipelineStep, setActivePipelineStep] = useState(0);
-  const [vaultDemoCode, setVaultDemoCode] = useState('AT-8942-RMIT');
   const [vaultRepoMode, setVaultRepoMode] = useState<'safe' | 'risk'>('safe');
 
   const [faqTopic, setFaqTopic] = useState<FaqTopicKey>('all');
@@ -544,12 +541,6 @@ export function RoleSelectionGate({
     onSelectClient({ tab: 'lookup' });
   };
 
-  const handleRegenerateDemoPasscode = () => {
-    const num = Math.floor(1000 + Math.random() * 9000);
-    const uni = VAULT_UNIS[Math.floor(Math.random() * VAULT_UNIS.length)];
-    setVaultDemoCode(`AT-${num}-${uni}`);
-  };
-
   const handleSelectFaqTopic = (nextTopic: FaqTopicKey) => {
     setFaqTopic(nextTopic);
     if (nextTopic === 'all') {
@@ -603,19 +594,20 @@ export function RoleSelectionGate({
             >
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 {/* Airy Sculptural Center Hero */}
-                <div className="hero-reveal max-w-[680px] mx-auto text-center pt-3 pb-7 sm:pt-5 sm:pb-9 space-y-4">
+                <div className="hero-reveal max-w-[700px] mx-auto text-center pt-3 pb-7 sm:pt-5 sm:pb-9 space-y-4">
                   <h1 className="font-serif text-[30px] sm:text-[42px] lg:text-[48px] font-medium leading-[1.15] tracking-[-0.028em] text-[#0A162E]">
-                    Trợ lý học thuật cá nhân cho
+                    Hỗ trợ assignment
                     <br className="hidden sm:inline" />{' '}
-                    <em className="italic text-[#12489B] hero-em-highlight">Assignment</em>{' '}
-                    và{' '}
                     <em className="italic text-[#12489B] hero-em-highlight">
-                      Luận văn quốc tế
+                      No AI
+                    </em>{' '}
+                    <em className="italic text-[#12489B] hero-em-highlight">
+                      No Plagiarism
                     </em>
                   </h1>
 
-                  <p className="text-[14px] sm:text-[15px] leading-[1.64] text-[#586882] max-w-[540px] mx-auto">
-                    Từ phân tích Marking Rubric, trích dẫn 100% nguồn Q1 DOI thật đến báo cáo Turnitin không lưu kho · trực tiếp bởi Thạc sĩ chuyên ngành.
+                  <p className="text-[14px] sm:text-[15.5px] leading-[1.66] text-[#475874] max-w-[560px] mx-auto">
+                    100% Thạc sĩ viết tay đúng yêu cầu môn học, xem trước bản thảo mới thanh toán · cam kết đúng hạn, tặng báo cáo Turnitin sạch và sửa bài miễn phí đến khi ưng ý.
                   </p>
 
                   {/* Sculptural 3D Pill CTAs */}
@@ -625,7 +617,7 @@ export function RoleSelectionGate({
                       onClick={handleOrderNow}
                       className="pill-cta-primary min-h-[44px] px-6 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
-                      <span>Đặt bài ngay · Báo giá 15p</span>
+                      <span>Nhận báo giá sau 15 phút</span>
                       <ArrowUpRightHairlineSvg className="w-3.5 h-3.5 shrink-0" />
                     </button>
 
@@ -634,33 +626,33 @@ export function RoleSelectionGate({
                       onClick={() => onSelectClient({ tab: 'checker' })}
                       className="pill-cta-secondary min-h-[44px] px-5 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
-                      <span>Quét Đạo văn &amp; AI Free</span>
+                      <span>Kiểm tra Đạo văn &amp; AI miễn phí</span>
                     </button>
                   </div>
 
-                  {/* Delicate Academic Laurels (12c Trust Motif) */}
-                  <div className="pt-1 inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[11px] font-semibold text-[#64748B]">
+                  {/* Delicate Academic Laurels */}
+                  <div className="pt-1 inline-flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[11.5px] font-semibold text-[#64748B]">
                     <span className="inline-flex items-center gap-1.5">
                       <LaurelBranchLeftSvg className="w-4 h-5 text-[#94A3B8] shrink-0" />
-                      <span>Chuẩn HD 85+ · 25 ĐH Quốc tế</span>
+                      <span>Hỗ trợ 25+ Đại học Quốc tế</span>
                       <LaurelBranchRightSvg className="w-4 h-5 text-[#94A3B8] shrink-0" />
                     </span>
 
                     <span className="inline-flex items-center gap-1.5">
                       <LaurelBranchLeftSvg className="w-4 h-5 text-[#94A3B8] shrink-0" />
-                      <span>Turnitin Non-Repo · 0% AI</span>
+                      <span>Xem trước bài làm · Sửa bài miễn phí</span>
                       <LaurelBranchRightSvg className="w-4 h-5 text-[#94A3B8] shrink-0" />
                     </span>
                   </div>
                 </div>
 
-                {/* 5-Card Interactive Feature Fan (12c Spec) */}
+                {/* 5-Card Interactive Feature Fan */}
                 <div
                   role="region"
-                  aria-label="5 thế mạnh cốt lõi của AssignTrack"
-                  className="hero-reveal hero-delay-2 max-w-[980px] mx-auto pt-1 pb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-stretch"
+                  aria-label="5 quyền lợi cốt lõi của AssignTrack"
+                  className="hero-reveal hero-delay-2 max-w-[1120px] mx-auto pt-1 pb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 items-stretch"
                 >
-                  {/* Card 0: Rubric & 15m Quote */}
+                  {/* Card 0: Stepped Grade Target Selector */}
                   <button
                     type="button"
                     data-fan="0"
@@ -674,36 +666,62 @@ export function RoleSelectionGate({
                         setActiveFeatureIdx(0);
                       }
                     }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-3 min-h-[196px] cursor-pointer"
+                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
                   >
-                    <div
-                      className={`text-[11.5px] font-semibold leading-[1.35] transition-colors ${
-                        activeFeatureIdx === 0 ? 'text-[#12489B]' : 'text-[#586882]'
-                      }`}
-                    >
-                      Chọn mốc điểm theo Rubric
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          activeFeatureIdx === 0
+                            ? 'bg-[#12489B] border-[#12489B] text-white'
+                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
+                        }`}
+                      >
+                        <MortarboardSvg className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
+                          activeFeatureIdx === 0 ? 'text-[#0B2559]' : 'text-[#334155]'
+                        }`}
+                      >
+                        Chọn mức điểm mong muốn
+                      </span>
                     </div>
 
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E4ECF9] flex flex-col justify-center gap-2">
-                      <div className="flex items-center justify-between font-mono text-[10px] font-semibold">
-                        <span className="text-[#0B2559]">BUSM2570</span>
-                        <span className="text-[#12489B]">HD 88/100</span>
+                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
+                      <div className="space-y-1">
+                        <div className="bg-white/80 border border-[#E2ECF9] rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] text-[#586882]">
+                          <span>Đạt chuẩn</span>
+                          <span className="font-mono font-semibold text-[#334155] tabular-nums">
+                            65+
+                          </span>
+                        </div>
+
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-medium text-[#334155]">
+                          <span>Khá - Giỏi (DI)</span>
+                          <span className="font-mono font-bold text-[#0B2559] tabular-nums">
+                            75+
+                          </span>
+                        </div>
+
+                        <div className="bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-[0_4px_12px_rgba(18,72,155,0.2)]">
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold whitespace-nowrap">
+                            <HairlineCheckSvg className="w-3 h-3 text-[#93C5FD] shrink-0" />
+                            <span>Xuất sắc · HD</span>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px] font-bold text-white tabular-nums shrink-0">
+                            85+
+                          </span>
+                        </div>
                       </div>
-                      <div className="h-1.5 rounded-full bg-[#DCE7F8] overflow-hidden">
-                        <span className="block h-full w-[94%] rounded-full bg-[#12489B]" />
-                      </div>
-                      <div className="flex items-center justify-between font-mono text-[9px] font-semibold text-[#586882]">
-                        <span>CR 65</span>
-                        <span>DI 75</span>
-                        <span className="text-[#0B2559]">HD 85+</span>
-                      </div>
-                      <div className="relative h-1 rounded-full bg-[#CBD9F0] mt-1">
-                        <span className="w-3 h-3 rounded-full bg-[#12489B] border-2 border-white shadow-[0_1px_4px_rgba(11,37,89,0.3)] absolute -top-1 left-[74%]" />
+
+                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px] text-[#586882]">
+                        <span>Cam kết đầu ra</span>
+                        <span className="font-semibold text-[#12489B]">Báo giá 15p →</span>
                       </div>
                     </div>
                   </button>
 
-                  {/* Card 1: Verified Scopus DOI (Dark Contrast Card) */}
+                  {/* Card 1: 100% Human Master Writers */}
                   <button
                     type="button"
                     data-fan="1"
@@ -714,26 +732,52 @@ export function RoleSelectionGate({
                       setActiveFeatureIdx(1);
                       scrollToHomeSection('ban-thao', openHomePage, true);
                     }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-3 min-h-[196px] cursor-pointer"
+                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
                   >
-                    <div
-                      className={`text-[11.5px] font-semibold leading-[1.35] transition-colors ${
-                        activeFeatureIdx === 1 ? 'text-[#12489B]' : 'text-[#586882]'
-                      }`}
-                    >
-                      100% Trích dẫn Q1 DOI thật
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          activeFeatureIdx === 1
+                            ? 'bg-[#12489B] border-[#12489B] text-white'
+                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
+                        }`}
+                      >
+                        <ScholarNibSvg className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
+                          activeFeatureIdx === 1 ? 'text-[#0B2559]' : 'text-[#334155]'
+                        }`}
+                      >
+                        100% Thạc sĩ viết từ đầu
+                      </span>
                     </div>
 
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#081533] border border-[#163068] text-[#E2E8F0] font-mono text-[9.8px] leading-[1.55] flex flex-col justify-center gap-1">
-                      <div className="text-[#93C5FD] inline-flex items-center gap-1">
-                        <span>SMJ · Q1 SCOPUS</span>
-                        <HairlineCheckSvg className="w-2.5 h-2.5 text-[#6EE7B7]" />
+                    <div className="flex-1 rounded-xl p-2.5 bg-[#081533] border border-[#163068] text-[#E2E8F0] flex flex-col justify-between gap-2">
+                      <div className="flex items-center gap-2 pb-2 border-b border-white/10">
+                        <span className="relative w-7 h-7 rounded-full bg-[#12489B] border border-[#60A5FA]/40 text-[9.5px] font-bold text-white flex items-center justify-center shrink-0">
+                          ThS
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#10B981] ring-2 ring-[#081533]" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] font-semibold text-white whitespace-nowrap">
+                            Thạc sĩ Chuyên ngành
+                          </div>
+                          <div className="text-[9px] text-[#93C5FD] whitespace-nowrap">
+                            100% người thật viết bài
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-white font-medium">Teece et al. (1997)</div>
-                      <div className="text-[#60A5FA] text-[9px]">doi:10.1002/smj.882</div>
-                      <div className="mt-1 inline-flex items-center gap-1 text-[9.5px] text-[#6EE7B7]">
-                        <CircleVerifySvg className="w-2.5 h-2.5 shrink-0" />
-                        <span>15/15 Verified</span>
+
+                      <div className="rounded-lg bg-white/[0.06] border border-white/10 px-2.5 py-1.5 space-y-1">
+                        <div className="text-[9.5px] text-slate-200 leading-snug">
+                          Lập luận tự nhiên, bám sát đề bài môn học
+                          <span className="inline-block w-[1.5px] h-2.5 bg-[#38BDF8] ml-0.5 align-middle animate-pulse" />
+                        </div>
+                        <div className="flex items-center gap-1 text-[9px] text-[#6EE7B7] font-medium whitespace-nowrap">
+                          <CircleVerifySvg className="w-2.5 h-2.5 shrink-0" />
+                          <span>Không dùng AI · Nguồn thật</span>
+                        </div>
                       </div>
                     </div>
                   </button>
@@ -749,44 +793,60 @@ export function RoleSelectionGate({
                       setActiveFeatureIdx(2);
                       onSelectClient({ tab: 'checker' });
                     }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-3 min-h-[196px] cursor-pointer"
+                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
                   >
-                    <div
-                      className={`text-[11.5px] font-semibold leading-[1.35] transition-colors ${
-                        activeFeatureIdx === 2 ? 'text-[#12489B]' : 'text-[#586882]'
-                      }`}
-                    >
-                      Công cụ Check AI &amp; Đạo văn Free
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          activeFeatureIdx === 2
+                            ? 'bg-[#12489B] border-[#12489B] text-white'
+                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
+                        }`}
+                      >
+                        <ManuscriptEssaySvg className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
+                          activeFeatureIdx === 2 ? 'text-[#0B2559]' : 'text-[#334155]'
+                        }`}
+                      >
+                        Kiểm tra Đạo văn &amp; AI Free
+                      </span>
                     </div>
 
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E4ECF9] flex flex-col items-center justify-center text-center gap-1.5">
-                      <svg width="52" height="52" viewBox="0 0 56 56" fill="none" aria-hidden="true">
-                        <circle cx="28" cy="28" r="22" stroke="#DCE7F8" strokeWidth="4.5" />
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r="22"
-                          stroke="#12489B"
-                          strokeWidth="4.5"
-                          strokeDasharray="128 140"
-                          strokeLinecap="round"
-                          transform="rotate(-90 28 28)"
-                        />
-                        <text
-                          x="28"
-                          y="31"
-                          textAnchor="middle"
-                          fontFamily="JetBrains Mono, monospace"
-                          fontSize="11"
-                          fontWeight="600"
-                          fill="#0B2559"
-                        >
-                          0% AI
-                        </text>
-                      </svg>
-                      <span className="font-mono text-[9.5px] text-[#0F766E] font-medium">
-                        Tải .docx quét ngay
-                      </span>
+                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-2">
+                      <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-medium text-[#334155] whitespace-nowrap">
+                          Tieu_luan.docx
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#E6F6EE] text-[9px] font-semibold text-[#0D8A52] shrink-0 whitespace-nowrap">
+                          Đạt chuẩn
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2 py-1.5 text-center">
+                          <div className="font-mono text-xs font-bold text-[#0D8A52] tabular-nums">
+                            0%
+                          </div>
+                          <div className="text-[9px] font-medium text-[#586882]">
+                            Dấu vết AI
+                          </div>
+                        </div>
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2 py-1.5 text-center">
+                          <div className="font-mono text-xs font-bold text-[#12489B] tabular-nums">
+                            4%
+                          </div>
+                          <div className="text-[9px] font-medium text-[#586882]">
+                            Trùng lặp
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
+                        <span className="text-[#586882]">Miễn phí 100%</span>
+                        <span className="font-semibold text-[#12489B]">Quét thử ngay →</span>
+                      </div>
                     </div>
                   </button>
 
@@ -801,32 +861,66 @@ export function RoleSelectionGate({
                       setActiveFeatureIdx(3);
                       openSampleLibrary();
                     }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-3 min-h-[196px] cursor-pointer"
+                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
                   >
-                    <div
-                      className={`text-[11.5px] font-semibold leading-[1.35] transition-colors ${
-                        activeFeatureIdx === 3 ? 'text-[#12489B]' : 'text-[#586882]'
-                      }`}
-                    >
-                      Kho 122+ Bài mẫu Quốc tế
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          activeFeatureIdx === 3
+                            ? 'bg-[#12489B] border-[#12489B] text-white'
+                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
+                        }`}
+                      >
+                        <ArchiveLibrarySvg className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
+                          activeFeatureIdx === 3 ? 'text-[#0B2559]' : 'text-[#334155]'
+                        }`}
+                      >
+                        Xem 122+ Bài mẫu điểm cao
+                      </span>
                     </div>
 
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E4ECF9] flex flex-col justify-center gap-1.5">
-                      <div className="bg-white border border-[#D5E2F6] rounded-lg px-2 py-1.5 flex items-center justify-between text-[10px] font-semibold">
-                        <span className="text-[#0A162E]">RMIT Univ.</span>
-                        <span className="font-mono text-[#12489B]">67 mẫu</span>
+                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
+                      <div className="space-y-1.5">
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[10.5px] font-bold text-[#0A162E] whitespace-nowrap">
+                              ĐH RMIT
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#EBF2FE] text-[9px] font-bold text-[#12489B] whitespace-nowrap shrink-0">
+                              67 bài mẫu
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-[#586882]">
+                            Kinh tế · Quản trị · Tài chính
+                          </div>
+                        </div>
+
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[10.5px] font-bold text-[#0A162E] whitespace-nowrap">
+                              ĐH Úc &amp; Anh
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#E6F6EE] text-[9px] font-bold text-[#0D8A52] whitespace-nowrap shrink-0">
+                              HD 85+
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-[#586882]">
+                            Melbourne · Swinburne · Deakin
+                          </div>
+                        </div>
                       </div>
-                      <div className="bg-white border border-[#D5E2F6] rounded-lg px-2 py-1.5 flex items-center justify-between text-[10px] font-semibold">
-                        <span className="text-[#0A162E]">Melbourne</span>
-                        <span className="font-mono text-[#12489B]">HD 85+</span>
-                      </div>
-                      <div className="text-[9.5px] text-[#586882] text-center pt-0.5">
-                        Đọc thử miễn phí 25 trường
+
+                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
+                        <span className="text-[#586882]">25 trường ĐH</span>
+                        <span className="font-semibold text-[#12489B]">Đọc miễn phí →</span>
                       </div>
                     </div>
                   </button>
 
-                  {/* Card 4: Non-Repository & Passcode */}
+                  {/* Card 4: Privacy & Safe Submission */}
                   <button
                     type="button"
                     data-fan="4"
@@ -837,26 +931,53 @@ export function RoleSelectionGate({
                       setActiveFeatureIdx(4);
                       onSelectClient({ tab: 'lookup' });
                     }}
-                    className="fan-card sm:col-span-2 lg:col-span-1 p-3.5 text-left flex flex-col justify-between gap-3 min-h-[172px] lg:min-h-[196px] cursor-pointer"
+                    className="fan-card sm:col-span-2 lg:col-span-1 p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[190px] lg:min-h-[224px] cursor-pointer"
                   >
-                    <div
-                      className={`text-[11.5px] font-semibold leading-[1.35] transition-colors ${
-                        activeFeatureIdx === 4 ? 'text-[#12489B]' : 'text-[#586882]'
-                      }`}
-                    >
-                      Bảo mật Passcode &amp; Non-Repo
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          activeFeatureIdx === 4
+                            ? 'bg-[#12489B] border-[#12489B] text-white'
+                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
+                        }`}
+                      >
+                        <ShieldNonRepoSvg className="w-3.5 h-3.5" />
+                      </span>
+                      <span
+                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
+                          activeFeatureIdx === 4 ? 'text-[#0B2559]' : 'text-[#334155]'
+                        }`}
+                      >
+                        Giữ kín danh tính · Nộp an toàn
+                      </span>
                     </div>
 
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E4ECF9] flex flex-col justify-center gap-2">
-                      <div className="font-mono text-[10px] font-semibold text-[#0B2559] bg-white px-2 py-1.5 rounded-md border border-[#CBD9F0] text-center">
-                        #AT-8942-VAULT
+                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
+                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
+                          <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[#0A162E] whitespace-nowrap">
+                            <ShieldNonRepoSvg className="w-3 h-3 text-[#12489B] shrink-0" />
+                            <span>Ẩn danh thông tin</span>
+                          </div>
+                          <div className="text-[9px] text-[#586882] pl-[18px]">
+                            Không lộ tên &amp; trường học
+                          </div>
+                        </div>
+
+                        <div className="bg-[#E6F6EE]/85 border border-[#B8E6CE] rounded-lg px-2.5 py-1.5 space-y-0.5">
+                          <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[#0D8A52] whitespace-nowrap">
+                            <CircleVerifySvg className="w-3 h-3 shrink-0" />
+                            <span>Không bị lưu bài</span>
+                          </div>
+                          <div className="text-[9px] text-[#0F766E] pl-[18px]">
+                            Mới tinh khi nộp trường
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between font-mono text-[9.5px] font-medium text-[#0F766E]">
-                        <span className="inline-flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                          <span>Non-Repo</span>
-                        </span>
-                        <span>0% Lưu vết</span>
+
+                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
+                        <span className="text-[#586882]">Mã đơn riêng tư</span>
+                        <span className="font-semibold text-[#12489B]">Tra cứu đơn →</span>
                       </div>
                     </div>
                   </button>
@@ -900,13 +1021,13 @@ export function RoleSelectionGate({
             <section className="py-10 sm:py-14 bg-white">
               <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-5">
                 <div className="max-w-2xl mx-auto text-center space-y-1.5">
-                  <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[#12489B]">
-                    KHÔNG GIAN BIÊN SOẠN HỌC THUẬT TRỰC QUAN
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#12489B]">
+                    XEM TRƯỚC CHẤT LƯỢNG BÀI LÀM THỰC TẾ
                   </div>
                   <h2 className="text-xl sm:text-3xl font-medium tracking-[-0.022em] text-[#0A162E]">
-                    Kiểm chứng trực tiếp{' '}
+                    Bài viết mạch lạc,{' '}
                     <em className="italic text-[#12489B] hero-em-highlight">
-                      bản thảo Thạc sĩ &amp; trích dẫn DOI
+                      trích dẫn nguồn thật rõ ràng
                     </em>
                   </h2>
                 </div>
@@ -926,7 +1047,7 @@ export function RoleSelectionGate({
             >
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
                 <p className="text-center text-xs sm:text-sm font-medium text-[#586882]">
-                  Bài mẫu &amp; chuẩn Marking Rubric được đối chiếu theo{' '}
+                  Đồng hành cùng sinh viên tại hơn{' '}
                   <span className="font-mono font-semibold text-[#0B2559]">25+</span>{' '}
                   trường Đại học Quốc tế
                 </p>
@@ -965,19 +1086,19 @@ export function RoleSelectionGate({
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="space-y-1.5 max-w-xl">
-                    <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[#12489B]">
-                      QUY TRÌNH HỌC THUẬT KHÉP KÍN · BẤM TỪNG BƯỚC
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#12489B]">
+                      QUY TRÌNH 4 BƯỚC ĐƠN GIẢN · MINH BẠCH
                     </div>
                     <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.022em] text-[#0A162E]">
-                      Từ đề bài &amp; Rubric đến{' '}
+                      Từ lúc gửi đề bài đến{' '}
                       <em className="italic text-[#12489B] hero-em-highlight">
-                        bản Final chuẩn chỉnh
+                        nhận bài điểm cao
                       </em>
                     </h2>
                   </div>
 
-                  <span className="font-mono text-xs font-semibold text-[#12489B]">
-                    SLA Báo giá: &lt; 15 phút
+                  <span className="text-xs font-semibold text-[#12489B]">
+                    Nhận báo giá chỉ sau 15 phút
                   </span>
                 </div>
 
@@ -1057,16 +1178,16 @@ export function RoleSelectionGate({
 
               <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
                 <div className="text-center max-w-2xl mx-auto space-y-3">
-                  <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#93C5FD]">
+                  <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#93C5FD]">
                     <ScholarNibSvg className="w-3.5 h-3.5 text-[#93C5FD]" />
-                    <span>CAM KẾT HỌC THUẬT &amp; LÁ CHẮN NON-REPOSITORY</span>
+                    <span>CAM KẾT CHẤT LƯỢNG &amp; BẢO MẬT TUYỆT ĐỐI</span>
                   </div>
                   <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.022em] text-white">
-                    Đội ngũ Thạc sĩ trực tiếp viết ·{' '}
-                    <em className="italic text-[#BFDBFE]">không để lại dấu vết lưu kho</em>
+                    100% Thạc sĩ trực tiếp viết ·{' '}
+                    <em className="italic text-[#BFDBFE]">an toàn tuyệt đối khi nộp trường</em>
                   </h2>
                   <p className="text-sm sm:text-[15px] text-[#CBD5E1] leading-[1.65]">
-                    Mỗi bài làm do Thạc sĩ đúng chuyên ngành chấp bút độc bản, ẩn danh danh tính bằng Passcode và xuất báo cáo Turnitin Non-Repository chính hãng.
+                    Mỗi bài làm đều được viết mới hoàn toàn theo đúng yêu cầu môn học, giữ kín thông tin sinh viên và tặng kèm báo cáo kiểm tra Turnitin sạch.
                   </p>
                 </div>
 
@@ -1077,9 +1198,9 @@ export function RoleSelectionGate({
                       <div className="rounded-2xl bg-white/[0.08] border border-sky-300/30 p-6 sm:p-7 space-y-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <BrandLogo size="sm" theme="dark" />
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-[#6EE7B7]">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6EE7B7]">
                             <CircleVerifySvg className="w-3.5 h-3.5 shrink-0" />
-                            <span>100% Human MSc</span>
+                            <span>100% Thạc sĩ viết tay</span>
                           </span>
                         </div>
                         <ul className="divide-y divide-white/12">
@@ -1098,10 +1219,10 @@ export function RoleSelectionGate({
                       <div className="rounded-2xl bg-[#051230]/75 border border-white/10 p-6 sm:p-7 space-y-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-base font-semibold text-slate-200">
-                            AI Chatbot đại trà
+                            Dùng ChatGPT / AI tự viết
                           </span>
-                          <span className="font-mono text-[10.5px] font-medium text-rose-300/90">
-                            Rủi ro học thuật cao
+                          <span className="text-xs font-medium text-rose-300/90">
+                            Dễ bị phát hiện &amp; trừ điểm
                           </span>
                         </div>
                         <ul className="divide-y divide-white/10">
@@ -1118,78 +1239,80 @@ export function RoleSelectionGate({
                       </div>
                     </div>
 
-                    {/* Interactive Passcode Vault + Non-Repository Mode Comparator (8b2 Spec) */}
+                    {/* Clear Student Privacy & Safe Turnitin Cards (Replaces ZERO-ACCOUNT VAULT & TURNITIN SCAN MODE) */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      <div className="rounded-2xl bg-white/[0.06] border border-sky-300/20 p-5 space-y-3">
-                        <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-[#93C5FD]">
-                          <span>ZERO-ACCOUNT VAULT</span>
-                          <span>LOCAL KEY</span>
-                        </div>
-                        <div className="rounded-xl bg-[#050E22]/70 border border-sky-300/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs sm:text-[13px] font-semibold text-white">
-                            {vaultDemoCode}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={handleRegenerateDemoPasscode}
-                              className="btn-press px-2.5 py-1 rounded-lg bg-sky-200/15 hover:bg-sky-200/25 border border-sky-200/35 text-[11px] font-semibold text-[#EFF6FF] cursor-pointer"
-                            >
-                              Đổi mã thử
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onSelectClient({ tab: 'lookup' })}
-                              className="btn-press px-2.5 py-1 rounded-lg bg-white text-[#071636] text-[11px] font-semibold cursor-pointer"
-                            >
-                              Tra đơn thật
-                            </button>
+                      <div className="rounded-2xl bg-white/[0.06] border border-sky-300/20 p-5 sm:p-6 flex flex-col justify-between gap-4">
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm sm:text-base font-semibold text-white">
+                              Giữ kín hoàn toàn thông tin sinh viên
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[11px] font-semibold text-[#6EE7B7] shrink-0">
+                              Ẩn danh 100%
+                            </span>
                           </div>
+                          <p className="text-xs sm:text-[13px] text-[#CBD5E1] leading-relaxed">
+                            Bạn không cần đăng ký tài khoản hay cho biết tên thật, trường học. Mỗi đơn hàng có một mã riêng để bạn tự xem tiến độ và tải bài bất cứ lúc nào.
+                          </p>
                         </div>
-                        <p className="text-xs text-[#CBD5E1] leading-relaxed">
-                          Không lưu email trường hay MSSV cho người viết. Toàn bộ file đính kèm hỗ trợ xóa sạch vĩnh viễn sau 30 ngày.
-                        </p>
+
+                        <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-white/10">
+                          <span className="text-[11.5px] text-[#93C5FD]">
+                            Tự động xóa sạch file sau khi hoàn tất
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onSelectClient({ tab: 'lookup' })}
+                            className="btn-press px-3.5 py-1.5 rounded-lg bg-white text-[#071636] text-xs font-semibold cursor-pointer"
+                          >
+                            Tra cứu đơn hàng
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="rounded-2xl bg-white/[0.06] border border-sky-300/20 p-5 space-y-3">
-                        <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-[#93C5FD]">
-                          <span>TURNITIN SCAN MODE</span>
-                          <span>SO SÁNH TRỰC QUAN</span>
+                      <div className="rounded-2xl bg-white/[0.06] border border-sky-300/20 p-5 sm:p-6 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm sm:text-base font-semibold text-white">
+                            Kiểm tra Turnitin không lo bị lưu bài
+                          </h3>
+                          <span className="text-[11px] font-medium text-[#93C5FD] shrink-0">
+                            So sánh thực tế
+                          </span>
                         </div>
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
                             onClick={() => setVaultRepoMode('safe')}
-                            className={`py-1.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                               vaultRepoMode === 'safe'
                                 ? 'bg-white text-[#071636]'
                                 : 'bg-[#050E22]/55 text-[#CBD5E1] border border-sky-300/20 hover:text-white'
                             }`}
                           >
-                            AssignTrack Non-Repo
+                            Tại AssignTrack
                           </button>
                           <button
                             type="button"
                             onClick={() => setVaultRepoMode('risk')}
-                            className={`py-1.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                               vaultRepoMode === 'risk'
                                 ? 'bg-white text-[#071636]'
                                 : 'bg-[#050E22]/55 text-[#CBD5E1] border border-sky-300/20 hover:text-white'
                             }`}
                           >
-                            Quét trôi nổi ngoài
+                            Nơi quét trôi nổi
                           </button>
                         </div>
                         <div
-                          className={`font-mono text-[11px] leading-[1.52] px-3 py-2 rounded-xl bg-[#050E22]/70 border ${
+                          className={`text-xs leading-relaxed px-3.5 py-2.5 rounded-xl bg-[#050E22]/70 border ${
                             vaultRepoMode === 'safe'
                               ? 'text-[#A7F3D0] border-emerald-400/30'
                               : 'text-[#FECACA] border-rose-400/40'
                           }`}
                         >
                           {vaultRepoMode === 'safe'
-                            ? 'Luồng Non-Repository: Xuất PDF Similarity & AI 0% -> Tự xóa khỏi máy chủ -> Nộp Canvas trường an toàn 100%.'
-                            : 'Cảnh báo tài khoản Student Repo trôi nổi: Tự động lưu bài vào kho toàn cầu -> Khi nộp thật bị báo đạo văn 98 - 100%.'}
+                            ? 'Kiểm tra bằng chế độ riêng không lưu bài: Xuất đủ 2 báo cáo Đạo văn & AI sạch -> Khi bạn nộp bài thật lên trường sẽ mới tinh 100%.'
+                            : 'Cảnh báo nơi quét giá rẻ trôi nổi: Tự động lưu bài của bạn vào kho chung -> Đến lúc nộp bài thật lên trường sẽ bị báo đạo văn 98 - 100%.'}
                         </div>
                       </div>
                     </div>
@@ -1234,17 +1357,17 @@ export function RoleSelectionGate({
             >
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
                 <div className="text-center max-w-xl mx-auto space-y-2">
-                  <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#12489B]">
-                    GÓI CAM KẾT ĐẦU RA
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#12489B]">
+                    CÁC GÓI HỖ TRỢ LÀM BÀI
                   </div>
                   <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.022em] text-[#0A162E]">
-                    Chọn mốc điểm theo{' '}
+                    Chọn mức điểm phù hợp{' '}
                     <em className="italic text-[#12489B] hero-em-highlight">
-                      Marking Rubric
+                      mục tiêu của bạn
                     </em>
                   </h2>
                   <p className="text-sm text-[#586882] leading-[1.6]">
-                    Mọi gói đều đảm bảo đúng hạn, bảo mật danh tính và gửi kèm báo cáo Turnitin Non-Repository.
+                    Mọi gói đều cam kết giao đúng hẹn, giữ kín thông tin và tặng kèm báo cáo kiểm tra Turnitin sạch.
                   </p>
                 </div>
 
@@ -1452,19 +1575,17 @@ export function RoleSelectionGate({
                 {/* Left Sticky Column: Topic Filters + Live Proof Inspector Card */}
                 <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-5">
                   <div className="space-y-2">
-                    <div className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[#12489B]">
-                      SỔ TAY GIẢI ĐÁP &amp; CHỨNG THỰC SỐNG
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#12489B]">
+                      GIẢI ĐÁP THẮC MẮC THƯỜNG GẶP
                     </div>
                     <h2 className="text-2xl sm:text-4xl font-medium tracking-[-0.022em] text-[#0A162E]">
                       Câu hỏi thường gặp &amp;{' '}
                       <em className="italic text-[#12489B] hero-em-highlight">
-                        minh chứng sống
+                        cam kết thực tế
                       </em>
                     </h2>
                     <p className="text-xs sm:text-[13.5px] text-[#586882] leading-[1.6]">
-                      Chọn nhóm chủ đề hoặc mở từng câu hỏi{' '}
-                      <span className="font-mono font-semibold text-[#0B2559]">01..06</span>{' '}
-                      bên phải: thẻ minh chứng dưới đây tự động chuyển sang cơ chế bảo vệ tương ứng.
+                      Bấm vào từng câu hỏi bên phải để xem chi tiết cách AssignTrack bảo vệ quyền lợi và điểm số cho bạn.
                     </p>
                   </div>
 
@@ -1744,7 +1865,7 @@ export function RoleSelectionGate({
             <div className="md:col-span-5 space-y-3.5">
               <BrandLogo size="sm" theme="dark" />
               <p className="text-xs sm:text-[13px] text-slate-300/80 max-w-sm leading-[1.65]">
-                Hệ thống hỗ trợ học thuật chuẩn Rubric quốc tế, kiểm định Turnitin Non-Repository chính hãng và theo dõi đơn hàng minh bạch 24/7.
+                Dịch vụ hỗ trợ viết Assignment, Tiểu luận &amp; Luận văn chuẩn Đại học Quốc tế · 100% Thạc sĩ viết tay, bảo mật thông tin và kiểm tra Turnitin sạch.
               </p>
               <button
                 type="button"
@@ -1766,7 +1887,7 @@ export function RoleSelectionGate({
                   }
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Khung bản thảo DOI
+                  Xem bản thảo mẫu
                 </button>
                 <button
                   type="button"
@@ -1793,7 +1914,7 @@ export function RoleSelectionGate({
                   }
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Câu hỏi #FAQ
+                  Câu hỏi thường gặp
                 </button>
               </div>
             </div>
@@ -1813,7 +1934,7 @@ export function RoleSelectionGate({
                   onClick={() => onSelectClient({ tab: 'lookup' })}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Tra cứu Passcode
+                  Tra cứu đơn hàng
                 </button>
                 <button
                   type="button"
@@ -1864,7 +1985,7 @@ export function RoleSelectionGate({
             <span>
               © {new Date().getFullYear()} AssignTrack Academic Support · Zalo tư vấn 24/7: 0916.045.202
             </span>
-            <span>Bảo mật danh tính · Turnitin Non-repository</span>
+            <span>Bảo mật danh tính · Cam kết No AI &amp; No Plagiarism</span>
           </div>
         </div>
       </footer>

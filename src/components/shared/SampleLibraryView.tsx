@@ -6,20 +6,9 @@ import {
   ArrowUpRight,
   BookOpen,
   ChevronDown,
-  Clock,
-  FileCheck2,
-  FileSpreadsheet,
-  FileText,
-  GraduationCap,
-  Hash,
-  Image as ImageIcon,
-  Layers,
   Loader2,
-  Lock,
   RotateCcw,
   Search,
-  SlidersHorizontal,
-  Table2,
   X,
 } from 'lucide-react';
 import {
@@ -38,7 +27,6 @@ import {
   type SampleCatalogIndex,
   type SampleCatalogItem,
 } from '../../services/sampleLibraryService';
-import { SampleUniversityBadge } from './SampleUniversityBadge';
 import { SampleReaderView } from './SampleReaderView';
 
 interface SampleLibraryViewProps {
@@ -48,7 +36,7 @@ interface SampleLibraryViewProps {
 }
 
 const ITEMS_PER_PAGE = 10;
-const FEATURED_SCHOOL_LIMIT = 7;
+const FEATURED_SCHOOL_LIMIT = 8;
 
 type AttachmentFilter = 'all' | 'tables' | 'images' | 'appendix' | 'references';
 type SortMode = 'default' | 'longest' | 'richest';
@@ -73,7 +61,6 @@ function buildPaginationWindow(current: number, total: number): Array<number | '
 export function SampleLibraryView({
   isAdmin = false,
   onOrderNow,
-  onBackHome,
 }: SampleLibraryViewProps) {
   const [catalog, setCatalog] = useState<SampleCatalogIndex | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,7 +133,6 @@ export function SampleLibraryView({
   }, [rawItems]);
   const schools = catalog?.schools ?? [];
 
-  // Resolve initial /course/<COURSE_CODE> short link once catalog items load
   useEffect(() => {
     if (!pendingCourseCode || items.length === 0) return;
     const upper = pendingCourseCode.replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -161,7 +147,6 @@ export function SampleLibraryView({
     setPendingCourseCode(null);
   }, [pendingCourseCode, items]);
 
-  // Resolve initial /uni/<school-slug> once catalog schools load
   useEffect(() => {
     if (!pendingSchoolSlug || schools.length === 0) return;
     const matchedIdx = schools.findIndex(
@@ -176,7 +161,6 @@ export function SampleLibraryView({
     setPendingSchoolSlug(null);
   }, [pendingSchoolSlug, schools]);
 
-  // Listen to browser Back/Forward inside SampleLibraryView
   useEffect(() => {
     const onPopState = () => {
       const route = parseSampleRouteFromLocation(window.location);
@@ -203,7 +187,6 @@ export function SampleLibraryView({
     );
   }, [items, selectedSlug]);
 
-  // Synchronize clean SEO URLs (/samples/<slug>, /uni/<school-slug>, /samples) + dynamic <head> SEO tags
   useEffect(() => {
     if (typeof window === 'undefined' || loading) return;
     if (window.location.pathname === '/dat-bai') return;
@@ -252,32 +235,12 @@ export function SampleLibraryView({
     });
   }, [activeItem, schoolFilter, items, loading]);
 
-  const stats = useMemo(() => {
-    let totalWords = 0;
-    let withCourseCodes = 0;
-    let withTablesOrImages = 0;
-    for (const item of items) {
-      totalWords += item.wordCount || 0;
-      if (item.courseCode) withCourseCodes++;
-      if (item.tableCount > 0 || item.imageCount > 0) withTablesOrImages++;
-    }
-    return {
-      totalWords,
-      withCourseCodes,
-      withTablesOrImages,
-    };
-  }, [items]);
-
-  const featuredSchools = useMemo(
-    () => schools.slice(0, FEATURED_SCHOOL_LIMIT),
-    [schools]
+  const visibleSchools = useMemo(
+    () => (showAllSchools ? schools : schools.slice(0, FEATURED_SCHOOL_LIMIT)),
+    [schools, showAllSchools]
   );
-  const extraSchools = useMemo(
-    () => schools.slice(FEATURED_SCHOOL_LIMIT),
-    [schools]
-  );
+  const hiddenSchoolCount = Math.max(0, schools.length - FEATURED_SCHOOL_LIMIT);
 
-  // Unique course-code sniper chips
   const sniperCourseCodes = useMemo(() => {
     const seen = new Set<string>();
     const result: Array<{ code: string; slug: string; school: string; title: string }> = [];
@@ -294,7 +257,7 @@ export function SampleLibraryView({
         title: item.title,
       });
     }
-    return result.slice(0, 16);
+    return result.slice(0, 10);
   }, [items, schoolFilter]);
 
   const majors = useMemo(() => {
@@ -455,146 +418,198 @@ export function SampleLibraryView({
   }
 
   return (
-    <div className="bg-[#F6F8FC] min-h-[calc(100vh-4rem)] pb-20">
-      {/* Split Editorial Academic Header: Deep Midnight Navy + Architectural 2x2 Ledger */}
-      <section className="relative overflow-hidden bg-[#081C44] text-white border-b border-white/10">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-28 right-1/4 w-[520px] h-[260px] rounded-full bg-[#1D4ED8]/25 blur-3xl"
-        />
+    <div className="bg-[#F8FAFF] min-h-[calc(100vh-4rem)] pb-20">
+      {/* Clean Editorial Archive Header */}
+      <header className="bg-white border-b border-[#D5E2F6]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+            <div className="space-y-2">
+              <h1 className="text-2xl sm:text-[32px] font-semibold tracking-tight text-[#0A162E] leading-tight">
+                {schoolFilter !== 'all'
+                  ? `Bài mẫu Học thuật · ${schoolFilter}`
+                  : 'Thư viện Bài mẫu Học thuật'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#475874] max-w-[68ch] leading-relaxed">
+                Lưu trữ {items.length || 79} bài luận, báo cáo và phân tích số liệu đạt High Distinction từ{' '}
+                {schools.length || 25} trường Đại học Quốc tế (Úc, Anh, Mỹ, Canada) để đối chiếu cấu trúc Rubric &amp; trích dẫn.
+              </p>
+            </div>
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            {/* Left 7 Cols: Title + Copy + Integrated Command Search Bar */}
-            <div className="lg:col-span-7 space-y-5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.08] border border-white/12 text-[11px] font-semibold tracking-wide text-sky-200">
-                <GraduationCap className="w-3.5 h-3.5 text-amber-300" />
-                <span>Kho lưu trữ học thuật &amp; Phân tích Marking Rubric</span>
-              </div>
-
-              <div className="space-y-2.5">
-                <h1 className="text-2xl sm:text-4xl font-bold tracking-[-0.025em] text-white leading-[1.15]">
-                  {schoolFilter !== 'all' ? (
-                    <>
-                      Bài mẫu &amp; Cấu trúc Rubric{' '}
-                      <span className="text-sky-300">{schoolFilter}</span>
-                    </>
-                  ) : (
-                    <>
-                      Thư viện Bài mẫu &amp; Mã môn học{' '}
-                      <span className="text-sky-300">Đại học Quốc tế</span>
-                    </>
-                  )}
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
-                  Đối chiếu trực tiếp bố cục lập luận, bảng phân tích số liệu và danh mục trích dẫn đạt High Distinction tại 25 đại học Úc, Anh, Mỹ, Canada.
-                </p>
-              </div>
-
-              {/* Clean Command Search Input */}
-              <div className="relative max-w-2xl">
-                <div className="flex items-center bg-white rounded-2xl p-1.5 shadow-[0_14px_34px_rgba(4,12,30,0.35)] ring-1 ring-white/20 focus-within:ring-2 focus-within:ring-sky-300 transition-shadow">
-                  <Search className="w-4 h-4 text-slate-400 ml-3 shrink-0" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setCurrentPage(1);
-                    }}
-                    placeholder="Nhập mã môn (BUSM2570, BAFI2094, MKTG2305...) hoặc tên trường..."
-                    className="w-full px-3 py-2 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 bg-transparent focus:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setCurrentPage(1);
-                      }}
-                      aria-label="Xóa từ khóa"
-                      className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  ) : null}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                document
+                  .getElementById('sample-catalog-results')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="w-full lg:w-[400px] shrink-0"
+            >
+              <div className="flex items-center bg-[#F4F8FE] border border-[#D5E2F6] focus-within:bg-white focus-within:border-[#0B2559] focus-within:ring-3 focus-within:ring-[#0B2559]/8 rounded-xl p-1 transition-[background-color,border-color,box-shadow]">
+                <Search className="w-4 h-4 text-[#475874] ml-3 shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Tìm mã môn (BUSM2570), tên trường..."
+                  className="w-full px-2.5 py-1.5 text-[16px] sm:text-sm text-[#0A162E] placeholder:text-slate-400 bg-transparent focus:outline-none"
+                />
+                {searchQuery ? (
                   <button
                     type="button"
-                    onClick={() =>
-                      document
-                        .getElementById('sample-catalog-results')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                    }
-                    className="btn-press hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold shrink-0 transition-colors"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Xóa từ khóa"
+                    className="p-1.5 text-slate-400 hover:text-[#0A162E] rounded-lg shrink-0"
                   >
-                    <span>Tra cứu</span>
+                    <X className="w-4 h-4" />
                   </button>
-                </div>
+                ) : null}
+                <button
+                  type="submit"
+                  className="btn-oxford px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0"
+                >
+                  Tìm
+                </button>
               </div>
-            </div>
-
-            {/* Right 5 Cols: Unified 2x2 Architectural Metrics Frame */}
-            <div className="lg:col-span-5">
-              <div className="rounded-2xl bg-white/[0.05] border border-white/12 backdrop-blur-xs grid grid-cols-2 divide-x divide-y divide-white/10 overflow-hidden">
-                <div className="p-4 sm:p-5 space-y-1">
-                  <div className="text-2xl sm:text-[26px] font-bold font-mono tabular-nums text-white tracking-tight">
-                    {items.length || '79'}
-                  </div>
-                  <div className="text-xs font-medium text-slate-300">
-                    Bài mẫu chuẩn HD / DI
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5 space-y-1">
-                  <div className="text-2xl sm:text-[26px] font-bold font-mono tabular-nums text-amber-300 tracking-tight">
-                    {schools.length || '25'}
-                  </div>
-                  <div className="text-xs font-medium text-slate-300">
-                    Trường Đại học Quốc tế
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5 space-y-1 border-t border-white/10">
-                  <div className="text-2xl sm:text-[26px] font-bold font-mono tabular-nums text-sky-300 tracking-tight">
-                    {stats.totalWords > 0
-                      ? `${Math.round(stats.totalWords / 1000)}K+`
-                      : '185K+'}
-                  </div>
-                  <div className="text-xs font-medium text-slate-300">
-                    Tổng từ vựng học thuật
-                  </div>
-                </div>
-                <div className="p-4 sm:p-5 space-y-1 border-t border-white/10">
-                  <div className="text-2xl sm:text-[26px] font-bold font-mono tabular-nums text-emerald-300 tracking-tight">
-                    {stats.withTablesOrImages || '45+'}
-                  </div>
-                  <div className="text-xs font-medium text-slate-300">
-                    Bài có Bảng số liệu &amp; Hình
-                  </div>
-                </div>
-              </div>
-            </div>
+            </form>
           </div>
+
+          {/* Flat, Untruncated University & Course-Code Index */}
+          {!loading && !error && schools.length > 0 && (
+            <div className="pt-5 border-t border-[#D5E2F6]/70 space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#475874] mr-1.5">
+                  Trường:
+                </span>
+                <a
+                  href="/samples"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                      e.preventDefault();
+                      setSchoolFilter('all');
+                      setCurrentPage(1);
+                      window.history.pushState({}, '', '/samples');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    schoolFilter === 'all'
+                      ? 'pill-oxford-active border-[#0B2559]'
+                      : 'btn-press bg-white border-[#D5E2F6] text-[#0A162E] hover:border-[#12489B] hover:bg-[#F4F8FE]'
+                  }`}
+                >
+                  <span>Tất cả</span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      schoolFilter === 'all' ? 'text-[#93C5FD]' : 'text-[#475874]'
+                    }`}
+                  >
+                    {items.length}
+                  </span>
+                </a>
+
+                {visibleSchools.map((uni) => {
+                  const isSelected = schoolFilter === uni.name;
+                  return (
+                    <a
+                      key={uni.name}
+                      href={getSchoolHubPath(uni.name)}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          handleSelectSchool(uni.name);
+                        }
+                      }}
+                      title={`${uni.name} (${uni.count} bài mẫu)`}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                        isSelected
+                          ? 'pill-oxford-active border-[#0B2559] font-semibold'
+                          : 'btn-press bg-white border-[#D5E2F6] text-[#0A162E] hover:border-[#12489B] hover:bg-[#F4F8FE]'
+                      }`}
+                    >
+                      <span>{getShortSchoolName(uni.name)}</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          isSelected ? 'text-[#93C5FD]' : 'text-[#475874]'
+                        }`}
+                      >
+                        {uni.count}
+                      </span>
+                    </a>
+                  );
+                })}
+
+                {hiddenSchoolCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllSchools((v) => !v)}
+                    className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#12489B] hover:bg-[#EBF2FE] transition-colors"
+                  >
+                    <span>
+                      {showAllSchools
+                        ? 'Thu gọn'
+                        : `+${hiddenSchoolCount} trường khác`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        showAllSchools ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+              </div>
+
+              {sniperCourseCodes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                  <span className="font-semibold text-[#475874] mr-0.5">
+                    Mã môn phổ biến:
+                  </span>
+                  {sniperCourseCodes.map((entry) => (
+                    <a
+                      key={entry.slug}
+                      href={getSampleCanonicalPath(entry.slug)}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          handleOpenSample(entry.slug);
+                        }
+                      }}
+                      title={`${entry.code} (${entry.school}) · ${entry.title}`}
+                      className="font-mono text-[11.5px] font-medium text-[#0B2559] hover:text-[#12489B] bg-[#EBF2FE] hover:bg-[#D6E6FF] px-2 py-0.5 rounded-md transition-colors"
+                    >
+                      {entry.code}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </section>
+      </header>
 
       <section
         id="sample-catalog"
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 space-y-5"
+        className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-5"
       >
         {loading ? (
-          <div className="py-20 bg-white rounded-2xl border border-slate-200/90 flex flex-col items-center justify-center gap-3 text-slate-500">
-            <Loader2 className="w-7 h-7 text-[#12489B] animate-spin" />
-            <div className="text-xs sm:text-sm font-semibold text-slate-700">
-              Đang tải danh mục trường đại học &amp; học phần...
+          <div className="py-20 bg-white rounded-2xl border border-[#D5E2F6] flex flex-col items-center justify-center gap-3 text-[#475874]">
+            <Loader2 className="w-6 h-6 text-[#12489B] animate-spin" />
+            <div className="text-xs sm:text-sm font-medium">
+              Đang tải danh mục bài mẫu học thuật...
             </div>
           </div>
         ) : error ? (
           <div className="py-16 px-6 bg-white rounded-2xl border border-red-200 text-center space-y-3">
-            <AlertCircle className="w-8 h-8 text-red-500 mx-auto" />
-            <div className="text-sm font-bold text-slate-900">{error}</div>
+            <AlertCircle className="w-7 h-7 text-red-500 mx-auto" />
+            <div className="text-sm font-bold text-[#0A162E]">{error}</div>
             <button
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] text-white text-xs font-bold"
+              className="btn-oxford inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Thử tải lại</span>
@@ -602,233 +617,20 @@ export function SampleLibraryView({
           </div>
         ) : (
           <>
-            {/* COMPACT ARCHITECTURAL UNIVERSITY SELECTOR + TRENDING COURSE CODES */}
-            <div className="rounded-2xl bg-white border border-slate-200/90 shadow-[0_4px_20px_rgba(15,23,42,0.03)] overflow-hidden">
-              <div className="p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                      Lọc theo Trường Đại học
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[11px] font-semibold tabular-nums">
-                      {schools.length} trường
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {schoolFilter !== 'all' && (
-                      <a
-                        href="/samples"
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            setSchoolFilter('all');
-                            setCurrentPage(1);
-                            window.history.pushState({}, '', '/samples');
-                          }
-                        }}
-                        className="btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-[#12489B] text-xs font-semibold hover:bg-blue-100 transition-colors"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Bỏ lọc trường</span>
-                      </a>
-                    )}
-
-                    {extraSchools.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllSchools((v) => !v)}
-                        className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
-                      >
-                        <span>
-                          {showAllSchools
-                            ? 'Thu gọn danh sách trường'
-                            : `+${extraSchools.length} trường khác`}
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-200 ${
-                            showAllSchools ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Single Clean 4/8-Column Featured University Strip (Horizontal Pill Cards, Zero Empty Grid Holes) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-                  <a
-                    href="/samples"
-                    onClick={(e) => {
-                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                        e.preventDefault();
-                        setSchoolFilter('all');
-                        setCurrentPage(1);
-                        window.history.pushState({}, '', '/samples');
-                      }
-                    }}
-                    className={`btn-press rounded-xl border px-3 py-2.5 flex items-center gap-2.5 transition-colors ${
-                      schoolFilter === 'all'
-                        ? 'bg-[#0B2559] border-[#0B2559] text-white shadow-xs'
-                        : 'bg-slate-50/60 border-slate-200/90 text-slate-800 hover:border-slate-300 hover:bg-white'
-                    }`}
-                  >
-                    <div
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                        schoolFilter === 'all'
-                          ? 'bg-white/15 text-amber-300'
-                          : 'bg-white border border-slate-200 text-[#0B2559]'
-                      }`}
-                    >
-                      <Layers className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 text-left">
-                      <div className="text-xs font-bold leading-tight truncate">
-                        Tất cả
-                      </div>
-                      <div
-                        className={`text-[10.5px] font-mono tabular-nums mt-0.5 ${
-                          schoolFilter === 'all' ? 'text-sky-200' : 'text-slate-500'
-                        }`}
-                      >
-                        {items.length} bài
-                      </div>
-                    </div>
-                  </a>
-
-                  {featuredSchools.map((uni) => {
-                    const isSelected = schoolFilter === uni.name;
-                    return (
-                      <a
-                        key={uni.name}
-                        href={getSchoolHubPath(uni.name)}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            handleSelectSchool(uni.name);
-                          }
-                        }}
-                        title={`${uni.name} (${uni.count} bài mẫu)`}
-                        className={`btn-press rounded-xl border px-3 py-2.5 flex items-center gap-2.5 transition-colors ${
-                          isSelected
-                            ? 'bg-blue-50/90 border-[#12489B] ring-1 ring-[#12489B]'
-                            : 'bg-white border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/60'
-                        }`}
-                      >
-                        <SampleUniversityBadge
-                          logoUrl={uni.logoUrl}
-                          schoolName={uni.name}
-                          size="xs"
-                        />
-                        <div className="min-w-0 text-left">
-                          <div
-                            className={`text-xs font-bold leading-tight truncate ${
-                              isSelected ? 'text-[#0B2559]' : 'text-slate-900'
-                            }`}
-                          >
-                            {getShortSchoolName(uni.name)}
-                          </div>
-                          <div className="text-[10.5px] font-mono tabular-nums text-slate-500 mt-0.5">
-                            {uni.count} bài
-                          </div>
-                        </div>
-                      </a>
-                    );
-                  })}
-                </div>
-
-                {/* Expandable Secondary Universities Drawer */}
-                {showAllSchools && extraSchools.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-2">
-                    {extraSchools.map((uni) => {
-                      const isSelected = schoolFilter === uni.name;
-                      return (
-                        <a
-                          key={uni.name}
-                          href={getSchoolHubPath(uni.name)}
-                          onClick={(e) => {
-                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                              e.preventDefault();
-                              handleSelectSchool(uni.name);
-                            }
-                          }}
-                          className={`btn-press rounded-xl border px-2.5 py-2 flex items-center gap-2 transition-colors ${
-                            isSelected
-                              ? 'bg-blue-50 border-[#12489B] text-[#0B2559]'
-                              : 'bg-slate-50/50 border-slate-200/80 hover:bg-white hover:border-slate-300 text-slate-700'
-                          }`}
-                        >
-                          <SampleUniversityBadge
-                            logoUrl={uni.logoUrl}
-                            schoolName={uni.name}
-                            size="xs"
-                            className="!w-7 !h-7 !rounded-md !p-0.5"
-                          />
-                          <span className="text-[11.5px] font-semibold truncate flex-1 text-left">
-                            {getShortSchoolName(uni.name)}
-                          </span>
-                          <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
-                            {uni.count}
-                          </span>
-                        </a>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Integrated Trending Course Codes Strip */}
-              {sniperCourseCodes.length > 0 && (
-                <div className="px-4 sm:px-5 py-3 bg-slate-50/90 border-t border-slate-200/80 flex items-center gap-2.5 overflow-x-auto">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">
-                    <Hash className="w-3.5 h-3.5 text-[#12489B]" />
-                    <span>Mã môn phổ biến:</span>
-                  </span>
-                  <div className="flex items-center gap-1.5 min-w-max">
-                    {sniperCourseCodes.map((entry) => (
-                      <a
-                        key={entry.slug}
-                        href={getSampleCanonicalPath(entry.slug)}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            handleOpenSample(entry.slug);
-                          }
-                        }}
-                        title={`${entry.code} · ${entry.title}`}
-                        className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-[#0B2559] border border-slate-200/90 hover:border-[#0B2559] text-[11.5px] font-mono font-semibold text-slate-800 hover:text-white transition-colors"
-                      >
-                        <span>{entry.code}</span>
-                        <span className="text-[10px] font-sans text-slate-400">
-                          {entry.school}
-                        </span>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Secondary Facet Filter Toolbar */}
             <div
               id="sample-catalog-results"
-              className="scroll-mt-24 flex flex-col lg:flex-row lg:items-center justify-between gap-3 py-1"
+              className="scroll-mt-24 flex flex-col md:flex-row md:items-center justify-between gap-3"
             >
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 mr-1">
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Bộ lọc:</span>
-                </span>
-
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
                 <select
                   value={majorFilter}
                   onChange={(e) => {
                     setMajorFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 font-medium text-slate-700 focus:outline-none focus:border-[#12489B]"
+                  className="px-3 py-2 rounded-xl bg-white border border-[#D5E2F6] font-medium text-[#0A162E] focus:outline-none focus:border-[#0B2559]"
                 >
-                  <option value="all">Chuyên ngành ({majors.length})</option>
+                  <option value="all">Tất cả chuyên ngành ({majors.length})</option>
                   {majors.map((m) => (
                     <option key={m.name} value={m.name}>
                       {m.name} ({m.count})
@@ -842,9 +644,9 @@ export function SampleLibraryView({
                     setCountryFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 font-medium text-slate-700 focus:outline-none focus:border-[#12489B]"
+                  className="px-3 py-2 rounded-xl bg-white border border-[#D5E2F6] font-medium text-[#0A162E] focus:outline-none focus:border-[#0B2559]"
                 >
-                  <option value="all">Quốc gia đào tạo</option>
+                  <option value="all">Mọi quốc gia</option>
                   {countries.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name} ({c.count})
@@ -858,13 +660,13 @@ export function SampleLibraryView({
                     setAttachmentFilter(e.target.value as AttachmentFilter);
                     setCurrentPage(1);
                   }}
-                  className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 font-medium text-slate-700 focus:outline-none focus:border-[#12489B]"
+                  className="px-3 py-2 rounded-xl bg-white border border-[#D5E2F6] font-medium text-[#0A162E] focus:outline-none focus:border-[#0B2559]"
                 >
-                  <option value="all">Cấu trúc dữ liệu</option>
-                  <option value="tables">Có bảng số liệu (Tables)</option>
-                  <option value="images">Có biểu đồ / mô hình</option>
+                  <option value="all">Mọi cấu trúc bài</option>
+                  <option value="tables">Có bảng số liệu</option>
+                  <option value="images">Có hình / biểu đồ</option>
                   <option value="appendix">Có Phụ lục (Appendix)</option>
-                  <option value="references">Có References chuẩn</option>
+                  <option value="references">Có danh mục References</option>
                 </select>
 
                 <select
@@ -873,10 +675,10 @@ export function SampleLibraryView({
                     setSortMode(e.target.value as SortMode);
                     setCurrentPage(1);
                   }}
-                  className="px-3 py-2 rounded-xl bg-white border border-slate-200/90 font-medium text-slate-700 focus:outline-none focus:border-[#12489B]"
+                  className="px-3 py-2 rounded-xl bg-white border border-[#D5E2F6] font-medium text-[#0A162E] focus:outline-none focus:border-[#0B2559]"
                 >
                   <option value="default">Sắp xếp: Tiêu biểu</option>
-                  <option value="longest">Quy mô từ cao nhất</option>
+                  <option value="longest">Độ dài từ cao nhất</option>
                   <option value="richest">Nhiều Bảng &amp; Hình nhất</option>
                 </select>
 
@@ -884,50 +686,47 @@ export function SampleLibraryView({
                   <button
                     type="button"
                     onClick={resetAllFilters}
-                    className="px-3 py-2 rounded-xl text-xs font-semibold text-[#12489B] hover:bg-blue-50 transition-colors"
+                    className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl text-xs font-semibold text-[#12489B] hover:bg-[#EBF2FE] transition-colors text-left sm:text-center"
                   >
-                    Đặt lại
+                    Đặt lại bộ lọc
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center justify-between lg:justify-end gap-3 text-xs shrink-0">
-                <span className="font-semibold text-slate-700 tabular-nums">
-                  Hiển thị <strong className="text-slate-900">{filteredSamples.length}</strong> bài mẫu
+              <div className="flex items-center justify-between md:justify-end gap-2.5 text-xs text-[#475874] shrink-0">
+                <span className="tabular-nums">
+                  <strong className="font-semibold text-[#0A162E]">
+                    {filteredSamples.length}
+                  </strong>{' '}
+                  bài mẫu
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200/90 font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
-                  Trang {safePage}/{totalPages}
-                </span>
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                      e.preventDefault();
-                      onBackHome();
-                    }
-                  }}
-                  className="text-xs font-semibold text-[#12489B] hover:underline whitespace-nowrap"
-                >
-                  ← Trang chủ
-                </a>
+                {totalPages > 1 && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="font-mono text-[11.5px] tabular-nums">
+                      Trang {safePage}/{totalPages}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* 2-COLUMN EDITORIAL SAMPLE CARDS */}
             {filteredSamples.length === 0 ? (
-              <div className="py-16 px-6 text-center bg-white rounded-2xl border border-slate-200/90 space-y-3">
-                <BookOpen className="w-9 h-9 text-slate-300 mx-auto" />
-                <div className="text-sm font-bold text-slate-900">
-                  Chưa có bài mẫu công khai khớp từ khóa "{searchQuery.trim()}"
+              <div className="py-16 px-6 text-center bg-white rounded-2xl border border-[#D5E2F6] space-y-3">
+                <BookOpen className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="text-sm font-bold text-[#0A162E]">
+                  Không tìm thấy bài mẫu khớp bộ lọc hiện tại
                 </div>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Đội ngũ chuyên gia vẫn nhận viết mới độc bản 100% cho đúng mã môn và Rubric học kỳ này của bạn.
+                <p className="text-xs text-[#475874] max-w-md mx-auto leading-relaxed">
+                  Bạn có thể xóa bộ lọc hoặc gửi trực tiếp đề bài &amp; Rubric để đội ngũ học thuật tư vấn viết mới độc bản 100%.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={resetAllFilters}
-                    className="btn-press px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                    className="btn-oxford-light px-4 py-2 rounded-xl text-xs font-semibold"
                   >
                     Xem toàn bộ bài mẫu
                   </button>
@@ -944,7 +743,7 @@ export function SampleLibraryView({
                           : undefined
                       )
                     }
-                    className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold"
+                    className="btn-oxford inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                   >
                     <span>Nhận báo giá riêng cho môn này</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -953,112 +752,94 @@ export function SampleLibraryView({
               </div>
             ) : (
               <div className="space-y-8">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  {paginatedSamples.map((sample) => (
-                    <a
-                      key={sample.slug}
-                      href={getSampleCanonicalPath(sample.slug)}
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                          e.preventDefault();
-                          handleOpenSample(sample.slug);
-                        }
-                      }}
-                      className="card-interactive group cursor-pointer rounded-2xl bg-white border border-slate-200/90 hover:border-[#0B2559]/35 p-5 sm:p-6 flex flex-col justify-between shadow-[0_2px_12px_rgba(15,23,42,0.03)] text-left"
-                    >
-                      <div className="space-y-3.5">
-                        <div className="flex items-start gap-3.5">
-                          <SampleUniversityBadge
-                            logoUrl={sample.logoUrl}
-                            schoolName={sample.school}
-                            size="md"
-                          />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {paginatedSamples.map((sample) => {
+                    const shortSchool = getShortSchoolName(sample.school);
+                    const specParts: string[] = [
+                      `${sample.wordCount.toLocaleString('vi-VN')} từ`,
+                    ];
+                    if (sample.tableCount > 0) {
+                      specParts.push(`${sample.tableCount} bảng`);
+                    }
+                    if (sample.imageCount > 0) {
+                      specParts.push(`${sample.imageCount} hình`);
+                    }
+                    if (sample.hasReferences) {
+                      specParts.push('References');
+                    }
+                    if (sample.hasAppendix) {
+                      specParts.push('Appendix');
+                    }
 
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              {sample.courseCode ? (
-                                <span className="px-2 py-0.5 rounded-md bg-[#0B2559] text-white font-mono font-semibold">
-                                  {sample.courseCode}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
-                                  {getShortSchoolName(sample.school)}
-                                </span>
+                    return (
+                      <a
+                        key={sample.slug}
+                        href={getSampleCanonicalPath(sample.slug)}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            handleOpenSample(sample.slug);
+                          }
+                        }}
+                        className="group cursor-pointer rounded-xl bg-white border border-[#D5E2F6] hover:border-[#12489B]/60 p-5 flex flex-col justify-between shadow-[0_2px_8px_rgba(11,37,89,0.03)] transition-colors text-left"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 min-w-0 text-[#475874] truncate">
+                              {sample.courseCode && (
+                                <>
+                                  <span className="font-mono font-bold text-[#0B2559] shrink-0">
+                                    {sample.courseCode}
+                                  </span>
+                                  <span aria-hidden="true" className="text-slate-300">
+                                    ·
+                                  </span>
+                                </>
                               )}
-                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                                {sample.major}
+                              <span className="font-medium text-[#0A162E] truncate">
+                                {shortSchool}
                               </span>
-                              {sample.gradeLabel && (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-mono font-bold">
-                                  {sample.gradeLabel}
-                                </span>
+                              {sample.major && (
+                                <>
+                                  <span aria-hidden="true" className="text-slate-300">
+                                    ·
+                                  </span>
+                                  <span className="truncate">{sample.major}</span>
+                                </>
                               )}
                             </div>
 
-                            <h3 className="text-[15.5px] sm:text-base font-bold text-slate-900 group-hover:text-[#12489B] transition-colors leading-snug line-clamp-2">
-                              {sample.title}
-                            </h3>
+                            {sample.gradeLabel && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-mono text-[11px] font-bold shrink-0">
+                                {sample.gradeLabel}
+                              </span>
+                            )}
                           </div>
+
+                          <h3 className="text-[15.5px] sm:text-base font-bold text-[#0A162E] group-hover:text-[#12489B] transition-colors leading-snug line-clamp-2">
+                            {sample.title}
+                          </h3>
+
+                          <p className="text-[13px] text-[#475874] leading-relaxed line-clamp-2">
+                            {sample.excerpt}
+                          </p>
                         </div>
 
-                        <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed line-clamp-2">
-                          {sample.excerpt}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-slate-500 font-medium">
-                          <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-700 tabular-nums">
-                            <FileText className="w-3.5 h-3.5 text-slate-400" />
-                            {sample.wordCount.toLocaleString('vi-VN')} từ
+                        <div className="mt-4 pt-3 border-t border-[#D5E2F6]/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs">
+                          <span className="text-[#475874] font-mono text-[11.5px] tabular-nums">
+                            {specParts.join(' · ')}
                           </span>
-                          {sample.tableCount > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <Table2 className="w-3.5 h-3.5 text-slate-400" />
-                              {sample.tableCount} bảng
-                            </span>
-                          )}
-                          {sample.imageCount > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
-                              {sample.imageCount} hình
-                            </span>
-                          )}
-                          {sample.hasReferences && (
-                            <span className="inline-flex items-center gap-1">
-                              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-                              References
-                            </span>
-                          )}
-                          {sample.hasAppendix && (
-                            <span className="inline-flex items-center gap-1 text-slate-700 font-semibold">
-                              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600" />
-                              Appendix
-                            </span>
-                          )}
-                        </div>
-                      </div>
 
-                      <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
-                          <span className="font-semibold text-slate-700 truncate">
-                            {sample.school}
-                          </span>
-                          <span className="text-slate-300">·</span>
-                          <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums shrink-0">
-                            <Lock className="w-3 h-3 text-slate-400" />
-                            Mở 35% &amp; Rubric
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#0B2559] group-hover:text-[#12489B] shrink-0 transition-colors ml-auto">
+                            <span>Xem bài mẫu</span>
+                            <ArrowRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
                           </span>
                         </div>
-
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B2559] group-hover:text-[#12489B] shrink-0 transition-colors">
-                          <span>Chi tiết</span>
-                          <ArrowRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
-                        </span>
-                      </div>
-                    </a>
-                  ))}
+                      </a>
+                    );
+                  })}
                 </div>
 
-                {/* Pagination */}
                 {totalPages > 1 && (
                   <nav
                     aria-label="Phân trang thư viện bài mẫu"
@@ -1068,7 +849,7 @@ export function SampleLibraryView({
                       type="button"
                       disabled={safePage <= 1}
                       onClick={() => handleChangePage(safePage - 1)}
-                      className="btn-press inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:border-[#12489B] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      className="btn-oxford-light inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>Trước</span>
@@ -1078,7 +859,7 @@ export function SampleLibraryView({
                       entry === 'ellipsis' ? (
                         <span
                           key={`ellipsis-${idx}`}
-                          className="px-2 text-xs font-bold text-slate-400 select-none"
+                          className="px-2 text-xs font-semibold text-slate-400 select-none"
                         >
                           ...
                         </span>
@@ -1087,10 +868,10 @@ export function SampleLibraryView({
                           key={entry}
                           type="button"
                           onClick={() => handleChangePage(entry)}
-                          className={`btn-press w-9 h-9 rounded-xl text-xs font-bold font-mono tabular-nums transition-colors ${
+                          className={`w-9 h-9 rounded-xl text-xs font-bold font-mono tabular-nums ${
                             entry === safePage
-                              ? 'bg-[#0B2559] text-white'
-                              : 'bg-white border border-slate-200 text-slate-700 hover:border-[#12489B] hover:text-[#12489B]'
+                              ? 'pill-oxford-active'
+                              : 'btn-oxford-light'
                           }`}
                         >
                           {entry}
@@ -1102,7 +883,7 @@ export function SampleLibraryView({
                       type="button"
                       disabled={safePage >= totalPages}
                       onClick={() => handleChangePage(safePage + 1)}
-                      className="btn-press inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:border-[#12489B] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      className="btn-oxford-light inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <span>Sau</span>
                       <ArrowRight className="w-3.5 h-3.5" />

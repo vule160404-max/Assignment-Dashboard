@@ -183,7 +183,7 @@ export function PublicTopNav({
     },
     {
       idx: 1,
-      label: 'Nguồn DOI',
+      label: '100% Viết tay',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(1);
@@ -210,7 +210,7 @@ export function PublicTopNav({
     },
     {
       idx: 4,
-      label: 'Non-Repo',
+      label: 'Bảo mật',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(4);
@@ -327,7 +327,7 @@ export function PublicTopNav({
               }`}
             >
               <PasscodeKeySvg className="w-3.5 h-3.5 shrink-0" />
-              <span>Tra đơn #AT</span>
+              <span>Tra cứu đơn</span>
             </button>
 
             <button
@@ -381,11 +381,11 @@ export function PublicTopNav({
             aria-label="Tra cứu nhanh mã đơn Passcode"
             className="popover-enter absolute right-0 top-[calc(100%+8px)] w-[min(328px,calc(100vw-24px))] rounded-2xl bg-white/98 backdrop-blur-md border border-[#C4D5F0] p-3.5 shadow-[0_18px_40px_rgba(11,37,89,0.13)] z-50 space-y-2.5"
           >
-            <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-[#12489B]">
-              <span>TRA CỨU NHANH PASSCODE</span>
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[#12489B]">
+              <span>Tra cứu nhanh đơn hàng</span>
               <span className="inline-flex items-center gap-1 text-[#0F766E]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                <span>LIVE SYNC</span>
+                <span>Trực tuyến 24/7</span>
               </span>
             </div>
 

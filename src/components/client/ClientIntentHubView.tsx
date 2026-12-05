@@ -47,17 +47,17 @@ export function ClientIntentHubView({
                 <span className="w-10 h-10 rounded-xl bg-[#0B2559] text-white flex items-center justify-center shrink-0 shadow-[0_2px_0_#051230]">
                   <ManuscriptEssaySvg className="w-4 h-4" />
                 </span>
-                <span className="font-mono text-[11px] font-medium text-[#12489B] border-b border-[#12489B]/40 pb-0.5">
-                  Từ 299K · SLA 15p
+                <span className="text-[11px] font-semibold text-[#12489B] border-b border-[#12489B]/40 pb-0.5">
+                  Từ 299K · Báo giá 15p
                 </span>
               </div>
 
               <div className="space-y-1.5">
                 <h3 className="text-base font-semibold text-[#0A162E]">
-                  Đặt bài mới chuẩn Rubric
+                  Đặt viết bài mới đúng yêu cầu
                 </h3>
                 <p className="text-xs sm:text-[13px] text-[#586882] leading-relaxed">
-                  Gửi đề bài để nhận báo giá trong 15 phút. Kèm báo cáo Turnitin Non-Repo &amp; nguồn DOI thật.
+                  Gửi đề bài nhận báo giá trong 15 phút. Tặng kèm báo cáo Turnitin sạch &amp; nguồn sách báo thật.
                 </p>
               </div>
             </div>
@@ -79,17 +79,17 @@ export function ClientIntentHubView({
                 <span className="w-10 h-10 rounded-xl bg-[#EBF2FE] text-[#0B2559] border border-[#C4D5F0] flex items-center justify-center shrink-0">
                   <PasscodeKeySvg className="w-4 h-4" />
                 </span>
-                <span className="font-mono text-[11px] font-medium text-[#586882]">
-                  Passcode 24/7
+                <span className="text-[11px] font-medium text-[#586882]">
+                  Theo dõi 24/7
                 </span>
               </div>
 
               <div className="space-y-1.5">
                 <h3 className="text-base font-semibold text-[#0A162E]">
-                  Tra cứu đơn hàng trực tuyến
+                  Tra cứu tiến độ đơn hàng
                 </h3>
                 <p className="text-xs sm:text-[13px] text-[#586882] leading-relaxed">
-                  Nhập mã đơn để theo dõi 6 mốc tiến độ, xem trước bản nháp và tải file Final.
+                  Nhập mã đơn để xem tiến độ làm bài, đọc trước bản thảo và tải bài hoàn chỉnh về máy.
                 </p>
               </div>
             </div>
@@ -151,13 +151,13 @@ export function ClientIntentHubView({
                 <h3 className="text-sm font-semibold text-[#0A162E]">
                   Kiểm tra Đạo văn &amp; Văn phong AI miễn phí
                 </h3>
-                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-[#0F766E]">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F766E]">
                   <CircleVerifySvg className="w-3 h-3 shrink-0" />
-                  <span>Free · Tức thì</span>
+                  <span>Miễn phí · Tức thì</span>
                 </span>
               </div>
               <p className="text-xs text-[#586882] mt-0.5">
-                Tải file .docx / .txt để quét nhanh từng câu · Không lưu trữ bài vào dữ liệu.
+                Tải file Word (.docx) hoặc dán bài viết để kiểm tra nhanh · Không lưu bài của bạn.
               </p>
             </div>
           </div>
