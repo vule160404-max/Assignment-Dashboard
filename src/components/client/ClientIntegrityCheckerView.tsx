@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Bot,
   CheckCircle2,
+  ClipboardCopy,
   ExternalLink,
   FileCheck2,
   FileText,
@@ -12,26 +14,32 @@ import {
   Loader2,
   Printer,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   UploadCloud,
 } from 'lucide-react';
+import {
+  extractDocumentForIntegrityCheck,
+  MAX_CHECKER_TEXT_CHARS,
+} from '../../lib/documentExtractor';
 import {
   AnalyzedSentence,
   IntegrityAnalysisReport,
   openPrintableIntegrityReport,
+  recomputeIntegrityReportWithFilters,
   runIntegrityCheck,
 } from '../../lib/integrityCheckerClient';
-import { countWords, parseDocxFile } from '../../lib/wordHumanizer';
+import type { OrderPrefillData } from '../../lib/sampleSeo';
 import { getSafeExternalUrl } from '../../lib/utils';
+import { countWords } from '../../lib/wordHumanizer';
 
-interface ClientIntegrityCheckerViewProps {
+export interface ClientIntegrityCheckerViewProps {
   onToast: (msg: string) => void;
+  onOpenQuickOrder?: (prefill: OrderPrefillData) => void;
 }
 
 type HighlightLayerMode = 'combined' | 'similarity' | 'ai';
 type SidebarTab = 'sources' | 'ai_forensics';
-type CheckerInputMode = 'file' | 'text';
 
 function RadialScoreRing({
   percent,
@@ -69,7 +77,7 @@ function RadialScoreRing({
           strokeDasharray={circumference}
           strokeDashoffset={strokeDashoffset}
           style={{
-            transition: 'stroke-dashoffset 520ms cubic-bezier(0.23, 1, 0.32, 1)',
+            transition: 'stroke-dashoffset 280ms cubic-bezier(0.23, 1, 0.32, 1)',
           }}
         />
       </svg>
@@ -121,11 +129,12 @@ function MetricProgressBar({
 
 export function ClientIntegrityCheckerView({
   onToast,
+  onOpenQuickOrder,
 }: ClientIntegrityCheckerViewProps) {
-  const [inputMode, setInputMode] = useState<CheckerInputMode>('file');
   const [title, setTitle] = useState('');
   const [textInput, setTextInput] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [uploadedPageCount, setUploadedPageCount] = useState<number | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [excludeReferences, setExcludeReferences] = useState(true);
   const [excludeQuotes, setExcludeQuotes] = useState(true);
@@ -133,7 +142,7 @@ export function ClientIntegrityCheckerView({
 
   const [analyzing, setAnalyzing] = useState(false);
   const [scanStep, setScanStep] = useState<0 | 1 | 2 | 3>(0);
-  const [report, setReport] = useState<IntegrityAnalysisReport | null>(null);
+  const [rawReport, setRawReport] = useState<IntegrityAnalysisReport | null>(null);
   const [layerMode, setLayerMode] = useState<HighlightLayerMode>('combined');
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('sources');
   const [selectedSentenceId, setSelectedSentenceId] = useState<string | null>(
@@ -146,35 +155,35 @@ export function ClientIntegrityCheckerView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputWords = useMemo(() => countWords(textInput), [textInput]);
 
+  // Instant 0ms client-side recalculation when excludeReferences / excludeQuotes toggles
+  const report = useMemo(() => {
+    if (!rawReport) return null;
+    return recomputeIntegrityReportWithFilters(rawReport, {
+      excludeReferences,
+      excludeQuotes,
+    });
+  }, [rawReport, excludeReferences, excludeQuotes]);
+
   const handleUploadDocument = async (fileList: FileList | null) => {
     const file = fileList?.[0];
     if (!file) return;
     setLoadingFile(true);
     try {
-      const lower = file.name.toLowerCase();
-      let extracted = '';
-      if (lower.endsWith('.docx')) {
-        const parsed = await parseDocxFile(file);
-        extracted = parsed.paragraphs
-          .filter((p) => !p.isEmpty)
-          .map((p) => p.text)
-          .join('\n\n');
-      } else if (lower.endsWith('.txt') || lower.endsWith('.md')) {
-        extracted = await file.text();
-      } else {
-        throw new Error('Chỉ hỗ trợ tải lên tệp Word (.docx), .txt hoặc .md.');
-      }
+      const extracted = await extractDocumentForIntegrityCheck(file);
 
-      if (!extracted.trim()) {
-        throw new Error('Không đọc được nội dung văn bản từ tệp đã chọn.');
-      }
-
-      setTextInput(extracted.trim());
+      setTextInput(extracted.text);
       setUploadedFileName(file.name);
-      setTitle(file.name.replace(/\.(docx|txt|md)$/i, ''));
-      setReport(null);
+      setUploadedPageCount(extracted.pageCount ?? null);
+      setTitle(file.name.replace(/\.(pdf|docx|txt|md)$/i, ''));
+      setRawReport(null);
+      setSelectedSentenceId(null);
+      setActiveSourceFilterId(null);
+
+      const pageNote = extracted.pageCount
+        ? ` (${extracted.pageCount} trang PDF, đã lọc header/footer)`
+        : '';
       onToast(
-        `Đã nạp ${countWords(extracted).toLocaleString('vi-VN')} từ từ "${file.name}".`
+        `Đã nạp ${extracted.wordCount.toLocaleString('vi-VN')} từ từ "${file.name}"${pageNote}.`
       );
     } catch (err) {
       onToast(
@@ -188,10 +197,26 @@ export function ClientIntegrityCheckerView({
     }
   };
 
+  const handleResetDocument = () => {
+    setTitle('');
+    setTextInput('');
+    setUploadedFileName('');
+    setUploadedPageCount(null);
+    setRawReport(null);
+    setSelectedSentenceId(null);
+    setActiveSourceFilterId(null);
+  };
+
   const handleRunScan = async () => {
     const trimmed = textInput.trim();
     if (trimmed.length < 40) {
-      onToast('Vui lòng nhập hoặc tải lên tối thiểu 40 ký tự để kiểm tra.');
+      onToast('Vui lòng tải lên tệp tài liệu có tối thiểu 40 ký tự để kiểm tra.');
+      return;
+    }
+    if (trimmed.length > MAX_CHECKER_TEXT_CHARS) {
+      onToast(
+        'Văn bản vượt quá giới hạn 150.000 ký tự. Vui lòng tách chương hoặc liên hệ Zalo 0916045202.'
+      );
       return;
     }
 
@@ -207,7 +232,7 @@ export function ClientIntegrityCheckerView({
         excludeReferences,
         excludeQuotes,
       });
-      setReport(result);
+      setRawReport(result);
       setSelectedSentenceId(null);
       setActiveSourceFilterId(null);
       setSidebarTab(result.sources.length > 0 ? 'sources' : 'ai_forensics');
@@ -236,6 +261,57 @@ export function ClientIntegrityCheckerView({
         'Trình duyệt đang chặn cửa sổ bật lên (Pop-up). Hãy cho phép mở tab in.'
       );
     }
+  };
+
+  const buildDiagnosticSummaryText = (r: IntegrityAnalysisReport) =>
+    `[AssignTrack ${r.reportId}] Bài "${r.title}" (${r.totalWords.toLocaleString(
+      'vi-VN'
+    )} từ) · Trùng lặp tham khảo: ${r.overallSimilarityPercent}% · Xác suất AI tham khảo: ${
+      r.overallAiPercent
+    }% (${r.forensics.highAiSentenceCount} câu dấu hiệu AI cao). Nhờ Admin hỗ trợ kiểm tra Turnitin No-Repository chính hãng / tư vấn hiệu đính học thuật.`;
+
+  const handlePrimaryOrderAction = () => {
+    if (!report) return;
+    const hasElevatedRisk =
+      report.overallSimilarityPercent >= 15 || report.overallAiPercent >= 30;
+    const prefill: OrderPrefillData = {
+      serviceType: hasElevatedRisk
+        ? 'Giảm đạo văn & Paraphrase chuẩn học thuật'
+        : 'Kiểm tra Turnitin No-Repository & Hiệu đính Rubric',
+      topic: report.title,
+      wordCount: String(report.totalWords),
+      sourceBadge: `Mã quét ${report.reportId}`,
+      notes: buildDiagnosticSummaryText(report),
+    };
+
+    if (onOpenQuickOrder) {
+      onOpenQuickOrder(prefill);
+      return;
+    }
+
+    const summary = buildDiagnosticSummaryText(report);
+    void navigator.clipboard?.writeText(summary).catch(() => undefined);
+    onToast(
+      'Đã đính kèm thông tin tóm tắt chẩn đoán. Đang chuyển đến biểu mẫu đặt dịch vụ...'
+    );
+    const targetUrl = `/dat-bai?order=1&topic=${encodeURIComponent(
+      report.title
+    )}&words=${report.totalWords}`;
+    window.location.assign(targetUrl);
+  };
+
+  const handleCopyDiagnosticAndOpenZalo = async () => {
+    if (!report) return;
+    const summary = buildDiagnosticSummaryText(report);
+    try {
+      await navigator.clipboard.writeText(summary);
+      onToast(
+        'Đã sao chép tóm tắt chẩn đoán vào Clipboard. Bạn chỉ cần dán (Ctrl+V) vào khung chat Zalo 0916045202.'
+      );
+    } catch {
+      onToast('Đang mở Zalo hỗ trợ xuất báo cáo Turnitin No-Repository...');
+    }
+    window.open('https://zalo.me/0916045202', '_blank', 'noopener,noreferrer');
   };
 
   const paragraphsGrouped = useMemo(() => {
@@ -307,15 +383,20 @@ export function ClientIntegrityCheckerView({
     };
   }, [report?.overallAiPercent]);
 
+  const hasElevatedRisk = Boolean(
+    report &&
+      (report.overallSimilarityPercent >= 15 || report.overallAiPercent >= 30)
+  );
+
   const scanStepsMeta = [
-    { step: 1, label: 'Tách câu & lọc trích dẫn' },
-    { step: 2, label: 'Đối chiếu nguồn học thuật mở & Web' },
-    { step: 3, label: 'Phân tích AI Forensics' },
+    { step: 1, label: 'Tách câu & lọc trích dẫn học thuật' },
+    { step: 2, label: 'Đối chiếu nguồn mở Crossref / OpenAlex' },
+    { step: 3, label: 'Phân tích thống kê AI Forensics' },
   ];
 
   return (
     <div className="space-y-5">
-      {/* Single Compact Reference Notice Bar (Eliminates stacked double yellow warnings) */}
+      {/* Single Compact Reference Notice Bar */}
       <div
         role="note"
         className="bg-white border border-slate-200/90 rounded-2xl px-4 py-3 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]"
@@ -325,8 +406,10 @@ export function ClientIntegrityCheckerView({
             <Info className="w-4 h-4" />
           </span>
           <p className="text-xs text-slate-600 leading-relaxed">
-            <strong className="font-bold text-slate-900">Phân tích tham khảo sơ bộ:</strong>{' '}
-            Đối chiếu trên nguồn học thuật mở &amp; thống kê ngôn ngữ (không lưu bài viết), kết quả có thể chênh lệch so với kho nội bộ Turnitin của trường.
+            <strong className="font-bold text-slate-900">
+              Phân tích tham khảo sơ bộ (không phải Turnitin):
+            </strong>{' '}
+            Đối chiếu trên nguồn học thuật mở &amp; thống kê ngôn ngữ, không lưu tệp của bạn. Kết quả chỉ mang tính tham khảo trước khi kiểm tra bằng Turnitin chính thức của trường.
           </p>
         </div>
 
@@ -334,65 +417,42 @@ export function ClientIntegrityCheckerView({
           href="https://zalo.me/0916045202"
           target="_blank"
           rel="noopener noreferrer"
-          className="btn-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-[#0B2559] text-white text-xs font-semibold shrink-0 transition-colors"
+          className="btn-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold shrink-0 transition-colors"
         >
-          <span>Cần xuất PDF Turnitin gốc</span>
+          <span>Quét Turnitin gốc qua Zalo</span>
           <ExternalLink className="w-3.5 h-3.5 text-sky-300" />
         </a>
       </div>
 
-      {/* Balanced 12-Col Studio Layout (8-Col Input Studio + 4-Col Forensic Specs when idle) */}
+      {/* Balanced 12-Col Studio Layout (File-Only Upload Studio + Master Writer Assurance Rail when idle) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <section
           className={`${
             report ? 'lg:col-span-12' : 'lg:col-span-8'
           } bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-[0_8px_28px_rgba(15,23,42,0.04)]`}
         >
-          {/* Studio Top Toolbar */}
-          <div className="px-5 py-4 sm:px-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
-            <div className="inline-grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200/80 gap-1">
-              <button
-                type="button"
-                onClick={() => setInputMode('file')}
-                className={`btn-press px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  inputMode === 'file'
-                    ? 'bg-white text-[#0B2559] shadow-2xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <UploadCloud className="w-3.5 h-3.5 text-[#12489B]" />
-                <span>Tải tệp (.docx, .txt)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInputMode('text')}
-                className={`btn-press px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  inputMode === 'text'
-                    ? 'bg-white text-[#0B2559] shadow-2xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5 text-[#12489B]" />
-                <span>Dán văn bản</span>
-              </button>
+          {/* Studio Top Toolbar (File-Only Guardrail Compliant) */}
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-[#0B2559]">
+              <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-[#12489B] shrink-0">
+                <UploadCloud className="w-3.5 h-3.5" />
+              </span>
+              <span>
+                Tải tệp kiểm định (.pdf, .docx, .txt, .md)
+              </span>
             </div>
 
             <div className="flex items-center gap-2.5">
               <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-mono font-medium text-slate-600 tabular-nums">
-                {inputWords.toLocaleString('vi-VN')} từ · {textInput.length.toLocaleString('vi-VN')}/150.000 ký tự
+                {inputWords.toLocaleString('vi-VN')} từ ·{' '}
+                {textInput.length.toLocaleString('vi-VN')}/150.000 ký tự
               </span>
               {uploadedFileName && (
                 <button
                   type="button"
                   disabled={analyzing}
-                  onClick={() => {
-                    setTitle('');
-                    setTextInput('');
-                    setUploadedFileName('');
-                    setReport(null);
-                    setSelectedSentenceId(null);
-                  }}
-                  className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-lg shrink-0"
+                  onClick={handleResetDocument}
+                  className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-lg shrink-0 transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Đặt lại</span>
@@ -401,142 +461,117 @@ export function ClientIntegrityCheckerView({
             </div>
           </div>
 
-          {/* Workspace Body: File Upload OR Direct Text Paste */}
+          {/* Workspace Body: Strictly File Upload / Drag-Drop / Ctrl+V File Paste */}
           <div
-            className="p-5 sm:p-6 space-y-5"
+            tabIndex={0}
+            aria-label="Vùng tải tệp kiểm tra đạo văn và AI"
+            className="p-5 sm:p-6 space-y-5 focus:outline-none"
             onPaste={(e) => {
               const pastedFiles = e.clipboardData?.files;
               if (pastedFiles && pastedFiles.length > 0) {
                 e.preventDefault();
-                setInputMode('file');
                 void handleUploadDocument(pastedFiles);
+              } else if (e.clipboardData?.getData('text/plain')) {
+                e.preventDefault();
+                onToast(
+                  'Công cụ chỉ nhận tệp tài liệu (.pdf, .docx, .txt, .md). Hãy sao chép tệp từ máy tính rồi nhấn Ctrl+V hoặc kéo thả tệp vào khung.'
+                );
               }
             }}
           >
-            {inputMode === 'file' ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(true);
+              }}
+              onDragLeave={() => setIsDraggingFile(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(false);
+                void handleUploadDocument(e.dataTransfer.files);
+              }}
+              onClick={() => {
+                if (!loadingFile && !analyzing) {
+                  fileInputRef.current?.click();
+                }
+              }}
+              className={`rounded-2xl border border-dashed px-6 py-8 sm:py-10 flex flex-col items-center justify-center text-center gap-3.5 cursor-pointer transition-colors duration-150 ${
+                isDraggingFile
+                  ? 'border-[#12489B] bg-blue-50/60'
+                  : uploadedFileName
+                  ? 'border-emerald-300 bg-emerald-50/30 hover:border-emerald-400'
+                  : 'border-slate-300/90 bg-slate-50/50 hover:border-[#12489B]/60 hover:bg-slate-50'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                className="hidden"
+                onChange={(e) => void handleUploadDocument(e.target.files)}
+              />
+
               <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFile(true);
-                }}
-                onDragLeave={() => setIsDraggingFile(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFile(false);
-                  void handleUploadDocument(e.dataTransfer.files);
-                }}
-                onClick={() => {
-                  if (!loadingFile && !analyzing) {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                className={`rounded-2xl border border-dashed px-6 py-9 sm:py-11 flex flex-col items-center justify-center text-center gap-3.5 cursor-pointer transition-colors duration-150 ${
-                  isDraggingFile
-                    ? 'border-[#12489B] bg-blue-50/60'
-                    : uploadedFileName
-                    ? 'border-emerald-300 bg-emerald-50/30 hover:border-emerald-400'
-                    : 'border-slate-300/90 bg-slate-50/50 hover:border-[#12489B]/60 hover:bg-slate-50'
+                className={`w-12 h-12 rounded-2xl border flex items-center justify-center ${
+                  uploadedFileName
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                    : 'bg-white border-slate-200/90 text-[#0B2559] shadow-2xs'
                 }`}
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".docx,.txt,.md"
-                  className="hidden"
-                  onChange={(e) => void handleUploadDocument(e.target.files)}
-                />
-
-                <div
-                  className={`w-12 h-12 rounded-2xl border flex items-center justify-center ${
-                    uploadedFileName
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-                      : 'bg-white border-slate-200/90 text-[#0B2559] shadow-2xs'
-                  }`}
-                >
-                  {loadingFile ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : uploadedFileName ? (
-                    <FileCheck2 className="w-5 h-5" />
-                  ) : (
-                    <UploadCloud className="w-5 h-5" />
-                  )}
-                </div>
-
-                {uploadedFileName ? (
-                  <div className="space-y-1 max-w-md">
-                    <p className="text-sm font-bold text-slate-900 break-all">
-                      {uploadedFileName}
-                    </p>
-                    <p className="text-xs font-mono text-emerald-700 tabular-nums">
-                      Đã nạp {inputWords.toLocaleString('vi-VN')} từ · Sẵn sàng quét kiểm định
-                    </p>
-                  </div>
+                {loadingFile ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-[#12489B]" />
+                ) : uploadedFileName ? (
+                  <FileCheck2 className="w-5 h-5" />
                 ) : (
-                  <div className="space-y-1.5 max-w-md">
-                    <p className="text-sm font-bold text-slate-900">
-                      Kéo thả tài liệu vào đây hoặc bấm để chọn tệp
-                    </p>
-                    <p className="text-xs text-slate-500 leading-relaxed flex flex-wrap items-center justify-center gap-1">
-                      <span>Hỗ trợ dán nhanh</span>
-                      <kbd className="px-1.5 py-0.5 text-[10.5px] font-mono font-semibold bg-white border border-slate-200 rounded text-slate-700">
-                        Ctrl + V
-                      </kbd>
-                      <span>· Định dạng .docx, .txt, .md (tối đa 150.000 ký tự)</span>
-                    </p>
-                  </div>
+                  <UploadCloud className="w-5 h-5" />
                 )}
+              </div>
 
-                <button
-                  type="button"
-                  disabled={loadingFile || analyzing}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    fileInputRef.current?.click();
-                  }}
-                  className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-200 hover:border-[#12489B] hover:text-[#12489B] rounded-xl shadow-2xs disabled:opacity-50"
-                >
-                  <FolderUp className="w-3.5 h-3.5 text-[#12489B]" />
-                  <span>{uploadedFileName ? 'Đổi tệp khác' : 'Chọn tệp từ máy tính'}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-slate-800">
-                    Nội dung văn bản cần phân tích từng câu:
-                  </label>
-                  {textInput.trim() && (
-                    <button
-                      type="button"
-                      disabled={analyzing}
-                      onClick={() => {
-                        setTextInput('');
-                        setUploadedFileName('');
-                        setTitle('');
-                        setReport(null);
-                        setSelectedSentenceId(null);
-                      }}
-                      className="btn-press text-xs text-rose-600 hover:text-rose-700 font-semibold"
-                    >
-                      Xóa nội dung
-                    </button>
-                  )}
+              {uploadedFileName ? (
+                <div className="space-y-1 max-w-lg">
+                  <p className="text-sm font-bold text-slate-900 break-all">
+                    {uploadedFileName}
+                  </p>
+                  <p className="text-xs font-mono text-emerald-700 tabular-nums">
+                    Đã nạp {inputWords.toLocaleString('vi-VN')} từ
+                    {uploadedPageCount ? ` · ${uploadedPageCount} trang PDF` : ''} · Sẵn sàng quét kiểm định
+                  </p>
                 </div>
-                <textarea
-                  rows={9}
-                  maxLength={150000}
-                  disabled={analyzing}
-                  value={textInput}
-                  onChange={(e) => {
-                    setTextInput(e.target.value);
-                    if (uploadedFileName) setUploadedFileName('');
-                    if (report) setReport(null);
-                  }}
-                  placeholder="Dán trực tiếp đoạn luận văn hoặc toàn bộ bài viết của bạn vào đây (tối thiểu 40 ký tự)..."
-                  className="w-full p-4 text-sm leading-relaxed text-slate-800 bg-slate-50/60 focus:bg-white border border-slate-200 focus:border-[#12489B] rounded-2xl focus:outline-none resize-y transition-colors"
-                />
-              </div>
-            )}
+              ) : (
+                <div className="space-y-1.5 max-w-lg">
+                  <p className="text-sm font-bold text-slate-900">
+                    Kéo thả tệp bài luận vào đây hoặc bấm để chọn tệp từ máy tính
+                  </p>
+                  <p className="text-xs text-slate-500 leading-relaxed flex flex-wrap items-center justify-center gap-1">
+                    <span>Hỗ trợ dán tệp</span>
+                    <kbd className="px-1.5 py-0.5 text-[10.5px] font-mono font-semibold bg-white border border-slate-200 rounded text-slate-700">
+                      Ctrl + V
+                    </kbd>
+                    <span>
+                      · Định dạng .pdf, .docx, .txt, .md (tối đa 15 MB / 150.000 ký tự)
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Tự động khử số trang PDF và nối từ gạch ngang cuối dòng chuẩn LaTeX/Overleaf. Với bài chia 2 cột phức tạp, khuyến nghị ưu tiên bản .docx gốc.
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={loadingFile || analyzing}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+                className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-200 hover:border-[#12489B] hover:text-[#12489B] rounded-xl shadow-2xs disabled:opacity-50 transition-colors"
+              >
+                <FolderUp className="w-3.5 h-3.5 text-[#12489B]" />
+                <span>
+                  {uploadedFileName ? 'Đổi tệp tài liệu khác' : 'Chọn tệp (.pdf, .docx, .txt, .md)'}
+                </span>
+              </button>
+            </div>
 
             {/* Filter Options + Primary Action Bar */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
@@ -558,13 +593,13 @@ export function ClientIntegrityCheckerView({
                     onChange={(e) => setExcludeQuotes(e.target.checked)}
                     className="w-4 h-4 rounded border-slate-300 text-[#0B2559] focus:ring-[#12489B]"
                   />
-                  <span>Loại trừ trích dẫn ngoặc kép</span>
+                  <span>Loại trừ trích dẫn ngoặc kép / nháy đơn</span>
                 </label>
               </div>
 
               <button
                 type="button"
-                disabled={analyzing || textInput.trim().length < 40}
+                disabled={analyzing || loadingFile || textInput.trim().length < 40}
                 onClick={() => void handleRunScan()}
                 className="btn-press inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold bg-[#0B2559] hover:bg-[#12489B] text-white rounded-xl disabled:opacity-40 shadow-xs min-w-[220px] transition-colors"
               >
@@ -632,8 +667,8 @@ export function ClientIntegrityCheckerView({
                 {[
                   {
                     code: '01',
-                    title: '100% Người thật trực tiếp viết bài',
-                    desc: 'Biên soạn hoàn toàn bởi Thạc sĩ & Nghiên cứu sinh chuyên ngành · tuyệt đối không dùng AI sinh bài tự động.',
+                    title: '100% Người thật trực tiếp biên soạn',
+                    desc: 'Thực hiện bởi Thạc sĩ & Nghiên cứu sinh chuyên ngành · tuyệt đối không giao bài AI sinh tự động.',
                   },
                   {
                     code: '02',
@@ -642,8 +677,8 @@ export function ClientIntegrityCheckerView({
                   },
                   {
                     code: '03',
-                    title: 'Văn phong chuẩn Rubric · AI 0%',
-                    desc: 'Lập luận phản biện sâu sắc, trích dẫn nguồn DOI thật 100% giúp bài đạt chuẩn tự nhiên trước mọi bộ lọc.',
+                    title: 'Văn phong chuẩn Rubric · Trích dẫn DOI thật',
+                    desc: 'Lập luận phản biện sâu sắc, trích dẫn chuẩn APA/Harvard/IEEE/Vancouver đạt chuẩn tự nhiên.',
                   },
                 ].map((item) => (
                   <div
@@ -700,7 +735,7 @@ export function ClientIntegrityCheckerView({
               <Info className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
                 <strong className="text-amber-300">Báo cáo tham khảo sơ bộ:</strong>{' '}
-                Các chỉ số phần trăm bên dưới chỉ dùng để tham khảo nhanh, có thể chênh lệch so với Turnitin bản quyền của trường học.
+                Các chỉ số bên dưới được ước tính từ nguồn học thuật mở và thống kê ngôn ngữ, không thay thế báo cáo Turnitin bản quyền của nhà trường.
               </span>
             </div>
             <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
@@ -763,7 +798,7 @@ export function ClientIntegrityCheckerView({
             <div className="bg-white border border-zinc-200/90 rounded-2xl p-5 flex flex-col justify-between gap-3.5 shadow-[0_4px_16px_rgb(15,23,42,0.03)]">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                  <span>Quy mô phân tích</span>
+                  <span>Quy mô đang tính điểm</span>
                   <span className="font-mono tabular-nums">
                     {new Date(report.analyzedAt).toLocaleTimeString('vi-VN')}
                   </span>
@@ -773,14 +808,14 @@ export function ClientIntegrityCheckerView({
                   {report.totalWords.toLocaleString('vi-VN')} từ
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {report.totalSentences} câu · {report.sources.length} nguồn đối chiếu phát hiện
+                  {report.totalSentences} câu · {report.sources.length} nguồn đối chiếu khớp
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={handlePrintReport}
-                className="btn-press w-full py-2.5 px-3.5 text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 rounded-xl inline-flex items-center justify-center gap-1.5"
+                className="btn-press w-full py-2.5 px-3.5 text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>In / Xuất Báo cáo PDF (Tham khảo)</span>
@@ -788,7 +823,98 @@ export function ClientIntegrityCheckerView({
             </div>
           </div>
 
-          {/* Layer Filter Bar */}
+          {/* Post-Scan Diagnostic Action Card (Contextual Conversion Funnel) */}
+          <div
+            className={`rounded-2xl border p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-[0_6px_24px_rgba(11,37,89,0.05)] ${
+              hasElevatedRisk
+                ? 'bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white border-[#12489B]'
+                : 'bg-white text-slate-900 border-blue-200/90'
+            }`}
+          >
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
+                    hasElevatedRisk
+                      ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
+                      : 'bg-blue-50 text-[#12489B] border border-blue-200'
+                  }`}
+                >
+                  {hasElevatedRisk ? (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {hasElevatedRisk
+                      ? 'Khuyến nghị rà soát học thuật trước khi nộp'
+                      : 'Chỉ số sơ bộ ổn định trên nguồn mở'}
+                  </span>
+                </span>
+                <span
+                  className={`text-xs font-mono tabular-nums ${
+                    hasElevatedRisk ? 'text-blue-100' : 'text-slate-500'
+                  }`}
+                >
+                  "{report.title}" · {report.totalWords.toLocaleString('vi-VN')} từ ·{' '}
+                  {report.overallSimilarityPercent}% Trùng lặp · {report.overallAiPercent}% AI
+                </span>
+              </div>
+
+              <h3
+                className={`text-sm sm:text-base font-bold leading-snug ${
+                  hasElevatedRisk ? 'text-white' : 'text-[#0B2559]'
+                }`}
+              >
+                {hasElevatedRisk
+                  ? 'Cần kiểm tra lại bằng Turnitin gốc hoặc biên tập giảm tỷ lệ AI / Paraphrase học thuật?'
+                  : 'Muốn xuất thêm 02 báo cáo Turnitin No-Repository chính thức trước giờ nộp lên trường?'}
+              </h3>
+              <p
+                className={`text-xs leading-relaxed ${
+                  hasElevatedRisk ? 'text-blue-100/90' : 'text-slate-600'
+                }`}
+              >
+                {hasElevatedRisk
+                  ? `Phát hiện ${report.forensics.highAiSentenceCount} câu có dấu hiệu cấu trúc AI cao và ${report.sources.length} nguồn mở liên quan. Hệ thống tuyệt đối không tự lưu file bài làm của bạn; bấm bên dưới để điền sẵn thông tin số từ sang phiếu tư vấn hoặc gửi Zalo.`
+                  : 'Công cụ miễn phí chỉ đối chiếu trên dữ liệu học thuật mở (không bao gồm kho bài nộp nội bộ trường). Bạn có thể đặt xuất báo cáo Turnitin No-Repository chính hãng trong 5 phút để an tâm tuyệt đối.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handlePrimaryOrderAction}
+                className={`btn-press inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                  hasElevatedRisk
+                    ? 'bg-[#F5B700] hover:bg-amber-400 text-[#0B2559] shadow-xs'
+                    : 'bg-[#0B2559] hover:bg-[#12489B] text-white shadow-xs'
+                }`}
+              >
+                <span>
+                  {hasElevatedRisk
+                    ? 'Nhận báo giá Giảm AI & Hiệu đính'
+                    : 'Đặt kiểm tra & Hiệu đính Rubric'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyDiagnosticAndOpenZalo()}
+                className={`btn-press inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  hasElevatedRisk
+                    ? 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                    : 'bg-slate-50 hover:bg-blue-50 text-[#0B2559] border-slate-200 hover:border-blue-200'
+                }`}
+              >
+                <ClipboardCopy className="w-3.5 h-3.5" />
+                <span>Sao chép chẩn đoán · Mở Zalo Turnitin</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Layer Filter Bar + Instant 0ms Exclusion Toggles */}
           <div className="bg-white border border-zinc-200/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-semibold text-zinc-500 mr-1.5">
@@ -805,7 +931,7 @@ export function ClientIntegrityCheckerView({
                   key={opt.key}
                   type="button"
                   onClick={() => setLayerMode(opt.key)}
-                  className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg ${
+                  className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                     layerMode === opt.key
                       ? 'bg-[#12489B] text-white shadow-2xs'
                       : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
@@ -817,6 +943,24 @@ export function ClientIntegrityCheckerView({
             </div>
 
             <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-600">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={excludeReferences}
+                  onChange={(e) => setExcludeReferences(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-[#0B2559] focus:ring-[#12489B]"
+                />
+                <span>Loại trừ References</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={excludeQuotes}
+                  onChange={(e) => setExcludeQuotes(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-[#0B2559] focus:ring-[#12489B]"
+                />
+                <span>Loại trừ trích dẫn</span>
+              </label>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-rose-500/25 border border-rose-500" />
                 Trùng nguồn
@@ -869,6 +1013,7 @@ export function ClientIntegrityCheckerView({
                         s.isExcludedReference || s.isExcludedQuote;
                       const isSelected = selectedSentenceId === s.id;
                       const showSim =
+                        !isExcluded &&
                         (layerMode === 'combined' ||
                           layerMode === 'similarity') &&
                         s.matchedSourceId !== null &&
@@ -966,9 +1111,9 @@ export function ClientIntegrityCheckerView({
                     <p className="text-xs text-zinc-500 italic">
                       Câu này nằm trong phần{' '}
                       {selectedSentence.isExcludedReference
-                        ? 'Tài liệu tham khảo'
-                        : 'Trích dẫn trong ngoặc kép'}{' '}
-                      nên đã được loại trừ theo bộ lọc.
+                        ? 'Tài liệu tham khảo (References)'
+                        : 'Trích dẫn trực tiếp trong ngoặc'}{' '}
+                      nên đã được loại trừ theo bộ lọc hiện tại.
                     </p>
                   ) : (
                     <div className="space-y-1.5 text-xs">
@@ -1005,7 +1150,7 @@ export function ClientIntegrityCheckerView({
                   <button
                     type="button"
                     onClick={() => setSidebarTab('sources')}
-                    className={`btn-press py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 ${
+                    className={`btn-press py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
                       sidebarTab === 'sources'
                         ? 'bg-white text-[#12489B] shadow-2xs'
                         : 'text-zinc-600 hover:text-slate-900'
@@ -1017,7 +1162,7 @@ export function ClientIntegrityCheckerView({
                   <button
                     type="button"
                     onClick={() => setSidebarTab('ai_forensics')}
-                    className={`btn-press py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 ${
+                    className={`btn-press py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
                       sidebarTab === 'ai_forensics'
                         ? 'bg-white text-[#12489B] shadow-2xs'
                         : 'text-zinc-600 hover:text-slate-900'
@@ -1039,7 +1184,7 @@ export function ClientIntegrityCheckerView({
                           Không phát hiện đoạn trùng lặp đáng kể
                         </p>
                         <p className="text-[11px] text-zinc-500 max-w-xs mx-auto leading-relaxed">
-                          Hệ thống đã đối chiếu với nguồn mở Crossref, OpenAlex và Wikipedia. Kết quả chỉ mang tính tham khảo sơ bộ.
+                          Hệ thống đã đối chiếu với nguồn mở Crossref, OpenAlex và Wikipedia theo bộ lọc hiện tại. Kết quả chỉ mang tính tham khảo sơ bộ.
                         </p>
                       </div>
                     ) : (

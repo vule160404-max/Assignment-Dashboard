@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  ShieldCheck,
   Square,
   Trash2,
   Upload,
@@ -112,6 +113,42 @@ export function WordHumanizerView({
     () => chunks.reduce((sum, c) => sum + c.wordCount, 0),
     [chunks]
   );
+
+  const protectedStats = useMemo(() => {
+    if (!activeSession) {
+      return {
+        tocOrTextbox: 0,
+        tables: 0,
+        footnotesOrFields: 0,
+        drawings: 0,
+        formulas: 0,
+        total: 0,
+      };
+    }
+    let tocOrTextbox = 0;
+    let tables = 0;
+    let footnotesOrFields = 0;
+    let drawings = 0;
+    let formulas = 0;
+
+    for (const p of activeSession.wordDoc.paragraphs) {
+      if (p.isEmpty) continue;
+      if (p.skipReason === 'toc_or_textbox') tocOrTextbox++;
+      else if (p.skipReason === 'table') tables++;
+      else if (p.skipReason === 'footnote_or_field') footnotesOrFields++;
+      else if (p.skipReason === 'inline_drawing') drawings++;
+      else if (p.skipReason === 'formula') formulas++;
+    }
+
+    return {
+      tocOrTextbox,
+      tables,
+      footnotesOrFields,
+      drawings,
+      formulas,
+      total: tocOrTextbox + tables + footnotesOrFields + drawings + formulas,
+    };
+  }, [activeSession]);
 
   const isRunning = activeSession
     ? isSessionRunning(activeSession.playbackStatus)
@@ -535,40 +572,73 @@ export function WordHumanizerView({
               </div>
             )}
 
-            {!cleanPresentationMode && !isRunning && completedCount === 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs text-zinc-600">
-                <span>
-                  {activeSession.refSectionIdx >= 0
-                    ? 'Đã tự động bỏ qua phần Tài liệu tham khảo (References/Phụ lục). Bạn có thể tick chọn/bỏ từng đoạn bên dưới.'
-                    : 'Tick chọn hoặc bỏ chọn các đoạn văn bên dưới trước khi bấm Bắt đầu Humanize.'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const defaultExcl = activeSession.wordDoc.paragraphs
-                      .filter(
-                        (p) =>
-                          (activeSession.refSectionIdx >= 0 &&
-                            p.index >= activeSession.refSectionIdx) ||
-                          Boolean(p.skipReason)
-                      )
-                      .map((p) => p.index);
-                    mutateSession(activeSession.sessionId, (s) => ({
-                      ...s,
-                      excludedParaIndices: defaultExcl,
-                    }));
-                    onToast(
-                      activeSession.refSectionIdx >= 0
-                        ? 'Đã chọn lại toàn bộ thân bài & bỏ qua References.'
-                        : 'Đã chọn lại toàn bộ các đoạn đủ điều kiện.'
-                    );
-                  }}
-                  className="btn-press px-2.5 py-1 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-md whitespace-nowrap"
-                >
-                  {activeSession.refSectionIdx >= 0
-                    ? 'Chỉ chọn phần thân bài'
-                    : 'Chọn lại tất cả'}
-                </button>
+            {!cleanPresentationMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-[11px] text-slate-600">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>
+                      Bảo vệ Metadata: Microsoft Office User · Xóa Comments/Company
+                    </span>
+                  </span>
+                  {protectedStats.total > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0B2559] border border-blue-200 font-medium">
+                      <span>
+                        Đã khóa bảo vệ {protectedStats.total} đoạn nhạy cảm (
+                        {[
+                          protectedStats.tocOrTextbox > 0
+                            ? `${protectedStats.tocOrTextbox} Mục lục/Textbox`
+                            : '',
+                          protectedStats.tables > 0
+                            ? `${protectedStats.tables} Bảng`
+                            : '',
+                          protectedStats.footnotesOrFields > 0
+                            ? `${protectedStats.footnotesOrFields} Footnote/Zotero`
+                            : '',
+                          protectedStats.drawings > 0
+                            ? `${protectedStats.drawings} Sơ đồ`
+                            : '',
+                          protectedStats.formulas > 0
+                            ? `${protectedStats.formulas} Công thức`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        )
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {!isRunning && completedCount === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaultExcl = activeSession.wordDoc.paragraphs
+                        .filter(
+                          (p) =>
+                            (activeSession.refSectionIdx >= 0 &&
+                              p.index >= activeSession.refSectionIdx) ||
+                            Boolean(p.skipReason)
+                        )
+                        .map((p) => p.index);
+                      mutateSession(activeSession.sessionId, (s) => ({
+                        ...s,
+                        excludedParaIndices: defaultExcl,
+                      }));
+                      onToast(
+                        activeSession.refSectionIdx >= 0
+                          ? 'Đã chọn lại toàn bộ thân bài & bỏ qua References / Footnote / Bảng.'
+                          : 'Đã chọn lại toàn bộ các đoạn đủ điều kiện.'
+                      );
+                    }}
+                    className="btn-press px-2.5 py-1 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-md whitespace-nowrap"
+                  >
+                    {activeSession.refSectionIdx >= 0
+                      ? 'Chỉ chọn phần thân bài an toàn'
+                      : 'Chọn lại tất cả đoạn hợp lệ'}
+                  </button>
+                )}
               </div>
             )}
 

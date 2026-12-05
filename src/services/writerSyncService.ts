@@ -1,3 +1,4 @@
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -56,6 +57,10 @@ export function normalizeAiSettings(
       parsed.activeProvider && PROVIDER_KEYS.includes(parsed.activeProvider)
         ? parsed.activeProvider
         : DEFAULT_AI_SETTINGS.activeProvider,
+    fallbackProvider:
+      parsed.fallbackProvider && PROVIDER_KEYS.includes(parsed.fallbackProvider)
+        ? parsed.fallbackProvider
+        : DEFAULT_AI_SETTINGS.fallbackProvider,
     hybridPipeline: normalizeHybridPipeline(parsed.hybridPipeline),
     profiles: {
       perplexity: {
@@ -174,10 +179,13 @@ export async function saveAiWriterSettingsToCloud(
   queueLegacyAiKeysForServerMigration(store.profiles);
   const scrubbed = stripSecretsFromAiSettings(store);
   const ref = doc(db, 'settings', 'aiWriterSettings');
-  // Embed hybridPipeline inside profilesJson to stay strictly within Firestore rules allowlist
+  // Embed hybridPipeline & fallbackProvider inside profilesJson to stay strictly within Firestore rules allowlist
   const profilesEnvelope = {
     ...scrubbed.profiles,
     __hybridPipeline: scrubbed.hybridPipeline,
+    ...(scrubbed.fallbackProvider
+      ? { __fallbackProvider: scrubbed.fallbackProvider }
+      : {}),
   };
   const payload: Record<string, string> = {
     activeProvider: scrubbed.activeProvider,
@@ -219,9 +227,14 @@ export function subscribeAiWriterSettings(
           rawEnvelope && typeof rawEnvelope === 'object'
             ? rawEnvelope.__hybridPipeline
             : undefined;
+        const fallbackProvider =
+          rawEnvelope && typeof rawEnvelope === 'object'
+            ? rawEnvelope.__fallbackProvider
+            : undefined;
         const hadCloudPlaintextKeys = queueLegacyAiKeysForServerMigration(rawEnvelope);
         const normalized = normalizeAiSettings({
           activeProvider: data.activeProvider,
+          fallbackProvider,
           profiles: rawEnvelope,
           hybridPipeline,
         });
@@ -313,23 +326,214 @@ function sanitizeSessionForCloud(session: WriterSession): WriterSession {
   };
 }
 
+export interface SaveWriterSessionResult {
+  ok: boolean;
+  permissionDenied?: boolean;
+  oversize?: boolean;
+  payloadChars?: number;
+}
+
+const EMERGENCY_IDB_NAME = 'assigntrack_writer_emergency_vault_v1';
+const EMERGENCY_IDB_STORE = 'unsynced_sessions';
+
+interface EmergencyIdbRecord {
+  id: string;
+  uid: string;
+  reason: 'offline' | 'oversize' | 'error';
+  savedAt: string;
+  session: WriterSession;
+}
+
+function openEmergencyWriterIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(EMERGENCY_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const dbInst = req.result;
+        if (!dbInst.objectStoreNames.contains(EMERGENCY_IDB_STORE)) {
+          dbInst.createObjectStore(EMERGENCY_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function saveEmergencySessionToIdb(
+  session: WriterSession,
+  reason: 'offline' | 'oversize' | 'error' = 'error'
+): Promise<boolean> {
+  const uid = auth.currentUser?.uid || '';
+  if (!uid || !session?.id) return false;
+  const dbInst = await openEmergencyWriterIdb();
+  if (!dbInst) return false;
+
+  const clean = sanitizeSessionForCloud(session);
+  return new Promise((resolve) => {
+    try {
+      const tx = dbInst.transaction(EMERGENCY_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(EMERGENCY_IDB_STORE);
+      const record: EmergencyIdbRecord = {
+        id: clean.id,
+        uid,
+        reason,
+        savedAt: new Date().toISOString(),
+        session: clean,
+      };
+      store.put(record);
+      tx.oncomplete = () => {
+        dbInst.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        dbInst.close();
+        resolve(false);
+      };
+    } catch {
+      dbInst.close();
+      resolve(false);
+    }
+  });
+}
+
+export async function removeEmergencySessionFromIdb(
+  sessionId: string
+): Promise<void> {
+  if (!sessionId) return;
+  const dbInst = await openEmergencyWriterIdb();
+  if (!dbInst) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = dbInst.transaction(EMERGENCY_IDB_STORE, 'readwrite');
+      tx.objectStore(EMERGENCY_IDB_STORE).delete(sessionId);
+      tx.oncomplete = () => {
+        dbInst.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        dbInst.close();
+        resolve();
+      };
+    } catch {
+      dbInst.close();
+      resolve();
+    }
+  });
+}
+
+export async function loadEmergencySessionsFromIdb(
+  uid?: string
+): Promise<Array<{ session: WriterSession; reason: 'offline' | 'oversize' | 'error' }>> {
+  const activeUid = uid || auth.currentUser?.uid || '';
+  if (!activeUid) return [];
+  const dbInst = await openEmergencyWriterIdb();
+  if (!dbInst) return [];
+
+  return new Promise((resolve) => {
+    try {
+      const tx = dbInst.transaction(EMERGENCY_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(EMERGENCY_IDB_STORE);
+      const getAllReq = store.getAll();
+      const valid: Array<{
+        session: WriterSession;
+        reason: 'offline' | 'oversize' | 'error';
+      }> = [];
+
+      getAllReq.onsuccess = () => {
+        const records = (getAllReq.result || []) as EmergencyIdbRecord[];
+        for (const rec of records) {
+          if (!rec || rec.uid !== activeUid || !rec.session?.id) {
+            if (rec?.id) store.delete(rec.id);
+            continue;
+          }
+          valid.push({
+            session: sanitizeWriterSession(rec.session),
+            reason: rec.reason || 'error',
+          });
+        }
+      };
+      tx.oncomplete = () => {
+        dbInst.close();
+        resolve(valid);
+      };
+      tx.onerror = () => {
+        dbInst.close();
+        resolve([]);
+      };
+    } catch {
+      dbInst.close();
+      resolve([]);
+    }
+  });
+}
+
+export async function clearAllEmergencySessionsFromIdb(): Promise<void> {
+  const dbInst = await openEmergencyWriterIdb();
+  if (!dbInst) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = dbInst.transaction(EMERGENCY_IDB_STORE, 'readwrite');
+      tx.objectStore(EMERGENCY_IDB_STORE).clear();
+      tx.oncomplete = () => {
+        dbInst.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        dbInst.close();
+        resolve();
+      };
+    } catch {
+      dbInst.close();
+      resolve();
+    }
+  });
+}
+
+// Auto-purge emergency IndexedDB draft backups immediately when user signs out
+if (typeof window !== 'undefined') {
+  try {
+    onAuthStateChanged(auth, (u) => {
+      if (!u) {
+        void clearAllEmergencySessionsFromIdb();
+      }
+    });
+  } catch {
+    // ignore auth init issues in test environments
+  }
+}
+
 export async function saveWriterSessionToCloud(
   session: WriterSession
-): Promise<{ ok: boolean; permissionDenied?: boolean }> {
+): Promise<SaveWriterSessionResult> {
   if (!session.id || !/^[a-zA-Z0-9_-]{1,128}$/.test(session.id)) {
     return { ok: false };
   }
   const clean = sanitizeSessionForCloud(session);
-  const payloadJson = JSON.stringify(clean);
-  if (payloadJson.length > 790_000) {
-    // Fallback: strip historyStack completely if document is very large
+  let finalJson = JSON.stringify(clean);
+  if (finalJson.length > 790_000) {
+    // Tier 1 compaction: strip undo historyStack
     clean.historyStack = [];
     clean.historyIndex = -1;
+    finalJson = JSON.stringify(clean);
+  }
+  if (finalJson.length > 795_000 && clean.researchedSources && clean.researchedSources.length > 14_000) {
+    // Tier 2 compaction: trim cached research dossier while keeping all written sections 100% intact
+    clean.researchedSources = clean.researchedSources.slice(0, 14_000);
+    finalJson = JSON.stringify(clean);
   }
 
-  const finalJson = JSON.stringify(clean);
   if (finalJson.length > 795_000) {
-    return { ok: false };
+    return {
+      ok: false,
+      oversize: true,
+      payloadChars: finalJson.length,
+    };
   }
 
   const ref = doc(db, 'aiWriterSessions', session.id);
@@ -344,14 +548,19 @@ export async function saveWriterSessionToCloud(
 
   try {
     await setDoc(ref, payload);
-    return { ok: true };
+    return { ok: true, payloadChars: finalJson.length };
   } catch (error) {
     console.warn(`Could not sync writer session ${session.id}:`, error);
-    return { ok: false, permissionDenied: isPermissionDeniedError(error) };
+    return {
+      ok: false,
+      permissionDenied: isPermissionDeniedError(error),
+      payloadChars: finalJson.length,
+    };
   }
 }
 
 export async function deleteWriterSessionFromCloud(sessionId: string): Promise<void> {
+  void removeEmergencySessionFromIdb(sessionId);
   if (!sessionId || !/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) return;
   try {
     await deleteDoc(doc(db, 'aiWriterSessions', sessionId));

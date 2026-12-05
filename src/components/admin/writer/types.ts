@@ -1,5 +1,17 @@
 import { CitationStyle } from '../../../types/domain';
 
+export type WriterCitationStyle = CitationStyle | 'Vancouver';
+
+export const WRITER_CITATION_STYLES: WriterCitationStyle[] = [
+  'APA',
+  'Harvard',
+  'IEEE',
+  'Vancouver',
+  'MLA',
+  'Chicago',
+  'Other',
+];
+
 export type AiProviderType =
   | 'perplexity'
   | 'gemini'
@@ -28,6 +40,7 @@ export interface AiHybridPipelineConfig {
 
 export interface AiChatbotSettingsStore {
   activeProvider: AiProviderType;
+  fallbackProvider?: AiProviderType;
   profiles: Record<AiProviderType, AiProviderProfile>;
   hybridPipeline?: AiHybridPipelineConfig;
 }
@@ -43,7 +56,13 @@ export interface SkillDocument {
   updatedAt: string;
 }
 
-export type AcademicPresetKey = 'APA7' | 'MLA9' | 'HARVARD' | 'IEEE' | 'CUSTOM';
+export type AcademicPresetKey =
+  | 'APA7'
+  | 'MLA9'
+  | 'HARVARD'
+  | 'IEEE'
+  | 'VANCOUVER'
+  | 'CUSTOM';
 
 export type FontFamilyOption =
   | 'Times New Roman'
@@ -338,6 +357,7 @@ export interface WriterSession {
   documentType?: WriterDocumentType;
   targetWordCount: number;
   citationStyle: CitationStyle;
+  citationSubStyle?: 'Vancouver';
   writingLanguage: 'English' | 'Vietnamese' | 'Bilingual';
   academicTone: string;
   instructions: string;
@@ -423,8 +443,24 @@ export const DEFAULT_HYBRID_PIPELINE: AiHybridPipelineConfig = {
   writerModel: 'perplexity/glm-5.3-flash',
 };
 
+export function resolveWriterCitationStyle(
+  session: Pick<WriterSession, 'citationStyle' | 'citationSubStyle'> & {
+    format?: Partial<Pick<DocumentFormatConfig, 'preset'>>;
+  }
+): WriterCitationStyle {
+  if (
+    (session.citationStyle as string) === 'Vancouver' ||
+    session.citationSubStyle === 'Vancouver' ||
+    session.format?.preset === 'VANCOUVER'
+  ) {
+    return 'Vancouver';
+  }
+  return session.citationStyle;
+}
+
 export const DEFAULT_AI_SETTINGS: AiChatbotSettingsStore = {
   activeProvider: 'perplexity',
+  fallbackProvider: 'gemini',
   hybridPipeline: DEFAULT_HYBRID_PIPELINE,
   profiles: {
     perplexity: {
@@ -524,7 +560,7 @@ export const ACADEMIC_FORMAT_PRESETS: Record<
   },
   IEEE: {
     label: 'IEEE Technical',
-    description: 'Times New Roman 10pt, giãn dòng 1.0 (Single), căn đều 2 bên, lề 0.5 inch',
+    description: 'Times New Roman 10pt, giãn dòng 1.0 (Single), căn đều 2 bên, lề 0.5 inch, trích dẫn [1]',
     config: {
       preset: 'IEEE',
       fontFamily: 'Times New Roman',
@@ -534,6 +570,22 @@ export const ACADEMIC_FORMAT_PRESETS: Record<
       marginInch: 0.5,
       firstLineIndent: true,
       paragraphSpacingAfterPt: 4,
+      includePageNumbers: true,
+      includeTableOfContents: true,
+    },
+  },
+  VANCOUVER: {
+    label: 'Vancouver Biomedical',
+    description: 'Times New Roman 12pt, giãn dòng 1.5, căn trái, lề 1 inch, trích dẫn đánh số [1] chuẩn Y Sinh',
+    config: {
+      preset: 'VANCOUVER',
+      fontFamily: 'Times New Roman',
+      fontSizePt: 12,
+      lineSpacing: 1.5,
+      textAlign: 'left',
+      marginInch: 1.0,
+      firstLineIndent: false,
+      paragraphSpacingAfterPt: 6,
       includePageNumbers: true,
       includeTableOfContents: true,
     },
