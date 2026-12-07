@@ -8,8 +8,10 @@ import {
   humanizeChunkViaExtension,
 } from '../../../lib/hixBridgeClient';
 import {
+  MIN_HIX_CHUNK_WORDS,
   ParsedWordDocument,
   computeDocFingerprint,
+  countHixWords,
   countWords,
   createWordDocumentFromText,
   detectHixGlitch,
@@ -817,6 +819,12 @@ export function useHumanizerSessions(params: {
 
           const chunk = liveChunks[idx];
           if (liveSession.chunkResults[chunk.id]?.accepted) {
+            idx += 1;
+            continue;
+          }
+
+          // Defense-in-depth guard: never submit under-minimum text to HIX Bypass (hard 50-word floor)
+          if (countHixWords(chunk.text) < MIN_HIX_CHUNK_WORDS) {
             idx += 1;
             continue;
           }

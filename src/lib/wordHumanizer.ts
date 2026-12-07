@@ -155,6 +155,20 @@ export function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+/**
+ * Conservative word counter aligned with HIX Bypass's stricter minimum-word validator:
+ * counts only whitespace-separated tokens that contain at least one alphabetic letter
+ * (excluding standalone symbols like "&", "—", "-", "/", "•" and pure numbers like "(2021)"),
+ * so chunks sent to hixbypass.com never trigger the "at least 50 words" rejection.
+ */
+export function countHixWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed
+    .split(/\s+/)
+    .filter((tok) => /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/.test(tok)).length;
+}
+
 const ILLEGAL_XML_1_0_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
@@ -287,7 +301,7 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
       !p.skipReason &&
       !p.isTocOrCaption &&
       !(refIdx >= 0 && p.index >= refIdx) &&
-      countWords(p.text) < MIN_HUMANIZE_WORDS
+      countHixWords(p.text) < MIN_HUMANIZE_WORDS
   ).length;
 
   return {
@@ -379,7 +393,7 @@ export async function createWordDocumentFromText(
       !p.skipReason &&
       !p.isTocOrCaption &&
       !(refIdx >= 0 && p.index >= refIdx) &&
-      countWords(p.text) < MIN_HUMANIZE_WORDS
+      countHixWords(p.text) < MIN_HUMANIZE_WORDS
   ).length;
 
   const safeTitle = title.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'assignment';
@@ -727,8 +741,11 @@ export function extractCompleteSentences(paragraphText: string): string[] {
     .map((s) => s.text);
 }
 
-export const MIN_HUMANIZE_WORDS = 25;
-export const MIN_HIX_CHUNK_WORDS = MIN_HUMANIZE_WORDS;
+// HIX Bypass strictly rejects inputs under 50 words (and its tokenizer may ignore
+// standalone symbols like "&" or numeric citation years). Using 55 real alphabetic words
+// guarantees every chunk clears HIX Bypass's 50-word floor cleanly with zero rejections.
+export const MIN_HIX_CHUNK_WORDS = 55;
+export const MIN_HUMANIZE_WORDS = MIN_HIX_CHUNK_WORDS;
 
 const REFERENCE_SECTION_HEADING_RE =
   /^(?:\d+(?:\.\d+)*\.?\s+)?(references|bibliography|works cited|reference list|list of references|appendix(?:\s+[a-z0-9]+)?|appendices|tài liệu tham khảo|phụ lục)\s*[:.]?$/i;
@@ -767,9 +784,118 @@ export function computeDocFingerprint(doc: ParsedWordDocument): string {
 }
 
 /**
- * Group complete terminal-period sentences into chunks between `minWordsPerChunk` (50) and `maxWordsPerChunk`.
- * NEVER splits a sentence mid-way, NEVER includes sentences without a terminal period `.`,
- * and rebalances trailing sentences so HIX Bypass's 50-word minimum requirement is respected.
+ * Exact optimal DP partition of sentences into `k` contiguous chunks where EVERY chunk
+ * stays within `[minWords, maxWords]`, maximizing the smallest chunk word count (and
+ * minimizing chunk-size imbalance) so paragraphs split evenly instead of leaving tiny tails.
+ */
+function findBalancedSentencePartition(
+  sentenceWords: number[],
+  minWords: number,
+  maxWords: number
+): Array<[number, number]> | null {
+  const n = sentenceWords.length;
+  if (n === 0 || n > 80) return null;
+
+  const pref = new Array<number>(n + 1).fill(0);
+  for (let i = 0; i < n; i += 1) {
+    pref[i + 1] = pref[i] + sentenceWords[i];
+  }
+  const total = pref[n];
+  if (total < minWords) return null;
+  if (total <= maxWords) return [[0, n]];
+
+  const minK = Math.max(2, Math.ceil(total / maxWords));
+  const maxK = Math.min(n, Math.floor(total / Math.max(1, minWords)));
+  if (minK > maxK) return null;
+
+  let bestRanges: Array<[number, number]> | null = null;
+  let bestMinChunk = -1;
+  let bestSpread = Number.POSITIVE_INFINITY;
+
+  for (let k = minK; k <= maxK; k += 1) {
+    // dpMin[g][i] = maximum possible smallest-chunk size when partitioning sentences[0..i) into g groups
+    const dpMin: number[][] = Array.from({ length: k + 1 }, () =>
+      new Array<number>(n + 1).fill(-1)
+    );
+    const dpMax: number[][] = Array.from({ length: k + 1 }, () =>
+      new Array<number>(n + 1).fill(Number.POSITIVE_INFINITY)
+    );
+    const parent: number[][] = Array.from({ length: k + 1 }, () =>
+      new Array<number>(n + 1).fill(-1)
+    );
+
+    dpMin[0][0] = Number.POSITIVE_INFINITY;
+    dpMax[0][0] = 0;
+
+    for (let g = 1; g <= k; g += 1) {
+      for (let i = g; i <= n - (k - g); i += 1) {
+        let bestCurMin = -1;
+        let bestCurMax = Number.POSITIVE_INFINITY;
+        let bestPrev = -1;
+
+        for (let p = g - 1; p < i; p += 1) {
+          if (dpMin[g - 1][p] < 0) continue;
+          const segW = pref[i] - pref[p];
+          const isSingleGiant = i - p === 1 && segW > maxWords;
+          if (segW < minWords || (segW > maxWords && !isSingleGiant)) {
+            continue;
+          }
+          const candMin = Math.min(dpMin[g - 1][p], segW);
+          const candMax = Math.max(dpMax[g - 1][p], segW);
+          const candSpread = candMax - candMin;
+          const bestCurSpread = bestCurMax - bestCurMin;
+
+          if (
+            candMin > bestCurMin ||
+            (candMin === bestCurMin && candSpread < bestCurSpread)
+          ) {
+            bestCurMin = candMin;
+            bestCurMax = candMax;
+            bestPrev = p;
+          }
+        }
+
+        if (bestPrev >= 0) {
+          dpMin[g][i] = bestCurMin;
+          dpMax[g][i] = bestCurMax;
+          parent[g][i] = bestPrev;
+        }
+      }
+    }
+
+    if (dpMin[k][n] >= minWords) {
+      const spread = dpMax[k][n] - dpMin[k][n];
+      if (
+        dpMin[k][n] > bestMinChunk ||
+        (dpMin[k][n] === bestMinChunk && spread < bestSpread)
+      ) {
+        bestMinChunk = dpMin[k][n];
+        bestSpread = spread;
+        const ranges: Array<[number, number]> = [];
+        let cur = n;
+        for (let g = k; g >= 1; g -= 1) {
+          const prev = parent[g][cur];
+          ranges.push([prev, cur]);
+          cur = prev;
+        }
+        ranges.reverse();
+        bestRanges = ranges;
+      }
+      // Once we have a clean minimum-count partition comfortably above minWords, prefer fewer HIX calls
+      if (bestRanges && bestMinChunk >= minWords + 4) {
+        break;
+      }
+    }
+  }
+
+  return bestRanges;
+}
+
+/**
+ * Group complete terminal-period sentences into balanced chunks between `minWordsPerChunk` (55)
+ * and `maxWordsPerChunk`. NEVER splits a sentence mid-way, NEVER includes sentences without
+ * a terminal period `.`, and partitions evenly so HIX Bypass's 50-word minimum is always cleared
+ * with zero tiny trailing fragments.
  */
 export function buildSentenceBoundaryChunks(
   paragraphs: WordParagraph[],
@@ -778,6 +904,10 @@ export function buildSentenceBoundaryChunks(
   excludedParagraphIndices?: Set<number>
 ): HumanizeChunk[] {
   const effectiveMax = Math.max(minWordsPerChunk, maxWordsPerChunk);
+  const mergeCap =
+    effectiveMax <= 125
+      ? Math.max(effectiveMax, 125)
+      : Math.max(effectiveMax + Math.min(35, Math.floor(minWordsPerChunk * 0.65)), effectiveMax);
   const chunks: HumanizeChunk[] = [];
   let globalOrder = 0;
 
@@ -790,111 +920,141 @@ export function buildSentenceBoundaryChunks(
     );
     if (sentences.length === 0) continue;
 
-    const rawGroups: SentenceSpan[][] = [];
-    let currentGroup: SentenceSpan[] = [];
-    let currentWords = 0;
-
-    const flushCurrent = () => {
-      if (currentGroup.length === 0) return;
-      rawGroups.push(currentGroup);
-      currentGroup = [];
-      currentWords = 0;
-    };
-
-    for (const sent of sentences) {
-      const w = countWords(sent.text);
-      if (currentGroup.length > 0 && currentWords + w > effectiveMax) {
-        flushCurrent();
-      }
-      currentGroup.push(sent);
-      currentWords += w;
-      if (w >= effectiveMax) {
-        flushCurrent();
-      }
-    }
-    flushCurrent();
+    const sentenceHixWords = sentences.map((s) => countHixWords(s.text));
+    const totalParaHixWords = sentenceHixWords.reduce((sum, w) => sum + w, 0);
+    if (totalParaHixWords < minWordsPerChunk) continue;
 
     const groupWordCount = (grp: SentenceSpan[]): number =>
-      grp.reduce((sum, s) => sum + countWords(s.text), 0);
+      grp.reduce((sum, s) => sum + countHixWords(s.text), 0);
 
-    // Rebalance any under-minimum groups (non-final and trailing) so complete sentences are never silently dropped
-    let idx = 0;
-    while (idx < rawGroups.length && rawGroups.length >= 2) {
-      const grp = rawGroups[idx];
-      if (groupWordCount(grp) >= minWordsPerChunk) {
-        idx += 1;
-        continue;
-      }
+    let rawGroups: SentenceSpan[][] = [];
 
-      const mergeCap = Math.max(effectiveMax + minWordsPerChunk, 125);
-      const isLast = idx === rawGroups.length - 1;
+    if (totalParaHixWords <= effectiveMax) {
+      rawGroups = [sentences];
+    } else {
+      // 1. Optimal balanced DP split within [minWordsPerChunk, effectiveMax]
+      const balanced =
+        findBalancedSentencePartition(sentenceHixWords, minWordsPerChunk, effectiveMax) ||
+        (totalParaHixWords <= mergeCap
+          ? ([[0, sentences.length]] as Array<[number, number]>)
+          : findBalancedSentencePartition(sentenceHixWords, minWordsPerChunk, mergeCap));
 
-      if (!isLast) {
-        const nextGrp = rawGroups[idx + 1];
-        if (nextGrp.length >= 2) {
-          const cand = nextGrp[0];
-          const candW = countWords(cand.text);
+      if (balanced) {
+        rawGroups = balanced.map(([start, end]) => sentences.slice(start, end));
+      } else {
+        // 2. Fallback balanced-target greedy + bidirectional rebalancer for very long (>80-sentence) or unpartitionable paragraphs
+        const estimatedChunks = Math.max(1, Math.ceil(totalParaHixWords / effectiveMax));
+        const softTarget = Math.min(
+          effectiveMax,
+          Math.max(minWordsPerChunk, Math.ceil(totalParaHixWords / estimatedChunks))
+        );
+        let currentGroup: SentenceSpan[] = [];
+        let currentWords = 0;
+
+        const flushCurrent = () => {
+          if (currentGroup.length === 0) return;
+          rawGroups.push(currentGroup);
+          currentGroup = [];
+          currentWords = 0;
+        };
+
+        for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
+          const sent = sentences[sIdx];
+          const w = sentenceHixWords[sIdx];
           if (
-            groupWordCount(nextGrp) - candW >= minWordsPerChunk &&
-            groupWordCount(grp) + candW <= effectiveMax
+            currentGroup.length > 0 &&
+            (currentWords + w > effectiveMax ||
+              (currentWords >= minWordsPerChunk && currentWords + w > softTarget))
           ) {
-            nextGrp.shift();
-            grp.push(cand);
+            flushCurrent();
+          }
+          currentGroup.push(sent);
+          currentWords += w;
+          if (w >= effectiveMax) {
+            flushCurrent();
+          }
+        }
+        flushCurrent();
+
+        // Rebalance any under-minimum groups (non-final and trailing) so complete sentences are never silently dropped
+        let idx = 0;
+        while (idx < rawGroups.length && rawGroups.length >= 2) {
+          const grp = rawGroups[idx];
+          if (groupWordCount(grp) >= minWordsPerChunk) {
+            idx += 1;
             continue;
           }
-        }
 
-        const prevGrp = idx > 0 ? rawGroups[idx - 1] : null;
-        const canMergePrev =
-          prevGrp !== null &&
-          groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap;
-        const canMergeNext =
-          groupWordCount(grp) + groupWordCount(nextGrp) <= mergeCap;
+          const isLast = idx === rawGroups.length - 1;
 
-        if (
-          canMergePrev &&
-          (!canMergeNext || groupWordCount(prevGrp!) <= groupWordCount(nextGrp))
-        ) {
-          prevGrp!.push(...grp);
-          rawGroups.splice(idx, 1);
-          idx = Math.max(0, idx - 1);
-          continue;
-        }
-        if (canMergeNext) {
-          grp.push(...nextGrp);
-          rawGroups.splice(idx + 1, 1);
-          continue;
-        }
-      } else {
-        const prevGrp = rawGroups[idx - 1];
-        while (
-          groupWordCount(grp) < minWordsPerChunk &&
-          prevGrp.length >= 2
-        ) {
-          const candidate = prevGrp[prevGrp.length - 1];
-          const candidateWords = countWords(candidate.text);
-          const nextPrevWords = groupWordCount(prevGrp) - candidateWords;
-          const nextLastWords = groupWordCount(grp) + candidateWords;
-          if (nextPrevWords >= minWordsPerChunk && nextLastWords <= effectiveMax) {
-            prevGrp.pop();
-            grp.unshift(candidate);
+          if (!isLast) {
+            const nextGrp = rawGroups[idx + 1];
+            if (nextGrp.length >= 2) {
+              const cand = nextGrp[0];
+              const candW = countHixWords(cand.text);
+              if (
+                groupWordCount(nextGrp) - candW >= minWordsPerChunk &&
+                groupWordCount(grp) + candW <= effectiveMax
+              ) {
+                nextGrp.shift();
+                grp.push(cand);
+                continue;
+              }
+            }
+
+            const prevGrp = idx > 0 ? rawGroups[idx - 1] : null;
+            const canMergePrev =
+              prevGrp !== null &&
+              groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap;
+            const canMergeNext =
+              groupWordCount(grp) + groupWordCount(nextGrp) <= mergeCap;
+
+            if (
+              canMergePrev &&
+              (!canMergeNext || groupWordCount(prevGrp!) <= groupWordCount(nextGrp))
+            ) {
+              prevGrp!.push(...grp);
+              rawGroups.splice(idx, 1);
+              idx = Math.max(0, idx - 1);
+              continue;
+            }
+            if (canMergeNext) {
+              grp.push(...nextGrp);
+              rawGroups.splice(idx + 1, 1);
+              continue;
+            }
           } else {
-            break;
-          }
-        }
+            const prevGrp = rawGroups[idx - 1];
+            while (
+              groupWordCount(grp) < minWordsPerChunk &&
+              prevGrp.length >= 2
+            ) {
+              const candidate = prevGrp[prevGrp.length - 1];
+              const candidateWords = countHixWords(candidate.text);
+              const nextPrevWords = groupWordCount(prevGrp) - candidateWords;
+              const nextLastWords = groupWordCount(grp) + candidateWords;
+              if (nextPrevWords >= minWordsPerChunk && nextLastWords <= effectiveMax) {
+                prevGrp.pop();
+                grp.unshift(candidate);
+              } else {
+                break;
+              }
+            }
 
-        if (
-          groupWordCount(grp) < minWordsPerChunk &&
-          groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap
-        ) {
-          prevGrp.push(...grp);
-          rawGroups.pop();
-          idx = Math.max(0, rawGroups.length - 1);
-          continue;
+            if (
+              groupWordCount(grp) < minWordsPerChunk &&
+              groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap
+            ) {
+              prevGrp.push(...grp);
+              rawGroups.pop();
+              idx = Math.max(0, rawGroups.length - 1);
+              continue;
+            }
+          }
+
+          idx += 1;
         }
       }
-
-      idx += 1;
     }
 
     for (const grp of rawGroups) {
@@ -902,10 +1062,11 @@ export function buildSentenceBoundaryChunks(
       const first = grp[0];
       const last = grp[grp.length - 1];
       const joined = para.text.slice(first.startOffset, last.endOffset).trim();
-      const wc = countWords(joined);
+      const hixWc = countHixWords(joined);
+      const displayWc = countWords(joined);
 
-      // Strictly respect HIX Bypass minimum 50-word requirement
-      if (wc < minWordsPerChunk) {
+      // Strictly enforce HIX Bypass minimum real-word floor
+      if (hixWc < minWordsPerChunk) {
         continue;
       }
 
@@ -915,7 +1076,7 @@ export function buildSentenceBoundaryChunks(
         paragraphIndex: para.index,
         chunkOrder: globalOrder,
         text: joined,
-        wordCount: wc,
+        wordCount: displayWc,
         startOffset: first.startOffset,
         endOffset: last.endOffset,
       });
