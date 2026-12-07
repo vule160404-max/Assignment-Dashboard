@@ -44,21 +44,45 @@ export function handleFirestoreError(
 export function clearAllSensitiveBrowserStorage(): void {
   if (typeof window === 'undefined') return;
   const sensitiveKeys = [
+    'assigntrack_portal_mode',
     'assigntrack_ai_writer_settings_v1',
     'assigntrack_ai_skill_library_v1',
     'assigntrack_ai_writer_sessions_v1',
+    'assigntrack_ai_writer_sessions_v2',
     'assigntrack_ai_writer_active_session_v1',
+    'assigntrack_ai_writer_active_v2',
     'assigntrack_ai_writer_left_tab_v1',
+    'assigntrack_writer_context_cache_v1',
+    'assigntrack_datalab_v1',
+    'assigntrack_data_lab_project_v1',
+    'assigntrack_gform_simulator_v1',
+    'assigntrack_humanizer_sessions_v1',
+    'assigntrack_humanizer_active_session_v1',
     'assigntrack_humanizer_checkpoints_v2',
     'assigntrack_hix_checkpoints_v1',
     'assigntrack_admin_active_tab_v1',
+    'assigntrack_admin_tab_v1',
     'assigntrack_telegram_deadline_alerts_v1',
+    'assigntrack_tg_deadline_sent_v1',
   ];
-  try {
+  const purgeStorage = (storage: Storage) => {
     for (const k of sensitiveKeys) {
-      window.localStorage.removeItem(k);
-      window.sessionStorage.removeItem(k);
+      storage.removeItem(k);
     }
+    const prefixedKeys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith('assigntrack_')) {
+        prefixedKeys.push(key);
+      }
+    }
+    for (const key of prefixedKeys) {
+      storage.removeItem(key);
+    }
+  };
+  try {
+    purgeStorage(window.localStorage);
+    purgeStorage(window.sessionStorage);
   } catch {
     // ignore storage restrictions
   }

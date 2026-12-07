@@ -70,26 +70,56 @@ export function BankSettingsView({
       ? `${window.location.origin}/api/payments/pay-personal-webhook`
       : '/api/payments/pay-personal-webhook';
 
+  const escapedSecretKey = (ppSecretKey || 'NHAP_SECRET_KEY_CUA_BAN').replace(
+    /['\\]/g,
+    '\\$&'
+  );
+
   const generatedAppsScriptCode = `// Google Apps Script: Đọc Email biến động số dư Gmail & bắn thẳng về AssignTrack
 // Cách cài (chỉ làm 1 lần): script.google.com -> Dự án mới -> Dán code -> Lưu -> Chạy setupTrigger()
 
 const WEBHOOK_URL = '${webhookUrl}';
-const SECRET_KEY = '${ppSecretKey || 'NHAP_SECRET_KEY_CUA_BAN'}';
+const SECRET_KEY = '${escapedSecretKey}';
 const PROCESSED_LABEL = 'AssignTrack_Paid';
+const PROCESSED_IDS_PROP = 'ASSIGNTRACK_PROCESSED_MSG_IDS';
+const MAX_TRACKED_MSG_IDS = 200;
+
+function getProcessedMsgIds_() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(PROCESSED_IDS_PROP);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveProcessedMsgIds_(ids) {
+  const trimmed = ids.slice(-MAX_TRACKED_MSG_IDS);
+  PropertiesService.getScriptProperties().setProperty(PROCESSED_IDS_PROP, JSON.stringify(trimmed));
+}
 
 function checkBankEmails() {
   let label = GmailApp.getUserLabelByName(PROCESSED_LABEL);
   if (!label) label = GmailApp.createLabel(PROCESSED_LABEL);
 
-  const query = 'newer_than:1d -label:' + PROCESSED_LABEL + ' (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "VND" OR "VNĐ")';
+  let processedIds = getProcessedMsgIds_();
+  const processedSet = new Set(processedIds);
+
+  const query = 'newer_than:2d (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "VND" OR "VNĐ")';
   const threads = GmailApp.search(query, 0, 20);
 
   for (const thread of threads) {
     const messages = thread.getMessages();
+    let allSucceededInThread = true;
+
     for (const msg of messages) {
+      const msgId = msg.getId();
+      if (processedSet.has(msgId)) continue;
+
       const payloadObj = {
         source: 'google_apps_script',
-        messageId: msg.getId(),
+        messageId: msgId,
         from: msg.getFrom(),
         subject: msg.getSubject(),
         emailBody: msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' '),
@@ -97,7 +127,11 @@ function checkBankEmails() {
       };
       const serialized = JSON.stringify(payloadObj);
       const ts = String(Math.floor(Date.now() / 1000));
-      const sigBytes = Utilities.computeHmacSha256Signature(ts + '.' + serialized, SECRET_KEY);
+      const sigBytes = Utilities.computeHmacSha256Signature(
+        ts + '.' + serialized,
+        SECRET_KEY,
+        Utilities.Charset.UTF_8
+      );
       const sigHex = sigBytes.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
 
       const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
@@ -111,9 +145,23 @@ function checkBankEmails() {
         payload: serialized,
         muteHttpExceptions: true
       });
-      Logger.log(msg.getSubject() + ' => ' + resp.getResponseCode() + ' ' + resp.getContentText());
+      const code = resp.getResponseCode();
+      Logger.log(msg.getSubject() + ' => ' + code + ' ' + resp.getContentText());
+
+      if (code >= 200 && code < 300) {
+        processedSet.add(msgId);
+        processedIds.push(msgId);
+        processedIds = processedIds.slice(-MAX_TRACKED_MSG_IDS);
+        saveProcessedMsgIds_(processedIds);
+        msg.star();
+      } else {
+        allSucceededInThread = false;
+      }
     }
-    thread.addLabel(label);
+
+    if (allSucceededInThread && messages.length > 0) {
+      thread.addLabel(label);
+    }
   }
 }
 
@@ -182,13 +230,13 @@ function setupTrigger() {
       await Promise.all([
         saveBankSettings(
           {
-            qrMode: 'vietqr_dynamic',
-            uploadedQrUrl: '',
+            qrMode: bankSettings?.qrMode || 'vietqr_dynamic',
+            uploadedQrUrl: bankSettings?.uploadedQrUrl || '',
             bankName,
             accountNumber: accountNumber.trim().replace(/\s+/g, ''),
             accountName,
             vietqrBankBin: resolvedBin || vietqrBankBin.trim(),
-            vietqrTemplate: 'compact2',
+            vietqrTemplate: bankSettings?.vietqrTemplate || 'compact2',
           },
           orders
         ),
@@ -505,12 +553,20 @@ function setupTrigger() {
                 type="button"
                 disabled={testingPp}
                 onClick={async () => {
-                  const targetCode = ppTestOrderCode.trim() || orders[0]?.orderCode || 'ASG2026001';
+                  const targetCode = ppTestOrderCode.trim() || 'ASG-TEST-DEMO';
                   setTestingPp(true);
                   try {
-                    const res = await testPayPersonalWebhookLive({ orderCode: targetCode, amount: 500000 });
+                    const res = await testPayPersonalWebhookLive({
+                      orderCode: targetCode,
+                      amount: 500000,
+                      dryRun: true,
+                    });
                     if (!res.ok) throw new Error(res.error || 'Test webhook thất bại.');
-                    onToast(`Test thành công đơn #${targetCode}! (${res.paidConfirmed ? 'Đã mở khóa tự động' : 'Đã ghi nhận'})`);
+                    onToast(
+                      res.dryRun
+                        ? `Test dry-run thành công mã #${targetCode} (không ghi sổ cái thật)!`
+                        : `Test thành công đơn #${targetCode}! (${res.paidConfirmed ? 'Đã mở khóa tự động' : 'Đã ghi nhận'})`
+                    );
                   } catch (err) {
                     onToast(err instanceof Error ? err.message : 'Lỗi test webhook.');
                   } finally {

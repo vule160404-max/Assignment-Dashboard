@@ -91,10 +91,15 @@ const SOURCE_BADGE_COLORS = [
   '#4F46E5', // Indigo
 ];
 
+const ACADEMIC_CONTACT_EMAIL =
+  (typeof process !== 'undefined' &&
+    process.env?.ACADEMIC_API_CONTACT_EMAIL?.trim()) ||
+  'support@assigntrack.site';
+
 const POLITE_HEADERS: Record<string, string> =
   typeof window === 'undefined'
     ? {
-        'User-Agent': 'AssignTrackAcademicChecker/1.0 (mailto:support@assigntrack.app)',
+        'User-Agent': `AssignTrackAcademicChecker/1.0 (mailto:${ACADEMIC_CONTACT_EMAIL})`,
         Accept: 'application/json',
       }
     : {
@@ -245,7 +250,9 @@ async function queryCrossrefForSentence(
   try {
     const url = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(
       query
-    )}&rows=2&mailto=support@assigntrack.app&select=DOI,title,author,published,container-title,abstract,URL`;
+    )}&rows=2&mailto=${encodeURIComponent(
+      ACADEMIC_CONTACT_EMAIL
+    )}&select=DOI,title,author,published,container-title,abstract,URL`;
     const resp = await fetch(url, {
       headers: POLITE_HEADERS,
       signal: AbortSignal.timeout(4500),
@@ -301,7 +308,9 @@ async function queryOpenAlexForSentence(
   try {
     const url = `https://api.openalex.org/works?search=${encodeURIComponent(
       query
-    )}&per-page=2&mailto=support@assigntrack.app&select=id,doi,title,publication_year,primary_location,authorships,abstract_inverted_index`;
+    )}&per-page=2&mailto=${encodeURIComponent(
+      ACADEMIC_CONTACT_EMAIL
+    )}&select=id,doi,title,publication_year,primary_location,authorships,abstract_inverted_index`;
     const resp = await fetch(url, {
       headers: POLITE_HEADERS,
       signal: AbortSignal.timeout(4500),
@@ -494,14 +503,28 @@ export async function analyzeDocumentIntegrity(
       trimmedText
     );
 
-  // Select up to 6 informative sentences evenly spaced across active prose
+  // Select proportional informative sentences (6..16) evenly across intro, body, and conclusion
   const candidateProbes: AnalyzedSentence[] = [];
   if (activeSentences.length > 0) {
     const eligible = activeSentences.filter((s) => s.wordCount >= 8);
     const pool = eligible.length > 0 ? eligible : activeSentences;
-    const step = Math.max(1, Math.floor(pool.length / 6));
-    for (let i = 0; i < pool.length && candidateProbes.length < 6; i += step) {
-      candidateProbes.push(pool[i]);
+    const targetCount = Math.min(
+      16,
+      Math.max(6, Math.ceil(activeSentences.length * 0.12))
+    );
+    if (pool.length <= targetCount) {
+      candidateProbes.push(...pool);
+    } else {
+      const pickedIndices = new Set<number>();
+      for (let k = 0; k < targetCount; k++) {
+        const idx = Math.round(
+          (k * (pool.length - 1)) / Math.max(1, targetCount - 1)
+        );
+        if (!pickedIndices.has(idx)) {
+          pickedIndices.add(idx);
+          candidateProbes.push(pool[idx]);
+        }
+      }
     }
   }
 
@@ -689,7 +712,7 @@ export async function analyzeDocumentIntegrity(
       continue;
     }
 
-    let aiScore = 18; // baseline neutral prior
+    let aiScore = 4; // low neutral prior so genuine human academic prose stays in 0-12%
     const reasons: string[] = [];
 
     // Factor A: AI Fingerprint Phrases
@@ -709,38 +732,83 @@ export async function analyzeDocumentIntegrity(
       }
     }
 
-    // Factor B: Local Paragraph Uniformity (low local burstiness)
+    // Factor B: Local Paragraph Uniformity (low vs high local burstiness)
     const paraLens = paragraphSentenceLengths[sent.paragraphIndex] || [];
+    let pStd = 0;
     if (paraLens.length >= 3) {
       const pMean = paraLens.reduce((a, b) => a + b, 0) / paraLens.length;
-      const pStd = Math.sqrt(
+      pStd = Math.sqrt(
         paraLens.reduce((a, b) => a + Math.pow(b - pMean, 2), 0) / paraLens.length
       );
-      if (pStd < 3.8 && sent.wordCount >= 14) {
-        aiScore += 22;
+      if (pStd < 3.5 && sent.wordCount >= 14) {
+        aiScore += 20;
         reasons.push(
           `Độ dài các câu trong đoạn quá đồng đều (độ lệch chuẩn ${pStd.toFixed(
             1
-          )} từ — Burstiness thấp)`
+          )} từ, Burstiness thấp)`
         );
       } else if (pStd >= 8.5) {
         aiScore -= 14;
+      } else if (pStd >= 5.5) {
+        aiScore -= 8;
       }
     }
 
-    // Factor C: Balanced medium-long clause structure typical of LLM output (18-30 words with comma-semicolon cadence)
+    // Factor C: Balanced medium-long clause structure typical of LLM output (when coupled with uniform rhythm)
     const commaCount = (sent.text.match(/,/g) || []).length;
-    if (sent.wordCount >= 18 && sent.wordCount <= 34 && commaCount >= 2) {
-      aiScore += 14;
+    if (
+      sent.wordCount >= 18 &&
+      sent.wordCount <= 34 &&
+      commaCount >= 2 &&
+      (burstinessScore < 52 || (paraLens.length >= 3 && pStd < 5.5))
+    ) {
+      aiScore += 10;
       reasons.push('Nhịp câu phân tách mệnh đề cân đối đặc trưng của mô hình ngôn ngữ');
+    } else if (sent.wordCount >= 20 && sent.wordCount <= 34 && commaCount >= 3) {
+      aiScore += 6;
     }
 
-    // Factor D: Personal voice / informal markers / specific parenthetical years lower AI likelihood
-    if (/\b(19|20)\d{2}[a-z]?\b/.test(sent.text) && /\([^)]+\)/.test(sent.text)) {
+    // Factor D: Natural human academic signals (citations, specific numbers/years, proper nouns, discourse)
+    const hasCitationOrYear =
+      (/\b(19|20)\d{2}[a-z]?\b/.test(sent.text) && /\([^)]+\)/.test(sent.text)) ||
+      /\bet\s+al\./i.test(sent.text) ||
+      /\[\d+(?:,\s*\d+)*\]/.test(sent.text);
+    if (hasCitationOrYear) {
       aiScore -= 8;
+    } else if (/\b(19|20)\d{2}\b/.test(sent.text)) {
+      aiScore -= 4;
     }
+
+    const numericTokens = sent.text.match(/\b\d+(?:[.,]\d+)?\b/g) || [];
+    if (
+      /\b\d+(?:[.,]\d+)?\s*(?:%|kg|km|mg|ml|ms|USD|VND|EUR|million|billion|triệu|tỷ|nghìn)\b/i.test(
+        sent.text
+      ) ||
+      numericTokens.length >= 2
+    ) {
+      aiScore -= 5;
+    }
+
+    if (/\s[A-ZÀ-Ỹ][a-zà-ỹ]{2,}/.test(sent.text.slice(1))) {
+      aiScore -= 4;
+    }
+
     if (sent.wordCount <= 8) {
       aiScore -= 10;
+    } else if (sent.wordCount <= 11) {
+      aiScore -= 5;
+    }
+
+    if (
+      /\b(I|we|our|my|tôi|chúng tôi|chúng ta)\b/i.test(sent.text) ||
+      /[?!:;]/.test(sent.text) ||
+      /\b\w+['’](?:t|s|re|ve|ll|d|m)\b/i.test(sent.text)
+    ) {
+      aiScore -= 5;
+    }
+
+    if (burstinessScore >= 60) {
+      aiScore -= 4;
     }
 
     // Factor E: Global document low burstiness amplifies suspicion
@@ -751,7 +819,7 @@ export async function analyzeDocumentIntegrity(
       }
     }
 
-    const clampedScore = Math.max(2, Math.min(98, Math.round(aiScore)));
+    const clampedScore = Math.max(0, Math.min(98, Math.round(aiScore)));
     sent.aiProbability = clampedScore;
     if (clampedScore >= 65) {
       sent.aiLevel = 'ai_high';

@@ -1171,10 +1171,10 @@ export function HeroWorkspacePreview({
                     <div className="space-y-1">
                       <div className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.08em] text-[#12489B]">
                         <ArchiveLibrarySvg className="w-3.5 h-3.5 shrink-0" />
-                        <span>Thư viện toàn văn · 122+ bài mẫu · 25 trường</span>
+                        <span>Thư viện Bài mẫu · 73 bài · 25 trường</span>
                       </div>
                       <h3 className="font-serif text-lg sm:text-2xl font-medium text-[#0F172A] tracking-[-0.02em]">
-                        Đọc nguyên văn bài điểm High Distinction trước khi đặt
+                        Đọc thử miễn phí 35% + Phân tích Rubric
                       </h3>
                     </div>
                     <button

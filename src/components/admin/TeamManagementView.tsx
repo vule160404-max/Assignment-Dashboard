@@ -27,6 +27,7 @@ import {
 
 interface TeamManagementViewProps {
   currentUserUid: string;
+  currentUserRole?: UserRole;
   users: UserProfile[];
   invites: TeamInvite[];
   orders: OrderRecord[];
@@ -49,6 +50,7 @@ function getRoleBadgeStyle(role: UserRole): string {
 
 export function TeamManagementView({
   currentUserUid,
+  currentUserRole,
   users,
   invites,
   orders,
@@ -99,6 +101,11 @@ export function TeamManagementView({
 
   const activeTeamCount = teamMembers.filter((m) => m.status === 'active').length;
   const pendingInvites = invites.filter((i) => i.status === 'pending');
+  const resolvedCurrentRole: UserRole =
+    currentUserRole ||
+    users.find((u) => u.uid === currentUserUid)?.role ||
+    'admin';
+  const isCurrentUserOwner = resolvedCurrentRole === 'owner';
 
   const handleCopyInvite = async (code: string) => {
     const ok = await copyTextToClipboard(code);
@@ -156,7 +163,11 @@ export function TeamManagementView({
   };
 
   const handleRoleChange = async (member: UserProfile, nextRole: UserRole) => {
-    if (member.role === 'owner') return;
+    if (member.uid === currentUserUid) return;
+    if ((member.role === 'owner' || nextRole === 'owner') && !isCurrentUserOwner) {
+      onToast('Chỉ Chủ hệ thống (Owner) mới có quyền chỉnh sửa hoặc gán quyền Owner.');
+      return;
+    }
     setUpdatingUid(member.uid);
     try {
       await updateTeamMemberProfile({
@@ -176,7 +187,11 @@ export function TeamManagementView({
   };
 
   const handleToggleStatus = async (member: UserProfile) => {
-    if (member.role === 'owner' || member.uid === currentUserUid) return;
+    if (member.uid === currentUserUid) return;
+    if (member.role === 'owner' && !isCurrentUserOwner) {
+      onToast('Chỉ Chủ hệ thống (Owner) mới có quyền khóa/mở tài khoản Owner.');
+      return;
+    }
     const nextStatus = member.status === 'active' ? 'suspended' : 'active';
     setUpdatingUid(member.uid);
     try {
@@ -201,7 +216,11 @@ export function TeamManagementView({
   };
 
   const handleDeleteMember = async (member: UserProfile) => {
-    if (member.role === 'owner' || member.uid === currentUserUid) return;
+    if (member.uid === currentUserUid) return;
+    if (member.role === 'owner' && !isCurrentUserOwner) {
+      onToast('Chỉ Chủ hệ thống (Owner) mới có quyền xóa tài khoản Owner.');
+      return;
+    }
     setUpdatingUid(member.uid);
     try {
       await deleteUserProfileAdmin(member.uid);
@@ -402,6 +421,7 @@ export function TeamManagementView({
               {teamMembers.map((member) => {
                 const isOwnerRow = member.role === 'owner';
                 const isSelf = member.uid === currentUserUid;
+                const lockedOwnerForNonOwner = isOwnerRow && !isCurrentUserOwner;
                 const activeAssigned = assignedCountByUid[member.uid] || 0;
                 const isBusy = updatingUid === member.uid;
 
@@ -432,7 +452,7 @@ export function TeamManagementView({
                     </td>
 
                     <td className="py-3 px-4">
-                      {isOwnerRow ? (
+                      {isSelf || lockedOwnerForNonOwner ? (
                         <span
                           className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-md border ${getRoleBadgeStyle(
                             member.role
@@ -443,12 +463,15 @@ export function TeamManagementView({
                       ) : (
                         <select
                           value={member.role}
-                          disabled={isBusy || isSelf}
+                          disabled={isBusy || isSelf || lockedOwnerForNonOwner}
                           onChange={(e) =>
                             handleRoleChange(member, e.target.value as UserRole)
                           }
                           className="text-xs font-medium px-2.5 py-1 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
                         >
+                          {isCurrentUserOwner && (
+                            <option value="owner">Chủ hệ thống</option>
+                          )}
                           <option value="staff">Nhân sự / Writer</option>
                           <option value="admin">Admin quản lý</option>
                           <option value="client">Hạ xuống Khách hàng</option>
@@ -470,8 +493,12 @@ export function TeamManagementView({
 
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {(() => {
-                        if (isOwnerRow || isSelf) {
-                          return <span className="text-xs text-zinc-400">Mặc định</span>;
+                        if (isSelf || lockedOwnerForNonOwner) {
+                          return (
+                            <span className="text-xs text-zinc-400">
+                              {isOwnerRow ? 'Chủ hệ thống' : 'Mặc định'}
+                            </span>
+                          );
                         }
                         return (
                           <div className="inline-flex items-center gap-1.5">

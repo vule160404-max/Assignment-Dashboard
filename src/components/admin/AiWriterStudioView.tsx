@@ -15,19 +15,20 @@ import {
   alignThesisTypeWording,
   buildCrossrefVerifiedReferences,
   calibratePaperWordCount,
+  extractBriefStructuralRequirements,
   fixReferencesTargetedWithAi,
   generateOutlineWithAi,
   generateSectionWithAi,
+  isGenericFallbackOutline,
   isReferencesSectionTitle,
   loadAiChatbotSettings,
-  loadCachedBriefAssets,
   loadGlobalSkillLibrary,
   loadWriterSessions,
-  saveCachedBriefAssets,
   clearCachedBriefAssets,
   parseAiOutlineJson,
   refineTextWithAi,
   researchSourcesWithPerplexity,
+  resolveEffectiveSessionForAnalysis,
   resolveEffectiveWriterConfig,
   resolveThesisTypeFromEvidence,
   reviseOrCompleteSectionWithAi,
@@ -38,6 +39,7 @@ import {
   saveGlobalSkillLibrary,
   saveWriterSessions,
   stripMarkdownHashesFromText,
+  surgicalPatchAuditSnippetsWithAi,
   syncServerAiKeysStatus,
 } from '../../lib/aiWriterClient';
 import {
@@ -46,6 +48,7 @@ import {
 } from '../../lib/subjectSourceBank';
 import {
   CloudSyncState,
+  compressDataUrlForCloud,
   deleteWriterSessionFromCloud,
   mergeAiSettingsInitial,
   mergeSkillLibrariesInitial,
@@ -56,6 +59,7 @@ import {
   subscribeAiWriterSkills,
   subscribeWriterSessions,
 } from '../../services/writerSyncService';
+import { getAdminAuthHeaders } from '../../services/apiClient';
 import {
   buildFormattedDocxFromSession,
   extractTextFromSkillFile,
@@ -71,6 +75,7 @@ import {
   CoverPageConfig,
    DEFAULT_COVER_PAGE_CONFIG,
   DocumentFormatConfig,
+  SectionHeadingLevel,
   SessionContextFile,
   SessionContextImage,
   SkillDocument,
@@ -163,6 +168,73 @@ function markSessionIdDeleted(id: string): void {
   }
 }
 
+const WRITER_SCOPED_CACHE_PREFIX = 'assigntrack_writer_context_cache_v1__';
+
+function getOrderScopedCacheKey(orderCode?: string): string | null {
+  const norm = (orderCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_');
+  return norm ? `${WRITER_SCOPED_CACHE_PREFIX}${norm}` : null;
+}
+
+function loadOrderScopedBriefAssets(orderCode?: string): {
+  files: SessionContextFile[];
+  images: SessionContextImage[];
+} {
+  const key = getOrderScopedCacheKey(orderCode);
+  if (!key || typeof window === 'undefined') {
+    return { files: [], images: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return { files: [], images: [] };
+    const parsed = JSON.parse(raw) as {
+      files?: SessionContextFile[];
+      images?: SessionContextImage[];
+    };
+    return {
+      files: Array.isArray(parsed.files) ? parsed.files : [],
+      images: Array.isArray(parsed.images) ? parsed.images : [],
+    };
+  } catch {
+    return { files: [], images: [] };
+  }
+}
+
+function saveOrderScopedBriefAssets(
+  orderCode: string | undefined,
+  files: SessionContextFile[],
+  images: SessionContextImage[]
+): void {
+  const key = getOrderScopedCacheKey(orderCode);
+  if (!key || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        files: files.slice(0, 12),
+        images: images.slice(0, 6),
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearOrderScopedBriefAssets(orderCode?: string): void {
+  const key = getOrderScopedCacheKey(orderCode);
+  if (key && typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+  }
+  clearCachedBriefAssets();
+}
+
 function formatDefaultRunningHeader(topic?: string): string {
   if (!topic) return '';
   const text = topic.trim().toUpperCase();
@@ -185,7 +257,10 @@ function createDefaultSession(order?: OrderRecord | null): WriterSession {
 
   const wordCount = order?.wordCount || 2000;
   const defaultOutline = parseAiOutlineJson('', wordCount, citation);
-  const cachedBrief = loadCachedBriefAssets();
+  // Scope brief/rubric cache strictly per orderCode so different orders never cross-contaminate
+  const scopedBrief = order?.orderCode
+    ? loadOrderScopedBriefAssets(order.orderCode)
+    : { files: [], images: [] };
 
   return {
     id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -204,8 +279,8 @@ function createDefaultSession(order?: OrderRecord | null): WriterSession {
       runningHeader: formatDefaultRunningHeader(order?.topic),
     },
     outline: defaultOutline,
-    contextFiles: cachedBrief.files,
-    ...(cachedBrief.images.length > 0 ? { contextImages: cachedBrief.images } : {}),
+    contextFiles: scopedBrief.files,
+    ...(scopedBrief.images.length > 0 ? { contextImages: scopedBrief.images } : {}),
     activeSectionId: defaultOutline[0]?.id || '',
     viewMode: 'sections',
     fullPaperOverride: '',
@@ -288,13 +363,18 @@ export function AiWriterStudioView({
   const [showCoverModal, setShowCoverModal] = useState(false);
   const [showDeliverModal, setShowDeliverModal] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
-  const [auditReport, setAuditReport] = useState<PaperAuditReport | null>(null);
-  const [isAuditingPaper, setIsAuditingPaper] = useState(false);
-  const [isAutoFixingAudit, setIsAutoFixingAudit] = useState(false);
-  const [auditStatusLabel, setAuditStatusLabel] = useState('');
-  const [sectionAuditStates, setSectionAuditStates] = useState<
-    Record<string, SectionAuditVisualState>
+  const [auditReportsBySession, setAuditReportsBySession] = useState<
+    Record<string, PaperAuditReport>
   >({});
+  const [sectionAuditStatesBySession, setSectionAuditStatesBySession] =
+    useState<Record<string, Record<string, SectionAuditVisualState>>>({});
+  const [auditingSessionId, setAuditingSessionId] = useState<string | null>(
+    null
+  );
+  const [autoFixingSessionId, setAutoFixingSessionId] = useState<string | null>(
+    null
+  );
+  const [auditStatusLabel, setAuditStatusLabel] = useState('');
   const [focusedAuditIssueId, setFocusedAuditIssueId] = useState<string | null>(
     null
   );
@@ -309,8 +389,6 @@ export function AiWriterStudioView({
   >(null);
 
   useEffect(() => {
-    setAuditReport(null);
-    setSectionAuditStates({});
     setFocusedAuditIssueId(null);
   }, [activeSessionId]);
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
@@ -385,7 +463,70 @@ export function AiWriterStudioView({
   };
 
   const [currentStepLabel, setCurrentStepLabel] = useState<string>('');
-  const activeAbortControllerRef = useRef<AbortController | null>(null);
+  const abortControllersBySessionRef = useRef<Map<string, AbortController>>(
+    new Map()
+  );
+  const sessionEpochRef = useRef<Map<string, number>>(new Map());
+  const getSessionEpoch = (sessionId: string): number =>
+    sessionEpochRef.current.get(sessionId) || 0;
+  const bumpSessionEpoch = (sessionId: string): number => {
+    const next = getSessionEpoch(sessionId) + 1;
+    sessionEpochRef.current.set(sessionId, next);
+    return next;
+  };
+  const pendingLocalSessionIdsRef = useRef<Map<string, number>>(new Map());
+  const markPendingLocalSession = (sessionId: string, ttlMs = 10_000) => {
+    if (!sessionId) return;
+    pendingLocalSessionIdsRef.current.set(sessionId, Date.now() + ttlMs);
+  };
+  const isPendingLocalSession = (sessionId: string): boolean => {
+    const expiresAt = pendingLocalSessionIdsRef.current.get(sessionId);
+    if (expiresAt === undefined) return false;
+    if (Date.now() > expiresAt) {
+      pendingLocalSessionIdsRef.current.delete(sessionId);
+      return false;
+    }
+    return true;
+  };
+
+  const setSessionAuditReport = (
+    sessionId: string,
+    report: PaperAuditReport | null
+  ) => {
+    setAuditReportsBySession((prev) => {
+      if (!report) {
+        if (!(sessionId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionId];
+        return next;
+      }
+      return { ...prev, [sessionId]: report };
+    });
+  };
+  const setSessionAuditVisualStates = (
+    sessionId: string,
+    updater:
+      | Record<string, SectionAuditVisualState>
+      | ((
+          prev: Record<string, SectionAuditVisualState>
+        ) => Record<string, SectionAuditVisualState>)
+  ) => {
+    setSectionAuditStatesBySession((prev) => {
+      const cur = prev[sessionId] || {};
+      const nextVal = typeof updater === 'function' ? updater(cur) : updater;
+      return { ...prev, [sessionId]: nextVal };
+    });
+  };
+  const clearSessionAuditState = (sessionId: string) => {
+    setSessionAuditReport(sessionId, null);
+    setSectionAuditStatesBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+  };
+
   const ribbonWrapperRef = useRef<HTMLDivElement | null>(null);
   const [stickyPanelsTopPx, setStickyPanelsTopPx] = useState<number>(154);
 
@@ -399,37 +540,60 @@ export function AiWriterStudioView({
             .includes('aborted'))
     );
 
-  const getFreshAiSignal = (): AbortSignal => {
+  const abortSessionAi = (sessionId?: string) => {
+    const sid = sessionId || activeSessionIdRef.current;
+    if (!sid) return;
+    const ctrl = abortControllersBySessionRef.current.get(sid);
+    if (ctrl) {
+      ctrl.abort();
+      abortControllersBySessionRef.current.delete(sid);
+    }
+  };
+
+  const getFreshAiSignal = (targetSessionId?: string): AbortSignal => {
+    const sid = targetSessionId || activeSessionIdRef.current || '__global__';
+    const existing = abortControllersBySessionRef.current.get(sid);
+    if (existing) {
+      existing.abort();
+    }
     const controller = new AbortController();
-    activeAbortControllerRef.current = controller;
+    abortControllersBySessionRef.current.set(sid, controller);
     return controller.signal;
   };
 
   const handleStopActiveAi = () => {
-    if (activeAbortControllerRef.current) {
-      activeAbortControllerRef.current.abort();
-      activeAbortControllerRef.current = null;
+    const targetId = activeSessionIdRef.current || activeSession?.id;
+    if (targetId) {
+      abortSessionAi(targetId);
+      bumpSessionEpoch(targetId);
+      pausedSessionIdsRef.current.add(targetId);
+      mutateSessionById(targetId, (prev) => ({
+        ...prev,
+        batchStatus: prev.batchStatus === 'outlining' ? 'idle' : 'paused',
+        outline: prev.outline.map((sec) =>
+          sec.status === 'generating'
+            ? { ...sec, status: 'idle', errorMsg: undefined }
+            : sec
+        ),
+      }));
+    } else {
+      abortControllersBySessionRef.current.forEach((ctrl) => ctrl.abort());
+      abortControllersBySessionRef.current.clear();
     }
-    sessionsRef.current.forEach((s) => {
-      if (isWriterSessionBusy(s) || s.id === activeSession?.id) {
-        pausedSessionIdsRef.current.add(s.id);
-        mutateSessionById(s.id, (prev) => ({
-          ...prev,
-          batchStatus:
-            prev.batchStatus === 'outlining' ? 'idle' : 'paused',
-          outline: prev.outline.map((sec) =>
-            sec.status === 'generating'
-              ? { ...sec, status: 'idle', errorMsg: undefined }
-              : sec
-          ),
-        }));
-      }
-    });
     setRefiningSection(false);
-    setFullAutoSessionId(null);
-    setFullAutoPhase(null);
+    if (!targetId || auditingSessionId === targetId) {
+      setAuditingSessionId(null);
+      setAuditStatusLabel('');
+    }
+    if (!targetId || autoFixingSessionId === targetId) {
+      setAutoFixingSessionId(null);
+    }
+    if (!targetId || fullAutoSessionId === targetId) {
+      setFullAutoSessionId(null);
+      setFullAutoPhase(null);
+    }
     setCurrentStepLabel('');
-    const currentKey = resolveLogKey();
+    const currentKey = resolveLogKey(targetId);
     setActivityLogsByKey((prev) => {
       const list = prev[currentKey] || [];
       return {
@@ -448,7 +612,10 @@ export function AiWriterStudioView({
     pushActivityLog(
       'warning',
       'Đã dừng Trợ lý AI',
-      'Hủy lệnh đang chạy để bạn chỉnh lại đề bài hoặc dàn ý.'
+      'Hủy lệnh đang chạy để bạn chỉnh lại đề bài hoặc dàn ý.',
+      undefined,
+      undefined,
+      targetId
     );
     onToast('Đã dừng ngay Trợ lý AI.');
   };
@@ -545,8 +712,8 @@ export function AiWriterStudioView({
     });
   };
 
-  const handleClearActiveOrderLogs = () => {
-    const key = resolveLogKey();
+  const handleClearActiveOrderLogs = (targetSessionId?: string) => {
+    const key = resolveLogKey(targetSessionId);
     setActivityLogsByKey((prev) => ({
       ...prev,
       [key]: [],
@@ -567,6 +734,7 @@ export function AiWriterStudioView({
   const [showCohortSimilarityModal, setShowCohortSimilarityModal] = useState(false);
   const [scrubbingPairKey, setScrubbingPairKey] = useState<string | null>(null);
   const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('connecting');
+  const [cloudSyncError, setCloudSyncError] = useState<string>('');
   const [serverKeysConfigured, setServerKeysConfigured] = useState<
     Record<AiProviderType, boolean>
   >({
@@ -590,71 +758,128 @@ export function AiWriterStudioView({
   const hydratedSkillsRef = useRef(false);
   const hydratedSessionsRef = useRef(false);
   const lastSyncedSessionAtRef = useRef<Record<string, string>>({});
+  const lastToastedCloudErrRef = useRef<string>('');
+  const cloudPushTimerRef = useRef<number | null>(null);
+  const skillSyncTimerRef = useRef<number | null>(null);
+
+  const syncSessionToCloudWithResult = async (
+    session: WriterSession
+  ): Promise<boolean> => {
+    const res = await saveWriterSessionToCloud(session);
+    if (res.ok) {
+      lastSyncedSessionAtRef.current[session.id] = session.updatedAt;
+      pendingLocalSessionIdsRef.current.delete(session.id);
+      lastToastedCloudErrRef.current = '';
+      setCloudSyncError('');
+      setCloudSyncState((prev) =>
+        prev === 'permission_denied' ? prev : 'synced'
+      );
+      return true;
+    }
+    delete lastSyncedSessionAtRef.current[session.id];
+    if (res.permissionDenied) {
+      setCloudSyncError('Không có quyền ghi Firestore (Offline).');
+      setCloudSyncState('permission_denied');
+      return false;
+    }
+    const errMsg =
+      res.error || 'Không thể đồng bộ phiên viết bài lên Cloud Firestore.';
+    setCloudSyncError(errMsg);
+    setCloudSyncState('error');
+    const toastKey = `${session.id}:${errMsg}`;
+    if (lastToastedCloudErrRef.current !== toastKey) {
+      lastToastedCloudErrRef.current = toastKey;
+      onToast(errMsg);
+    }
+    return false;
+  };
+
+  const syncSessionToCloudRef = useRef(syncSessionToCloudWithResult);
+  syncSessionToCloudRef.current = syncSessionToCloudWithResult;
 
   useEffect(() => {
     saveWriterSessions(sessions);
   }, [sessions]);
 
-  // Inject APA statistical report + high-res PNG charts pushed from Data Lab tab
+  // Inject APA statistical report + compressed PNG/JPEG charts pushed from Data Lab tab
   useEffect(() => {
     if (!pendingDataLabPayload) return;
+    const payload = pendingDataLabPayload;
     const targetId = activeSessionId || sessionsRef.current[0]?.id;
     if (!targetId) return;
 
-    const nowIso = new Date().toISOString();
-    const reportFile: SessionContextFile = {
-      id: `datalab_report_${Date.now()}`,
-      name: `${pendingDataLabPayload.reportTitle} (SPSS-APA).txt`,
-      content: pendingDataLabPayload.reportText,
-      wordCount: countWords(pendingDataLabPayload.reportText),
-      uploadedAt: nowIso,
-    };
-
-    setSessions((prev) =>
-      prev.map((sess) => {
-        if (sess.id !== targetId) return sess;
-        const existingFiles = (sess.contextFiles || []).filter(
-          (f) => !f.id.startsWith('datalab_report_')
-        );
-        const existingImages = (sess.contextImages || []).filter(
-          (img) => !img.id.startsWith('datalab_chart_')
-        );
-        const maxNum = existingImages.reduce((acc, img) => {
-          const m = /^IMG_(\d+)$/i.exec(img.tag);
-          return m ? Math.max(acc, Number(m[1])) : acc;
-        }, 0);
-        let nextNum = maxNum + 1;
-
-        const injectedImages: SessionContextImage[] = pendingDataLabPayload.charts.map(
-          (chart) => ({
-            id: `datalab_chart_${chart.id}_${Date.now()}_${nextNum}`,
-            tag: `IMG_${nextNum++}`,
-            name: `${chart.id}.png`,
-            caption: chart.caption,
-            mimeType: 'image/png',
-            dataUrl: chart.dataUrl,
-            width: chart.width,
-            height: chart.height,
-            sizeBytes: Math.round((chart.dataUrl.length * 3) / 4),
-            insertIntoPaper: true,
-            uploadedAt: nowIso,
-          })
-        );
-
-        return {
-          ...sess,
-          contextFiles: [...existingFiles, reportFile],
-          contextImages: [...existingImages, ...injectedImages],
-          updatedAt: nowIso,
-        };
-      })
-    );
-
-    setLeftTab('brief');
     onConsumeDataLabPayload?.();
-    onToast(
-      `Đã nạp Báo cáo thống kê APA + ${pendingDataLabPayload.charts.length} biểu đồ PNG từ Data Lab vào phiên AI Writer!`
-    );
+    let cancelled = false;
+
+    void (async () => {
+      const compressedCharts = await Promise.all(
+        payload.charts.map(async (chart) => ({
+          ...chart,
+          dataUrl: await compressDataUrlForCloud(chart.dataUrl, 1000, 0.8),
+        }))
+      );
+      if (cancelled) return;
+
+      const nowIso = new Date().toISOString();
+      const reportFile: SessionContextFile = {
+        id: `datalab_report_${Date.now()}`,
+        name: `${payload.reportTitle} (SPSS-APA).txt`,
+        content: payload.reportText,
+        wordCount: countWords(payload.reportText),
+        uploadedAt: nowIso,
+      };
+
+      setSessions((prev) =>
+        prev.map((sess) => {
+          if (sess.id !== targetId) return sess;
+          const existingFiles = (sess.contextFiles || []).filter(
+            (f) => !f.id.startsWith('datalab_report_')
+          );
+          const existingImages = (sess.contextImages || []).filter(
+            (img) => !img.id.startsWith('datalab_chart_')
+          );
+          const maxNum = existingImages.reduce((acc, img) => {
+            const m = /^IMG_(\d+)$/i.exec(img.tag);
+            return m ? Math.max(acc, Number(m[1])) : acc;
+          }, 0);
+          let nextNum = maxNum + 1;
+
+          const injectedImages: SessionContextImage[] = compressedCharts.map(
+            (chart) => ({
+              id: `datalab_chart_${chart.id}_${Date.now()}_${nextNum}`,
+              tag: `IMG_${nextNum++}`,
+              name: `${chart.id}.jpg`,
+              caption: chart.caption,
+              mimeType: chart.dataUrl.startsWith('data:image/png')
+                ? 'image/png'
+                : 'image/jpeg',
+              dataUrl: chart.dataUrl,
+              width: chart.width,
+              height: chart.height,
+              sizeBytes: Math.round((chart.dataUrl.length * 3) / 4),
+              insertIntoPaper: true,
+              uploadedAt: nowIso,
+            })
+          );
+
+          return {
+            ...sess,
+            contextFiles: [...existingFiles, reportFile],
+            contextImages: [...existingImages, ...injectedImages],
+            updatedAt: nowIso,
+          };
+        })
+      );
+
+      setLeftTab('brief');
+      onToast(
+        `Đã nạp Báo cáo thống kê APA + ${compressedCharts.length} biểu đồ tối ưu dung lượng từ Data Lab vào phiên AI Writer!`
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [pendingDataLabPayload, activeSessionId, onConsumeDataLabPayload, onToast]);
 
   // Probe server vault & migrate any legacy localStorage keys to server vault
@@ -773,7 +998,7 @@ export function AiWriterStudioView({
           for (const s of localSessions) {
             if (hasMeaningfulData(s)) {
               lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-              void saveWriterSessionToCloud(s);
+              void syncSessionToCloudRef.current(s);
             }
           }
           return;
@@ -787,11 +1012,12 @@ export function AiWriterStudioView({
 
         const toPush: WriterSession[] = [];
         for (const ls of localSessions) {
-          if (!hasMeaningfulData(ls)) continue;
+          const isPendingLocal = isPendingLocalSession(ls.id);
+          if (!hasMeaningfulData(ls) && !isPendingLocal) continue;
           const existing = mergedById.get(ls.id);
           if (!existing) {
             mergedById.set(ls.id, ls);
-            toPush.push(ls);
+            if (hasMeaningfulData(ls)) toPush.push(ls);
           } else {
             const localTime = Date.parse(ls.updatedAt || '') || 0;
             const cloudTime = Date.parse(existing.updatedAt || '') || 0;
@@ -812,14 +1038,14 @@ export function AiWriterStudioView({
         }
         for (const s of toPush) {
           lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-          void saveWriterSessionToCloud(s);
+          void syncSessionToCloudRef.current(s);
         }
         return;
       }
 
       if (cloudSessions.length === 0) return;
 
-      // Subsequent real-time updates: merge cloud changes without clobbering any busy local session
+      // Subsequent real-time updates: merge cloud changes without clobbering any busy local session or local image dataUrls
       setSessions((prev) => {
         const localById = new Map(prev.map((s) => [s.id, s]));
         const nextList: WriterSession[] = [];
@@ -830,16 +1056,31 @@ export function AiWriterStudioView({
           const local = localById.get(cs.id);
           const localTime = local ? Date.parse(local.updatedAt || '') || 0 : 0;
           const cloudTime = Date.parse(cs.updatedAt || '') || 0;
-          if (local && (isWriterSessionBusy(local) || localTime > cloudTime)) {
+          if (local && (isWriterSessionBusy(local) || localTime >= cloudTime)) {
             nextList.push(local);
           } else {
             lastSyncedSessionAtRef.current[cs.id] = cs.updatedAt;
-            nextList.push(cs);
+            const localImgMap = new Map(
+              (local?.contextImages || []).map((img) => [img.id, img.dataUrl])
+            );
+            const restoredImages = (cs.contextImages || []).map((img) =>
+              !img.dataUrl && localImgMap.get(img.id)
+                ? { ...img, dataUrl: localImgMap.get(img.id)! }
+                : img
+            );
+            nextList.push(
+              cs.contextImages
+                ? { ...cs, contextImages: restoredImages }
+                : cs
+            );
           }
         }
 
         for (const local of prev) {
-          if (!seen.has(local.id) && isWriterSessionBusy(local)) {
+          if (
+            !seen.has(local.id) &&
+            (isWriterSessionBusy(local) || isPendingLocalSession(local.id))
+          ) {
             nextList.push(local);
           }
         }
@@ -852,16 +1093,19 @@ export function AiWriterStudioView({
       unsubSettings();
       unsubSkills();
       unsubSessions();
+      if (skillSyncTimerRef.current !== null) {
+        window.clearTimeout(skillSyncTimerRef.current);
+      }
     };
   }, []);
 
-  // Debounced cloud push for modified Writer Sessions (skips sessions mid-generation)
+  // Debounced cloud push for modified Writer Sessions (skips sessions mid-generation) + flush on tab hide
   useEffect(() => {
     if (!hydratedSessionsRef.current || cloudSyncState === 'permission_denied') {
       return;
     }
 
-    const timer = window.setTimeout(() => {
+    const flushDirtySessions = () => {
       const deletedIds = loadDeletedSessionIds();
       for (const s of sessionsRef.current) {
         if (deletedIds.has(s.id) || isWriterSessionBusy(s)) continue;
@@ -877,18 +1121,55 @@ export function AiWriterStudioView({
 
         if (lastSyncedSessionAtRef.current[s.id] !== s.updatedAt) {
           lastSyncedSessionAtRef.current[s.id] = s.updatedAt;
-          void saveWriterSessionToCloud(s);
+          void syncSessionToCloudRef.current(s);
         }
       }
+    };
+
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+    }
+    cloudPushTimerRef.current = window.setTimeout(() => {
+      cloudPushTimerRef.current = null;
+      flushDirtySessions();
     }, 1500);
 
-    return () => window.clearTimeout(timer);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (cloudPushTimerRef.current !== null) {
+          window.clearTimeout(cloudPushTimerRef.current);
+          cloudPushTimerRef.current = null;
+        }
+        flushDirtySessions();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (cloudPushTimerRef.current !== null) {
+        window.clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = null;
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [sessions, cloudSyncState]);
 
   const activeSession = useMemo(
     () =>
       sessions.find((s) => s.id === activeSessionId) || sessions[0] || null,
     [sessions, activeSessionId]
+  );
+  const auditReport = activeSession
+    ? auditReportsBySession[activeSession.id] || null
+    : null;
+  const sectionAuditStates = activeSession
+    ? sectionAuditStatesBySession[activeSession.id] || {}
+    : {};
+  const isAuditingPaper = Boolean(
+    activeSession && auditingSessionId === activeSession.id
+  );
+  const isAutoFixingAudit = Boolean(
+    activeSession && autoFixingSessionId === activeSession.id
   );
 
   useEffect(() => {
@@ -927,6 +1208,7 @@ export function AiWriterStudioView({
     const targetOrder = orders.find((o) => o.orderCode === initialOrderCode);
     if (targetOrder) {
       const created = createDefaultSession(targetOrder);
+      markPendingLocalSession(created.id);
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
     }
@@ -971,6 +1253,9 @@ export function AiWriterStudioView({
     const sess = sessionsRef.current.find((s) => s.id === targetSessionId);
     if (!sess) return null;
     if (!effectiveWriter.isHybrid) return sess;
+    const epoch = getSessionEpoch(targetSessionId);
+    const isStale = () =>
+      Boolean(signal?.aborted) || getSessionEpoch(targetSessionId) !== epoch;
 
     const topicKey = (sess.topic || sess.title || '').trim();
     if (
@@ -985,6 +1270,7 @@ export function AiWriterStudioView({
     if (!forceRefresh && sess.subject?.trim()) {
       const bankHit = findSubjectSourceEntry(sess.subject);
       if (bankHit && bankHit.dossier.trim().length > 120) {
+        if (isStale()) return null;
         mutateSessionById(targetSessionId, (s) => ({
           ...s,
           researchedSources: bankHit.dossier,
@@ -1017,7 +1303,9 @@ export function AiWriterStudioView({
       'running',
       'Tra cứu nguồn web thực tế',
       undefined,
-      effectiveWriter.researchProfile.model
+      effectiveWriter.researchProfile.model,
+      undefined,
+      targetSessionId
     );
 
     try {
@@ -1026,6 +1314,7 @@ export function AiWriterStudioView({
         effectiveWriter.researchProfile,
         signal
       );
+      if (isStale()) return null;
       if (sess.subject?.trim()) {
         saveSubjectSourceToBank(sess.subject, sess.citationStyle, dossier);
       }
@@ -1054,16 +1343,31 @@ export function AiWriterStudioView({
         researchedSourcesTopic: topicKey,
       };
     } catch (err) {
-      updateActivityLog(logId, {
-        status: 'error',
-        title: 'Bước 1/2 · Tra cứu nguồn thất bại',
-        detail: err instanceof Error ? err.message : 'Lỗi gọi Perplexity',
-        durationSec: (Date.now() - t0) / 1000,
-      });
+      if (getSessionEpoch(targetSessionId) === epoch && !isAbortError(err)) {
+        updateActivityLog(logId, {
+          status: 'error',
+          title: 'Bước 1/2 · Tra cứu nguồn thất bại',
+          detail: err instanceof Error ? err.message : 'Lỗi gọi Perplexity',
+          durationSec: (Date.now() - t0) / 1000,
+        });
+      }
       setCurrentStepLabel('');
       throw err;
     }
   };
+
+  const serializeOutlineSnapshot = (outline: WriterOutlineSection[]): string =>
+    JSON.stringify(
+      outline.map((sec) => ({
+        id: sec.id,
+        order: sec.order,
+        title: sec.title,
+        headingLevel: sec.headingLevel,
+        targetWords: sec.targetWords,
+        guidanceNotes: sec.guidanceNotes,
+        content: sec.content,
+      }))
+    );
 
   // Mutate a specific session by ID (safe for background concurrent tasks & synchronous ref updates)
   const mutateSessionById = (
@@ -1071,19 +1375,32 @@ export function AiWriterStudioView({
     updater: (prev: WriterSession) => WriterSession,
     pushHistory = false
   ) => {
+    if (!lastSyncedSessionAtRef.current[targetId]) {
+      markPendingLocalSession(targetId);
+    }
     const applyMutation = (list: WriterSession[]): WriterSession[] =>
       list.map((s) => {
         if (s.id !== targetId) return s;
         const next = updater(s);
         if (pushHistory) {
-          const snapshot = JSON.stringify(
-            next.outline.map((sec) => ({ id: sec.id, content: sec.content }))
-          );
-          const trimmedHistory = next.historyStack.slice(
-            0,
-            next.historyIndex + 1
-          );
-          const nextStack = [...trimmedHistory, snapshot].slice(-30);
+          const preSnapshot = serializeOutlineSnapshot(s.outline);
+          const postSnapshot = serializeOutlineSnapshot(next.outline);
+          let baseStack =
+            s.historyStack.length === 0
+              ? [preSnapshot]
+              : next.historyStack.slice(0, Math.max(0, next.historyIndex + 1));
+          if (
+            baseStack.length === 0 ||
+            (baseStack[baseStack.length - 1] !== preSnapshot &&
+              preSnapshot !== postSnapshot)
+          ) {
+            baseStack = [...baseStack, preSnapshot];
+          }
+          const nextStack = (
+            baseStack[baseStack.length - 1] === postSnapshot
+              ? baseStack
+              : [...baseStack, postSnapshot]
+          ).slice(-30);
           return {
             ...next,
             historyStack: nextStack,
@@ -1133,13 +1450,24 @@ export function AiWriterStudioView({
   const handleUpdateSkills = (next: SkillDocument[]) => {
     setSkills(next);
     saveGlobalSkillLibrary(next);
-    void saveAiWriterSkillsToCloud(next).then((res) => {
-      if (res.ok) {
-        setCloudSyncState('synced');
-      } else if (res.permissionDenied) {
-        setCloudSyncState('permission_denied');
-      }
-    });
+    if (skillSyncTimerRef.current !== null) {
+      window.clearTimeout(skillSyncTimerRef.current);
+    }
+    skillSyncTimerRef.current = window.setTimeout(() => {
+      skillSyncTimerRef.current = null;
+      void saveAiWriterSkillsToCloud(next).then((res) => {
+        if (res.ok) {
+          setCloudSyncState((prev) =>
+            prev === 'permission_denied' ? prev : 'synced'
+          );
+        } else if (res.permissionDenied) {
+          setCloudSyncState('permission_denied');
+        } else {
+          setCloudSyncState('error');
+          setCloudSyncError('Không thể lưu thư viện Skill lên Cloud Firestore.');
+        }
+      });
+    }, 600);
   };
 
   const handleLoadFromOrder = (orderCode: string) => {
@@ -1160,6 +1488,37 @@ export function AiWriterStudioView({
         ? 'IEEE'
         : 'APA7';
 
+    const isSameOrder =
+      activeSession.linkedOrderCode.trim().toUpperCase() ===
+      ord.orderCode.trim().toUpperCase();
+    const scopedBrief = loadOrderScopedBriefAssets(ord.orderCode);
+
+    if (!isSameOrder) {
+      abortSessionAi(activeSession.id);
+      bumpSessionEpoch(activeSession.id);
+      pausedSessionIdsRef.current.add(activeSession.id);
+      clearSessionAuditState(activeSession.id);
+      setFocusedAuditIssueId(null);
+      setShowAuditModal(false);
+      if (auditingSessionId === activeSession.id) {
+        setAuditingSessionId(null);
+        setAuditStatusLabel('');
+      }
+      if (autoFixingSessionId === activeSession.id) {
+        setAutoFixingSessionId(null);
+      }
+      if (fullAutoSessionId === activeSession.id) {
+        setFullAutoSessionId(null);
+        setFullAutoPhase(null);
+      }
+      setRefiningSection(false);
+      setCurrentStepLabel('');
+    }
+
+    const freshOutline = isSameOrder
+      ? null
+      : parseAiOutlineJson('', ord.wordCount || 2000, ord.citationStyle);
+
     mutateActiveSession((s) => ({
       ...s,
       title: `${ord.orderCode} · ${ord.subject}`,
@@ -1168,8 +1527,24 @@ export function AiWriterStudioView({
       topic: ord.topic,
       targetWordCount: ord.wordCount,
       citationStyle: ord.citationStyle,
-      instructions: ord.outlineAndInstructions || s.instructions,
-      rubricNotes: ord.rubricNotes || s.rubricNotes,
+      instructions: ord.outlineAndInstructions || '',
+      rubricNotes: ord.rubricNotes || '',
+      contextFiles: isSameOrder ? s.contextFiles : scopedBrief.files,
+      contextImages: isSameOrder ? s.contextImages || [] : scopedBrief.images,
+      researchedSources: isSameOrder ? s.researchedSources : undefined,
+      researchedSourcesTopic: isSameOrder ? s.researchedSourcesTopic : undefined,
+      ...(freshOutline
+        ? {
+            outline: freshOutline,
+            activeSectionId: freshOutline[0]?.id || '',
+            fullPaperOverride: '',
+            cohortMeta: undefined,
+            historyStack: [],
+            historyIndex: -1,
+            batchStatus: 'idle' as const,
+            batchErrorMsg: undefined,
+          }
+        : {}),
       format: {
         ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
         runningHeader: formatDefaultRunningHeader(ord.topic),
@@ -1182,6 +1557,7 @@ export function AiWriterStudioView({
 
   const handleCreateNewSession = () => {
     const created = createDefaultSession(null);
+    markPendingLocalSession(created.id);
     setSessions((prev) => [...prev, created]);
     setActiveSessionId(created.id);
     setLeftTab('brief');
@@ -1191,6 +1567,7 @@ export function AiWriterStudioView({
   const handleImportMultipleOrders = (selectedOrders: OrderRecord[]) => {
     if (selectedOrders.length === 0) return;
     const newSessions = selectedOrders.map((ord) => createDefaultSession(ord));
+    newSessions.forEach((s) => markPendingLocalSession(s.id));
     setSessions((prev) => [...prev, ...newSessions]);
     setActiveSessionId(newSessions[0].id);
     onToast(
@@ -1199,9 +1576,20 @@ export function AiWriterStudioView({
   };
 
   const handleDeleteSession = (id: string) => {
+    abortSessionAi(id);
+    bumpSessionEpoch(id);
     pausedSessionIdsRef.current.add(id);
+    pendingLocalSessionIdsRef.current.delete(id);
     delete lastSyncedSessionAtRef.current[id];
     markSessionIdDeleted(id);
+    clearSessionAuditState(id);
+    if (auditingSessionId === id) {
+      setAuditingSessionId(null);
+      setAuditStatusLabel('');
+    }
+    if (autoFixingSessionId === id) {
+      setAutoFixingSessionId(null);
+    }
 
     const targetSess = sessions.find((s) => s.id === id);
     if (targetSess) {
@@ -1221,8 +1609,6 @@ export function AiWriterStudioView({
       });
     }
     if (activeSessionId === id || sessions.length <= 1) {
-      setAuditReport(null);
-      setSectionAuditStates({});
       setFocusedAuditIssueId(null);
       setAutoFixProgress({
         currentStepIndex: 0,
@@ -1234,6 +1620,7 @@ export function AiWriterStudioView({
     void deleteWriterSessionFromCloud(id);
     if (sessions.length <= 1) {
       const reset = createDefaultSession(null);
+      markPendingLocalSession(reset.id);
       saveWriterSessions([reset]);
       try {
         localStorage.setItem(
@@ -1282,12 +1669,66 @@ export function AiWriterStudioView({
       }
       if (added.length > 0) {
         const nextFiles = [...activeSession.contextFiles, ...added];
-        mutateActiveSession((s) => ({
-          ...s,
-          contextFiles: [...s.contextFiles, ...added],
-        }));
-        saveCachedBriefAssets(nextFiles, activeSession.contextImages || []);
-        onToast(`Đã đính kèm & lưu cache ${added.length} tài liệu cho các bài sau.`);
+        mutateActiveSession((s) => {
+          const updatedFiles = [...s.contextFiles, ...added];
+          const briefReqs = extractBriefStructuralRequirements({
+            ...s,
+            contextFiles: updatedFiles,
+          });
+          const hasBlankTopic = !s.topic.trim();
+          const hasPlaceholderTitle =
+            !s.title.trim() || s.title === 'Bài nghiên cứu mới';
+          const autoTopic =
+            hasBlankTopic && briefReqs.assignmentTitle
+              ? briefReqs.assignmentTitle
+              : s.topic;
+          const autoTitle =
+            hasPlaceholderTitle && briefReqs.assignmentTitle
+              ? briefReqs.assignmentTitle
+              : s.title;
+
+          const detectedWords =
+            briefReqs.wordRange.approx ||
+            (briefReqs.wordRange.min && briefReqs.wordRange.max
+              ? Math.round(
+                  (briefReqs.wordRange.min + briefReqs.wordRange.max) / 2
+                )
+              : briefReqs.wordRange.max || briefReqs.wordRange.min);
+          const isDefaultWordCount =
+            !s.linkedOrderCode.trim() && s.targetWordCount === 2000;
+          const autoWordCount =
+            isDefaultWordCount &&
+            typeof detectedWords === 'number' &&
+            detectedWords >= 250
+              ? detectedWords
+              : s.targetWordCount;
+
+          return {
+            ...s,
+            contextFiles: updatedFiles,
+            topic: autoTopic,
+            title: autoTitle,
+            targetWordCount: autoWordCount,
+            ...(hasBlankTopic &&
+            briefReqs.assignmentTitle &&
+            !s.format.runningHeader.trim()
+              ? {
+                  format: {
+                    ...s.format,
+                    runningHeader: formatDefaultRunningHeader(
+                      briefReqs.assignmentTitle
+                    ),
+                  },
+                }
+              : {}),
+          };
+        });
+        saveOrderScopedBriefAssets(
+          activeSession.linkedOrderCode,
+          nextFiles,
+          activeSession.contextImages || []
+        );
+        onToast(`Đã đính kèm ${added.length} tài liệu cho phiên hiện tại.`);
       }
     } catch (err) {
       onToast(
@@ -1333,7 +1774,12 @@ export function AiWriterStudioView({
     }));
 
     const t0 = Date.now();
-    const signal = getFreshAiSignal();
+    const epoch = getSessionEpoch(targetSessionId);
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
     let outlineLogId = '';
     try {
       const preparedSess =
@@ -1341,15 +1787,20 @@ export function AiWriterStudioView({
           targetSessionId,
           signal,
           shouldRefreshSources
-        )) || sess;
-      setCurrentStepLabel(
-        `Đang lập dàn ý chuẩn ${sess.citationStyle} (${sess.targetWordCount} từ)...`
-      );
+        )) || sessionsRef.current.find((s) => s.id === targetSessionId);
+      if (!preparedSess || isStale()) return false;
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel(
+          `Đang lập dàn ý chuẩn ${sess.citationStyle} (${sess.targetWordCount} từ)...`
+        );
+      }
       outlineLogId = pushActivityLog(
         'running',
         'Đang lập dàn ý học thuật',
         `Đề tài: "${(sess.topic || sess.title).slice(0, 70)}"`,
-        activeProfile.model.replace(/^perplexity\//, '')
+        activeProfile.model.replace(/^perplexity\//, ''),
+        undefined,
+        targetSessionId
       );
       const sections = await generateOutlineWithAi(
         preparedSess,
@@ -1358,6 +1809,7 @@ export function AiWriterStudioView({
         effectiveWriter.enableWebSearch,
         signal
       );
+      if (isStale()) return false;
       mutateSessionById(targetSessionId, (s) => ({
         ...s,
         outline: sections,
@@ -1370,14 +1822,21 @@ export function AiWriterStudioView({
         detail: sections.map((sec) => sec.title).slice(0, 3).join(' · '),
         durationSec: (Date.now() - t0) / 1000,
       });
-      setCurrentStepLabel('');
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
       onToast(
         `AI (${activeModelDisplayName}) đã lập dàn ý ${sections.length} mục cho "${sess.title}".`
       );
       return sections.length > 0;
     } catch (err) {
+      if (getSessionEpoch(targetSessionId) !== epoch) {
+        return false;
+      }
       if (isAbortError(err)) {
-        setCurrentStepLabel('');
+        if (activeSessionIdRef.current === targetSessionId) {
+          setCurrentStepLabel('');
+        }
         mutateSessionById(targetSessionId, (s) => ({
           ...s,
           batchStatus: 'idle',
@@ -1394,7 +1853,9 @@ export function AiWriterStudioView({
           durationSec: (Date.now() - t0) / 1000,
         });
       }
-      setCurrentStepLabel('');
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
       mutateSessionById(targetSessionId, (s) => ({
         ...s,
         batchStatus: 'error',
@@ -1459,17 +1920,19 @@ export function AiWriterStudioView({
 
   const handleDeleteOutlineSection = (sectionId: string) => {
     if (!activeSession || activeSession.outline.length <= 1) return;
-    const filtered = activeSession.outline
-      .filter((s) => s.id !== sectionId)
-      .map((s, i) => ({ ...s, order: i + 1 }));
-    mutateActiveSession((s) => ({
-      ...s,
-      outline: filtered,
-      activeSectionId:
-        s.activeSectionId === sectionId
-          ? filtered[0]?.id || ''
-          : s.activeSectionId,
-    }));
+    mutateActiveSession((s) => {
+      const filtered = s.outline
+        .filter((sec) => sec.id !== sectionId)
+        .map((sec, i) => ({ ...sec, order: i + 1 }));
+      return {
+        ...s,
+        outline: filtered,
+        activeSectionId:
+          s.activeSectionId === sectionId
+            ? filtered[0]?.id || ''
+            : s.activeSectionId,
+      };
+    }, true);
   };
 
   // --- Single Section & Full-Paper Background Pipeline ---
@@ -1482,6 +1945,16 @@ export function AiWriterStudioView({
       return;
     }
 
+    const epoch = getSessionEpoch(targetSessionId);
+    const targetSecObj = activeSession.outline.find((s) => s.id === sectionId);
+    const secLabel = targetSecObj?.title || 'Mục dàn ý';
+    const t0 = Date.now();
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
+
     mutateSessionById(targetSessionId, (s) => ({
       ...s,
       outline: s.outline.map((sec) =>
@@ -1491,22 +1964,22 @@ export function AiWriterStudioView({
       ),
     }));
 
-    const targetSecObj = activeSession.outline.find((s) => s.id === sectionId);
-    const secLabel = targetSecObj?.title || 'Mục dàn ý';
-    const t0 = Date.now();
-    const signal = getFreshAiSignal();
     let secLogId = '';
     try {
       const preparedSession =
         (await ensureHybridSourcesForSession(targetSessionId, signal)) ||
-        sessionsRef.current.find((s) => s.id === targetSessionId) ||
-        activeSession;
-      setCurrentStepLabel(`Đang viết mục: ${secLabel}...`);
+        sessionsRef.current.find((s) => s.id === targetSessionId);
+      if (!preparedSession || isStale()) return;
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel(`Đang viết mục: ${secLabel}...`);
+      }
       secLogId = pushActivityLog(
         'running',
         `Đang viết: ${secLabel}`,
         `Mục tiêu ~${targetSecObj?.targetWords || 300} từ`,
-        activeProfile.model.replace(/^perplexity\//, '')
+        activeProfile.model.replace(/^perplexity\//, ''),
+        undefined,
+        targetSessionId
       );
       const generatedText = await generateSectionWithAi(
         preparedSession,
@@ -1516,7 +1989,10 @@ export function AiWriterStudioView({
         effectiveWriter.enableWebSearch,
         signal,
         (partialText, progressLabel) => {
-          setCurrentStepLabel(progressLabel);
+          if (isStale()) return;
+          if (activeSessionIdRef.current === targetSessionId) {
+            setCurrentStepLabel(progressLabel);
+          }
           if (partialText) {
             mutateSessionById(targetSessionId, (s) => ({
               ...s,
@@ -1529,6 +2005,7 @@ export function AiWriterStudioView({
           }
         }
       );
+      if (isStale()) return;
       const writtenWords = countWords(generatedText);
 
       mutateSessionById(
@@ -1554,11 +2031,18 @@ export function AiWriterStudioView({
         detail: `Đã viết ${writtenWords.toLocaleString('vi-VN')} từ.`,
         durationSec: (Date.now() - t0) / 1000,
       });
-      setCurrentStepLabel('');
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
       onToast('Đã viết xong mục dàn ý!');
     } catch (err) {
+      if (getSessionEpoch(targetSessionId) !== epoch) {
+        return;
+      }
       if (isAbortError(err)) {
-        setCurrentStepLabel('');
+        if (activeSessionIdRef.current === targetSessionId) {
+          setCurrentStepLabel('');
+        }
         mutateSessionById(targetSessionId, (s) => ({
           ...s,
           outline: s.outline.map((sec) =>
@@ -1579,7 +2063,9 @@ export function AiWriterStudioView({
           durationSec: (Date.now() - t0) / 1000,
         });
       }
-      setCurrentStepLabel('');
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
       mutateSessionById(targetSessionId, (s) => ({
         ...s,
         outline: s.outline.map((sec) =>
@@ -1614,28 +2100,53 @@ export function AiWriterStudioView({
       batchErrorMsg: undefined,
     }));
 
-    const signal = getFreshAiSignal();
+    const epoch = getSessionEpoch(targetSessionId);
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
     try {
       // In Hybrid mode, run Step 1 (Perplexity web search) once before writing all sections
       await ensureHybridSourcesForSession(targetSessionId, signal);
+      if (isStale()) return;
 
       // For Same-Class Cohort Clones, automatically generate a structurally distinct AI Outline first!
       const afterSourceSnap =
         sessionsRef.current.find((s) => s.id === targetSessionId) || initialSnap;
       let activeOutline = afterSourceSnap.outline;
 
-      if (afterSourceSnap.cohortMeta?.needsDistinctOutline) {
+      const needsBriefOutline =
+        Boolean(afterSourceSnap.cohortMeta?.needsDistinctOutline) ||
+        (isGenericFallbackOutline(afterSourceSnap.outline) &&
+          afterSourceSnap.outline.every((sec) => !sec.content.trim()) &&
+          Boolean(
+            (afterSourceSnap.topic || '').trim() ||
+              (afterSourceSnap.instructions || '').trim() ||
+              afterSourceSnap.contextFiles.length > 0
+          ));
+
+      if (needsBriefOutline) {
+        const isCohortOutline = Boolean(
+          afterSourceSnap.cohortMeta?.needsDistinctOutline
+        );
         mutateSessionById(targetSessionId, (s) => ({
           ...s,
           batchStatus: 'outlining',
         }));
         setCurrentStepLabel(
-          `Đang lập dàn ý độc lập cho "${afterSourceSnap.title}"...`
+          isCohortOutline
+            ? `Đang lập dàn ý độc lập cho "${afterSourceSnap.title}"...`
+            : 'Đang đọc kỹ Đề bài & Rubric để lập dàn ý bám sát yêu cầu...'
         );
         const outlineLogId = pushActivityLog(
           'running',
-          `Lập dàn ý riêng (${afterSourceSnap.cohortMeta.archetypeLabel})`,
-          `Đảm bảo tiêu đề & bố cục khác biệt trong nhóm ${afterSourceSnap.cohortMeta.cohortSize} bài.`,
+          isCohortOutline && afterSourceSnap.cohortMeta
+            ? `Lập dàn ý riêng (${afterSourceSnap.cohortMeta.archetypeLabel})`
+            : 'Lập dàn ý bám sát Đề bài & Rubric',
+          isCohortOutline && afterSourceSnap.cohortMeta
+            ? `Đảm bảo tiêu đề & bố cục khác biệt trong nhóm ${afterSourceSnap.cohortMeta.cohortSize} bài.`
+            : 'Tự động trích xuất các yêu cầu nhiệm vụ, trọng số điểm và bảng biểu từ đề bài.',
           activeProfile.model.replace(/^perplexity\//, ''),
           undefined,
           targetSessionId
@@ -1648,10 +2159,13 @@ export function AiWriterStudioView({
           effectiveWriter.enableWebSearch,
           signal
         );
+        if (isStale()) return;
         activeOutline = freshOutline;
         updateActivityLog(outlineLogId, {
           status: 'success',
-          title: `Đã tạo dàn ý riêng (${freshOutline.length} mục)`,
+          title: isCohortOutline
+            ? `Đã tạo dàn ý riêng (${freshOutline.length} mục)`
+            : `Đã tạo dàn ý bám sát Đề bài (${freshOutline.length} mục)`,
           durationSec: (Date.now() - tOut) / 1000,
         });
         mutateSessionById(targetSessionId, (s) => ({
@@ -1668,13 +2182,17 @@ export function AiWriterStudioView({
       const sectionIds = activeOutline.map((sec) => sec.id);
 
       for (let i = 0; i < sectionIds.length; i++) {
+        if (isStale()) return;
         const secId = sectionIds[i];
         if (pausedSessionIdsRef.current.has(targetSessionId)) {
           setCurrentStepLabel('');
           pushActivityLog(
             'warning',
             'Đã tạm dừng viết bài',
-            `Tạm dừng trước mục ${i + 1}/${sectionIds.length}.`
+            `Tạm dừng trước mục ${i + 1}/${sectionIds.length}.`,
+            undefined,
+            undefined,
+            targetSessionId
           );
           mutateSessionById(targetSessionId, (s) => ({
             ...s,
@@ -1713,7 +2231,9 @@ export function AiWriterStudioView({
           'running',
           `Viết mục ${i + 1}/${sectionIds.length}: ${secObj.title}`,
           `Mục tiêu ~${secObj.targetWords} từ`,
-          activeProfile.model.replace(/^perplexity\//, '')
+          activeProfile.model.replace(/^perplexity\//, ''),
+          undefined,
+          targetSessionId
         );
 
         const latestBeforeCall =
@@ -1728,6 +2248,7 @@ export function AiWriterStudioView({
           effectiveWriter.enableWebSearch,
           signal,
           (partialText, progressLabel) => {
+            if (isStale()) return;
             setCurrentStepLabel(progressLabel);
             if (partialText) {
               mutateSessionById(targetSessionId, (s) => ({
@@ -1741,6 +2262,7 @@ export function AiWriterStudioView({
             }
           }
         );
+        if (isStale()) return;
 
         if (pausedSessionIdsRef.current.has(targetSessionId)) {
           updateActivityLog(batchSecLogId, {
@@ -1787,14 +2309,15 @@ export function AiWriterStudioView({
 
       // Exact Word Count Guard (±8% trigger -> targets ±5% of targetWordCount)
       const snapBeforeGuard =
-        sessionsRef.current.find((s) => s.id === targetSessionId) || initialSnap;
-      if (!pausedSessionIdsRef.current.has(targetSessionId) && !signal.aborted) {
+        sessionsRef.current.find((s) => s.id === targetSessionId);
+      if (snapBeforeGuard && !pausedSessionIdsRef.current.has(targetSessionId) && !isStale()) {
         const calRes = await calibratePaperWordCount(
           snapBeforeGuard,
           skills,
           activeProfile,
           signal,
           (adjSecId, adjText) => {
+            if (isStale()) return;
             mutateSessionById(
               targetSessionId,
               (s) => ({
@@ -1808,9 +2331,11 @@ export function AiWriterStudioView({
               true
             );
           },
-          (progressMsg) => setCurrentStepLabel(progressMsg)
+          (progressMsg) => {
+            if (!isStale()) setCurrentStepLabel(progressMsg);
+          }
         );
-        if (calRes.adjusted) {
+        if (!isStale() && calRes.adjusted) {
           pushActivityLog(
             'success',
             'Khóa chuẩn số từ (±5%)',
@@ -1821,6 +2346,7 @@ export function AiWriterStudioView({
           );
         }
       }
+      if (isStale()) return;
 
       mutateSessionById(targetSessionId, (s) => ({
         ...s,
@@ -1844,22 +2370,35 @@ export function AiWriterStudioView({
       );
 
       // Send completion notification via Telegram Bot only
-      void fetch('/api/notifications/telegram/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: 'AssignTrack AI Writer · Đã viết xong bài tự động!',
-          lines: [
-            finishedSnap.linkedOrderCode
-              ? `Mã đơn: #${finishedSnap.linkedOrderCode}`
-              : 'Loại: Bài viết độc lập',
-            `Đề tài: ${(finishedSnap.topic || finishedSnap.title || 'Bài nghiên cứu').slice(0, 220)}`,
-            `Tiến độ: ${sectionIds.length} mục hoàn tất · ${finishedWords.toLocaleString('vi-VN')} từ (${finishedSnap.citationStyle})`,
-            `Thời gian xong: ${new Date().toLocaleString('vi-VN')}`,
-          ],
-        }),
-      }).catch(() => {});
+      void (async () => {
+        try {
+          const authHeaders = await getAdminAuthHeaders();
+          await fetch('/api/notifications/telegram/notify', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...authHeaders,
+            },
+            body: JSON.stringify({
+              title: 'AssignTrack AI Writer · Đã viết xong bài tự động!',
+              lines: [
+                finishedSnap.linkedOrderCode
+                  ? `Mã đơn: #${finishedSnap.linkedOrderCode}`
+                  : 'Loại: Bài viết độc lập',
+                `Đề tài: ${(finishedSnap.topic || finishedSnap.title || 'Bài nghiên cứu').slice(0, 220)}`,
+                `Tiến độ: ${sectionIds.length} mục hoàn tất · ${finishedWords.toLocaleString('vi-VN')} từ (${finishedSnap.citationStyle})`,
+                `Thời gian xong: ${new Date().toLocaleString('vi-VN')}`,
+              ],
+            }),
+          });
+        } catch {
+          // Ignore Telegram notification failures
+        }
+      })();
     } catch (err) {
+      if (getSessionEpoch(targetSessionId) !== epoch) {
+        return;
+      }
       if (isAbortError(err)) {
         setCurrentStepLabel('');
         mutateSessionById(targetSessionId, (s) => ({
@@ -1878,7 +2417,14 @@ export function AiWriterStudioView({
           ? err.message
           : 'Quá trình viết bài tự động bị gián đoạn.';
       setCurrentStepLabel('');
-      pushActivityLog('error', 'Viết bài bị gián đoạn', msg);
+      pushActivityLog(
+        'error',
+        'Viết bài bị gián đoạn',
+        msg,
+        undefined,
+        undefined,
+        targetSessionId
+      );
       mutateSessionById(targetSessionId, (s) => ({
         ...s,
         batchStatus: 'error',
@@ -1930,7 +2476,7 @@ export function AiWriterStudioView({
       return;
     }
 
-    if (!(sess.topic || sess.title || '').trim()) {
+    if (!sess.topic.trim()) {
       onToast('Vui lòng điền Đề tài / Chủ đề bài viết trước khi chạy Tự động.');
       return;
     }
@@ -1998,7 +2544,10 @@ export function AiWriterStudioView({
       pushActivityLog(
         'running',
         'Humanizing',
-        `Humanizing (${finishedWords.toLocaleString('vi-VN')} từ)...`
+        `Humanizing (${finishedWords.toLocaleString('vi-VN')} từ)...`,
+        undefined,
+        undefined,
+        sessId
       );
 
       const docxFile = await buildFormattedDocxFromSession(finishedSess);
@@ -2112,7 +2661,7 @@ export function AiWriterStudioView({
       }) cho ${config.cloneCount} bài...`
     );
 
-    const signal = getFreshAiSignal();
+    const signal = getFreshAiSignal(activeSession.id);
     try {
       const masterPoolPromise = fetchCohortMasterCrossrefPool(
         activeSession,
@@ -2305,6 +2854,7 @@ export function AiWriterStudioView({
         };
       });
 
+      createdClones.forEach((c) => markPendingLocalSession(c.id));
       const mergedSessions = [...sessionsRef.current, ...createdClones];
       sessionsRef.current = mergedSessions;
       setSessions(mergedSessions);
@@ -2371,7 +2921,7 @@ export function AiWriterStudioView({
       bySectionB.set(col.sectionIdB, list);
     }
 
-    const signal = getFreshAiSignal();
+    const signal = getFreshAiSignal(pair.sessionIdB);
     for (const [secIdB, collisionLines] of bySectionB.entries()) {
       const latestB = sessionsRef.current.find((s) => s.id === pair.sessionIdB);
       const secObj = latestB?.outline.find((sec) => sec.id === secIdB);
@@ -2390,7 +2940,7 @@ export function AiWriterStudioView({
         latestB,
         secObj.title,
         secObj.content,
-        'rewrite_academic',
+        'surgical_edit',
         customPrompt,
         skillsRef.current,
         activeProfile,
@@ -2458,6 +3008,7 @@ export function AiWriterStudioView({
 
   const handlePauseAllPapers = () => {
     sessionsRef.current.forEach((s) => {
+      abortSessionAi(s.id);
       pausedSessionIdsRef.current.add(s.id);
       if (isWriterSessionBusy(s)) {
         mutateSessionById(s.id, (prev) => ({
@@ -2564,7 +3115,23 @@ export function AiWriterStudioView({
 
   const handleConfirmResetPaper = async () => {
     if (!activeSession) return;
-    pausedSessionIdsRef.current.add(activeSession.id);
+    const oldSessionId = activeSession.id;
+    abortSessionAi(oldSessionId);
+    bumpSessionEpoch(oldSessionId);
+    pausedSessionIdsRef.current.add(oldSessionId);
+    setRefiningSection(false);
+    if (auditingSessionId === oldSessionId) {
+      setAuditingSessionId(null);
+      setAuditStatusLabel('');
+    }
+    if (autoFixingSessionId === oldSessionId) {
+      setAutoFixingSessionId(null);
+    }
+    if (fullAutoSessionId === oldSessionId) {
+      setFullAutoSessionId(null);
+      setFullAutoPhase(null);
+    }
+    setCurrentStepLabel('');
 
     const nowIso = new Date().toISOString();
     let nextSession: WriterSession;
@@ -2635,17 +3202,18 @@ export function AiWriterStudioView({
     }
 
     // Update local state & localStorage synchronously so immediate F5 never restores deleted content
-    const oldSessionId = activeSession.id;
     let finalNextSession = nextSession;
     if (resetScope === 'everything') {
       // Retire old ID completely so neither localStorage nor Firestore can resurrect the deleted paper
       markSessionIdDeleted(oldSessionId);
+      pendingLocalSessionIdsRef.current.delete(oldSessionId);
       delete lastSyncedSessionAtRef.current[oldSessionId];
       void deleteWriterSessionFromCloud(oldSessionId);
       finalNextSession = {
         ...nextSession,
         id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       };
+      markPendingLocalSession(finalNextSession.id);
     }
 
     lastSyncedSessionAtRef.current[finalNextSession.id] =
@@ -2653,6 +3221,7 @@ export function AiWriterStudioView({
     const updatedSessions = sessionsRef.current.map((s) =>
       s.id === oldSessionId ? finalNextSession : s
     );
+    sessionsRef.current = updatedSessions;
     saveWriterSessions(updatedSessions);
     try {
       localStorage.setItem(
@@ -2670,8 +3239,7 @@ export function AiWriterStudioView({
     setShowResetConfirmModal(false);
 
     // Clear QA error report, red/green section highlights, and per-order activity log on paper reset
-    setAuditReport(null);
-    setSectionAuditStates({});
+    clearSessionAuditState(oldSessionId);
     setFocusedAuditIssueId(null);
     setAutoFixProgress({
       currentStepIndex: 0,
@@ -2679,63 +3247,115 @@ export function AiWriterStudioView({
       currentStepTitle: '',
     });
     setShowAuditModal(false);
-    handleClearActiveOrderLogs();
+    handleClearActiveOrderLogs(oldSessionId);
 
     // Push reset immediately to Firestore (for partial resets that keep the same session)
     if (
       resetScope !== 'everything' &&
       cloudSyncState !== 'permission_denied'
     ) {
-      await saveWriterSessionToCloud(finalNextSession);
+      await syncSessionToCloudWithResult(finalNextSession);
     }
 
     onToast(toastMessage);
   };
 
-  const handleUndo = () => {
-    if (!activeSession || activeSession.historyIndex <= 0) return;
-    const prevIdx = activeSession.historyIndex - 1;
-    try {
-      const snapshot = JSON.parse(activeSession.historyStack[prevIdx]) as Array<{
-        id: string;
-        content: string;
-      }>;
+  const applyOutlineHistorySnapshot = (
+    targetSessionId: string,
+    targetIndex: number,
+    snapshotJson: string
+  ) => {
+    const snapshot = JSON.parse(snapshotJson) as Array<{
+      id: string;
+      order?: number;
+      title?: string;
+      headingLevel?: SectionHeadingLevel;
+      targetWords?: number;
+      guidanceNotes?: string;
+      content: string;
+    }>;
+    if (!Array.isArray(snapshot) || snapshot.length === 0) return;
+
+    const hasFullMetadata = snapshot.every(
+      (item) => typeof item.title === 'string'
+    );
+
+    mutateSessionById(targetSessionId, (s) => {
+      if (hasFullMetadata) {
+        const existingById = new Map(s.outline.map((sec) => [sec.id, sec]));
+        const restoredOutline: WriterOutlineSection[] = snapshot.map(
+          (item, idx) => {
+            const prevSec = existingById.get(item.id);
+            return {
+              id: item.id,
+              order: typeof item.order === 'number' ? item.order : idx + 1,
+              title: item.title ?? prevSec?.title ?? `Section ${idx + 1}`,
+              headingLevel: item.headingLevel ?? prevSec?.headingLevel ?? 'h1',
+              targetWords:
+                typeof item.targetWords === 'number'
+                  ? item.targetWords
+                  : prevSec?.targetWords ?? 300,
+              guidanceNotes:
+                item.guidanceNotes ?? prevSec?.guidanceNotes ?? '',
+              content: item.content,
+              status:
+                prevSec?.status === 'generating'
+                  ? 'generating'
+                  : item.content.trim()
+                    ? 'completed'
+                    : 'idle',
+              errorMsg: prevSec?.errorMsg,
+            };
+          }
+        );
+        const keepActive = restoredOutline.some(
+          (sec) => sec.id === s.activeSectionId
+        );
+        return {
+          ...s,
+          historyIndex: targetIndex,
+          outline: restoredOutline,
+          activeSectionId: keepActive
+            ? s.activeSectionId
+            : restoredOutline[0]?.id || '',
+        };
+      }
+
       const contentMap = new Map(snapshot.map((i) => [i.id, i.content]));
-      mutateActiveSession((s) => ({
+      return {
         ...s,
-        historyIndex: prevIdx,
+        historyIndex: targetIndex,
         outline: s.outline.map((sec) => ({
           ...sec,
           content: contentMap.get(sec.id) ?? sec.content,
         })),
-      }));
+      };
+    });
+  };
+
+  const handleUndo = () => {
+    const sess =
+      sessionsRef.current.find((s) => s.id === activeSessionIdRef.current) ||
+      activeSession;
+    if (!sess || sess.historyIndex <= 0) return;
+    const prevIdx = sess.historyIndex - 1;
+    try {
+      applyOutlineHistorySnapshot(sess.id, prevIdx, sess.historyStack[prevIdx]);
     } catch {
       // ignore
     }
   };
 
   const handleRedo = () => {
-    if (
-      !activeSession ||
-      activeSession.historyIndex >= activeSession.historyStack.length - 1
-    ) {
+    const sess =
+      sessionsRef.current.find((s) => s.id === activeSessionIdRef.current) ||
+      activeSession;
+    if (!sess || sess.historyIndex >= sess.historyStack.length - 1) {
       return;
     }
-    const nextIdx = activeSession.historyIndex + 1;
+    const nextIdx = sess.historyIndex + 1;
     try {
-      const snapshot = JSON.parse(activeSession.historyStack[nextIdx]) as Array<{
-        id: string;
-        content: string;
-      }>;
-      const contentMap = new Map(snapshot.map((i) => [i.id, i.content]));
-      mutateActiveSession((s) => ({
-        ...s,
-        historyIndex: nextIdx,
-        outline: s.outline.map((sec) => ({
-          ...sec,
-          content: contentMap.get(sec.id) ?? sec.content,
-        })),
-      }));
+      applyOutlineHistorySnapshot(sess.id, nextIdx, sess.historyStack[nextIdx]);
     } catch {
       // ignore
     }
@@ -2747,19 +3367,62 @@ export function AiWriterStudioView({
     replaceAll: boolean
   ) => {
     if (!activeSession || !findText) return;
-    let replacementsCount = 0;
-    mutateActiveSession(
+    const sess =
+      sessionsRef.current.find((s) => s.id === activeSession.id) ||
+      activeSession;
+
+    if (sess.viewMode === 'full_paper' && sess.fullPaperOverride?.trim()) {
+      const rawFull = sess.fullPaperOverride;
+      if (!rawFull.includes(findText)) {
+        onToast(`Không tìm thấy "${findText}" trong bài.`);
+        return;
+      }
+      const exactCount = replaceAll
+        ? rawFull.split(findText).length - 1
+        : 1;
+      const nextFull = replaceAll
+        ? rawFull.split(findText).join(replaceText)
+        : rawFull.replace(findText, replaceText);
+      mutateSessionById(
+        sess.id,
+        (s) => ({ ...s, fullPaperOverride: nextFull }),
+        false
+      );
+      onToast(`Đã thay thế ${exactCount} vị trí cho "${findText}".`);
+      return;
+    }
+
+    let precomputedCount = 0;
+    let targetSingleSectionId: string | null = null;
+    for (const sec of sess.outline) {
+      if (!sec.content.includes(findText)) continue;
+      if (replaceAll) {
+        precomputedCount += sec.content.split(findText).length - 1;
+      } else {
+        precomputedCount = 1;
+        targetSingleSectionId = sec.id;
+        break;
+      }
+    }
+
+    if (precomputedCount === 0) {
+      onToast(`Không tìm thấy "${findText}" trong bài.`);
+      return;
+    }
+
+    mutateSessionById(
+      sess.id,
       (s) => ({
         ...s,
         outline: s.outline.map((sec) => {
           if (!sec.content.includes(findText)) return sec;
           if (replaceAll) {
-            const parts = sec.content.split(findText);
-            replacementsCount += parts.length - 1;
-            return { ...sec, content: parts.join(replaceText) };
+            return {
+              ...sec,
+              content: sec.content.split(findText).join(replaceText),
+            };
           }
-          if (replacementsCount === 0) {
-            replacementsCount += 1;
+          if (sec.id === targetSingleSectionId) {
             return {
               ...sec,
               content: sec.content.replace(findText, replaceText),
@@ -2770,11 +3433,7 @@ export function AiWriterStudioView({
       }),
       true
     );
-    onToast(
-      replacementsCount > 0
-        ? `Đã thay thế ${replacementsCount} vị trí cho "${findText}".`
-        : `Không tìm thấy "${findText}" trong bài.`
-    );
+    onToast(`Đã thay thế ${precomputedCount} vị trí cho "${findText}".`);
   };
 
   const handleAiRefineCurrentSection = async (
@@ -2792,24 +3451,39 @@ export function AiWriterStudioView({
       return;
     }
 
+    const targetSessionId = activeSession.id;
+    const targetSectionId = currentSection.id;
+    const targetSectionTitle = currentSection.title;
+    const targetSectionContent = currentSection.content;
+    const epoch = getSessionEpoch(targetSessionId);
+
     setRefiningSection(true);
     const t0 = Date.now();
-    const beforeWords = countWords(currentSection.content);
-    const signal = getFreshAiSignal();
-    setCurrentStepLabel(`Đang chỉnh sửa mục "${currentSection.title}"...`);
+    const beforeWords = countWords(targetSectionContent);
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
+
+    setCurrentStepLabel(`Đang chỉnh sửa mục "${targetSectionTitle}"...`);
     const refineLogId = pushActivityLog(
       'running',
-      `Sửa mục: ${currentSection.title}`,
-      customPrompt.trim() || 'Đang nâng cấp văn phong & nội dung học thuật...'
+      `Sửa mục: ${targetSectionTitle}`,
+      customPrompt.trim() || 'Đang nâng cấp văn phong & nội dung học thuật...',
+      undefined,
+      undefined,
+      targetSessionId
     );
     try {
       const preparedSess =
-        (await ensureHybridSourcesForSession(activeSession.id, signal)) ||
-        activeSession;
+        (await ensureHybridSourcesForSession(targetSessionId, signal)) ||
+        sessionsRef.current.find((s) => s.id === targetSessionId);
+      if (!preparedSess || isStale()) return;
       const { content: revised, changeSummary } = await refineTextWithAi(
         preparedSess,
-        currentSection.title,
-        currentSection.content,
+        targetSectionTitle,
+        targetSectionContent,
         action,
         customPrompt,
         skills,
@@ -2817,40 +3491,54 @@ export function AiWriterStudioView({
         effectiveWriter.enableWebSearch,
         signal
       );
+      if (isStale()) return;
       const afterWords = countWords(revised);
       const delta = afterWords - beforeWords;
       const deltaStr = `${beforeWords}w → ${afterWords}w (${delta >= 0 ? `+${delta}` : delta}w)`;
-      handleUpdateOutlineSection(
-        currentSection.id,
-        { content: revised, status: 'completed' },
+      mutateSessionById(
+        targetSessionId,
+        (s) => ({
+          ...s,
+          outline: s.outline.map((sec) =>
+            sec.id === targetSectionId
+              ? { ...sec, content: revised, status: 'completed' }
+              : sec
+          ),
+        }),
         true
       );
       updateActivityLog(refineLogId, {
         status: 'success',
-        title: `Đã sửa mục: ${currentSection.title}`,
+        title: `Đã sửa mục: ${targetSectionTitle}`,
         detail: changeSummary
           ? `[${deltaStr}] ${changeSummary}`
           : `[${deltaStr}] Đã cập nhật và nâng cấp nội dung mục này.`,
         durationSec: (Date.now() - t0) / 1000,
       });
-      setCurrentStepLabel('');
-      onToast(`AI đã sửa xong mục "${currentSection.title}" (${deltaStr}).`);
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
+      onToast(`AI đã sửa xong mục "${targetSectionTitle}" (${deltaStr}).`);
     } catch (err) {
-      setCurrentStepLabel('');
-      if (isAbortError(err)) return;
+      if (activeSessionIdRef.current === targetSessionId) {
+        setCurrentStepLabel('');
+      }
+      if (getSessionEpoch(targetSessionId) !== epoch || isAbortError(err)) return;
       const msg =
         err instanceof Error
           ? err.message
           : 'Không thể chỉnh sửa mục này bằng AI.';
       updateActivityLog(refineLogId, {
         status: 'error',
-        title: `Lỗi sửa mục: ${currentSection.title}`,
+        title: `Lỗi sửa mục: ${targetSectionTitle}`,
         detail: msg,
         durationSec: (Date.now() - t0) / 1000,
       });
       onToast(msg);
     } finally {
-      setRefiningSection(false);
+      if (getSessionEpoch(targetSessionId) === epoch) {
+        setRefiningSection(false);
+      }
     }
   };
 
@@ -2862,38 +3550,54 @@ export function AiWriterStudioView({
       return;
     }
 
-    setShowAuditModal(true);
-    setIsAuditingPaper(true);
-    setAuditStatusLabel('Lớp 1: Đang kiểm tra cấu trúc, trích dẫn 1-1 và xác thực DOI trên Crossref...');
     const targetSessionId = activeSession.id;
-    const signal = getFreshAiSignal();
+    const epoch = getSessionEpoch(targetSessionId);
+    setShowAuditModal(true);
+    setAuditingSessionId(targetSessionId);
+    setAuditStatusLabel('Lớp 1: Đang kiểm tra cấu trúc, trích dẫn 1-1 và xác thực DOI trên Crossref...');
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
     const startTs = Date.now();
     const auditLogId = pushActivityLog(
       'running',
       'Kiểm duyệt bài cuối cùng (AI Academic QA)',
-      'Lớp 1: Kiểm tra Crossref DOI thật, khớp trích dẫn 1-1 và độ hoàn chỉnh từng mục.'
+      'Lớp 1: Kiểm tra Crossref DOI thật, khớp trích dẫn 1-1 và độ hoàn chỉnh từng mục.',
+      undefined,
+      undefined,
+      targetSessionId
     );
     setCurrentStepLabel('Đang kiểm duyệt bài viết (Crossref DOI + AI Giám khảo)...');
 
     try {
-      const latestSess =
-        sessionsRef.current.find((s) => s.id === targetSessionId) || activeSession;
+      const latestSess = sessionsRef.current.find(
+        (s) => s.id === targetSessionId
+      );
+      if (!latestSess || isStale()) return;
 
       const detResult = await runDeterministicPaperAudit(
         latestSess,
         (label) => {
-          setAuditStatusLabel(label);
-          setCurrentStepLabel(label);
+          if (isStale()) return;
+          if (activeSessionIdRef.current === targetSessionId) {
+            setAuditStatusLabel(label);
+            setCurrentStepLabel(label);
+          }
         },
         signal
       );
+      if (isStale()) return;
 
       let report: PaperAuditReport;
       if (hasEffectiveApiKey) {
-        setAuditStatusLabel(
-          'Lớp 2: AI Giám khảo đang rà soát mâu thuẫn nội dung, lệch tiêu đề và Rubric...'
-        );
-        setCurrentStepLabel('Lớp 2: AI Giám khảo đang đọc duyệt toàn bài...');
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAuditStatusLabel(
+            'Lớp 2: AI Giám khảo đang rà soát mâu thuẫn nội dung, lệch tiêu đề và Rubric...'
+          );
+          setCurrentStepLabel('Lớp 2: AI Giám khảo đang đọc duyệt toàn bài...');
+        }
         report = await runAiPaperAudit(
           latestSess,
           detResult,
@@ -2932,9 +3636,10 @@ export function AiWriterStudioView({
           auditedAt: new Date().toISOString(),
         };
       }
+      if (isStale()) return;
 
-      setAuditReport(report);
-      // Paint all sections that have errors with red warning highlight on the paper canvas
+      setSessionAuditReport(targetSessionId, report);
+      // Paint all sections that have errors with red warning highlight on the paper canvas for this session
       const initialErrorStates: Record<string, SectionAuditVisualState> = {};
       for (const issue of report.issues) {
         if (!issue.sectionId) continue;
@@ -2945,7 +3650,7 @@ export function AiWriterStudioView({
           label: prev?.label || issue.title,
         };
       }
-      setSectionAuditStates(initialErrorStates);
+      setSessionAuditVisualStates(targetSessionId, initialErrorStates);
 
       const critCount = report.issues.filter((i) => i.severity === 'critical').length;
       const warnCount = report.issues.filter((i) => i.severity === 'warning').length;
@@ -2956,7 +3661,7 @@ export function AiWriterStudioView({
         durationSec: (Date.now() - startTs) / 1000,
       });
     } catch (err) {
-      if (!isAbortError(err)) {
+      if (getSessionEpoch(targetSessionId) === epoch && !isAbortError(err)) {
         const msg =
           err instanceof Error ? err.message : 'Kiểm duyệt bài gặp lỗi.';
         updateActivityLog(auditLogId, {
@@ -2968,9 +3673,15 @@ export function AiWriterStudioView({
         onToast(msg);
       }
     } finally {
-      setIsAuditingPaper(false);
-      setAuditStatusLabel('');
-      setCurrentStepLabel('');
+      if (getSessionEpoch(targetSessionId) === epoch) {
+        setAuditingSessionId((prev) =>
+          prev === targetSessionId ? null : prev
+        );
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAuditStatusLabel('');
+          setCurrentStepLabel('');
+        }
+      }
     }
   };
 
@@ -2995,16 +3706,19 @@ export function AiWriterStudioView({
     if (allFixableIssues.length === 0) return;
 
     const targetSessionId = activeSession.id;
-    const signal = getFreshAiSignal();
+    const epoch = getSessionEpoch(targetSessionId);
+    const signal = getFreshAiSignal(targetSessionId);
+    const isStale = () =>
+      signal.aborted ||
+      getSessionEpoch(targetSessionId) !== epoch ||
+      !sessionsRef.current.some((s) => s.id === targetSessionId);
 
     // 1. Close the Audit modal immediately so the user watches the live red -> green walkthrough on the paper!
     setShowAuditModal(false);
-    setIsAutoFixingAudit(true);
+    setAutoFixingSessionId(targetSessionId);
 
     const refSection = activeSession.outline.find((s) =>
-      /^(references|bibliography|works cited|tài liệu tham khảo)/i.test(
-        s.title.trim()
-      )
+      isReferencesSectionTitle(s.title)
     );
 
     // Order fixable issues top-to-bottom by their section index in the outline, then take up to 5 errors per batch
@@ -3049,7 +3763,7 @@ export function AiWriterStudioView({
         label: prev?.label || issue.title,
       };
     }
-    setSectionAuditStates(redMap);
+    setSessionAuditVisualStates(targetSessionId, redMap);
 
     // Group the selected batch (up to 5 errors) by section in top-to-bottom order
     type SectionFixTask = {
@@ -3077,6 +3791,7 @@ export function AiWriterStudioView({
     }
 
     const scrollToPaperSection = (secId: string) => {
+      if (activeSessionIdRef.current !== targetSessionId) return;
       const el = document.querySelector<HTMLElement>(
         `[data-writer-section-id="${secId}"]`
       );
@@ -3095,20 +3810,23 @@ export function AiWriterStudioView({
 
     try {
       for (const task of orderedTasks) {
-        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        const latestSess =
-          sessionsRef.current.find((s) => s.id === targetSessionId) ||
-          activeSession;
+        if (isStale()) return;
+        const latestSess = sessionsRef.current.find(
+          (s) => s.id === targetSessionId
+        );
+        if (!latestSess) return;
         const targetSec = latestSess.outline.find((s) => s.id === task.sectionId);
         if (!targetSec) continue;
 
         processedErrorCount += task.issues.length;
         const stepTitle = `${targetSec.title} (${task.issues.length} lỗi)`;
-        setAutoFixProgress({
-          currentStepIndex: Math.min(processedErrorCount, batchIssues.length),
-          batchTotal: batchIssues.length,
-          currentStepTitle: stepTitle,
-        });
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAutoFixProgress({
+            currentStepIndex: Math.min(processedErrorCount, batchIssues.length),
+            batchTotal: batchIssues.length,
+            currentStepTitle: stepTitle,
+          });
+        }
 
         // 1. Focus & smoothly scroll to the RED section on the A4 paper
         mutateSessionById(targetSessionId, (s) => ({
@@ -3118,7 +3836,7 @@ export function AiWriterStudioView({
         scrollToPaperSection(targetSec.id);
 
         // 2. Switch highlight from RED -> FIXING (blue pulsing)
-        setSectionAuditStates((prev) => ({
+        setSessionAuditVisualStates(targetSessionId, (prev) => ({
           ...prev,
           [targetSec.id]: {
             status: 'fixing',
@@ -3128,15 +3846,21 @@ export function AiWriterStudioView({
         }));
 
         await waitMs(400);
+        if (isStale()) return;
 
         const secStart = Date.now();
         const label = `Đang tự động sửa "${targetSec.title}" (${processedErrorCount}/${batchIssues.length} lỗi)...`;
-        setAuditStatusLabel(label);
-        setCurrentStepLabel(label);
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAuditStatusLabel(label);
+          setCurrentStepLabel(label);
+        }
         const logId = pushActivityLog(
           'running',
           `Auto-Fix mục: ${targetSec.title}`,
-          task.issues.map((i) => i.title).join(' · ').slice(0, 180)
+          task.issues.map((i) => i.title).join(' · ').slice(0, 180),
+          undefined,
+          undefined,
+          targetSessionId
         );
 
         const prevWords = countWords(targetSec.content);
@@ -3160,17 +3884,21 @@ export function AiWriterStudioView({
             effectiveWriter.enableWebSearch,
             signal
           );
+          if (isStale()) return;
 
           // Ground every entry on REAL Crossref metadata (eliminates reused titles, topic-as-title, stub entries, variant duplicates)
           const crossrefGrounded = await buildCrossrefVerifiedReferences(
             latestSess,
             refFixed.content,
             (progressLbl) => {
-              setAuditStatusLabel(progressLbl);
-              setCurrentStepLabel(progressLbl);
+              if (!isStale() && activeSessionIdRef.current === targetSessionId) {
+                setAuditStatusLabel(progressLbl);
+                setCurrentStepLabel(progressLbl);
+              }
             },
             signal
           );
+          if (isStale()) return;
 
           let finalRefContent = crossrefGrounded.content.trim()
             ? crossrefGrounded.content
@@ -3189,38 +3917,43 @@ export function AiWriterStudioView({
               effectiveWriter.profile,
               signal
             );
-            const targetThesisType =
-              resolved.type !== 'unknown' ? resolved.type : 'doctoral';
-            finalRefContent = alignThesisTypeWording(
-              finalRefContent,
-              targetThesisType
-            );
-            // Also align any conflicting wording in body sections
-            mutateSessionById(
-              targetSessionId,
-              (s) => ({
-                ...s,
-                outline: s.outline.map((sec) =>
-                  sec.id === targetSec.id
-                    ? sec
-                    : {
-                        ...sec,
-                        content: alignThesisTypeWording(
-                          sec.content,
-                          targetThesisType
-                        ),
-                      }
-                ),
-              }),
-              false
-            );
-            summaryParts.push(
-              `đồng bộ loại luận văn (${
-                targetThesisType === 'doctoral'
-                  ? 'Doctoral thesis / Luận án Tiến sĩ'
-                  : "Master's thesis / Luận văn Thạc sĩ"
-              }) giữa thân bài và References`
-            );
+            if (isStale()) return;
+            if (resolved.type === 'unknown') {
+              summaryParts.push(
+                'chưa đủ bằng chứng xác định luận án Tiến sĩ hay luận văn Thạc sĩ trong tài liệu gốc, giữ nguyên câu chữ để bạn kiểm tra thủ công'
+              );
+            } else {
+              finalRefContent = alignThesisTypeWording(
+                finalRefContent,
+                resolved.type
+              );
+              // Also align any conflicting wording in body sections
+              mutateSessionById(
+                targetSessionId,
+                (s) => ({
+                  ...s,
+                  outline: s.outline.map((sec) =>
+                    sec.id === targetSec.id
+                      ? sec
+                      : {
+                          ...sec,
+                          content: alignThesisTypeWording(
+                            sec.content,
+                            resolved.type as 'doctoral' | 'master'
+                          ),
+                        }
+                  ),
+                }),
+                false
+              );
+              summaryParts.push(
+                `đồng bộ loại luận văn (${
+                  resolved.type === 'doctoral'
+                    ? 'Doctoral thesis / Luận án Tiến sĩ'
+                    : "Master's thesis / Luận văn Thạc sĩ"
+                }) giữa thân bài và References`
+              );
+            }
           }
 
           newContent = finalRefContent;
@@ -3234,26 +3967,45 @@ export function AiWriterStudioView({
             effectiveWriter.enableWebSearch,
             signal
           );
+          if (isStale()) return;
           changeSummary = 'Đã viết đầy đủ nội dung cho mục bị trống.';
         } else {
-          const hints = task.issues.map(
-            (i) => `${i.title}: ${i.detail}${i.fixHint ? ` -> ${i.fixHint}` : ''}`
-          );
-          const revised = await reviseOrCompleteSectionWithAi(
+          // Try surgical snippet-level patching first so localized issues NEVER disturb untouched paragraphs
+          const surgicalTry = await surgicalPatchAuditSnippetsWithAi(
             latestSess,
             targetSec.id,
-            'revise',
-            `BẮT BUỘC SỬA TRIỆT ĐỂ CÁC LỖI KIỂM DUYỆT SAU (ưu tiên sửa đúng tiêu đề tiểu mục/chia tách mục 4.1 - 4.2 khớp với nội dung thực tế):\n${hints.join('\n')}`,
+            task.issues,
             skills,
             effectiveWriter.profile,
             effectiveWriter.enableWebSearch,
-            signal,
-            true
+            signal
           );
-          newContent = revised.content;
-          changeSummary = revised.changeSummary;
+          if (isStale()) return;
+          if (surgicalTry.applied) {
+            newContent = surgicalTry.content;
+            changeSummary = surgicalTry.changeSummary;
+          } else {
+            const hints = task.issues.map(
+              (i) => `${i.title}: ${i.detail}${i.fixHint ? ` -> ${i.fixHint}` : ''}`
+            );
+            const revised = await reviseOrCompleteSectionWithAi(
+              latestSess,
+              targetSec.id,
+              'revise',
+              `BẮT BUỘC SỬA TRIỆT ĐỂ CÁC LỖI KIỂM DUYỆT SAU (ưu tiên sửa đúng tiêu đề tiểu mục/chia tách mục 4.1 - 4.2 khớp với nội dung thực tế, giữ nguyên các đoạn không lỗi):\n${hints.join('\n')}`,
+              skills,
+              effectiveWriter.profile,
+              effectiveWriter.enableWebSearch,
+              signal,
+              true
+            );
+            if (isStale()) return;
+            newContent = revised.content;
+            changeSummary = revised.changeSummary;
+          }
         }
 
+        if (isStale()) return;
         const nextWords = countWords(newContent);
         const delta = nextWords - prevWords;
 
@@ -3288,7 +4040,7 @@ export function AiWriterStudioView({
         fixedSectionsCount++;
         fixedSectionIds.add(targetSec.id);
         fixedSectionSummaries.set(targetSec.id, changeSummary);
-        setSectionAuditStates((prev) => ({
+        setSessionAuditVisualStates(targetSessionId, (prev) => ({
           ...prev,
           [targetSec.id]: {
             status: 'fixed',
@@ -3299,23 +4051,30 @@ export function AiWriterStudioView({
 
         // Brief pause so user clearly sees the green highlight before auto-scrolling to next red section
         await waitMs(750);
+        if (isStale()) return;
       }
 
       // 4. Re-run deterministic verification immediately to refresh the live score (e.g. 58/100 -> 100/100)
       if (fixedSectionsCount > 0) {
-        setAuditStatusLabel('Đang kiểm chứng lại điểm QA sau khi sửa...');
-        setCurrentStepLabel('Đang kiểm chứng lại điểm QA sau khi sửa...');
-        const refreshedSess =
-          sessionsRef.current.find((s) => s.id === targetSessionId) ||
-          activeSession;
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAuditStatusLabel('Đang kiểm chứng lại điểm QA sau khi sửa...');
+          setCurrentStepLabel('Đang kiểm chứng lại điểm QA sau khi sửa...');
+        }
+        const refreshedSess = sessionsRef.current.find(
+          (s) => s.id === targetSessionId
+        );
+        if (!refreshedSess || isStale()) return;
         const recheck = await runDeterministicPaperAudit(
           refreshedSess,
           (label) => {
-            setAuditStatusLabel(label);
-            setCurrentStepLabel(label);
+            if (!isStale() && activeSessionIdRef.current === targetSessionId) {
+              setAuditStatusLabel(label);
+              setCurrentStepLabel(label);
+            }
           },
           signal
         );
+        if (isStale()) return;
         // Preserve any AI-layer issues on sections that were NOT part of this batch yet
         const batchIssueIds = new Set(batchIssues.map((i) => i.id));
         const remainingAiIssues = report.issues.filter(
@@ -3336,7 +4095,7 @@ export function AiWriterStudioView({
           15,
           Math.min(100, 100 - critCount * 14 - warnCount * 5)
         );
-        setAuditReport({
+        setSessionAuditReport(targetSessionId, {
           score: nextScore,
           verdict:
             critCount > 0
@@ -3374,7 +4133,7 @@ export function AiWriterStudioView({
             label: prev?.status === 'error' ? prev.label : issue.title,
           };
         }
-        setSectionAuditStates(nextVisualStates);
+        setSessionAuditVisualStates(targetSessionId, nextVisualStates);
 
         onToast(
           critCount === 0
@@ -3383,22 +4142,38 @@ export function AiWriterStudioView({
         );
       }
     } catch (err) {
-      if (!isAbortError(err)) {
+      if (getSessionEpoch(targetSessionId) === epoch && !isAbortError(err)) {
         const msg =
           err instanceof Error ? err.message : 'Tự động sửa lỗi bị gián đoạn.';
         onToast(msg);
       }
     } finally {
-      setIsAutoFixingAudit(false);
-      setAutoFixProgress({ currentStepIndex: 0, batchTotal: 0, currentStepTitle: '' });
-      setAuditStatusLabel('');
-      setCurrentStepLabel('');
+      if (getSessionEpoch(targetSessionId) === epoch) {
+        setAutoFixingSessionId((prev) =>
+          prev === targetSessionId ? null : prev
+        );
+        if (activeSessionIdRef.current === targetSessionId) {
+          setAutoFixProgress({
+            currentStepIndex: 0,
+            batchTotal: 0,
+            currentStepTitle: '',
+          });
+          setAuditStatusLabel('');
+          setCurrentStepLabel('');
+        }
+      }
     }
   };
 
   // --- Export & Order Integration ---
   const totalDraftedWords = useMemo(() => {
     if (!activeSession) return 0;
+    if (
+      activeSession.viewMode === 'full_paper' &&
+      activeSession.fullPaperOverride?.trim()
+    ) {
+      return countWords(activeSession.fullPaperOverride);
+    }
     return activeSession.outline.reduce(
       (sum, sec) => sum + countWords(sec.content),
       0
@@ -3406,17 +4181,15 @@ export function AiWriterStudioView({
   }, [activeSession]);
 
   useEffect(() => {
-    if (totalDraftedWords === 0) {
-      setAuditReport((prev) => (prev ? null : prev));
-      setSectionAuditStates((prev) =>
-        Object.keys(prev).length > 0 ? {} : prev
-      );
+    if (activeSession && totalDraftedWords === 0) {
+      clearSessionAuditState(activeSession.id);
     }
-  }, [totalDraftedWords]);
+  }, [activeSession?.id, totalDraftedWords]);
 
   const totalOutlineTargetWords = useMemo(() => {
     if (!activeSession) return 0;
-    return activeSession.outline.reduce(
+    const effective = resolveEffectiveSessionForAnalysis(activeSession);
+    return effective.outline.reduce(
       (sum, sec) =>
         isReferencesSectionTitle(sec.title) ? sum : sum + (sec.targetWords || 0),
       0
@@ -3586,6 +4359,30 @@ export function AiWriterStudioView({
         }}
       />
 
+      {cloudSyncState === 'error' && cloudSyncError && (
+        <div
+          role="alert"
+          title={cloudSyncError}
+          className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>Chưa lưu được lên Cloud Firestore: {cloudSyncError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeSession) {
+                void syncSessionToCloudWithResult(activeSession);
+              }
+            }}
+            className="btn-press px-2.5 py-1 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 font-semibold"
+          >
+            Thử đồng bộ lại
+          </button>
+        </div>
+      )}
+
       {/* Streamlined Word Ribbon (sticky wrapper measured dynamically so sidebars never overlap) */}
       <div ref={ribbonWrapperRef} className="sticky top-15 z-30">
         <WriterWordRibbon
@@ -3642,29 +4439,72 @@ export function AiWriterStudioView({
               <WriterBriefPanel
                 session={activeSession}
                 onUpdateSession={(updater) => {
+                  let addedImagesToCompress: SessionContextImage[] = [];
+                  let targetSessionIdForCompress = activeSession.id;
                   mutateActiveSession((prev) => {
                     const next = updater(prev);
+                    targetSessionIdForCompress = next.id;
                     if (
                       next.contextFiles !== prev.contextFiles ||
                       next.contextImages !== prev.contextImages
                     ) {
-                      saveCachedBriefAssets(
+                      saveOrderScopedBriefAssets(
+                        next.linkedOrderCode,
                         next.contextFiles,
                         next.contextImages || []
                       );
                     }
+                    if (next.contextImages !== prev.contextImages) {
+                      const prevIds = new Set(
+                        (prev.contextImages || []).map((img) => img.id)
+                      );
+                      addedImagesToCompress = (next.contextImages || []).filter(
+                        (img) =>
+                          !prevIds.has(img.id) &&
+                          img.dataUrl &&
+                          (img.dataUrl.startsWith('data:image/png') ||
+                            img.dataUrl.length > 180_000)
+                      );
+                    }
                     return next;
                   });
+                  if (addedImagesToCompress.length > 0) {
+                    void Promise.all(
+                      addedImagesToCompress.map(async (img) => ({
+                        id: img.id,
+                        dataUrl: await compressDataUrlForCloud(img.dataUrl, 1000, 0.8),
+                      }))
+                    ).then((compressedList) => {
+                      const byId = new Map(
+                        compressedList.map((c) => [c.id, c.dataUrl])
+                      );
+                      mutateSessionById(targetSessionIdForCompress, (cur) => ({
+                        ...cur,
+                        contextImages: (cur.contextImages || []).map((img) => {
+                          const nextUrl = byId.get(img.id);
+                          if (!nextUrl || nextUrl === img.dataUrl) return img;
+                          return {
+                            ...img,
+                            dataUrl: nextUrl,
+                            mimeType: nextUrl.startsWith('data:image/png')
+                              ? 'image/png'
+                              : 'image/jpeg',
+                            sizeBytes: Math.round((nextUrl.length * 3) / 4),
+                          };
+                        }),
+                      }));
+                    });
+                  }
                 }}
                 onUploadContextFiles={handleUploadContextFiles}
                 onClearContextCache={() => {
-                  clearCachedBriefAssets();
+                  clearOrderScopedBriefAssets(activeSession.linkedOrderCode);
                   mutateActiveSession((s) => ({
                     ...s,
                     contextFiles: [],
                     contextImages: [],
                   }));
-                  onToast('Đã xóa sạch cache tài liệu, rubric & ảnh đề bài.');
+                  onToast('Đã xóa sạch tài liệu, rubric & ảnh của phiên này.');
                 }}
                 onSwitchToOutlineWithAi={() => {
                   void handleAiGenerateOutlineForSession(activeSession.id);
@@ -3737,11 +4577,26 @@ export function AiWriterStudioView({
                   void handleRunFullAutoPipeline(activeSession.id);
                 }}
                 onStopSequential={() => {
+                  abortSessionAi(activeSession.id);
+                  bumpSessionEpoch(activeSession.id);
                   pausedSessionIdsRef.current.add(activeSession.id);
+                  setRefiningSection(false);
+                  mutateSessionById(activeSession.id, (prev) => ({
+                    ...prev,
+                    batchStatus:
+                      prev.batchStatus === 'outlining' ? 'idle' : 'paused',
+                    outline: prev.outline.map((sec) =>
+                      sec.status === 'generating'
+                        ? { ...sec, status: 'idle', errorMsg: undefined }
+                        : sec
+                    ),
+                  }));
                   if (fullAutoSessionId === activeSession.id) {
                     setFullAutoSessionId(null);
                     setFullAutoPhase(null);
                   }
+                  setCurrentStepLabel('');
+                  onToast('Đã dừng viết bài hiện tại.');
                 }}
                 onWriteSingleSection={(secId) =>
                   void handleWriteSingleSection(secId)
@@ -3912,29 +4767,72 @@ export function AiWriterStudioView({
                 <WriterBriefPanel
                   session={activeSession}
                   onUpdateSession={(updater) => {
+                    let addedImagesToCompress: SessionContextImage[] = [];
+                    let targetSessionIdForCompress = activeSession.id;
                     mutateActiveSession((prev) => {
                       const next = updater(prev);
+                      targetSessionIdForCompress = next.id;
                       if (
                         next.contextFiles !== prev.contextFiles ||
                         next.contextImages !== prev.contextImages
                       ) {
-                        saveCachedBriefAssets(
+                        saveOrderScopedBriefAssets(
+                          next.linkedOrderCode,
                           next.contextFiles,
                           next.contextImages || []
                         );
                       }
+                      if (next.contextImages !== prev.contextImages) {
+                        const prevIds = new Set(
+                          (prev.contextImages || []).map((img) => img.id)
+                        );
+                        addedImagesToCompress = (next.contextImages || []).filter(
+                          (img) =>
+                            !prevIds.has(img.id) &&
+                            img.dataUrl &&
+                            (img.dataUrl.startsWith('data:image/png') ||
+                              img.dataUrl.length > 180_000)
+                        );
+                      }
                       return next;
                     });
+                    if (addedImagesToCompress.length > 0) {
+                      void Promise.all(
+                        addedImagesToCompress.map(async (img) => ({
+                          id: img.id,
+                          dataUrl: await compressDataUrlForCloud(img.dataUrl, 1000, 0.8),
+                        }))
+                      ).then((compressedList) => {
+                        const byId = new Map(
+                          compressedList.map((c) => [c.id, c.dataUrl])
+                        );
+                        mutateSessionById(targetSessionIdForCompress, (cur) => ({
+                          ...cur,
+                          contextImages: (cur.contextImages || []).map((img) => {
+                            const nextUrl = byId.get(img.id);
+                            if (!nextUrl || nextUrl === img.dataUrl) return img;
+                            return {
+                              ...img,
+                              dataUrl: nextUrl,
+                              mimeType: nextUrl.startsWith('data:image/png')
+                                ? 'image/png'
+                                : 'image/jpeg',
+                              sizeBytes: Math.round((nextUrl.length * 3) / 4),
+                            };
+                          }),
+                        }));
+                      });
+                    }
                   }}
                   onUploadContextFiles={handleUploadContextFiles}
                   onClearContextCache={() => {
-                    clearCachedBriefAssets();
+                    clearOrderScopedBriefAssets(activeSession.linkedOrderCode);
                     mutateActiveSession((s) => ({
                       ...s,
                       contextFiles: [],
                       contextImages: [],
                     }));
-                    onToast('Đã xóa sạch cache tài liệu, rubric & ảnh đề bài.');
+                    onToast('Đã xóa sạch tài liệu, rubric & ảnh của phiên này.');
                   }}
                   onSwitchToOutlineWithAi={() => {
                     setLeftTab('outline');
@@ -3993,11 +4891,26 @@ export function AiWriterStudioView({
                   void handleRunFullAutoPipeline(activeSession.id)
                 }
                 onStopSequential={() => {
+                  abortSessionAi(activeSession.id);
+                  bumpSessionEpoch(activeSession.id);
                   pausedSessionIdsRef.current.add(activeSession.id);
+                  setRefiningSection(false);
+                  mutateSessionById(activeSession.id, (prev) => ({
+                    ...prev,
+                    batchStatus:
+                      prev.batchStatus === 'outlining' ? 'idle' : 'paused',
+                    outline: prev.outline.map((sec) =>
+                      sec.status === 'generating'
+                        ? { ...sec, status: 'idle', errorMsg: undefined }
+                        : sec
+                    ),
+                  }));
                   if (fullAutoSessionId === activeSession.id) {
                     setFullAutoSessionId(null);
                     setFullAutoPhase(null);
                   }
+                  setCurrentStepLabel('');
+                  onToast('Đã dừng viết bài hiện tại.');
                 }}
                 onWriteSingleSection={(secId) =>
                   void handleWriteSingleSection(secId)
@@ -4056,9 +4969,41 @@ export function AiWriterStudioView({
           onToggleFocusPaperMode={() => setFocusPaperMode((v) => !v)}
           onUpdateFormat={handleUpdateFormat}
           onOpenCoverPage={() => setShowCoverModal(true)}
-          onUpdateContextImages={(nextImages) =>
-            mutateActiveSession((s) => ({ ...s, contextImages: nextImages }))
-          }
+          onUpdateContextImages={(nextImages) => {
+            const targetId = activeSession.id;
+            mutateActiveSession((s) => ({ ...s, contextImages: nextImages }));
+            const needCompress = nextImages.filter(
+              (img) =>
+                img.dataUrl &&
+                (img.dataUrl.startsWith('data:image/png') ||
+                  img.dataUrl.length > 180_000)
+            );
+            if (needCompress.length > 0) {
+              void Promise.all(
+                needCompress.map(async (img) => ({
+                  id: img.id,
+                  dataUrl: await compressDataUrlForCloud(img.dataUrl, 1000, 0.8),
+                }))
+              ).then((list) => {
+                const byId = new Map(list.map((c) => [c.id, c.dataUrl]));
+                mutateSessionById(targetId, (cur) => ({
+                  ...cur,
+                  contextImages: (cur.contextImages || []).map((img) => {
+                    const nextUrl = byId.get(img.id);
+                    if (!nextUrl || nextUrl === img.dataUrl) return img;
+                    return {
+                      ...img,
+                      dataUrl: nextUrl,
+                      mimeType: nextUrl.startsWith('data:image/png')
+                        ? 'image/png'
+                        : 'image/jpeg',
+                      sizeBytes: Math.round((nextUrl.length * 3) / 4),
+                    };
+                  }),
+                }));
+              });
+            }
+          }}
           onToast={onToast}
           onUpdateSection={handleUpdateOutlineSection}
         />
@@ -4076,7 +5021,7 @@ export function AiWriterStudioView({
           onRefreshSources={
             effectiveWriter.isHybrid
               ? () => {
-                  const signal = getFreshAiSignal();
+                  const signal = getFreshAiSignal(activeSession.id);
                   void ensureHybridSourcesForSession(
                     activeSession.id,
                     signal,

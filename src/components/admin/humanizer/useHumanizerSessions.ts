@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildExtensionZipBlob } from '../../../lib/extensionZip';
 import {
   HixBridgeStatus,
-  cancelHixExtensionRun,
+  HixBypassMode,
+  abortHixCurrentRun,
   checkHixBridgeStatus,
   humanizeChunkViaExtension,
 } from '../../../lib/hixBridgeClient';
@@ -18,6 +19,7 @@ import {
 } from '../../../lib/wordHumanizer';
 import { OrderRecord } from '../../../types/domain';
 import {
+  ChunkResult,
   GlitchReviewPayload,
   HumanizerSession,
   SavedHumanizeCheckpoint,
@@ -29,6 +31,125 @@ import {
   removeCheckpoint,
   writeCheckpoint,
 } from './types';
+
+type HumanizerSessionWithTab = HumanizerSession & { hixTabId?: number };
+
+const HUMANIZER_IDB_NAME = 'assigntrack_humanizer_idb_v1';
+const HUMANIZER_IDB_STORE = 'sessions';
+const HUMANIZER_IDB_VERSION = 1;
+const HUMANIZER_ACTIVE_ID_KEY = 'assigntrack_humanizer_active_session_v1';
+
+interface PersistedHumanizerIdbRecord {
+  id: string;
+  fileName: string;
+  rawBuffer: ArrayBuffer;
+  docFingerprint: string;
+  isPastedDoc: boolean;
+  pastedSourceText: string;
+  excludedParaIndices: number[];
+  refSectionIdx: number;
+  protectedTermsInput: string;
+  chunkResults: Record<string, ChunkResult>;
+  maxWordsPerChunk: number;
+  hixMode: HixBypassMode;
+  selectedOrderCode: string;
+  preferredTabId?: number;
+  currentChunkIdx: number;
+  showOverwriteTint: boolean;
+  updatedAt: string;
+}
+
+function openHumanizerIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(HUMANIZER_IDB_NAME, HUMANIZER_IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(HUMANIZER_IDB_STORE)) {
+          db.createObjectStore(HUMANIZER_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function getAllHumanizerIdbRecords(): Promise<PersistedHumanizerIdbRecord[]> {
+  const db = await openHumanizerIdb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(HUMANIZER_IDB_STORE, 'readonly');
+      const store = tx.objectStore(HUMANIZER_IDB_STORE);
+      const req = store.getAll();
+      req.onsuccess = () =>
+        resolve(Array.isArray(req.result) ? (req.result as PersistedHumanizerIdbRecord[]) : []);
+      req.onerror = () => resolve([]);
+      tx.oncomplete = () => db.close();
+    } catch {
+      db.close();
+      resolve([]);
+    }
+  });
+}
+
+async function putHumanizerIdbRecord(
+  record: PersistedHumanizerIdbRecord
+): Promise<void> {
+  const db = await openHumanizerIdb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(HUMANIZER_IDB_STORE, 'readwrite');
+      tx.objectStore(HUMANIZER_IDB_STORE).put(record);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+async function deleteHumanizerIdbRecord(sessionId: string): Promise<void> {
+  const db = await openHumanizerIdb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(HUMANIZER_IDB_STORE, 'readwrite');
+      tx.objectStore(HUMANIZER_IDB_STORE).delete(sessionId);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+function getSessionHixTabId(sess?: HumanizerSessionWithTab | null): number | undefined {
+  if (!sess) return undefined;
+  if (typeof sess.hixTabId === 'number') return sess.hixTabId;
+  if (typeof sess.assignedTabId === 'number') return sess.assignedTabId;
+  if (typeof sess.preferredTabId === 'number') return sess.preferredTabId;
+  return undefined;
+}
 
 type GlitchDecision =
   | { action: 'accept'; text: string }
@@ -45,6 +166,27 @@ interface SessionControl {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function computeTextChecksum(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
+}
+
+function computeIdbSyncDigest(sess: HumanizerSession): string {
+  const chunkDigest = Object.keys(sess.chunkResults)
+    .sort()
+    .map((k) => {
+      const r = sess.chunkResults[k];
+      const out = r?.outputText || '';
+      return `${k}=${r?.accepted ? 1 : 0}:${computeTextChecksum(out)}`;
+    })
+    .join(',');
+  return `${chunkDigest}|${sess.currentChunkIdx}|${sess.excludedParaIndices.join(',')}|${sess.maxWordsPerChunk}|${sess.hixMode}|${sess.selectedOrderCode}|${sess.protectedTermsInput}|${sess.preferredTabId ?? ''}|${sess.showOverwriteTint}|${sess.refSectionIdx}`;
 }
 
 export function useHumanizerSessions(params: {
@@ -66,17 +208,19 @@ export function useHumanizerSessions(params: {
   const [checkingBridge, setCheckingBridge] = useState(false);
   const [downloadingExt, setDownloadingExt] = useState(false);
 
-  const [sessions, setSessions] = useState<HumanizerSession[]>([]);
+  const [sessions, setSessions] = useState<HumanizerSessionWithTab[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [exportingDocx, setExportingDocx] = useState(false);
   const [attachingOrder, setAttachingOrder] = useState(false);
   const [checkpointVersion, setCheckpointVersion] = useState(0);
 
-  const sessionsRef = useRef<HumanizerSession[]>([]);
+  const sessionsRef = useRef<HumanizerSessionWithTab[]>([]);
   const controlsRef = useRef<Map<string, SessionControl>>(new Map());
   /** Synchronously reserves tabIds during async bridge startup so rapid multi-clicks cannot collide */
   const claimingTabsRef = useRef<Map<string, number>>(new Map());
   const orderCodeRef = useRef<string>(initialOrderCode);
+  const idbHydratedRef = useRef(false);
+  const idbSyncDigestRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     orderCodeRef.current = initialOrderCode;
@@ -133,32 +277,179 @@ export function useHumanizerSessions(params: {
     void refreshBridge();
     return () => {
       claimingTabsRef.current.clear();
+      const anyRunning = Array.from(controlsRef.current.values()).some(
+        (ctrl) => !ctrl.paused && !ctrl.aborted && Boolean(ctrl.abortController)
+      );
       for (const ctrl of controlsRef.current.values()) {
         ctrl.aborted = true;
         ctrl.abortController?.abort();
         ctrl.glitchResolver?.({ action: 'abort' });
       }
-      void cancelHixExtensionRun();
+      if (anyRunning) {
+        void abortHixCurrentRun(undefined, undefined, true);
+      }
     };
   }, [refreshBridge]);
 
-  // Persist checkpoints when any session updates accepted chunks
+  // Restore persisted .docx buffers + chunk checkpoints from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const records = await getAllHumanizerIdbRecords();
+        if (cancelled) return;
+        if (records.length > 0) {
+          records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          const restoredList: HumanizerSessionWithTab[] = [];
+          for (const rec of records) {
+            try {
+              if (!rec.rawBuffer || !rec.fileName) continue;
+              const file = new File([rec.rawBuffer], rec.fileName, {
+                type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              });
+              const parsed = await parseDocxFile(file);
+              const hasAccepted = Object.values(rec.chunkResults || {}).some(
+                (r) => r.accepted
+              );
+              const restored: HumanizerSessionWithTab = {
+                sessionId: rec.id,
+                wordDoc: parsed,
+                docFingerprint: rec.docFingerprint || computeDocFingerprint(parsed),
+                isPastedDoc: Boolean(rec.isPastedDoc),
+                pastedSourceText: rec.pastedSourceText || '',
+                excludedParaIndices: Array.isArray(rec.excludedParaIndices)
+                  ? rec.excludedParaIndices
+                  : [],
+                refSectionIdx:
+                  typeof rec.refSectionIdx === 'number'
+                    ? rec.refSectionIdx
+                    : detectReferenceSectionStartIndex(parsed.paragraphs),
+                protectedTermsInput: rec.protectedTermsInput || '',
+                restoredFromCheckpoint: hasAccepted,
+                chunkResults: rec.chunkResults || {},
+                maxWordsPerChunk: rec.maxWordsPerChunk || 115,
+                hixMode: rec.hixMode || 'Balanced',
+                selectedOrderCode: rec.selectedOrderCode || orderCodeRef.current,
+                preferredTabId: rec.preferredTabId,
+                playbackStatus: 'ready',
+                currentChunkIdx: rec.currentChunkIdx || 0,
+                playbackError: '',
+                hixStepText: '',
+                glitchReview: null,
+                inspectChunkId: null,
+                showOverwriteTint: rec.showOverwriteTint !== false,
+              };
+              const chks = computeSessionChunks(restored);
+              const firstPending = chks.findIndex(
+                (c) => !restored.chunkResults[c.id]?.accepted
+              );
+              if (hasAccepted) {
+                restored.currentChunkIdx = firstPending >= 0 ? firstPending : 0;
+                restored.playbackStatus =
+                  firstPending >= 0 ? 'paused' : 'completed';
+              }
+              idbSyncDigestRef.current.set(
+                restored.sessionId,
+                computeIdbSyncDigest(restored)
+              );
+              restoredList.push(restored);
+            } catch {
+              // Skip corrupted IDB record
+            }
+          }
+          if (!cancelled && restoredList.length > 0) {
+            const existingFps = new Set(
+              sessionsRef.current.map((s) => s.docFingerprint)
+            );
+            const merged = [
+              ...sessionsRef.current,
+              ...restoredList.filter((r) => !existingFps.has(r.docFingerprint)),
+            ];
+            sessionsRef.current = merged;
+            setSessions(merged);
+            let savedActive = '';
+            try {
+              savedActive =
+                window.localStorage.getItem(HUMANIZER_ACTIVE_ID_KEY) || '';
+            } catch {
+              // Ignore
+            }
+            setActiveSessionId((cur) => {
+              if (cur && merged.some((s) => s.sessionId === cur)) return cur;
+              if (savedActive && merged.some((s) => s.sessionId === savedActive)) {
+                return savedActive;
+              }
+              return merged[0]?.sessionId || '';
+            });
+          }
+        }
+      } finally {
+        idbHydratedRef.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist activeSessionId
+  useEffect(() => {
+    if (!activeSessionId) return;
+    try {
+      window.localStorage.setItem(HUMANIZER_ACTIVE_ID_KEY, activeSessionId);
+    } catch {
+      // Ignore
+    }
+  }, [activeSessionId]);
+
+  // Persist checkpoints & IndexedDB rawBuffer/chunks when sessions update
   useEffect(() => {
     for (const sess of sessions) {
       const doneCount = Object.values(sess.chunkResults).filter((r) => r.accepted).length;
-      if (doneCount === 0 || !sess.docFingerprint) continue;
-      writeCheckpoint({
-        fingerprint: sess.docFingerprint,
-        fileName: sess.wordDoc.fileName,
-        maxWordsPerChunk: sess.maxWordsPerChunk,
-        hixMode: sess.hixMode,
-        protectedTermsInput: sess.protectedTermsInput,
-        excludedParagraphIndices: sess.excludedParaIndices,
-        chunkResults: sess.chunkResults,
-        pastedPlainText: sess.isPastedDoc ? sess.pastedSourceText : undefined,
-        updatedAt: new Date().toISOString(),
-      });
+      if (doneCount > 0 && sess.docFingerprint) {
+        writeCheckpoint({
+          fingerprint: sess.docFingerprint,
+          fileName: sess.wordDoc.fileName,
+          maxWordsPerChunk: sess.maxWordsPerChunk,
+          hixMode: sess.hixMode,
+          protectedTermsInput: sess.protectedTermsInput,
+          excludedParagraphIndices: sess.excludedParaIndices,
+          chunkResults: sess.chunkResults,
+          pastedPlainText: sess.isPastedDoc ? sess.pastedSourceText : undefined,
+          updatedAt: new Date().toISOString(),
+        });
+      }
     }
+
+    if (!idbHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      for (const sess of sessionsRef.current) {
+        if (!sess.wordDoc?.rawBuffer) continue;
+        const digest = computeIdbSyncDigest(sess);
+        if (idbSyncDigestRef.current.get(sess.sessionId) === digest) continue;
+        idbSyncDigestRef.current.set(sess.sessionId, digest);
+        void putHumanizerIdbRecord({
+          id: sess.sessionId,
+          fileName: sess.wordDoc.fileName,
+          rawBuffer: sess.wordDoc.rawBuffer,
+          docFingerprint: sess.docFingerprint,
+          isPastedDoc: sess.isPastedDoc,
+          pastedSourceText: sess.pastedSourceText,
+          excludedParaIndices: sess.excludedParaIndices,
+          refSectionIdx: sess.refSectionIdx,
+          protectedTermsInput: sess.protectedTermsInput,
+          chunkResults: sess.chunkResults,
+          maxWordsPerChunk: sess.maxWordsPerChunk,
+          hixMode: sess.hixMode,
+          selectedOrderCode: sess.selectedOrderCode,
+          preferredTabId: sess.preferredTabId,
+          currentChunkIdx: sess.currentChunkIdx,
+          showOverwriteTint: sess.showOverwriteTint,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [sessions]);
 
   const activeSession = useMemo(
@@ -507,6 +798,7 @@ export function useHumanizerSessions(params: {
         claimingTabsRef.current.delete(sessionId);
 
         let idx = startIdx;
+        let autoRetryCountForIdx = 0;
         while (true) {
           const liveSession = sessionsRef.current.find((s) => s.sessionId === sessionId);
           if (!liveSession) return;
@@ -616,7 +908,11 @@ export function useHumanizerSessions(params: {
             onStepUpdate: (step) =>
               mutateSession(sessionId, (s) => ({ ...s, hixStepText: step })),
             onTabAssigned: (tid) =>
-              mutateSession(sessionId, (s) => ({ ...s, assignedTabId: tid })),
+              mutateSession(sessionId, (s) => ({
+                ...s,
+                assignedTabId: tid,
+                hixTabId: tid,
+              } as HumanizerSessionWithTab)),
           });
 
           mutateSession(sessionId, (s) => ({ ...s, hixStepText: '' }));
@@ -626,6 +922,18 @@ export function useHumanizerSessions(params: {
           }
 
           if (!res.ok || !res.outputText) {
+            if (
+              (res.retryable || res.errorCode === 'TIMEOUT') &&
+              autoRetryCountForIdx < 1
+            ) {
+              autoRetryCountForIdx += 1;
+              mutateSession(sessionId, (s) => ({
+                ...s,
+                hixStepText: 'HIX hết giờ trước khi hoàn tất, đang tự động thử lại đoạn này...',
+              }));
+              await sleep(600);
+              continue;
+            }
             const errMsg =
               res.error ||
               'HIX Bypass không trả về văn bản hợp lệ. Vui lòng kiểm tra tab hixbypass.com.';
@@ -638,6 +946,7 @@ export function useHumanizerSessions(params: {
             onToast(`[${beforeHix.wordDoc.fileName}] ${errMsg}`);
             return;
           }
+          autoRetryCountForIdx = 0;
 
           const protectedTerms = beforeHix.protectedTermsInput
             .split(/[,;\n]+/)
@@ -725,7 +1034,10 @@ export function useHumanizerSessions(params: {
       ctrl.abortController?.abort();
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
-      void cancelHixExtensionRun(undefined, sess?.assignedTabId);
+      const targetTabId = getSessionHixTabId(sess);
+      if (typeof targetTabId === 'number') {
+        void abortHixCurrentRun(targetTabId);
+      }
       mutateSession(sessionId, (s) => ({
         ...s,
         hixStepText: '',
@@ -748,7 +1060,10 @@ export function useHumanizerSessions(params: {
       ctrl.abortController?.abort();
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
-      void cancelHixExtensionRun(undefined, sess?.assignedTabId);
+      const targetTabId = getSessionHixTabId(sess);
+      if (typeof targetTabId === 'number') {
+        void abortHixCurrentRun(targetTabId);
+      }
       if (sess?.docFingerprint) {
         removeCheckpoint(sess.docFingerprint);
       }
@@ -868,9 +1183,12 @@ export function useHumanizerSessions(params: {
         ctrl.glitchResolver?.({ action: 'abort' });
         controlsRef.current.delete(sessionId);
       }
-      if (target && isSessionRunning(target.playbackStatus)) {
-        void cancelHixExtensionRun(undefined, target.assignedTabId);
+      const targetTabId = getSessionHixTabId(target);
+      if (target && isSessionRunning(target.playbackStatus) && typeof targetTabId === 'number') {
+        void abortHixCurrentRun(targetTabId);
       }
+      idbSyncDigestRef.current.delete(sessionId);
+      void deleteHumanizerIdbRecord(sessionId);
       const next = sessionsRef.current.filter((s) => s.sessionId !== sessionId);
       sessionsRef.current = next;
       setSessions(next);

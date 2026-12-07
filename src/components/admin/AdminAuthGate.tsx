@@ -124,7 +124,15 @@ export function AdminAuthGate({
     setProviderDisabledError(false);
 
     const normalizedEmail = loginEmail.trim().toLowerCase();
-    if (!normalizedEmail || !loginPassword) {
+    if (!normalizedEmail) {
+      setAuthError('Vui lòng nhập đầy đủ Email và Mật khẩu.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setAuthError('Địa chỉ Email không đúng định dạng.');
+      return;
+    }
+    if (!loginPassword) {
       setAuthError('Vui lòng nhập đầy đủ Email và Mật khẩu.');
       return;
     }
@@ -153,7 +161,11 @@ export function AdminAuthGate({
   const handleForgotPassword = async () => {
     const email = loginEmail.trim().toLowerCase();
     if (!email) {
-      setAuthError('Vui lòng nhập địa chỉ email của bạn ở ô bên trên trước khi lấy lại mật khẩu.');
+      setAuthError('Vui lòng nhập địa chỉ email của bạn ở ô bên dưới trước khi lấy lại mật khẩu.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAuthError('Địa chỉ Email không đúng định dạng.');
       return;
     }
     setAuthBusy(true);
@@ -434,7 +446,7 @@ export function AdminAuthGate({
                       </p>
                     </div>
 
-                    <form onSubmit={handleEmailLogin} className="space-y-4">
+                    <form onSubmit={handleEmailLogin} noValidate className="space-y-4">
                       <div>
                         <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                           Địa chỉ Email *

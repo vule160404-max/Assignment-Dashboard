@@ -48,7 +48,7 @@ export function PaymentQrCard({
   const resolvedBin = resolveVietQrBankBin(
     bankSnapshot.vietqrBankBin || bankSnapshot.bankName || ''
   );
-  const qrImageSrc =
+  const vietQrUrl =
     resolvedBin && bankSnapshot.accountNumber?.trim()
       ? buildVietQrUrl({
           bankBin: resolvedBin,
@@ -58,7 +58,13 @@ export function PaymentQrCard({
           addInfo: transferMemo,
           accountName: bankSnapshot.accountName || '',
         })
-      : bankSnapshot.uploadedQrUrl;
+      : '';
+  const uploadedQrUrl = bankSnapshot.uploadedQrUrl?.trim() || '';
+  const useUploadedDefault =
+    bankSnapshot.qrMode === 'uploaded_default' && Boolean(uploadedQrUrl);
+  const qrImageSrc = useUploadedDefault
+    ? uploadedQrUrl
+    : vietQrUrl || uploadedQrUrl;
 
   useEffect(() => {
     setImgError(false);
@@ -214,13 +220,24 @@ export function PaymentQrCard({
                   className="w-full h-full object-contain p-1"
                 />
               ) : (
-                <div className="text-center p-3 text-zinc-400 space-y-1.5">
+                <div className="text-center p-4 text-zinc-500 space-y-2">
                   <QrCode className="w-8 h-8 mx-auto text-zinc-400" />
-                  <p className="text-[11px] leading-snug text-zinc-500">
-                    {imgError
-                      ? 'Không tải được ảnh VietQR. Vui lòng kiểm tra Mã BIN / Số tài khoản.'
-                      : 'Chưa cấu hình Số tài khoản / Mã ngân hàng VietQR'}
-                  </p>
+                  {bankSnapshot.accountNumber?.trim() ? (
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Chuyển khoản thủ công theo STK bên dưới
+                      </p>
+                      <p className="text-[11px] leading-snug text-zinc-500">
+                        {imgError
+                          ? 'Không tải được ảnh mã QR. Bạn vui lòng sao chép số tài khoản và nội dung chuyển khoản bên dưới.'
+                          : 'Sao chép chính xác Ngân hàng, Số tài khoản và Nội dung CK bên dưới để chuyển khoản.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-zinc-500">
+                      Chưa cấu hình Số tài khoản / Mã ngân hàng VietQR
+                    </p>
+                  )}
                 </div>
               )}
             </div>

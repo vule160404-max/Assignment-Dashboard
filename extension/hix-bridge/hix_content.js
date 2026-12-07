@@ -5,6 +5,7 @@
 
   let activeRunToken = 0;
   let activeJobId = '';
+  let lastCompletedOutputNorm = '';
   const jobs = new Map();
 
   function pruneOldJobs() {
@@ -673,6 +674,7 @@
       jobId: job.jobId,
       status: job.status,
       ok: job.ok,
+      retryable: Boolean(job.retryable),
       step: job.step,
       outputText: job.outputText,
       errorCode: job.errorCode,
@@ -684,17 +686,20 @@
     job.phase = 'done';
     job.status = 'done';
     job.ok = true;
+    job.retryable = false;
     job.step = 'Đã lấy kết quả xong, chuẩn bị dán đè...';
     job.outputText = outputText;
+    lastCompletedOutputNorm = normText(outputText);
     if (job.jobId === activeJobId) {
       stopBackgroundWatchers();
     }
   }
 
-  function finishJobError(job, errorCode, errorMsg) {
+  function finishJobError(job, errorCode, errorMsg, retryable = false) {
     job.phase = 'error';
     job.status = 'error';
     job.ok = false;
+    job.retryable = Boolean(retryable);
     job.errorCode = errorCode;
     job.error = errorMsg;
     if (job.jobId === activeJobId) {
@@ -812,6 +817,9 @@
       }
 
       job.prevOutputNorm = normText(readOutputText(job.inputEl));
+      job.sawPostClickMutation = false;
+      job.postClickLoadingObserved = false;
+      job.postClickDomMutated = false;
       job.step = 'Đang bấm nút Humanize / Nhân hóa trên HIX Bypass...';
       triggerHumanClick(humanizeBtn);
       job.phase = 'waiting_output';
@@ -829,11 +837,31 @@
 
       const currentOutput = readOutputText(job.inputEl);
       const normCurrent = normText(currentOutput);
-      const isDifferentFromPrev = Boolean(currentOutput) && normCurrent !== job.prevOutputNorm;
-      const isDifferentFromInput = Boolean(currentOutput) && normCurrent !== job.inputNorm;
       const stillLoadingUi = isProcessingUiVisible(job.humanizeBtn);
+      if (stillLoadingUi) {
+        job.postClickLoadingObserved = true;
+      }
 
-      if (isDifferentFromPrev && isDifferentFromInput) {
+      const elapsedSinceClick = now - job.startedWaitAt;
+      const isDifferentFromPrev =
+        Boolean(currentOutput) &&
+        normCurrent !== job.prevOutputNorm &&
+        normCurrent !== lastCompletedOutputNorm;
+      const isDifferentFromInput =
+        Boolean(currentOutput) && normCurrent !== job.inputNorm;
+
+      // Require confirmed post-click mutation before accepting any output (prevents stale Chunk N-1 bleed)
+      if (
+        isDifferentFromPrev &&
+        isDifferentFromInput &&
+        (elapsedSinceClick >= 350 ||
+          job.postClickLoadingObserved ||
+          job.postClickDomMutated)
+      ) {
+        job.sawPostClickMutation = true;
+      }
+
+      if (job.sawPostClickMutation && isDifferentFromPrev && isDifferentFromInput) {
         if (currentOutput !== job.lastSeenOutput) {
           job.lastSeenOutput = currentOutput;
           job.lastOutputChangeAt = now;
@@ -898,14 +926,30 @@
       }
 
       if (elapsed >= 75000) {
-        if (job.lastSeenOutput) {
-          finishJobSuccess(job, job.lastSeenOutput);
+        const candidate = (job.lastSeenOutput || '').trim();
+        const candidateWords = candidate
+          ? candidate.split(/\s+/).filter(Boolean).length
+          : 0;
+        const inputWords = job.text
+          ? job.text.trim().split(/\s+/).filter(Boolean).length
+          : 0;
+        const endsWithTerminal = /[.!?""'”’)\]]$/.test(candidate);
+
+        if (
+          job.sawPostClickMutation &&
+          candidate &&
+          candidateWords >= inputWords * 0.8 &&
+          endsWithTerminal
+        ) {
+          finishJobSuccess(job, candidate);
           return job;
         }
+
         finishJobError(
           job,
           'TIMEOUT',
-          'HIX Bypass phản hồi quá lâu (>75s) hoặc chưa thấy ô kết quả bên phải trên tab này.'
+          'HIX timeout before full completion',
+          true
         );
       }
     }
@@ -919,6 +963,10 @@
     if (document.body) {
       let mutScheduled = false;
       domObserver = new MutationObserver(() => {
+        const activeJob = jobs.get(jobId);
+        if (activeJob && activeJob.phase === 'waiting_output') {
+          activeJob.postClickDomMutated = true;
+        }
         if (mutScheduled) return;
         mutScheduled = true;
         queueMicrotask(() => {
@@ -969,6 +1017,10 @@
       humanizeBtn: null,
       inputNorm: normText(text),
       prevOutputNorm: '',
+      sawPostClickMutation: false,
+      postClickLoadingObserved: false,
+      postClickDomMutated: false,
+      retryable: false,
       phaseSince: Date.now(),
       startedWaitAt: 0,
       lastSeenOutput: '',

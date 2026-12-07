@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { countWords } from '../../lib/wordHumanizer';
+import { MIN_HUMANIZE_WORDS, countWords } from '../../lib/wordHumanizer';
 import { OrderRecord } from '../../types/domain';
 import { ChunkDiffDrawer } from './humanizer/ChunkDiffDrawer';
 import { DocumentWorkspaceTabs } from './humanizer/DocumentWorkspaceTabs';
@@ -397,6 +397,18 @@ export function WordHumanizerView({
                   <span>
                     {chunks.length} lượt câu ({chunkedWordsTotal} từ)
                   </span>
+                  {(activeSession.wordDoc.skippedShortCount || 0) > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        title={`Các đoạn thân bài dưới ${MIN_HUMANIZE_WORDS} từ được tự động bỏ qua`}
+                        className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-sans text-[10.5px] font-semibold"
+                      >
+                        Bỏ qua {activeSession.wordDoc.skippedShortCount} đoạn ngắn (&lt;{' '}
+                        {MIN_HUMANIZE_WORDS}w)
+                      </span>
+                    </>
+                  )}
                 </div>
                 <p className="text-sm font-bold text-slate-900">{statusHeadline}</p>
               </div>

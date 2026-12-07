@@ -460,5 +460,8 @@ export function syncDocumentSeoMeta(options: {
   upsertMetaTag('property', 'og:description', options.description);
   upsertMetaTag('property', 'og:url', options.canonicalUrl);
   upsertCanonicalLink(options.canonicalUrl);
+  if (options.jsonLd) {
+    document.getElementById('assigntrack-static-jsonld')?.remove();
+  }
   upsertJsonLdScript('assigntrack-dynamic-jsonld', options.jsonLd ?? null);
 }

@@ -182,9 +182,62 @@ function sanitizeJsonStringLiterals(input: string): string {
 }
 
 export function repairCommonJsonIssues(text: string): string {
-  return sanitizeJsonStringLiterals(text)
-    .replace(/,\s*([}\]])/g, '$1')
-    .replace(/\}\s*\{/g, '},{');
+  const sanitized = sanitizeJsonStringLiterals(text);
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < sanitized.length; i++) {
+    const ch = sanitized[i];
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (inString) {
+      if (ch === '\\') {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < sanitized.length && /\s/.test(sanitized[j])) {
+        j++;
+      }
+      if (j < sanitized.length && (sanitized[j] === '}' || sanitized[j] === ']')) {
+        // Drop trailing comma outside string literals
+        continue;
+      }
+    }
+
+    out += ch;
+
+    if (ch === '}') {
+      let j = i + 1;
+      while (j < sanitized.length && /\s/.test(sanitized[j])) {
+        j++;
+      }
+      if (j < sanitized.length && sanitized[j] === '{') {
+        out += ',';
+      }
+    }
+  }
+
+  return out;
 }
 
 function extractBalancedObjects<T extends Record<string, unknown>>(
@@ -355,6 +408,24 @@ export function parseGeneratedQuestionsJson(raw: string): GoogleFormQuestion[] {
     .map((item, idx) => {
       const qType: GoogleFormQuestionType =
         item.type && validTypes.has(item.type) ? item.type : 'multiple_choice';
+      const rawMinVal: unknown = item.scaleMin;
+      const rawMin =
+        typeof rawMinVal === 'number' ||
+        (typeof rawMinVal === 'string' && rawMinVal.trim() !== '')
+          ? Number(rawMinVal)
+          : NaN;
+      const scaleMin = Number.isFinite(rawMin)
+        ? Math.max(0, Math.min(1, Math.round(rawMin)))
+        : 1;
+      const rawMaxVal: unknown = item.scaleMax;
+      const rawMax =
+        typeof rawMaxVal === 'number' ||
+        (typeof rawMaxVal === 'string' && rawMaxVal.trim() !== '')
+          ? Number(rawMaxVal)
+          : NaN;
+      const scaleMax = Number.isFinite(rawMax)
+        ? Math.max(2, Math.min(10, Math.round(rawMax)))
+        : 5;
       return {
         id: `q_${Date.now()}_${idx + 1}`,
         title: String(item.title).trim(),
@@ -365,14 +436,8 @@ export function parseGeneratedQuestionsJson(raw: string): GoogleFormQuestion[] {
           ? item.options.map((o) => String(o).trim()).filter(Boolean)
           : [],
         allowOther: Boolean(item.allowOther),
-        scaleMin:
-          qType === 'linear_scale'
-            ? Math.max(0, Math.min(1, Number(item.scaleMin ?? 1)))
-            : undefined,
-        scaleMax:
-          qType === 'linear_scale'
-            ? Math.max(2, Math.min(10, Number(item.scaleMax ?? 5)))
-            : undefined,
+        scaleMin: qType === 'linear_scale' ? scaleMin : undefined,
+        scaleMax: qType === 'linear_scale' ? scaleMax : undefined,
         scaleMinLabel: item.scaleMinLabel ? String(item.scaleMinLabel) : undefined,
         scaleMaxLabel: item.scaleMaxLabel ? String(item.scaleMaxLabel) : undefined,
         gridRows: Array.isArray(item.gridRows)
@@ -433,8 +498,9 @@ export function computeScaleStats(values: number[]) {
   const mid = Math.floor(sorted.length / 2);
   const median =
     sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const denom = sorted.length > 1 ? sorted.length - 1 : 1;
   const variance =
-    sorted.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / sorted.length;
+    sorted.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / denom;
   const sd = Math.sqrt(variance);
   return {
     mean: Math.round(mean * 100) / 100,

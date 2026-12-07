@@ -47,6 +47,7 @@ import {
   subscribeClients,
   subscribeNotificationSettings,
   subscribeOrderInquiriesAdmin,
+  subscribeOrderRevisions,
   subscribeOrders,
   subscribeTeamInvitesAdmin,
   syncTelegramPreferencesToServer,
@@ -57,6 +58,7 @@ import { fetchPayPersonalLedger } from '../../services/apiClient';
 import {
   ZaloTemplateType,
   buildClientZaloMessage,
+  canonicalizePaymentOrderCode,
   copyTextToClipboard,
   evaluateDeadline,
   formatDateTime,
@@ -124,6 +126,12 @@ type AdminTab = AdminTabKey;
 type OrderFilter = 'all' | 'active' | 'urgent' | 'unpaid_balance' | 'completed';
 
 const ADMIN_TAB_STORAGE_KEY = 'assigntrack_admin_tab_v1';
+const HEAVY_ADMIN_TABS: ReadonlySet<AdminTab> = new Set([
+  'ai_writer',
+  'grader',
+  'data_lab',
+  'humanizer',
+]);
 const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
   'calendar',
@@ -189,6 +197,9 @@ export function AdminPortalView({
   onToast,
 }: AdminPortalViewProps) {
   const [activeTab, setActiveTabState] = useState<AdminTab>(resolveInitialAdminTab);
+  const [visitedHeavyTabs, setVisitedHeavyTabs] = useState<Set<AdminTab>>(() =>
+    HEAVY_ADMIN_TABS.has(activeTab) ? new Set([activeTab]) : new Set()
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -212,6 +223,16 @@ export function AdminPortalView({
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!HEAVY_ADMIN_TABS.has(activeTab)) return;
+    setVisitedHeavyTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   useEffect(() => {
     const targetPath = buildAdminTabPath(activeTab);
@@ -343,7 +364,6 @@ export function AdminPortalView({
 
     if (!isAdmin) {
       setClients([]);
-      setRevisions([]);
       setInquiries([]);
       setTeamUsers([]);
       setTeamInvites([]);
@@ -383,6 +403,64 @@ export function AdminPortalView({
     };
   }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin]);
 
+  // Staff revision subscriptions across assigned orders (collectionGroup is admin-only)
+  const assignedOrderCodesKey = useMemo(
+    () =>
+      !isAdmin && isStaff
+        ? orders
+            .map((o) => o.orderCode)
+            .filter(Boolean)
+            .sort()
+            .join(',')
+        : '',
+    [isAdmin, isStaff, orders]
+  );
+
+  useEffect(() => {
+    if (!authReady || profileLoading || !user || !emailVerified || !isTeamMember) {
+      setRevisions([]);
+      return;
+    }
+    if (isAdmin || !isStaff) return;
+
+    const codes = assignedOrderCodesKey
+      ? Array.from(new Set(assignedOrderCodesKey.split(',').filter(Boolean)))
+      : [];
+    if (codes.length === 0) {
+      setRevisions([]);
+      return;
+    }
+
+    const byOrder = new Map<string, RevisionRequest[]>();
+    const emitMerged = () => {
+      const merged: RevisionRequest[] = [];
+      for (const list of byOrder.values()) {
+        merged.push(...list);
+      }
+      merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      setRevisions(merged);
+    };
+
+    const unsubs = codes.map((code) =>
+      subscribeOrderRevisions(code, (list) => {
+        byOrder.set(code, list);
+        emitMerged();
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [
+    authReady,
+    profileLoading,
+    user,
+    emailVerified,
+    isTeamMember,
+    isAdmin,
+    isStaff,
+    assignedOrderCodesKey,
+  ]);
+
   // Auto-reconcile Pay Personal confirmed payments into Firestore orders & unlock files
   useEffect(() => {
     if (
@@ -399,22 +477,46 @@ export function AdminPortalView({
     const syncLedger = async () => {
       const ledger = await fetchPayPersonalLedger();
       if (cancelled) return;
+      const canonicalLedger = new Map<string, (typeof ledger)[string]>();
+      for (const [rawKey, val] of Object.entries(ledger)) {
+        if (!val) continue;
+        const fromEntry = canonicalizePaymentOrderCode(val.orderCode || rawKey);
+        if (fromEntry) canonicalLedger.set(fromEntry, val);
+        const fromKey = canonicalizePaymentOrderCode(rawKey);
+        if (fromKey && !canonicalLedger.has(fromKey)) {
+          canonicalLedger.set(fromKey, val);
+        }
+      }
+
       for (const ord of orders) {
-        const entry = ledger[ord.orderCode];
+        if (ord.orderStatus === 'cancelled') continue;
+        const entry =
+          ledger[ord.orderCode] ||
+          canonicalLedger.get(canonicalizePaymentOrderCode(ord.orderCode));
         if (!entry || !entry.paidConfirmed) continue;
-        if (ord.paymentStatus === 'fully_paid' && ord.orderStatus === 'completed') {
+
+        const transitioningToFullyPaid = ord.paymentStatus !== 'fully_paid';
+        const hasLockedAttachment = (ord.attachments || []).some(
+          (att) => att.isPaymentLocked
+        );
+        if (!transitioningToFullyPaid && !hasLockedAttachment) {
           continue;
         }
+
         try {
           await saveOrder(
             {
               ...ord,
               paymentStatus: 'fully_paid',
               paidAmount: Math.max(ord.paidAmount || 0, ord.totalAmount || 0),
-              stage: 'delivered_revision',
-              orderStatus: 'completed',
-              progressPercent: 100,
-              attachments: ord.attachments.map((att) => ({
+              ...(transitioningToFullyPaid
+                ? {
+                    stage: 'delivered_revision',
+                    orderStatus: 'completed',
+                    progressPercent: 100,
+                  }
+                : {}),
+              attachments: (ord.attachments || []).map((att) => ({
                 ...att,
                 isPaymentLocked: false,
               })),
@@ -424,9 +526,11 @@ export function AdminPortalView({
             ord.createdAt,
             'admin'
           );
-          onToast(
-            `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
-          );
+          if (transitioningToFullyPaid) {
+            onToast(
+              `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+            );
+          }
         } catch {
           // Non-fatal: retry next interval
         }
@@ -440,7 +544,7 @@ export function AdminPortalView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [authReady, profileLoading, user, emailVerified, isAdmin, orders, bankSettings]);
+  }, [authReady, profileLoading, user, emailVerified, isAdmin, orders, bankSettings, onToast]);
 
   // Automatic Admin session-deduplicated Telegram deadline alerts (<24h, <6h, overdue)
   useEffect(() => {
@@ -455,7 +559,7 @@ export function AdminPortalView({
     }
 
     const storageKey = 'assigntrack_tg_deadline_sent_v1';
-    const now = Date.now();
+    const now = nowMs;
     let sentMap: Record<string, number> = {};
     try {
       const raw = window.localStorage.getItem(storageKey);
@@ -478,6 +582,9 @@ export function AdminPortalView({
       let tier: 'overdue' | 'under_6h' | 'under_24h' | null = null;
       let tierLabel = '';
       if (diffMs <= 0) {
+        if (o.stage === 'delivered_revision' && o.progressPercent === 100) {
+          continue;
+        }
         tier = 'overdue';
         tierLabel = 'QUÁ HẠN';
       } else if (diffMs <= 6 * 60 * 60 * 1000) {
@@ -516,7 +623,7 @@ export function AdminPortalView({
       title: `Cảnh báo Deadline tự động (${alertsToSend.length} đơn)`,
       lines: alertsToSend.slice(0, 12).map((a) => a.line),
     });
-  }, [isAdmin, dataLoading, orders, notificationSettings.telegramNotifyDeadline]);
+  }, [isAdmin, emailVerified, dataLoading, orders, notificationSettings.telegramNotifyDeadline, nowMs]);
 
   const handleSignOut = async () => {
     try {
@@ -565,58 +672,65 @@ export function AdminPortalView({
     setActiveTab('ai_writer');
   };
 
-  const rotateOrderDeliverableAttachments = async (
+  const planDeliverableRotation = (
     orderCode: string,
     existingAttachments: AttachmentItem[],
     newLatestItem: AttachmentItem
-  ): Promise<AttachmentItem[]> => {
-    const isDeliverable = (att: AttachmentItem) =>
-      att.category === 'draft' || att.category === 'final';
+  ): {
+    nextAttachments: AttachmentItem[];
+    applyServerCleanup: () => Promise<void>;
+  } => {
+    const isSameCategory = (att: AttachmentItem) =>
+      att.category === newLatestItem.category;
 
-    const nonDeliverables = existingAttachments.filter((att) => !isDeliverable(att));
-    const existingDeliverables = existingAttachments.filter(isDeliverable);
+    const otherAttachments = existingAttachments.filter((att) => !isSameCategory(att));
+    const sameCategoryItems = existingAttachments.filter(isSameCategory);
 
-    const activeDeliverables = existingDeliverables
+    const activeItems = sameCategoryItems
       .filter((att) => !att.isBackup)
       .sort(
         (a, b) =>
           new Date(b.uploadedAt || 0).getTime() -
           new Date(a.uploadedAt || 0).getTime()
       );
-    const oldBackups = existingDeliverables.filter((att) => Boolean(att.isBackup));
+    const oldBackups = sameCategoryItems.filter((att) => Boolean(att.isBackup));
 
-    const prevLatest = activeDeliverables[0] || null;
+    const prevLatest = activeItems[0] || null;
     const toPurge: AttachmentItem[] = [
       ...oldBackups,
-      ...activeDeliverables.slice(1),
+      ...activeItems.slice(1),
     ];
 
-    // Delete all older backups & superseded drafts from R2
-    await Promise.all(
-      toPurge
-        .filter((att) => att.sourceType === 'upload')
-        .map((att) => deleteServerFile(att.fileIdOrUrl).catch(() => undefined))
-    );
+    const demotedBackup: AttachmentItem | null = prevLatest
+      ? {
+          ...prevLatest,
+          isBackup: true,
+          replacedAt: new Date().toISOString(),
+        }
+      : null;
 
-    let demotedBackup: AttachmentItem | null = null;
-    if (prevLatest) {
-      const moved =
-        prevLatest.sourceType === 'upload'
-          ? await moveServerFileToBackup(prevLatest.fileIdOrUrl, orderCode)
-          : {};
-      demotedBackup = {
-        ...prevLatest,
-        isBackup: true,
-        replacedAt: new Date().toISOString(),
-        ...(moved.r2Key ? { r2Key: moved.r2Key } : {}),
-      };
-    }
-
-    return [
-      ...nonDeliverables,
+    const nextAttachments = [
+      ...otherAttachments,
       newLatestItem,
       ...(demotedBackup ? [demotedBackup] : []),
     ];
+
+    const applyServerCleanup = async () => {
+      await Promise.allSettled([
+        ...toPurge
+          .filter((att) => att.sourceType === 'upload')
+          .map((att) => deleteServerFile(att.fileIdOrUrl).catch(() => undefined)),
+        ...(prevLatest && prevLatest.sourceType === 'upload'
+          ? [
+              moveServerFileToBackup(prevLatest.fileIdOrUrl, orderCode).catch(
+                () => undefined
+              ),
+            ]
+          : []),
+      ]);
+    };
+
+    return { nextAttachments, applyServerCleanup };
   };
 
   const handleAttachHumanizedDocx = async (order: OrderRecord, file: File) => {
@@ -644,45 +758,52 @@ export function AdminPortalView({
       ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
     };
 
-    const nextAttachments = await rotateOrderDeliverableAttachments(
+    const { nextAttachments, applyServerCleanup } = planDeliverableRotation(
       order.orderCode,
       existingAttachments,
       newItem
     );
 
-    await saveOrder(
-      {
-        orderCode: order.orderCode,
-        subject: order.subject,
-        topic: order.topic,
-        wordCount: order.wordCount,
-        citationStyle: order.citationStyle,
-        outlineAndInstructions: order.outlineAndInstructions,
-        rubricNotes: order.rubricNotes,
-        deadlineAt: order.deadlineAt,
-        stage: order.stage,
-        progressPercent: order.progressPercent,
-        publicStatusNote: order.publicStatusNote,
-        internalNotes: order.internalNotes,
-        orderStatus: order.orderStatus,
-        totalAmount: order.totalAmount,
-        depositAmount: order.depositAmount,
-        paidAmount: order.paidAmount,
-        paymentStatus: order.paymentStatus,
-        clientId: order.clientId,
-        clientDisplayName: order.clientDisplayName,
-        assignedStaffUid: order.assignedStaffUid,
-        assignedStaffName: order.assignedStaffName,
-        staffPayoutAmount: order.staffPayoutAmount || 0,
-        staffPayoutStatus: order.staffPayoutStatus === 'paid' ? 'paid' : 'unpaid',
-        staffPayoutPaidAt: order.staffPayoutPaidAt || '',
-        attachments: nextAttachments,
-      },
-      bankSettings,
-      order.id,
-      order.createdAt,
-      effectiveRole === 'staff' ? 'staff' : 'admin'
-    );
+    try {
+      await saveOrder(
+        {
+          orderCode: order.orderCode,
+          subject: order.subject,
+          topic: order.topic,
+          wordCount: order.wordCount,
+          citationStyle: order.citationStyle,
+          outlineAndInstructions: order.outlineAndInstructions,
+          rubricNotes: order.rubricNotes,
+          deadlineAt: order.deadlineAt,
+          stage: order.stage,
+          progressPercent: order.progressPercent,
+          publicStatusNote: order.publicStatusNote,
+          internalNotes: order.internalNotes,
+          orderStatus: order.orderStatus,
+          totalAmount: order.totalAmount,
+          depositAmount: order.depositAmount,
+          paidAmount: order.paidAmount,
+          paymentStatus: order.paymentStatus,
+          clientId: order.clientId,
+          clientDisplayName: order.clientDisplayName,
+          assignedStaffUid: order.assignedStaffUid,
+          assignedStaffName: order.assignedStaffName,
+          staffPayoutAmount: order.staffPayoutAmount || 0,
+          staffPayoutStatus: order.staffPayoutStatus === 'paid' ? 'paid' : 'unpaid',
+          staffPayoutPaidAt: order.staffPayoutPaidAt || '',
+          attachments: nextAttachments,
+        },
+        bankSettings,
+        order.id,
+        order.createdAt,
+        effectiveRole === 'staff' ? 'staff' : 'admin'
+      );
+    } catch (err) {
+      await deleteServerFile(uploaded.url).catch(() => undefined);
+      throw err;
+    }
+
+    await applyServerCleanup();
   };
 
   const handleDeliverDocxToClient = async (
@@ -695,7 +816,7 @@ export function AdminPortalView({
     const isDraft = opts.isDraftOnly;
     const category: AttachmentCategory = isDraft ? 'draft' : 'final';
     const isPaymentLocked = opts.isLocked;
-    const previewMaxPages = isPaymentLocked ? 2 : 999;
+    const previewMaxPages = isPaymentLocked ? 3 : 999;
 
     const uploaded = await uploadFileToServer(file, {
       isLocked: isPaymentLocked,
@@ -720,7 +841,7 @@ export function AdminPortalView({
       ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
     };
 
-    const nextAttachments = await rotateOrderDeliverableAttachments(
+    const { nextAttachments, applyServerCleanup } = planDeliverableRotation(
       order.orderCode,
       existingAttachments,
       newItem
@@ -755,40 +876,47 @@ export function AdminPortalView({
       }
     }
 
-    await saveOrder(
-      {
-        orderCode: order.orderCode,
-        subject: order.subject,
-        topic: order.topic,
-        wordCount: order.wordCount,
-        citationStyle: order.citationStyle,
-        outlineAndInstructions: order.outlineAndInstructions,
-        rubricNotes: order.rubricNotes,
-        deadlineAt: order.deadlineAt,
-        stage: nextStage,
-        progressPercent: nextProgress,
-        publicStatusNote: nextNote,
-        internalNotes: order.internalNotes,
-        orderStatus: nextStatus,
-        totalAmount: order.totalAmount,
-        depositAmount: order.depositAmount,
-        paidAmount: order.paidAmount,
-        paymentStatus: order.paymentStatus,
-        clientId: order.clientId,
-        clientDisplayName: order.clientDisplayName,
-        assignedStaffUid: order.assignedStaffUid,
-        assignedStaffName: order.assignedStaffName,
-        staffPayoutAmount: order.staffPayoutAmount || 0,
-        staffPayoutStatus:
-          order.staffPayoutStatus === 'paid' ? 'paid' : 'unpaid',
-        staffPayoutPaidAt: order.staffPayoutPaidAt || '',
-        attachments: nextAttachments,
-      },
-      bankSettings,
-      order.id,
-      order.createdAt,
-      effectiveRole === 'staff' ? 'staff' : 'admin'
-    );
+    try {
+      await saveOrder(
+        {
+          orderCode: order.orderCode,
+          subject: order.subject,
+          topic: order.topic,
+          wordCount: order.wordCount,
+          citationStyle: order.citationStyle,
+          outlineAndInstructions: order.outlineAndInstructions,
+          rubricNotes: order.rubricNotes,
+          deadlineAt: order.deadlineAt,
+          stage: nextStage,
+          progressPercent: nextProgress,
+          publicStatusNote: nextNote,
+          internalNotes: order.internalNotes,
+          orderStatus: nextStatus,
+          totalAmount: order.totalAmount,
+          depositAmount: order.depositAmount,
+          paidAmount: order.paidAmount,
+          paymentStatus: order.paymentStatus,
+          clientId: order.clientId,
+          clientDisplayName: order.clientDisplayName,
+          assignedStaffUid: order.assignedStaffUid,
+          assignedStaffName: order.assignedStaffName,
+          staffPayoutAmount: order.staffPayoutAmount || 0,
+          staffPayoutStatus:
+            order.staffPayoutStatus === 'paid' ? 'paid' : 'unpaid',
+          staffPayoutPaidAt: order.staffPayoutPaidAt || '',
+          attachments: nextAttachments,
+        },
+        bankSettings,
+        order.id,
+        order.createdAt,
+        effectiveRole === 'staff' ? 'staff' : 'admin'
+      );
+    } catch (err) {
+      await deleteServerFile(uploaded.url).catch(() => undefined);
+      throw err;
+    }
+
+    await applyServerCleanup();
   };
 
   const handleCopyOrderCode = async (orderCode: string) => {
@@ -926,8 +1054,21 @@ export function AdminPortalView({
     { key: 'settings', label: 'Thanh toán & Cảnh báo', icon: CreditCard, adminOnly: true },
   ];
 
+  const assignedOrderCodeSet = useMemo(
+    () => new Set(orders.map((o) => o.orderCode)),
+    [orders]
+  );
+  const openRevisions = useMemo(
+    () =>
+      revisions.filter(
+        (r) =>
+          r.status !== 'resolved' &&
+          (isAdmin || assignedOrderCodeSet.has(r.orderCode))
+      ),
+    [revisions, isAdmin, assignedOrderCodeSet]
+  );
+
   const navItems = allNavItems.filter((item) => !item.adminOnly || isAdmin);
-  const openRevisions = revisions.filter((r) => r.status !== 'resolved');
 
   let roleLabel = 'Admin';
   if (effectiveRole === 'owner') {
@@ -1270,13 +1411,15 @@ export function AdminPortalView({
                       convertedOrderCode,
                     });
                   }}
-                  onDelete={deleteOrderInquiry}
+                  onDelete={(inquiryId, attachments) =>
+                    deleteOrderInquiry(inquiryId, attachments, orders)
+                  }
                   onToast={onToast}
                 />
               )}
 
-              {/* Open Revision Alerts (Admin Only) */}
-              {isAdmin && openRevisions.length > 0 && (
+              {/* Open Revision Alerts (Admin & Assigned Staff) */}
+              {openRevisions.length > 0 && (
                 <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-2.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[#D97706]">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1535,6 +1678,127 @@ export function AdminPortalView({
             />
           )}
 
+          {visitedHeavyTabs.has('ai_writer') && (
+            <div
+              className={activeTab === 'ai_writer' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'ai_writer'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <AiWriterStudioView
+                  orders={orders}
+                  initialOrderCode={writerOrderCode}
+                  isStaffMode={isStaff}
+                  pendingDataLabPayload={pendingDataLabPayload}
+                  onConsumeDataLabPayload={() => setPendingDataLabPayload(null)}
+                  onAttachDocxToOrder={async (ord, file) => {
+                    await handleAttachHumanizedDocx(ord, file);
+                    onToast(`Đã đính kèm bản thảo Word (${file.name}) vào đơn #${ord.orderCode}!`);
+                  }}
+                  onDeliverDocxToClient={handleDeliverDocxToClient}
+                  onSendDocxToHumanizer={(orderCode, file, options) => {
+                    const autoStart = Boolean(options?.autoStart);
+                    if (!autoStart) {
+                      const url = URL.createObjectURL(file);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = file.name;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                    }
+                    setHumanizerOrderCode(orderCode);
+                    setPendingAutoHumanizeJob({
+                      id: Date.now(),
+                      orderCode,
+                      file,
+                      autoStart,
+                    });
+                    setActiveTab('humanizer');
+                    onToast(
+                      autoStart
+                        ? `Humanizing "${file.name}"...`
+                        : `Đã mở "${file.name}"!`
+                    );
+                  }}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {visitedHeavyTabs.has('grader') && (
+            <div
+              className={activeTab === 'grader' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'grader'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <PaperGraderReviserView onToast={onToast} />
+              </Suspense>
+            </div>
+          )}
+
+          {visitedHeavyTabs.has('data_lab') && (
+            <div
+              className={activeTab === 'data_lab' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'data_lab'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <DataLabView
+                  onPushToAiWriter={(payload) => {
+                    setPendingDataLabPayload(payload);
+                    setActiveTab('ai_writer');
+                  }}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {visitedHeavyTabs.has('humanizer') && (
+            <div
+              className={activeTab === 'humanizer' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'humanizer'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <WordHumanizerView
+                  orders={orders}
+                  initialOrderCode={humanizerOrderCode}
+                  pendingAutoHumanizeJob={pendingAutoHumanizeJob}
+                  onConsumePendingAutoHumanizeJob={() =>
+                    setPendingAutoHumanizeJob(null)
+                  }
+                  onAttachDocxToOrder={handleAttachHumanizedDocx}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
           <Suspense
             fallback={
               <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
@@ -1542,75 +1806,6 @@ export function AdminPortalView({
               </div>
             }
           >
-          {activeTab === 'ai_writer' && (
-            <AiWriterStudioView
-              orders={orders}
-              initialOrderCode={writerOrderCode}
-              isStaffMode={isStaff}
-              pendingDataLabPayload={pendingDataLabPayload}
-              onConsumeDataLabPayload={() => setPendingDataLabPayload(null)}
-              onAttachDocxToOrder={async (ord, file) => {
-                await handleAttachHumanizedDocx(ord, file);
-                onToast(`Đã đính kèm bản thảo Word (${file.name}) vào đơn #${ord.orderCode}!`);
-              }}
-              onDeliverDocxToClient={handleDeliverDocxToClient}
-              onSendDocxToHumanizer={(orderCode, file, options) => {
-                const autoStart = Boolean(options?.autoStart);
-                if (!autoStart) {
-                  const url = URL.createObjectURL(file);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = file.name;
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                }
-                setHumanizerOrderCode(orderCode);
-                setPendingAutoHumanizeJob({
-                  id: Date.now(),
-                  orderCode,
-                  file,
-                  autoStart,
-                });
-                setActiveTab('humanizer');
-                onToast(
-                  autoStart
-                    ? `Humanizing "${file.name}"...`
-                    : `Đã mở "${file.name}"!`
-                );
-              }}
-              onToast={onToast}
-            />
-          )}
-
-          {activeTab === 'grader' && (
-            <PaperGraderReviserView onToast={onToast} />
-          )}
-
-          {activeTab === 'data_lab' && (
-            <DataLabView
-              onPushToAiWriter={(payload) => {
-                setPendingDataLabPayload(payload);
-                setActiveTab('ai_writer');
-              }}
-              onToast={onToast}
-            />
-          )}
-
-          {activeTab === 'humanizer' && (
-            <WordHumanizerView
-              orders={orders}
-              initialOrderCode={humanizerOrderCode}
-              pendingAutoHumanizeJob={pendingAutoHumanizeJob}
-              onConsumePendingAutoHumanizeJob={() =>
-                setPendingAutoHumanizeJob(null)
-              }
-              onAttachDocxToOrder={handleAttachHumanizedDocx}
-              onToast={onToast}
-            />
-          )}
-
           {activeTab === 'clients' && isAdmin && (
             <ClientsCrmView clients={clients} orders={orders} onToast={onToast} />
           )}
@@ -1623,6 +1818,7 @@ export function AdminPortalView({
           {activeTab === 'team' && isAdmin && (
             <TeamManagementView
               currentUserUid={user.uid}
+              currentUserRole={effectiveRole || 'admin'}
               users={teamUsers}
               invites={teamInvites}
               orders={orders}

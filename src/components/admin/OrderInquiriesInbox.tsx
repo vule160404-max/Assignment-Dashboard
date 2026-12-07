@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { OrderInquiry } from '../../types/domain';
+import { AttachmentItem, OrderInquiry } from '../../types/domain';
 import {
   copyTextToClipboard,
   formatBytes,
@@ -31,19 +31,58 @@ interface OrderInquiriesInboxProps {
     status: OrderInquiry['status'],
     convertedOrderCode?: string
   ) => Promise<void>;
-  onDelete: (inquiryId: string) => Promise<void>;
+  onDelete: (inquiryId: string, attachments?: AttachmentItem[]) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-function buildZaloHref(contact: string): string | null {
-  const digits = contact.replace(/\D/g, '');
+export interface ContactHrefResult {
+  href: string;
+  label: string;
+  kind: 'facebook' | 'link' | 'zalo' | 'none';
+}
+
+export function buildContactHref(contact: string): ContactHrefResult {
+  const trimmed = (contact || '').trim();
+  if (!trimmed) {
+    return { href: '', label: '', kind: 'none' };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (/(?:facebook\.com|fb\.com|fb\.me|m\.me|messenger\.com)/i.test(trimmed)) {
+      return { href: trimmed, label: 'Mở Facebook', kind: 'facebook' };
+    }
+    if (/zalo\.me/i.test(trimmed)) {
+      return { href: trimmed, label: 'Nhắn Zalo', kind: 'zalo' };
+    }
+    return { href: trimmed, label: 'Mở Link', kind: 'link' };
+  }
+
+  if (/^(?:www\.|m\.|fb\.com|facebook\.com|t\.me|zalo\.me)/i.test(trimmed)) {
+    const withProtocol = `https://${trimmed}`;
+    if (/(?:facebook\.com|fb\.com|m\.me)/i.test(trimmed)) {
+      return { href: withProtocol, label: 'Mở Facebook', kind: 'facebook' };
+    }
+    if (/^zalo\.me/i.test(trimmed)) {
+      return { href: withProtocol, label: 'Nhắn Zalo', kind: 'zalo' };
+    }
+    return { href: withProtocol, label: 'Mở Link', kind: 'link' };
+  }
+
+  const digits = trimmed.replace(/\D/g, '');
   if (digits.length >= 9 && digits.length <= 12) {
-    return `https://zalo.me/${digits}`;
+    return {
+      href: `https://zalo.me/${digits}`,
+      label: 'Nhắn Zalo',
+      kind: 'zalo',
+    };
   }
-  if (/^https?:\/\//i.test(contact.trim())) {
-    return contact.trim();
-  }
-  return null;
+
+  return { href: '', label: '', kind: 'none' };
+}
+
+export function buildZaloHref(contact: string): string | null {
+  const res = buildContactHref(contact);
+  return res.href || null;
 }
 
 export function OrderInquiriesInbox({
@@ -159,14 +198,14 @@ export function OrderInquiriesInbox({
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                 {visibleItems.map((inq) => {
-                  const contactHref = buildZaloHref(inq.contactInfo);
+                  const contactAction = buildContactHref(inq.contactInfo);
                   const isBusy = busyId === inq.id;
                   const attachedFiles = inq.attachments || [];
                   return (
                     <article
                       key={inq.id}
                       onClick={() => setSelectedInquiry(inq)}
-                      className={`cursor-pointer rounded-2xl border p-4 space-y-3 transition-all hover:shadow-md ${
+                      className={`cursor-pointer rounded-2xl border p-4 space-y-3 transition-[border-color,box-shadow] hover:shadow-md ${
                         inq.status === 'new'
                           ? 'bg-blue-50/30 border-blue-200/90 hover:border-[#12489B]'
                           : 'bg-zinc-50/50 border-zinc-200/80 hover:border-zinc-300'
@@ -235,14 +274,14 @@ export function OrderInquiriesInbox({
                               <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
-                          {contactHref && (
+                          {contactAction.kind !== 'none' && contactAction.href && (
                             <a
-                              href={contactHref}
+                              href={contactAction.href}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-[#12489B] text-[#12489B] hover:text-white text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors"
                             >
-                              <span>Nhắn ngay</span>
+                              <span>{contactAction.label}</span>
                               <ExternalLink className="w-3 h-3" />
                             </a>
                           )}
@@ -378,7 +417,7 @@ export function OrderInquiriesInbox({
                               }
                               setBusyId(inq.id);
                               try {
-                                await onDelete(inq.id);
+                                await onDelete(inq.id, inq.attachments);
                                 if (selectedInquiry?.id === inq.id) {
                                   setSelectedInquiry(null);
                                 }

@@ -14,6 +14,14 @@ import {
 } from '../components/admin/writer/types';
 import { buildCohortAntiSimilarityPromptBlock } from './cohortEngine';
 import { auth } from './firebase';
+import {
+  SurgicalRangePatch,
+  applySurgicalPatches,
+  findAnchoredSnippetRange,
+  parseAndApplySurgicalJsonEdits,
+  repairJsonTrailingCommas,
+  sanitizeSurgicalReplacement,
+} from './surgicalRevision';
 
 const AI_SETTINGS_STORAGE_KEY = 'assigntrack_ai_writer_settings_v1';
 const SKILL_LIBRARY_STORAGE_KEY = 'assigntrack_ai_skill_library_v1';
@@ -409,14 +417,8 @@ export function stripDuplicateLeadingHeading(
 
 export function sanitizeWriterSession(session: WriterSession): WriterSession {
   if (!session) return session;
-  const cleanQuoteSpacing = (s?: string) =>
-    typeof s === 'string'
-      ? s.replace(/([A-Za-zÀ-ỹ0-9])([“"])(?=[A-Za-zÀ-ỹ0-9])/g, '$1 $2')
-      : s || '';
   return {
     ...session,
-    title: cleanQuoteSpacing(session.title),
-    topic: cleanQuoteSpacing(session.topic),
     outline: (session.outline || []).map((sec) => ({
       ...sec,
       content: stripDuplicateLeadingHeading(
@@ -466,6 +468,8 @@ export interface AiGenerateRequest {
 export interface AiGenerateDetailedResponse {
   text: string;
   model?: string;
+  truncated?: boolean;
+  finishReason?: string;
   citations?: string[];
   search_results?: Array<{
     title?: string;
@@ -561,6 +565,10 @@ export async function callAiChatbotDetailed({
     text?: string;
     model?: string;
     error?: string;
+    truncated?: boolean;
+    finishReason?: string;
+    finish_reason?: string;
+    stop_reason?: string;
     citations?: string[];
     search_results?: Array<{
       title?: string;
@@ -576,9 +584,26 @@ export async function callAiChatbotDetailed({
   }
 
   if (resp.ok && data.text?.trim()) {
+    const finishReason =
+      typeof data.finishReason === 'string'
+        ? data.finishReason
+        : typeof data.finish_reason === 'string'
+        ? data.finish_reason
+        : typeof data.stop_reason === 'string'
+        ? data.stop_reason
+        : undefined;
+    const truncated =
+      typeof data.truncated === 'boolean'
+        ? data.truncated
+        : Boolean(
+            finishReason &&
+              /^(?:length|max_tokens|incomplete)$/i.test(finishReason.trim())
+          );
     return {
       text: data.text.trim(),
       model: data.model,
+      truncated,
+      finishReason,
       citations: Array.isArray(data.citations) ? data.citations : undefined,
       search_results: Array.isArray(data.search_results)
         ? data.search_results
@@ -766,6 +791,806 @@ function formatInTextCitationForWork(
   return `(${fams[0]} et al., ${work.year})`;
 }
 
+export interface BriefTaskRequirement {
+  number: number;
+  title: string;
+  marks?: number;
+  details: string[];
+}
+
+export interface BriefRecommendedResource {
+  inText: string;
+  fullRef: string;
+  authorYearKey: string;
+}
+
+export interface BriefStructuralRequirements {
+  tasks: BriefTaskRequirement[];
+  requiredTables: string[];
+  wordRange: { min?: number; max?: number; approx?: number };
+  styleConstraints: string[];
+  recommendedResources: BriefRecommendedResource[];
+  fictionalEntityNames: string[];
+  assignmentTitle?: string;
+}
+
+const MULTI_CHAPTER_HEADING_LINE_RX =
+  /^[ \t]*(?:#{1,4}[ \t]+)?(?:Chapter|Chương|Week|Unit|Module)\s+(\d{1,2})\b(?!.*\.{3,}\s*\d+\s*$)/gim;
+
+const PRIMARY_BRIEF_FILE_RX =
+  /assignment\s+brief|marking\s+rubric|assessment\s+criteria|your\s+tasks|case\s+study|submission\s+format|đề\s+bài|yêu\s+cầu\s+bài\s+làm/i;
+
+const COURSE_HANDOUT_FILENAME_RX =
+  /\b(?:chapters?|chương|handout|lecture|slides?|reading|textbook|study[\s_-]+guide|concept[\s_-]+reference|week[\s_-]*\d+|module[\s_-]*\d+)\b/i;
+
+const COURSE_HANDOUT_HEADER_RX =
+  /\b(?:student\s+concept\s+reference|find\s+a\s+topic\s*:|concept\s+or\s+person\s*\|\s*meaning)\b/i;
+
+function isMultiChapterCourseReferenceFile(cf: {
+  name: string;
+  content: string;
+}): boolean {
+  const content = cf.content || '';
+  const name = cf.name || '';
+  const hasBriefFilename = PRIMARY_BRIEF_FILE_RX.test(name);
+  const headSample = content.slice(0, 2_500);
+  const hasBriefHead = PRIMARY_BRIEF_FILE_RX.test(headSample);
+
+  const nums = new Set<string>();
+  MULTI_CHAPTER_HEADING_LINE_RX.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = MULTI_CHAPTER_HEADING_LINE_RX.exec(content)) !== null) {
+    nums.add(m[1]);
+    if (nums.size >= 2) break;
+  }
+
+  // Explicitly recognize course concept handouts / split chapter packets (even when < 14k chars per file)
+  if (
+    !hasBriefFilename &&
+    !hasBriefHead &&
+    (COURSE_HANDOUT_FILENAME_RX.test(name) ||
+      COURSE_HANDOUT_HEADER_RX.test(headSample) ||
+      nums.size >= 2)
+  ) {
+    return true;
+  }
+
+  // Fallback for large combined files (> 14k chars) containing 2+ chapters
+  return content.length > 14_000 && nums.size >= 2;
+}
+
+function getCourseConceptTextSample(content: string): string {
+  const m = /(?:^|\n)[ \t]*(?:#{1,4}[ \t]+)?(?:Chapter|Chương|Week|Unit|Module)\s+2\b/i.exec(
+    content
+  );
+  if (m && typeof m.index === 'number' && m.index > 0) {
+    return content.slice(0, Math.min(m.index, 12_000));
+  }
+  return content.slice(0, 12_000);
+}
+
+function parseAuthorsBeforeYearForBrief(rawAuthors: string): string[] {
+  const clean = rawAuthors.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+
+  const invertedRx =
+    /([A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’\-]+(?:\s+(?:van|von|de|del|della|der|den|la|le|di|da)\s+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’\-]+)?)\s*,\s*(?:[A-ZÀ-Ỹ]\.(?:\s*[A-ZÀ-Ỹ]\.)*|[A-ZÀ-Ỹ]{1,3})(?=\s*(?:,|&|\band\b|\bvà\b|$))/g;
+  const invertedMatches: string[] = [];
+  let im: RegExpExecArray | null;
+  while ((im = invertedRx.exec(clean)) !== null) {
+    const sur = im[1].trim();
+    if (sur.length >= 2) invertedMatches.push(sur);
+  }
+  if (invertedMatches.length > 0) {
+    return invertedMatches;
+  }
+
+  const parts = clean
+    .split(/\s*(?:&|\band\b|\bvà\b)\s*/i)
+    .map((p) => p.replace(/[.,]+$/, '').trim())
+    .filter((p) => p.length >= 2);
+  if (parts.length > 0) {
+    return parts.map((p) => (p.includes(',') ? p.split(',')[0].trim() : p));
+  }
+  return [];
+}
+
+function parseRecommendedResourceLine(
+  rawCandidate: string,
+  preferHarvardAnd: boolean
+): BriefRecommendedResource | null {
+  const cleaned = rawCandidate
+    .replace(/^[-*•]\s+/, '')
+    .replace(/^\d{1,2}[.)]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length < 24 || cleaned.length > 520) return null;
+  if (
+    /^(?:recommended|core|essential|prescribed|course|table|source|author)/i.test(
+      cleaned
+    ) &&
+    !/\((?:19|20)\d{2}[a-z]?\)/.test(cleaned)
+  ) {
+    return null;
+  }
+
+  const m = cleaned.match(
+    /^([A-ZÀ-Ỹ][^()\n]{2,160}?)\s*\(((?:19|20)\d{2}[a-z]?)\)\.?\s+(.{8,})$/
+  );
+  if (!m) return null;
+
+  const rawAuthorPart = m[1].trim();
+  const year = m[2].trim();
+  const restPart = m[3].trim();
+  if (
+    rawAuthorPart.split(/\s+/).length > 14 ||
+    /\b(?:is|are|was|were|has|have|had|will|can|should|must|that|which|this|these|company|task|explain|analyse)\b/i.test(
+      rawAuthorPart
+    ) ||
+    restPart.length < 10
+  ) {
+    return null;
+  }
+
+  const surnames = parseAuthorsBeforeYearForBrief(rawAuthorPart);
+  if (surnames.length === 0) return null;
+  const firstSurname = surnames[0];
+  if (!firstSurname || firstSurname.replace(/[^A-Za-zÀ-ỹ]/g, '').length < 2) {
+    return null;
+  }
+
+  const conj = preferHarvardAnd ? 'and' : '&';
+  let inText = '';
+  if (surnames.length === 1) {
+    inText = `(${surnames[0]}, ${year})`;
+  } else if (surnames.length === 2) {
+    inText = `(${surnames[0]} ${conj} ${surnames[1]}, ${year})`;
+  } else {
+    inText = `(${surnames[0]} et al., ${year})`;
+  }
+
+  const fullRef =
+    /[.!?)\]]$/.test(cleaned) || /https?:\/\/\S+$/.test(cleaned)
+      ? cleaned
+      : `${cleaned}.`;
+  const authorYearKey = `${normName(firstSurname)}_${year.toLowerCase()}`;
+
+  return {
+    inText,
+    fullRef,
+    authorYearKey,
+  };
+}
+
+function splitConcatenatedReferences(rawLine: string): string[] {
+  const cleaned = rawLine.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  // Split multiple bibliography entries merged onto one line, e.g. "...McGraw-Hill. Robbins, S. P. & Coulter, M. K. (2016)..."
+  const parts = cleaned.split(
+    /(?<=\.)\s+(?=[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’\-]+,\s*(?:[A-ZÀ-Ỹ]\.(?:\s*[A-ZÀ-Ỹ]\.)*|[A-ZÀ-Ỹ]{1,2})[^()\n]{0,120}\((?:19|20)\d{2}[a-z]?\))/
+  );
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+function cleanBriefTaskTitle(raw: string): string {
+  const beforeInlineBullet = raw.split(/\s*[•●▪]\s+/)[0] || raw;
+  return beforeInlineBullet
+    .replace(
+      /\s*\((?:[^)]*?\b(?:marks?|points?|pts|%|CLO\d+|LO\d+|words?)\b[^)]*)\)\s*$/i,
+      ''
+    )
+    .replace(/\s*[-–—]\s*\d+\s*(?:marks?|points?|pts|%)\s*$/i, '')
+    .replace(/\s+(?:CLO|LO)\d+(?:\s*[,;&/]\s*(?:CLO|LO)\d+)*\s*$/i, '')
+    .replace(/\.\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractBriefStructuralRequirements(
+  session: WriterSession
+): BriefStructuralRequirements {
+  const primaryTexts: string[] = [];
+  if (session.instructions?.trim()) primaryTexts.push(session.instructions.trim());
+  if (session.rubricNotes?.trim()) primaryTexts.push(session.rubricNotes.trim());
+
+  const allResourceSources: string[] = [...primaryTexts];
+
+  for (const cf of session.contextFiles || []) {
+    const content = (cf.content || '').trim();
+    if (!content) continue;
+    if (isMultiChapterCourseReferenceFile(cf)) {
+      allResourceSources.push(getCourseConceptTextSample(content));
+    } else {
+      primaryTexts.push(content);
+      allResourceSources.push(content);
+    }
+  }
+
+  const combinedPrimary = primaryTexts.join('\n\n');
+  const preferHarvardAnd =
+    session.citationStyle === 'Harvard' ||
+    (session.citationStyle === 'Other' && /\bharvard\b/i.test(combinedPrimary));
+
+  // 1. Recommended Resources / Core Textbooks
+  const recommendedResources: BriefRecommendedResource[] = [];
+  const seenResourceKeys = new Set<string>();
+  const resourceHeaderRx =
+    /^(?:recommended\s+resources?|core\s+readings?|essential\s+readings?|prescribed\s+(?:text(?:book)?s?|readings?)|key\s+readings?|module\s+readings?|textbooks?|tài\s+liệu\s+tham\s+khảo\s+bắt\s+buộc|course\s+tutor\s*\/\s*student\s+concept\s+reference|student\s+concept\s+reference)\b/i;
+  const resourceExitRx =
+    /^(?:marking\s+rubric|assessment\s+criteria|rubric|your\s+tasks?|assignment\s+tasks?|submission\s+format|submission\s+guidelines|academic\s+integrity|learning\s+outcomes?|case\s+study|appendix|chapter\s+\d+|end\s+of\s+(?:paper|exam))\b/i;
+  const textbookCueRx =
+    /\b(?:\d+(?:st|nd|rd|th)\s+ed\.?|edition|mcgraw[-\s]?hill|pearson|wiley|routledge|sage|cengage|oxford|cambridge|springer|elsevier|palgrave|kogan\s+page|harvard\s+business)\b/i;
+
+  for (const src of allResourceSources) {
+    const lines = src.split(/\r?\n/);
+    let inResourceSection = false;
+    let linesSinceResourceHeader = 0;
+
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx].trim();
+      if (!line) continue;
+
+      const isPipeRow = line.startsWith('|') && line.includes('|');
+      const cells = isPipeRow
+        ? line
+            .split('|')
+            .map((c) => c.trim())
+            .filter(Boolean)
+        : [line];
+
+      const strippedHeaderProbe =
+        cells[0]?.replace(/^[-*•#\d.)\s]+/, '').trim() || '';
+      if (
+        strippedHeaderProbe.length <= 120 &&
+        resourceHeaderRx.test(strippedHeaderProbe)
+      ) {
+        inResourceSection = true;
+        linesSinceResourceHeader = 0;
+        for (const cell of cells.slice(1)) {
+          for (const piece of splitConcatenatedReferences(cell)) {
+            const parsed = parseRecommendedResourceLine(piece, preferHarvardAnd);
+            if (parsed && !seenResourceKeys.has(parsed.authorYearKey)) {
+              seenResourceKeys.add(parsed.authorYearKey);
+              recommendedResources.push(parsed);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (inResourceSection) {
+        linesSinceResourceHeader += 1;
+        if (
+          linesSinceResourceHeader > 45 ||
+          (strippedHeaderProbe.length <= 85 &&
+            resourceExitRx.test(strippedHeaderProbe))
+        ) {
+          inResourceSection = false;
+        }
+      }
+
+      const allowDirectTextbookScan = idx < 40 && textbookCueRx.test(line);
+      if (inResourceSection || allowDirectTextbookScan) {
+        for (const cell of cells) {
+          for (const piece of splitConcatenatedReferences(cell)) {
+            const parsed = parseRecommendedResourceLine(piece, preferHarvardAnd);
+            if (parsed && !seenResourceKeys.has(parsed.authorYearKey)) {
+              seenResourceKeys.add(parsed.authorYearKey);
+              recommendedResources.push(parsed);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Tasks & Marks
+  const tasksMap = new Map<number, BriefTaskRequirement>();
+  const upsertTask = (
+    num: number,
+    rawTitle: string,
+    marks?: number,
+    detail?: string
+  ) => {
+    if (!Number.isFinite(num) || num < 1 || num > 15) return;
+    const cleanTitle = cleanBriefTaskTitle(rawTitle);
+    if (!cleanTitle || cleanTitle.length < 4) return;
+    const existing = tasksMap.get(num);
+    if (!existing) {
+      const details: string[] = [];
+      if (detail && detail.trim()) details.push(detail.trim());
+      tasksMap.set(num, {
+        number: num,
+        title: cleanTitle,
+        ...(marks !== undefined ? { marks } : {}),
+        details,
+      });
+      return;
+    }
+    if (marks !== undefined && existing.marks === undefined) {
+      existing.marks = marks;
+    }
+    if (
+      cleanTitle.length > existing.title.length &&
+      /^task\s+\d+$|^part\s+\d+$|^question\s+\d+$/i.test(existing.title)
+    ) {
+      existing.title = cleanTitle;
+    }
+    if (detail && detail.trim()) {
+      const normDet = detail.trim().toLowerCase();
+      if (!existing.details.some((d) => d.toLowerCase() === normDet)) {
+        existing.details.push(detail.trim());
+      }
+    }
+  };
+
+  const taskSectionEnterRx =
+    /^(?:your\s+tasks?|assignment\s+tasks?|assessment\s+tasks?|assignment\s+activity(?:\s+and\s+guidance)?|assessment\s+activity(?:\s+and\s+guidance)?|tasks?\s*(?:and|&)\s*marks?|assignment\s+questions?|questions?|requirements?|prompt|yêu\s+cầu\s+bài\s+làm|nhiệm\s+vụ)\b/i;
+  const nonTaskSectionEnterRx =
+    /^(?:table\s+of\s+contents|recommended\s+resources?|core\s+readings?|essential\s+readings?|references?|bibliography|works\s+cited|course\s+learning\s+outcomes?|learning\s+outcomes?|clos?|academic\s+integrity|plagiarism|late\s+submission|formatting\s+and\s+submission|submission\s+guidelines)\b/i;
+  const commandVerbStartRx =
+    /^(?:explain|discuss|evaluate|critically|analyse|analyze|compare|contrast|design|propose|recommend|identify|assess|examine|describe|develop|create|formulate|apply|outline|review|justify|demonstrate|prepare|write|integrate|reflect|calculate|construct|synthesize|synthesise|phân\s+tích|đánh\s+giá|đề\s+xuất|trình\s+bày|so\s+sánh|thiết\s+kế|giải\s+thích)\b/i;
+
+  for (let sIdx = 0; sIdx < primaryTexts.length; sIdx++) {
+    const src = primaryTexts[sIdx];
+    const isInstructionsField = Boolean(
+      session.instructions?.trim() && sIdx === 0
+    );
+    const lines = src.split(/\r?\n/);
+    let inTaskSection = isInstructionsField;
+    let inNonTaskSection = false;
+    let currentTaskNum: number | null = null;
+    let tableHasMarksHeader = false;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      if (/\.\.{3,}\s*\d+\s*$/.test(line)) continue;
+      if (
+        /\((?:19|20)\d{2}[a-z]?\)\.\s+/.test(line) &&
+        /\b(?:\d+(?:st|nd|rd|th)\s+ed\.|pp\.\s*\d+|https?:\/\/doi\.org)\b/i.test(
+          line
+        )
+      ) {
+        continue;
+      }
+
+      if (line.startsWith('|') && line.includes('|')) {
+        const cells = line
+          .split('|')
+          .map((c) => c.trim())
+          .filter((c) => c.length > 0);
+        if (cells.length === 0) continue;
+
+        const rowLower = line.toLowerCase();
+        if (
+          cells.length >= 2 &&
+          /\b(?:task|criterion|criteria|assessment|question|part)\b/.test(
+            rowLower
+          ) &&
+          /\b(?:marks?|weight|points?|%)\b/.test(rowLower)
+        ) {
+          tableHasMarksHeader = true;
+          continue;
+        }
+
+        const firstCell = cells[0] || '';
+        const secondCell = cells[1] || '';
+        const explicitCellTask =
+          firstCell.match(
+            /^(?:Task|Question|Part|Q)\s*(\d{1,2})\s*(?:[:.\-–—\)]\s*(.*))?$/i
+          ) ||
+          firstCell.match(/^(\d{1,2})\s*[.)]\s+([A-ZÀ-Ỹ].{6,})$/) ||
+          (/^(\d{1,2})$/.test(firstCell) && secondCell.length >= 8
+            ? [firstCell, firstCell, secondCell]
+            : null);
+
+        if (explicitCellTask) {
+          const num = Number(explicitCellTask[1]);
+          const titleCand =
+            (explicitCellTask[2] || '').trim() || secondCell || `Task ${num}`;
+          let rowMarks: number | undefined;
+          for (const c of cells) {
+            const mm = c.match(
+              /\b(\d{1,3}(?:\.\d+)?)\s*(?:marks?|points?|pts|%)\b/i
+            );
+            if (mm) {
+              rowMarks = Number(mm[1]);
+              break;
+            }
+          }
+          if (rowMarks === undefined && tableHasMarksHeader) {
+            for (const c of cells.slice(1)) {
+              if (/^\d{1,3}$/.test(c)) {
+                const v = Number(c);
+                if (v >= 5 && v <= 100) {
+                  rowMarks = v;
+                  break;
+                }
+              }
+            }
+          }
+          const extraDetails = cells
+            .slice(1)
+            .filter(
+              (c) =>
+                c !== titleCand &&
+                !/^\d{1,3}(?:\s*(?:marks?|points?|pts|%))?$/i.test(c) &&
+                !/^(?:CLO|LO)\d+/i.test(c) &&
+                c.length >= 12
+            )
+            .slice(0, 2)
+            .join(' | ');
+          upsertTask(num, titleCand, rowMarks, extraDetails || undefined);
+          currentTaskNum = num;
+        }
+        continue;
+      } else {
+        tableHasMarksHeader = false;
+      }
+
+      const headerProbe = line.replace(/^#{1,6}\s+/, '').trim();
+      if (headerProbe.length <= 90) {
+        if (taskSectionEnterRx.test(headerProbe)) {
+          inTaskSection = true;
+          inNonTaskSection = false;
+          currentTaskNum = null;
+          continue;
+        }
+        if (nonTaskSectionEnterRx.test(headerProbe)) {
+          inTaskSection = false;
+          inNonTaskSection = true;
+          currentTaskNum = null;
+          continue;
+        }
+      }
+
+      if (/^(?:chapter|chương|week|module)\s+\d+\b/i.test(line)) {
+        currentTaskNum = null;
+        continue;
+      }
+
+      const labeledMatch = line.match(
+        /^(?:Task|Question|Part|Câu|Phần|Bài)\s+(\d{1,2})\s*[:.\-–—\)]\s*(.{6,})$/i
+      );
+      if (labeledMatch && !inNonTaskSection) {
+        const num = Number(labeledMatch[1]);
+        const rest = labeledMatch[2].trim();
+        const markMatch = rest.match(
+          /\b(\d{1,3}(?:\.\d+)?)\s*(?:marks?|points?|pts|%)\b/i
+        );
+        const marks = markMatch ? Number(markMatch[1]) : undefined;
+        const cloMatch = rest.match(
+          /\b((?:CLO|LO)\d+(?:\s*[,;&/]\s*(?:CLO|LO)\d+)*)/i
+        );
+        upsertTask(num, rest, marks, cloMatch ? cloMatch[1] : undefined);
+        currentTaskNum = num;
+        continue;
+      }
+
+      const numberedMatch = line.match(/^(\d{1,2})[.)]\s+([A-ZÀ-Ỹ].{8,})$/);
+      if (numberedMatch && !inNonTaskSection) {
+        const num = Number(numberedMatch[1]);
+        const rest = numberedMatch[2].trim();
+        const markMatch = rest.match(
+          /\b(\d{1,3}(?:\.\d+)?)\s*(?:marks?|points?|pts|%)\b/i
+        );
+        const wordCue = /\b\d{3,4}\s*words?\b/i.test(rest);
+        const hasCommandVerb = commandVerbStartRx.test(rest);
+        if (
+          inTaskSection ||
+          Boolean(markMatch) ||
+          wordCue ||
+          (hasCommandVerb && rest.length >= 20)
+        ) {
+          const marks = markMatch ? Number(markMatch[1]) : undefined;
+          const cloMatch = rest.match(
+            /\b((?:CLO|LO)\d+(?:\s*[,;&/]\s*(?:CLO|LO)\d+)*)/i
+          );
+          upsertTask(num, rest, marks, cloMatch ? cloMatch[1] : undefined);
+          currentTaskNum = num;
+          continue;
+        }
+      }
+
+      if (currentTaskNum !== null && /^[-*•]\s+/.test(line)) {
+        const bulletText = line.replace(/^[-*•]\s+/, '').trim();
+        if (bulletText.length >= 8) {
+          upsertTask(
+            currentTaskNum,
+            `Task ${currentTaskNum}`,
+            undefined,
+            bulletText
+          );
+        }
+      }
+    }
+  }
+
+  let tasks = Array.from(tasksMap.values()).sort((a, b) => a.number - b.number);
+  if (tasks.length === 1 && tasks[0].number > 2 && tasks[0].marks === undefined) {
+    tasks = [];
+  }
+
+  // 3. Required Tables / Matrices
+  const rawTables: string[] = [];
+  const tablePhrasePatterns: RegExp[] = [
+    /\bgoal\s+cascade\s+table(?:\s*\/\s*SMART\s+goals?\s+table)?/gi,
+    /\bgoal\s+cascade(?:\s+and\s+SMART\s+goals?)?\b/gi,
+    /\bSMART\s+goals?\s+table/gi,
+    /\bKPI\s+table(?:\s*\([^)]{1,35}\))?/gi,
+    /\b(?:\d+\s*[-–]?\s*day\s+)?action[\s-]+plan(?:\s+table)?\b/gi,
+    /\bimplementation[\s-]+plan\s+table/gi,
+    /\bSWOT(?:\s+(?:analysis|matrix|table))?\b/gi,
+    /\bPEST(?:EL|LE)(?:\s+(?:analysis|matrix|table))?\b/gi,
+    /\bPorter(?:'s)?\s+(?:5|five)\s+forces(?:\s+(?:analysis|matrix|table))?\b/gi,
+    /\bRACI(?:\s+(?:matrix|table|chart))?\b/gi,
+    /\bTOWS(?:\s+(?:matrix|table))?\b/gi,
+    /\b(?:comparison|summary|budget|timeline|risk|stakeholder|decision)\s+(?:table|matrix)\b/gi,
+    /\b(?:buyer\s+persona|customer\s+journey)\s+(?:table|map)\b/gi,
+    /\bcontent\s+calendar\b/gi,
+    /\b(?:include|present|provide|complete|build|create|design|develop|insert|prepare|submit|incorporate)\s+(?:a|an|the)?\s*([A-Za-z0-9\-\s/&]{3,48}?\b(?:table|matrix)\b(?:\s*\([^)]{2,40}\))?)/gi,
+    /\bbảng\s+(?:mục\s+tiêu\s+SMART|KPI|kế\s+hoạch\s+hành\s+động|so\s+sánh|ma\s+trận\s+SWOT|PESTEL|rủi\s+ro|ngân\s+sách|tiến\s+độ)[^\n.;,]{0,30}/gi,
+  ];
+  const tableNoiseRx =
+    /^(?:a|an|the|this|that|above|below|following|marking\s+rubric|rubric|table\s+of\s+contents|separate)\b/i;
+
+  for (const rx of tablePhrasePatterns) {
+    rx.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(combinedPrimary)) !== null) {
+      const candidate = (m[1] || m[0])
+        .replace(/\s+/g, ' ')
+        .replace(/^(?:a|an|the)\s+/i, '')
+        .trim();
+      if (
+        candidate.length < 4 ||
+        tableNoiseRx.test(candidate) ||
+        /\btable\s+of\s+contents\b/i.test(candidate) ||
+        /\b(?:rubric|marking)\s+table\b/i.test(candidate)
+      ) {
+        continue;
+      }
+      rawTables.push(candidate);
+    }
+  }
+  const kpiCountMatch = combinedPrimary.match(
+    /\b(\d+|four|five|six|three)\s+KPIs?\b/i
+  );
+  const kpiCountStr = kpiCountMatch
+    ? kpiCountMatch[1]
+        .replace(/^four$/i, '4')
+        .replace(/^five$/i, '5')
+        .replace(/^six$/i, '6')
+        .replace(/^three$/i, '3')
+    : '';
+  const canonicalizeTableLabel = (rawLabel: string): string => {
+    const clean = rawLabel.replace(/\s+/g, ' ').trim();
+    if (/\bKPIs?\b/i.test(clean)) {
+      return kpiCountStr ? `KPI table (${kpiCountStr} KPIs)` : 'KPI table';
+    }
+    if (/\b(?:goal\s+cascade|goals?\s+and\s+their\s+cascade|SMART\s+goals?\s+table)\b/i.test(clean)) {
+      return /\bSMART\s+goals?\b/i.test(combinedPrimary)
+        ? 'Goal cascade / SMART goals table'
+        : 'Goal cascade table';
+    }
+    const dayActionMatch = clean.match(/\b(\d+)\s*[-–]?\s*day\s+action[\s-]+plan\b/i);
+    if (dayActionMatch) {
+      return `${dayActionMatch[1]}-day action plan table`;
+    }
+    if (/^action[\s-]+plan(?:\s+table)?$/i.test(clean)) {
+      return 'Action plan table';
+    }
+    return clean;
+  };
+  const normalizedTables = rawTables.map(canonicalizeTableLabel);
+  const requiredTables: string[] = [];
+  for (const cand of normalizedTables) {
+    const low = cand.toLowerCase();
+    const subsumedIdx = requiredTables.findIndex((existing) => {
+      const elow = existing.toLowerCase();
+      return elow === low || elow.includes(low) || low.includes(elow);
+    });
+    if (subsumedIdx === -1) {
+      requiredTables.push(cand);
+    } else if (cand.length > requiredTables[subsumedIdx].length) {
+      requiredTables[subsumedIdx] = cand;
+    }
+  }
+
+  // 4. Word Range
+  const parseWordNum = (s: string): number => Number(s.replace(/,/g, ''));
+  const wordRange: BriefStructuralRequirements['wordRange'] = {};
+  const rangeMatch = combinedPrimary.match(
+    /\b(?:between\s+)?(\d{1,2},\d{3}|\d{3,5})\s*(?:to|[-–—]|and)\s*(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  );
+  if (rangeMatch) {
+    const n1 = parseWordNum(rangeMatch[1]);
+    const n2 = parseWordNum(rangeMatch[2]);
+    if (n1 >= 250 && n2 >= n1) {
+      wordRange.min = n1;
+      wordRange.max = n2;
+    }
+  }
+  const approxMatch = combinedPrimary.match(
+    /\b(?:approx(?:\.|imately)?|around|about|roughly|target(?:ing)?|word\s+count\s*[:\-–]?|length\s*[:\-–]?)\s*(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  );
+  if (approxMatch) {
+    const n = parseWordNum(approxMatch[1]);
+    if (n >= 250) wordRange.approx = n;
+  }
+  const maxMatch = combinedPrimary.match(
+    /\b(?:no\s+more\s+than|max(?:imum)?(?:\s+of)?|up\s+to|not\s+exceed(?:ing)?|at\s+most|tối\s+đa)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  );
+  if (maxMatch) {
+    const n = parseWordNum(maxMatch[1]);
+    if (n >= 250) wordRange.max = n;
+  }
+  const minMatch = combinedPrimary.match(
+    /\b(?:at\s+least|min(?:imum)?(?:\s+of)?|no\s+less\s+than|tối\s+thiểu)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  );
+  if (minMatch) {
+    const n = parseWordNum(minMatch[1]);
+    if (n >= 250) wordRange.min = n;
+  }
+
+  // 5. Style, Application & Fictional-Case Constraints
+  const styleConstraints: string[] = [];
+  const seenStyle = new Set<string>();
+  const styleRuleMatchers: RegExp[] = [
+    /\b(?:simple,?\s*clear\s+english|plain\s+english|short\s+headings?|follow\s+(?:the\s+)?(?:\d+|five|four|three|all)?\s*tasks?|begin\s+with\s+a\s+(?:two|three|brief|short)[\s-]*(?:or[\s-]+three[\s-]*)?sentence\s+introduction)\b/i,
+    /\b(?:apply\s+(?:the\s+)?theory|do\s+not\s+write\s+a\s+(?:dictionary|textbook)|not\s+(?:just|merely)\s+(?:define|list)|make\s+everything\s+practical)\b/i,
+    /\b(?:label\s+(?:any\s+)?(?:added\s+)?(?:details|targets|assumptions)|labelled\s+as\s+assumptions?|as\s+assumptions?|no\s+invented\s+(?:interviews?|records?|sales\s+figures?)|do\s+not\s+invent\s+(?:real\s+)?(?:interviews?|records?|sales\s+figures?|data)|distinguish\s+facts\s+from\s+assumptions?)\b/i,
+    /\b(?:include\s+(?:the\s+)?(?:required\s+)?(?:tables?|goal\s+cascade)|rather\s+than\s+(?:a\s+)?separate\s+portfolio|single\s+(?:word|pdf)\s+document)\b/i,
+  ];
+  const candidateSentences = combinedPrimary
+    .split(/\r?\n+|(?<=[.!?])\s+/)
+    .map((s) =>
+      s
+        .replace(/^[|\-*•\d.)\s]+/, '')
+        .replace(/\s*\|\s*$/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((s) => s.length >= 18 && s.length <= 240);
+
+  for (const sent of candidateSentences) {
+    if (styleRuleMatchers.some((rx) => rx.test(sent))) {
+      const key = sent.toLowerCase().slice(0, 80);
+      if (!seenStyle.has(key)) {
+        seenStyle.add(key);
+        styleConstraints.push(sent);
+        if (styleConstraints.length >= 10) break;
+      }
+    }
+  }
+
+  // 6. Fictional Entity Names (to strip from Crossref queries)
+  const fictionalEntityNames: string[] = [];
+  const seenEntities = new Set<string>();
+  const addFictionalEntity = (rawName: string) => {
+    const clean = rawName
+      .replace(/^(?:the|a|an|at|for|of)\s+/i, '')
+      .replace(/['’]s\b/g, '')
+      .replace(/[.,:;!?()]+$/g, '')
+      .trim();
+    if (
+      clean.length < 4 ||
+      /^(?:Case|Study|Company|Firm|Organization|Organisation|Business|Group|Retail|Section|Task|Part|Scenario)$/i.test(
+        clean
+      )
+    ) {
+      return;
+    }
+    const low = clean.toLowerCase();
+    if (!seenEntities.has(low)) {
+      seenEntities.add(low);
+      fictionalEntityNames.push(clean);
+    }
+    const firstWord = clean.split(/\s+/)[0] || '';
+    const isDistinctiveBrand =
+      firstWord.length >= 5 &&
+      (/[A-Z][a-z]+[A-Z]/.test(firstWord) ||
+        !/^(?:Global|Modern|Metro|Pacific|Asian|Bright|Smart|Green|Fresh|First|Prime|Royal|Grand|National|United)$/i.test(
+          firstWord
+        ));
+    if (isDistinctiveBrand && !seenEntities.has(firstWord.toLowerCase())) {
+      seenEntities.add(firstWord.toLowerCase());
+      fictionalEntityNames.push(firstWord);
+    }
+  };
+
+  const fictionalPatterns: RegExp[] = [
+    /\b([A-Z][A-Za-z0-9&'’\-]+(?:[ \t]+[A-Z][A-Za-z0-9&'’\-]+){0,4})[ \t]+(?:is|are)[ \t]+(?:a[ \t]+)?fictional\b/g,
+    /\b[Cc]ase[ \t]+[Ss]tudy[ \t]*[:\-–][ \t]*(?:[^:\n]{0,60}?\bat[ \t]+)?([A-Z][A-Za-z0-9&'’\-]+(?:[ \t]+[A-Z][A-Za-z0-9&'’\-]+){0,4})/g,
+    /\b[Ff]ictional[ \t]+(?:[Cc]ompany|[Ff]irm|[Bb]usiness|[Oo]rgani[sz]ation|[Rr]etailer|[Ee]nterprise|[Bb]rand|[Ss]tartup)[ \t]+(?:(?:named|called)[ \t]+)?([A-Z][A-Za-z0-9&'’\-]+(?:[ \t]+[A-Z][A-Za-z0-9&'’\-]+){0,4})/g,
+    /\b[Ss]cenario[ \t]*[:\-–][ \t]*([A-Z][A-Za-z0-9&'’\-]+(?:[ \t]+[A-Z][A-Za-z0-9&'’\-]+){0,4})/g,
+  ];
+  for (const rx of fictionalPatterns) {
+    rx.lastIndex = 0;
+    let em: RegExpExecArray | null;
+    while ((em = rx.exec(combinedPrimary)) !== null) {
+      if (em[1]) addFictionalEntity(em[1]);
+    }
+  }
+
+  // 7. Optional Explicit Assignment Title
+  let assignmentTitle: string | undefined;
+  const tableTitleMatch = combinedPrimary.match(
+    /^\|\s*(?:Assignment\s+Title|Assessment\s+Title|Course\s+Assignment|Topic|Đề\s+tài)\s*\|\s*([^|\n]{6,180})\s*\|?$/im
+  );
+  const titleMatch = combinedPrimary.match(
+    /^(?:Assignment\s+Title|Assessment\s+Title|Final\s+Assignment|Topic|Title|Đề\s+tài)\s*[:\-–]\s*([^\n]{6,180})$/im
+  );
+  const rawTitleCandidate = tableTitleMatch?.[1] || titleMatch?.[1];
+  if (rawTitleCandidate) {
+    assignmentTitle = rawTitleCandidate
+      .replace(/^(?:Final|Midterm)?\s*Assignment\s*[:\-–]\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else {
+    const caseTitleMatch = combinedPrimary.match(
+      /^Case\s+[Ss]tudy\s*[:\-–]\s*([^\n]{6,180})$/im
+    );
+    if (caseTitleMatch?.[1]) {
+      assignmentTitle = caseTitleMatch[1].replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  return {
+    tasks,
+    requiredTables,
+    wordRange,
+    styleConstraints,
+    recommendedResources,
+    fictionalEntityNames,
+    ...(assignmentTitle ? { assignmentTitle } : {}),
+  };
+}
+
+const GENERIC_FALLBACK_BODY_TITLES = [
+  '1. introduction',
+  '2. critical analysis & literature synthesis',
+  '3. empirical evaluation & applied discussion',
+  '4. conclusion',
+];
+
+export function isGenericFallbackOutline(
+  outline: WriterOutlineSection[]
+): boolean {
+  if (!Array.isArray(outline) || outline.length === 0) return true;
+  const bodyTitles = outline
+    .filter((sec) => !isReferencesSectionTitle(sec.title))
+    .map((sec) => sec.title.toLowerCase().replace(/\s+/g, ' ').trim());
+  if (bodyTitles.length !== GENERIC_FALLBACK_BODY_TITLES.length) {
+    return false;
+  }
+  return bodyTitles.every(
+    (title, idx) => title === GENERIC_FALLBACK_BODY_TITLES[idx]
+  );
+}
+
+function stripFictionalEntitiesFromSearchQuery(
+  rawQuery: string,
+  fictionalEntityNames: string[]
+): string {
+  let out = rawQuery || '';
+  const sorted = [...fictionalEntityNames].sort((a, b) => b.length - a.length);
+  for (const entity of sorted) {
+    const esc = entity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`\\b${esc}\\b`, 'gi'), ' ');
+  }
+  out = out
+    .replace(
+      /\b(?:final\s+assignment|assignment\s+brief|final\s+exam(?:ination)?\s+paper|case\s+study|assessment\s+\d*|module\s+assessment|at)\b\s*[:\-–]?/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return out;
+}
+
 /**
  * Queries Crossref REST API in parallel with Perplexity to build a 100% real,
  * complete scholarly bibliography pack ([S1]..[S12]) containing ONLY peer-reviewed
@@ -775,9 +1600,25 @@ async function fetchVerifiedCrossrefDossier(
   session: WriterSession,
   signal?: AbortSignal
 ): Promise<string> {
-  const coreTopic = (session.topic || session.title || '').trim();
+  const briefReqs = extractBriefStructuralRequirements(session);
+  const rawTopic = (session.topic || session.title || '').trim();
+  const coreTopic = stripFictionalEntitiesFromSearchQuery(
+    rawTopic,
+    briefReqs.fictionalEntityNames
+  );
   const coreSubject = (session.subject || '').trim();
-  const query = `${coreTopic} ${coreSubject}`.trim().slice(0, 220);
+  const taskFallbackKeywords =
+    coreTopic.split(/\s+/).filter((w) => w.length >= 4).length < 3 &&
+    briefReqs.tasks.length > 0
+      ? briefReqs.tasks.map((t) => cleanBriefTaskTitle(t.title)).join(' ')
+      : '';
+  const query = stripFictionalEntitiesFromSearchQuery(
+    `${coreSubject} ${coreTopic} ${taskFallbackKeywords}`,
+    briefReqs.fictionalEntityNames
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
   if (!query) return '';
 
   const rotation = Math.max(0, session.sourceRotationCount || 0);
@@ -1101,62 +1942,432 @@ export function clearCachedBriefAssets(): void {
   }
 }
 
+const CONTEXT_STOP_WORDS = new Set([
+  'that', 'this', 'with', 'from', 'they', 'them', 'their', 'there', 'these', 'those',
+  'have', 'been', 'were', 'being', 'which', 'what', 'when', 'where', 'while', 'about',
+  'into', 'over', 'after', 'before', 'between', 'under', 'through', 'during', 'without',
+  'within', 'against', 'among', 'study', 'studies', 'research', 'article', 'paper',
+  'review', 'analysis', 'findings', 'results', 'using', 'based', 'approach', 'method',
+  'methods', 'journal', 'international', 'university', 'press', 'also', 'more', 'most',
+  'such', 'than', 'only', 'other', 'some', 'many', 'much', 'very', 'however', 'therefore',
+  'của', 'trong', 'những', 'được', 'không', 'nghiên', 'cứu', 'bài', 'viết', 'phương', 'pháp',
+]);
+
 /**
- * Condenses oversized context/rubric files for body section API calls so we don't re-send
- * 20KB+ raw text on every single section while keeping 100% of headings, rubric weights & rules.
+ * Order-preserving slice at paragraph/line boundaries so document structure and
+ * table rows NEVER get scrambled out of original order.
  */
-function condenseContextForPrompt(raw: string, maxChars: number): string {
+function orderPreservingSlice(raw: string, maxChars: number): string {
   const clean = (raw || '').trim();
   if (clean.length <= maxChars) return clean;
-  const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const priorityLines: string[] = [];
-  const normalLines: string[] = [];
-  for (const line of lines) {
-    const isPriority =
-      /^#{1,6}\s+/.test(line) ||
-      /^(?:\d+[.)]|[-*•])\s+/.test(line) ||
-      /\b(?:rubric|criterion|criteria|weight|percent|%|word|citation|apa|harvard|mla|required|must|should|deadline|mark|grade|points)\b/i.test(
-        line
-      );
-    if (isPriority) {
-      priorityLines.push(line);
+  const sliced = clean.slice(0, maxChars);
+  const lastDoubleNl = sliced.lastIndexOf('\n\n');
+  if (lastDoubleNl > maxChars * 0.65) {
+    return `${sliced.slice(0, lastDoubleNl).trim()}\n[...Rút gọn phần cuối theo giới hạn ngữ cảnh...]`;
+  }
+  const lastNl = sliced.lastIndexOf('\n');
+  if (lastNl > maxChars * 0.75) {
+    return `${sliced.slice(0, lastNl).trim()}\n[...Rút gọn phần cuối theo giới hạn ngữ cảnh...]`;
+  }
+  return `${sliced.trim()}\n[...Rút gọn phần cuối theo giới hạn ngữ cảnh...]`;
+}
+
+function deduplicateVerbatimBlocksPreservingOrder(
+  raw: string,
+  maxChars: number
+): string {
+  const clean = (raw || '').trim();
+  if (clean.length <= maxChars) return clean;
+  const blocks = clean.split(/\r?\n\s*\r?\n+/);
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const blk of blocks) {
+    const trimmed = blk.trim();
+    if (!trimmed) continue;
+    const norm = trimmed.replace(/\s+/g, ' ').toLowerCase();
+    if (norm.length >= 60) {
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+    }
+    kept.push(trimmed);
+  }
+  return orderPreservingSlice(kept.join('\n\n'), maxChars);
+}
+
+interface ParsedReferenceChapter {
+  index: number;
+  title: string;
+  body: string;
+}
+
+function splitCourseReferenceChapters(content: string): {
+  preamble: string;
+  chapters: ParsedReferenceChapter[];
+} {
+  const lines = (content || '').split(/\r?\n/);
+  const chapterHeaderRx =
+    /^(?:#{1,4}\s+)?((?:Chapter|Chương|Week|Unit|Module)\s+\d{1,2}\b[^\n]*)$/i;
+  const preambleLines: string[] = [];
+  const chapters: ParsedReferenceChapter[] = [];
+  let current: { title: string; lines: string[] } | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const isTocDotted = /\.\.{3,}\s*\d+\s*$/.test(line);
+    const hm = !isTocDotted ? line.match(chapterHeaderRx) : null;
+    if (hm) {
+      if (current) {
+        chapters.push({
+          index: chapters.length,
+          title: current.title,
+          body: current.lines.join('\n').trim(),
+        });
+      }
+      let fullTitle = hm[1].replace(/^#+\s*/, '').trim();
+      if (/^(?:Chapter|Chương|Week|Unit|Module)\s+\d{1,2}$/i.test(fullTitle)) {
+        const nextLine = (lines[i + 1] || '').trim();
+        if (
+          nextLine &&
+          nextLine.length <= 95 &&
+          !/^[|\-*•]/.test(nextLine) &&
+          !chapterHeaderRx.test(nextLine)
+        ) {
+          fullTitle = `${fullTitle}: ${nextLine}`;
+          i += 1;
+        }
+      }
+      current = { title: fullTitle, lines: [] };
+      continue;
+    }
+    if (current) {
+      current.lines.push(lines[i]);
     } else {
-      normalLines.push(line);
+      preambleLines.push(lines[i]);
     }
   }
-  const combined = [...priorityLines, ...normalLines].join('\n');
-  if (combined.length <= maxChars) return combined;
-  return `${combined.slice(0, maxChars)}\n[...Rút gọn từ bản cache tài liệu để tiết kiệm token...]`;
+  if (current) {
+    chapters.push({
+      index: chapters.length,
+      title: current.title,
+      body: current.lines.join('\n').trim(),
+    });
+  }
+
+  return {
+    preamble: preambleLines.join('\n').trim(),
+    chapters,
+  };
+}
+
+function extractCompactChapterConceptMap(
+  chapters: ParsedReferenceChapter[],
+  maxChars: number
+): string {
+  const out: string[] = [];
+  let used = 0;
+  for (const ch of chapters) {
+    const lines = ch.body
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const topicLines: string[] = [];
+    for (const l of lines) {
+      if (
+        /^(?:find\s+a\s+topic|learning\s+objectives?|key\s+(?:concepts?|terms?|topics?)|\d+\.\d+\s+|[-*•]\s+)/i.test(
+          l
+        )
+      ) {
+        topicLines.push(l.slice(0, 160));
+      } else if (l.startsWith('|') && l.includes('|')) {
+        const cells = l
+          .split('|')
+          .map((c) => c.trim())
+          .filter(Boolean);
+        if (cells.length >= 1 && cells[0].length >= 3 && !/^-+$/.test(cells[0])) {
+          topicLines.push(
+            cells.length >= 2
+              ? `- ${cells[0].slice(0, 55)}: ${cells[1].slice(0, 95)}`
+              : `- ${cells[0].slice(0, 120)}`
+          );
+        }
+      }
+      if (topicLines.length >= 10) break;
+    }
+    if (topicLines.length === 0) {
+      topicLines.push(...lines.slice(0, 3).map((l) => l.slice(0, 150)));
+    }
+    const block = `** ${ch.title} **\n${topicLines.join('\n')}`;
+    if (used + block.length > maxChars) {
+      if (used < maxChars - 120) {
+        out.push(orderPreservingSlice(block, maxChars - used));
+      }
+      break;
+    }
+    out.push(block);
+    used += block.length + 2;
+  }
+  return out.join('\n\n');
+}
+
+function extractSectionCueKeywords(cue: string): string[] {
+  const tokens = (cue || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !CONTEXT_STOP_WORDS.has(w));
+  return Array.from(new Set(tokens));
+}
+
+function scoreChapterForSectionCue(
+  ch: ParsedReferenceChapter,
+  cueKeywords: string[]
+): number {
+  if (cueKeywords.length === 0) return 0;
+  const titleLower = ch.title.toLowerCase();
+  const bodyLower = ch.body.toLowerCase();
+  let score = 0;
+
+  for (const kw of cueKeywords) {
+    const stem = kw.length >= 6 ? kw.slice(0, 5) : kw;
+    const stemRx = new RegExp(`\\b${stem}[a-z0-9]*`, 'g');
+    const titleHit = titleLower.includes(kw) || stemRx.test(titleLower);
+    stemRx.lastIndex = 0;
+    const bodyMatches = bodyLower.match(stemRx);
+    const bodyCount = bodyMatches ? bodyMatches.length : 0;
+
+    if (titleHit) score += 5;
+    if (bodyCount > 0) {
+      score += 2 + Math.min(3, bodyCount * 0.35);
+    }
+  }
+  return score;
+}
+
+export function buildPrioritizedContextBlock(
+  session: WriterSession,
+  mode: 'outline' | 'body',
+  currentSectionCue?: string
+): string {
+  const files = session.contextFiles || [];
+  if (files.length === 0) return '';
+
+  const primaryFiles: SessionContextFile[] = [];
+  const multiChapterFiles: SessionContextFile[] = [];
+  const longSupplementaryFiles: SessionContextFile[] = [];
+
+  for (const cf of files) {
+    if (!cf.content?.trim()) continue;
+    if (isMultiChapterCourseReferenceFile(cf)) {
+      multiChapterFiles.push(cf);
+    } else if (
+      PRIMARY_BRIEF_FILE_RX.test(`${cf.name}\n${cf.content.slice(0, 4000)}`) ||
+      cf.content.length <= 14_000
+    ) {
+      primaryFiles.push(cf);
+    } else {
+      longSupplementaryFiles.push(cf);
+    }
+  }
+
+  const parts: string[] = [];
+
+  if (primaryFiles.length > 0) {
+    const PRIMARY_BUDGET = 24_000;
+    const rawTotal = primaryFiles.reduce((s, f) => s + f.content.length, 0);
+    const perFileCap =
+      rawTotal <= PRIMARY_BUDGET
+        ? PRIMARY_BUDGET
+        : Math.max(6_000, Math.floor(PRIMARY_BUDGET / primaryFiles.length));
+
+    const briefChunks = primaryFiles.map((cf, idx) => {
+      const body =
+        rawTotal <= PRIMARY_BUDGET
+          ? cf.content.trim()
+          : deduplicateVerbatimBlocksPreservingOrder(cf.content, perFileCap);
+      return `--- [PRIMARY BRIEF / RUBRIC FILE #${idx + 1}: ${cf.name}] ---\n${body}`;
+    });
+    parts.push(
+      `=== UPLOADED ASSIGNMENT BRIEF, CASE & MARKING RUBRIC (EXACT DOCUMENT ORDER) ===\n${briefChunks.join('\n\n')}`
+    );
+  }
+
+  if (multiChapterFiles.length > 0) {
+    const READING_BUDGET = mode === 'outline' ? 8_500 : 18_000;
+    const cueKeywords = extractSectionCueKeywords(
+      `${currentSectionCue || ''} ${mode === 'body' ? '' : session.topic || ''}`
+    );
+
+    const pooledChapters: Array<ParsedReferenceChapter & { sourceFileName: string }> = [];
+    const fallbackUnchaptered: SessionContextFile[] = [];
+    const preambleParts: string[] = [];
+
+    for (const cf of multiChapterFiles) {
+      const { preamble, chapters } = splitCourseReferenceChapters(cf.content);
+      if (chapters.length === 0) {
+        fallbackUnchaptered.push(cf);
+        continue;
+      }
+      if (preamble && preambleParts.length === 0) {
+        preambleParts.push(orderPreservingSlice(preamble, 900));
+      }
+      for (const ch of chapters) {
+        pooledChapters.push({
+          ...ch,
+          index: pooledChapters.length,
+          sourceFileName: cf.name,
+        });
+      }
+    }
+
+    const bankBlocks: string[] = [];
+    if (pooledChapters.length > 0) {
+      const fileLabel =
+        multiChapterFiles.length === 1
+          ? multiChapterFiles[0].name
+          : `${multiChapterFiles.length} course files (${pooledChapters.length} chapters)`;
+
+      if (mode === 'outline') {
+        const preambleSnippet = preambleParts[0] ? `${preambleParts[0]}\n\n` : '';
+        const mapText = extractCompactChapterConceptMap(
+          pooledChapters,
+          Math.max(2_400, READING_BUDGET - preambleSnippet.length)
+        );
+        bankBlocks.push(
+          `--- [COURSE CONCEPT MAP: ${fileLabel}] ---\n${preambleSnippet}${mapText}`
+        );
+      } else {
+        const chapterIndexLine = `Available Chapters (${pooledChapters.length}): ${pooledChapters.map((c) => c.title).join(' | ')}`;
+        const scored = pooledChapters.map((ch) => ({
+          ch,
+          score: scoreChapterForSectionCue(ch, cueKeywords),
+        }));
+        const topPicked =
+          cueKeywords.length > 0 && scored.some((s) => s.score > 0)
+            ? [...scored]
+                .sort((a, b) => b.score - a.score || a.ch.index - b.ch.index)
+                .slice(0, 3)
+                .map((s) => s.ch)
+            : pooledChapters.slice(0, 3);
+        topPicked.sort((a, b) => a.index - b.index);
+
+        const perChapterCap = Math.max(
+          4_000,
+          Math.floor((READING_BUDGET - 600) / Math.max(1, topPicked.length))
+        );
+        const chapterTexts = topPicked.map(
+          (ch) =>
+            `### ${ch.title} [${ch.sourceFileName}]\n${orderPreservingSlice(ch.body, perChapterCap)}`
+        );
+        bankBlocks.push(
+          `--- [COURSE CONCEPTS FOR CURRENT SECTION: ${fileLabel}] ---\n${chapterIndexLine}\n\n${chapterTexts.join('\n\n')}`
+        );
+      }
+    }
+
+    if (fallbackUnchaptered.length > 0) {
+      const fallbackCap = Math.max(
+        2_500,
+        Math.floor(6_000 / fallbackUnchaptered.length)
+      );
+      fallbackUnchaptered.forEach((cf, idx) => {
+        bankBlocks.push(
+          `--- [COURSE REFERENCE #${idx + 1}: ${cf.name}] ---\n${orderPreservingSlice(cf.content, fallbackCap)}`
+        );
+      });
+    }
+
+    if (bankBlocks.length > 0) {
+      parts.push(
+        `=== COURSE CONCEPT REFERENCE BANK (PRIORITIZE THESE CONCEPTS & RECOMMENDED TEXTBOOKS) ===\n${bankBlocks.join('\n\n')}`
+      );
+    }
+  }
+
+  if (longSupplementaryFiles.length > 0) {
+    const SUPP_BUDGET = mode === 'outline' ? 6_000 : 10_000;
+    const perSuppCap = Math.max(
+      3_000,
+      Math.floor(SUPP_BUDGET / longSupplementaryFiles.length)
+    );
+    const suppChunks = longSupplementaryFiles.map(
+      (cf, idx) =>
+        `--- [SUPPLEMENTARY CONTEXT #${idx + 1}: ${cf.name}] ---\n${orderPreservingSlice(cf.content, perSuppCap)}`
+    );
+    parts.push(suppChunks.join('\n\n'));
+  }
+
+  return parts.length > 0 ? `\n\n${parts.join('\n\n')}` : '';
 }
 
 export function buildSkillsAndContextSystemPrompt(
   session: WriterSession,
   skills: SkillDocument[],
-  mode: 'outline' | 'body' = 'body'
+  mode: 'outline' | 'body' = 'body',
+  currentSectionCue?: string
 ): string {
+  const briefReqs = extractBriefStructuralRequirements(session);
   const activeSkills = skills.filter((s) => s.enabled && s.content.trim());
-  const skillCharCap = mode === 'outline' ? 15000 : 10000;
+  const skillCharCap = mode === 'outline' ? 9_000 : 7_500;
   const skillBlock =
     activeSkills.length > 0
       ? activeSkills
           .map(
             (s, idx) =>
-              `--- [SKILL #${idx + 1}: ${s.name} (${s.fileName})] ---\n${condenseContextForPrompt(s.content, skillCharCap)}`
+              `--- [SKILL #${idx + 1}: ${s.name} (${s.fileName})] ---\n${orderPreservingSlice(s.content, skillCharCap)}`
           )
           .join('\n\n')
       : 'Use high-distinction academic writing standards.';
 
-  const contextCharCap = mode === 'outline' ? 75000 : 65000;
-  const contextBlock =
-    session.contextFiles.length > 0
-      ? '\n\n=== UPLOADED ASSIGNMENT, GUIDELINES & RUBRIC CONTEXT ===\n' +
-        session.contextFiles
-          .map(
-            (cf, idx) =>
-              `--- [CONTEXT FILE #${idx + 1}: ${cf.name}] ---\n${condenseContextForPrompt(cf.content, contextCharCap)}`
-          )
-          .join('\n\n')
+  const checklistLines: string[] = [];
+  if (briefReqs.tasks.length > 0) {
+    checklistLines.push(
+      `REQUIRED TASKS & MARK WEIGHTS (${briefReqs.tasks.length} tasks):`,
+      ...briefReqs.tasks.map((t) => {
+        const markLabel = t.marks !== undefined ? ` (${t.marks} marks)` : '';
+        const detailHint =
+          t.details.length > 0 ? ` — ${t.details.slice(0, 2).join('; ')}` : '';
+        return `- Task ${t.number}: ${t.title}${markLabel}${detailHint}`;
+      })
+    );
+  }
+  if (briefReqs.requiredTables.length > 0) {
+    checklistLines.push(
+      `MANDATORY TABLES / MATRICES INSIDE PAPER: ${briefReqs.requiredTables.join(' | ')}`
+    );
+  }
+  if (
+    briefReqs.wordRange.min ||
+    briefReqs.wordRange.max ||
+    briefReqs.wordRange.approx
+  ) {
+    const parts: string[] = [];
+    if (briefReqs.wordRange.approx) parts.push(`approx. ${briefReqs.wordRange.approx}`);
+    if (briefReqs.wordRange.min) parts.push(`min ${briefReqs.wordRange.min}`);
+    if (briefReqs.wordRange.max) parts.push(`max ${briefReqs.wordRange.max}`);
+    checklistLines.push(`WORD COUNT LIMITS: ${parts.join(', ')} words`);
+  }
+  if (briefReqs.styleConstraints.length > 0) {
+    checklistLines.push(
+      'BRIEF STYLE, HEADING & INTEGRITY DIRECTIVES (OVERRIDE GENERIC PROSE DEFAULTS):',
+      ...briefReqs.styleConstraints.map((c) => `- ${c}`)
+    );
+  }
+  if (briefReqs.fictionalEntityNames.length > 0) {
+    checklistLines.push(
+      `FICTIONAL CASE ASSUMPTION LOCK (${briefReqs.fictionalEntityNames[0]}): The case organization is fictional. Apply theory directly to its scenario; NEVER invent fake employee interviews, internal company records, or historical sales figures. Label any realistic added operational details or numeric targets explicitly as "(Assumption: ...)" or "Assumed target".`
+    );
+  }
+  const briefChecklistBlock =
+    checklistLines.length > 0
+      ? `=== NON-NEGOTIABLE BRIEF CHECKLIST (EXTRACTED FROM UPLOADED BRIEF) ===\n${checklistLines.join('\n')}\n\n`
       : '';
+
+  const contextBlock = buildPrioritizedContextBlock(
+    session,
+    mode,
+    currentSectionCue
+  );
 
   const attachedImages = session.contextImages || [];
   const contextImagesBlock =
@@ -1177,17 +2388,31 @@ ${attachedImages
   .join('\n')}`
       : '';
 
+  const courseResourcesBlock =
+    briefReqs.recommendedResources.length > 0
+      ? `\n\n=== PRIMARY COURSE TEXTBOOKS & RECOMMENDED RESOURCES (CITE THESE FIRST BEFORE SECONDARY WEB ARTICLES) ===
+PRIORITY CITATION RULE: Always ground core definitions, models, and frameworks FIRST in the module's Recommended Resources (${briefReqs.recommendedResources
+          .map((r) => r.inText)
+          .join(', ')}) and uploaded Course Concept References before using secondary Crossref journal articles [S1]..[SN]. Copy these exact author names & years:
+${briefReqs.recommendedResources
+  .map(
+    (r, idx) =>
+      `[C${idx + 1}] In-Text: ${r.inText}\n    Full Reference: ${r.fullRef}`
+  )
+  .join('\n')}`
+      : '';
+
   const compactSources = compactResearchedSourcesForPrompt(
     session.researchedSources || '',
     mode
   );
 
   const researchedSourcesBlock = compactSources
-    ? `\n\n=== VERIFIED REAL-TIME ACADEMIC & WEB SOURCES (CROSSREF + PERPLEXITY) ===
+    ? `\n\n=== SECONDARY VERIFIED REAL-TIME ACADEMIC & WEB SOURCES (CROSSREF + PERPLEXITY) ===
 STRICT CLOSED-BOOK CITATION & DATA LOCK (ZERO EXCEPTIONS):
-1. ONLY cite sources with COMPLETE bibliographic metadata (Author(s), Year, Title, Venue) from [S1]..[SN] below, attached Context Files, or complete Perplexity entries with an explicit Author + Year.
+1. ONLY cite sources with COMPLETE bibliographic metadata (Author(s), Year, Title, Venue) from [C1]..[CN] above, [S1]..[SN] below, attached Context Files, or complete Perplexity entries with an explicit Author + Year.
 2. NEVER invent/recall citations from memory. NEVER cite an article title, journal name, or journal acronym (e.g., NEVER "(Enhancing EFL..., 2026)" or "JELS (2024)") or single-letter surname (e.g., NEVER "R (2018)") as an author! If a Perplexity snippet lacks a real person/institution author AND venue, DO NOT cite it AND DO NOT copy specific quantitative numbers/scores from it.
-3. Copy exact author surname spelling and year from [S1]..[SN] (zero typos like Emyliani vs Emyliana; 100% 1-to-1 with References).
+3. Copy exact author surname spelling and year from [C1]..[CN] and [S1]..[SN] (100% 1-to-1 with References).
 4. Secondary citations (indirect scholars cited inside a reviewed paper): ALWAYS keep ", as cited in [PrimaryAuthor, Year]" on EVERY mention across ALL sections (even 2nd/3rd mentions). NEVER omit "as cited in" later, and NEVER add secondary sources to References.
 5. NEVER guess DOIs, page ranges, or thesis degrees not supported by the sources/files.
 ${compactSources}`
@@ -1219,9 +2444,10 @@ ${compactSources}`
   );
 
   return `You are an elite Academic Researcher & University Writing Specialist assisting inside an academic research & drafting studio.
+IMPORTANT PRIORITY RULE: Whenever the Assignment Brief / Uploaded Rubric specifies language register (e.g., "simple, clear English"), heading style (e.g., "short headings that follow the tasks"), applied focus ("do not write a dictionary answer"), or assumption rules, those Brief directives ALWAYS take precedence over generic prose/skill defaults.
 
-=== ACTIVE SKILL FILES & SYSTEM INSTRUCTIONS ===
-${skillBlock}${contextBlock}${contextImagesBlock}${researchedSourcesBlock}${vietnameseRulesBlock}${cohortAntiSimilarityBlock}
+${briefChecklistBlock}=== ACTIVE SKILL FILES & SYSTEM INSTRUCTIONS ===
+${skillBlock}${contextBlock}${contextImagesBlock}${courseResourcesBlock}${researchedSourcesBlock}${vietnameseRulesBlock}${cohortAntiSimilarityBlock}
 
 === ASSIGNMENT BRIEF & FORMATTING RULES ===
 - Document Type: ${docTypeLabel}
@@ -1237,6 +2463,193 @@ ${session.instructions || 'Follow standard scholarly structure for this topic.'}
 ${session.rubricNotes || 'High distinction academic rigor, critical synthesis, and accurate citations.'}`;
 }
 
+function formatTasksPromptDigest(briefReqs: BriefStructuralRequirements): string {
+  if (briefReqs.tasks.length === 0) return '';
+  const totalMarks = briefReqs.tasks.reduce(
+    (sum, t) => sum + (t.marks && t.marks > 0 ? t.marks : 0),
+    0
+  );
+  const lines = briefReqs.tasks.map((t) => {
+    const shareNote =
+      t.marks !== undefined
+        ? totalMarks > 0
+          ? ` [${t.marks} marks ≈ ${Math.round((t.marks / totalMarks) * 100)}%]`
+          : ` [${t.marks} marks]`
+        : '';
+    const detailNote =
+      t.details.length > 0 ? `\n   Details: ${t.details.slice(0, 3).join('; ')}` : '';
+    return `- Task ${t.number}: ${t.title}${shareNote}${detailNote}`;
+  });
+  const tableLine =
+    briefReqs.requiredTables.length > 0
+      ? `\nREQUIRED TABLES TO ASSIGN INTO MATCHING SECTIONS: ${briefReqs.requiredTables.join(', ')}`
+      : '';
+  return `\n\n=== EXTRACTED BRIEF TASKS (YOU MUST COVER EVERY TASK 1-FOR-1) ===\n${lines.join('\n')}${tableLine}`;
+}
+
+function validateOutlineTaskCoverage(
+  outline: WriterOutlineSection[],
+  briefReqs: BriefStructuralRequirements
+): { ok: boolean; missingTasks: string[] } {
+  if (briefReqs.tasks.length < 2) {
+    return { ok: true, missingTasks: [] };
+  }
+  const bodySections = outline.filter((s) => !isReferencesSectionTitle(s.title));
+  if (bodySections.length < briefReqs.tasks.length) {
+    const missing = briefReqs.tasks.map((t) => `Task ${t.number}: ${t.title}`);
+    return { ok: false, missingTasks: missing };
+  }
+
+  const missingTasks: string[] = [];
+  for (const task of briefReqs.tasks) {
+    const taskKeywords = extractSectionCueKeywords(
+      `${task.title} ${task.details.slice(0, 2).join(' ')}`
+    ).filter((k) => k.length >= 4);
+    const numRx = new RegExp(
+      `(?:^|\\b)(?:task|part|question|câu|phần)?\\s*${task.number}(?:\\.|\\b)`,
+      'i'
+    );
+    const covered = bodySections.some((sec) => {
+      const secText = `${sec.title}\n${sec.guidanceNotes || ''}`.toLowerCase();
+      const hasNum = numRx.test(sec.title);
+      let kwHits = 0;
+      for (const kw of taskKeywords) {
+        if (secText.includes(kw.slice(0, Math.min(kw.length, 5)))) {
+          kwHits += 1;
+        }
+      }
+      if (hasNum && (taskKeywords.length === 0 || kwHits >= 1)) return true;
+      return kwHits >= Math.min(2, Math.max(1, taskKeywords.length));
+    });
+    if (!covered) {
+      missingTasks.push(`Task ${task.number}: ${task.title}`);
+    }
+  }
+
+  return {
+    ok: missingTasks.length === 0,
+    missingTasks,
+  };
+}
+
+function attachRequiredTablesToOutline(
+  outline: WriterOutlineSection[],
+  briefReqs: BriefStructuralRequirements
+): WriterOutlineSection[] {
+  if (briefReqs.requiredTables.length === 0) return outline;
+  const cloned = outline.map((s) => ({ ...s }));
+  const bodySections = cloned.filter((s) => !isReferencesSectionTitle(s.title));
+  if (bodySections.length === 0) return cloned;
+
+  for (const reqTable of briefReqs.requiredTables) {
+    const kwList = extractSectionCueKeywords(reqTable).filter(
+      (k) => k !== 'table' && k !== 'matrix' && k !== 'bang'
+    );
+    const alreadyCovered = bodySections.some((sec) => {
+      const existingTags = (
+        sec.guidanceNotes.match(/\[REQUIRED\s+TABLE[^\]]*\]/gi) || []
+      )
+        .join(' ')
+        .toLowerCase();
+      if (!existingTags) return false;
+      return kwList.length === 0 || kwList.some((k) => existingTags.includes(k));
+    });
+    if (alreadyCovered) continue;
+
+    let bestSec = bodySections[bodySections.length - 1];
+    let bestScore = -1;
+    for (const sec of bodySections) {
+      const text = `${sec.title} ${sec.guidanceNotes}`.toLowerCase();
+      let score = 0;
+      for (const kw of kwList) {
+        if (text.includes(kw)) score += 2;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestSec = sec;
+      }
+    }
+    bestSec.guidanceNotes = `${bestSec.guidanceNotes ? `${bestSec.guidanceNotes} ` : ''}[REQUIRED TABLE: ${reqTable}]`.trim();
+  }
+  return cloned;
+}
+
+function buildDeterministicOutlineFromBrief(
+  briefReqs: BriefStructuralRequirements,
+  totalWords: number,
+  citationStyle: string,
+  writingLanguage: string
+): WriterOutlineSection[] {
+  const safeTotal =
+    Number.isFinite(totalWords) && totalWords > 0
+      ? Math.max(400, Math.round(totalWords))
+      : 2000;
+  const tasks = briefReqs.tasks;
+  const knownMarksSum = tasks.reduce(
+    (sum, t) => sum + (t.marks && t.marks > 0 ? t.marks : 0),
+    0
+  );
+  const missingMarkCount = tasks.filter((t) => !t.marks || t.marks <= 0).length;
+  const fallbackEachWeight =
+    knownMarksSum > 0 && missingMarkCount > 0
+      ? Math.max(5, Math.round((100 - knownMarksSum) / missingMarkCount))
+      : 100 / Math.max(1, tasks.length);
+
+  const weights = tasks.map((t) =>
+    t.marks && t.marks > 0 ? t.marks : fallbackEachWeight
+  );
+  const weightSum = Math.max(
+    1,
+    weights.reduce((s, w) => s + w, 0)
+  );
+
+  const baseTs = Date.now();
+  const cRefsHint =
+    briefReqs.recommendedResources.length > 0
+      ? ` Prioritize course references: ${briefReqs.recommendedResources
+          .map((r) => r.inText)
+          .join(', ')}.`
+      : '';
+
+  const sections: WriterOutlineSection[] = tasks.map((task, idx) => {
+    const words = Math.max(120, Math.round((weights[idx] / weightSum) * safeTotal));
+    const cleanTitle = cleanBriefTaskTitle(task.title).replace(/\.$/, '');
+    const shortHeading =
+      cleanTitle.length > 92 ? `${cleanTitle.slice(0, 88).trim()}...` : cleanTitle;
+    const headingTitle = /^\d+[.)]\s+/.test(shortHeading)
+      ? shortHeading
+      : `${task.number}. ${shortHeading}`;
+    const detailText =
+      task.details.length > 0 ? ` Key brief items: ${task.details.join('; ')}.` : '';
+    const markNote =
+      task.marks !== undefined ? ` (${task.marks} marks allocation)` : '';
+
+    return {
+      id: `sec_${baseTs}_${idx}`,
+      order: idx + 1,
+      title: headingTitle,
+      headingLevel: 'h1',
+      targetWords: words,
+      guidanceNotes: `Address Task ${task.number}${markNote}: ${task.title}.${detailText}${cRefsHint}`.trim(),
+      content: '',
+      status: 'idle',
+    };
+  });
+
+  const withTables = attachRequiredTablesToOutline(sections, briefReqs);
+  withTables.push({
+    id: `sec_${baseTs}_${withTables.length}`,
+    order: withTables.length + 1,
+    title: writingLanguage === 'Vietnamese' ? 'Tài liệu tham khảo' : 'References',
+    headingLevel: 'h1',
+    targetWords: 0,
+    guidanceNotes: `Complete list of all sources cited above formatted strictly in ${citationStyle} (including course recommended resources).`,
+    content: '',
+    status: 'idle',
+  });
+  return withTables;
+}
+
 export async function generateOutlineWithAi(
   session: WriterSession,
   skills: SkillDocument[],
@@ -1249,33 +2662,33 @@ export async function generateOutlineWithAi(
     skills,
     'outline'
   );
+  const briefReqs = extractBriefStructuralRequirements(session);
+  const tasksDigest = formatTasksPromptDigest(briefReqs);
   const isVi = session.writingLanguage === 'Vietnamese';
 
   const userPrompt = isVi
-    ? `Hãy đọc kỹ Đề bài, Hướng dẫn làm bài, tiêu chí Rubric, các Tài liệu/Ảnh đính kèm, tổng số từ mục tiêu (${session.targetWordCount} từ), chuẩn trích dẫn (${session.citationStyle}) và các Skill đang bật, sau đó thiết kế DÀN Ý CHI TIẾT phù hợp nhất bằng TIẾNG VIỆT.
+    ? `Hãy đọc kỹ Đề bài, Hướng dẫn làm bài, tiêu chí Rubric, các Tài liệu/Ảnh đính kèm, tổng số từ mục tiêu (${session.targetWordCount} từ), chuẩn trích dẫn (${session.citationStyle}) và các Skill đang bật, sau đó thiết kế DÀN Ý CHI TIẾT phù hợp nhất bằng TIẾNG VIỆT.${tasksDigest}
 
 YÊU CẦU BẮT BUỘC:
-1. KHÔNG áp đặt bất kỳ khuôn mẫu cấu trúc cố định nào (không tự ý ép thành Chương 1/2/3 hay Mở đầu–Thực trạng–Giải pháp nếu đề bài không yêu cầu kiểu đó). Hãy xác định đúng thể loại bài (tiểu luận, phân tích tình huống/case study, kế hoạch kinh doanh/marketing có SWOT/PESTEL/SMART, báo cáo thực tập, bài phản ánh/reflection, trả lời từng câu hỏi/Task 1–2–3, hay nghiên cứu khoa học) và xây dựng bố cục bám sát 100% hướng dẫn & trọng số Rubric của đề.
-2. Nếu đề bài hoặc tài liệu hướng dẫn đã chỉ rõ các phần/mục/câu hỏi bắt buộc, hãy giữ đúng các phần đó và phân bổ "targetWords" tỷ lệ thuận với trọng số điểm.
-3. Tổng "targetWords" của các mục thân bài (KHÔNG tính Tài liệu tham khảo) xấp xỉ ${session.targetWordCount} từ. Nếu bài cần trích dẫn học thuật, thêm mục cuối "Tài liệu tham khảo" với "targetWords": 0 (không giới hạn số từ).
-4. Trong "guidanceNotes" của mỗi mục, ghi rõ luận điểm, tiêu chí rubric cần đáp ứng. ĐẶC BIỆT: bất cứ mục nào cần lập bảng hoặc khung phân tích (SWOT, SMART, PESTEL, Porter's 5 Forces, TOWS, STP, 4Ps/7Ps, Chân dung khách hàng/Persona, Hành trình khách hàng, Lịch nội dung, Kế hoạch hành động, KPI, Ngân sách, Timeline, Bảng so sánh), BẮT BUỘC ghi rõ cụm "[REQUIRED TABLE: Tên bảng & các cột cần kẻ]" ngay trong "guidanceNotes" của mục đó! TUYỆT ĐỐI KHÔNG dùng dấu '#' hay '##' trong tiêu đề.
-5. CHỈ trả về duy nhất một mảng JSON hợp lệ (không giải thích thêm) với mỗi phần tử gồm:
-   - "title": string (tiêu đề mục phù hợp đúng bố cục của đề bài)
+1. KHÔNG áp đặt bất kỳ khuôn mẫu cấu trúc cố định nào (không tự ý ép thành Mở đầu–Thực trạng–Giải pháp hoặc Chương 1/2/3 nếu đề bài đã chia Task/Câu hỏi riêng). Nếu đề bài có danh sách các Task/Câu hỏi rõ ràng, hãy tạo mục H1 bám sát 1-đối-1 theo đúng từng Task và phân bổ "targetWords" tỷ lệ thuận với trọng số điểm.
+2. Tổng "targetWords" của các mục thân bài (KHÔNG tính Tài liệu tham khảo) xấp xỉ ${session.targetWordCount} từ. Thêm mục cuối "Tài liệu tham khảo" với "targetWords": 0.
+3. Trong "guidanceNotes" của mỗi mục, ghi rõ luận điểm, tiêu chí rubric cần đáp ứng và nguồn giáo trình cần ưu tiên. Bất cứ mục nào cần lập bảng (Goal cascade, SMART, KPI, Action plan, SWOT, PESTEL, RACI, Bảng so sánh), BẮT BUỘC ghi rõ "[REQUIRED TABLE: Tên bảng & các cột cần kẻ]" ngay trong "guidanceNotes" của mục đó! TUYỆT ĐỐI KHÔNG dùng dấu '#' hay '##' trong tiêu đề.
+4. CHỈ trả về duy nhất một mảng JSON hợp lệ (không giải thích thêm) với mỗi phần tử gồm:
+   - "title": string
    - "headingLevel": "h1" | "h2" | "h3"
    - "targetWords": number
-   - "guidanceNotes": string (luận điểm chính, tiêu chí rubric cần đáp ứng, bảng biểu/số liệu/trích dẫn cần triển khai)`
-    : `Read the Assignment Brief, Guidelines, Rubric, uploaded Context Files/Images, target total word count (${session.targetWordCount} words), citation style (${session.citationStyle}), and active Skills carefully, then design the most appropriate, publication-grade outline.
+   - "guidanceNotes": string`
+    : `Read the Assignment Brief, Guidelines, Rubric, uploaded Context Files/Images, target total word count (${session.targetWordCount} words), citation style (${session.citationStyle}), and active Skills carefully, then design the most appropriate, publication-grade outline.${tasksDigest}
 
 REQUIREMENTS:
-1. DO NOT impose any fixed or generic template (do NOT blindly force "Introduction → Literature Review → Empirical Analysis → Recommendations → Conclusion" unless the prompt actually calls for it). First identify the exact document genre and task requirements (e.g., Case Study, Business/Marketing Plan with SWOT/PESTEL/SMART, Reflective Essay, Policy Brief, Article Critique, Task/Question-by-Question Report, Technical/Lab Report, or Research Paper) and build a tailored structure that directly follows the instructions and rubric weights.
-2. If the brief or uploaded guidelines specify required sections, parts, or tasks (e.g., Part A / Task 1 / Question 1), mirror them faithfully and allocate "targetWords" proportionally to their grading weights.
-3. The sum of "targetWords" across all body sections (EXCLUDING References) should equal approximately ${session.targetWordCount} words. Include a final "References" section with "targetWords": 0 (unlimited words) whenever academic citations are expected.
-4. In "guidanceNotes" for each section, specify the exact arguments and rubric criteria. CRITICAL FOR TABLES: whenever the brief, rubric, or genre calls for a table, matrix, or framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, TOWS, STP, 4Ps/7Ps, Buyer Persona, Customer Journey, Content Calendar, Media/Action Plan, KPI, Budget, Timeline/Gantt, Risk or Comparison Matrix), you MUST write "[REQUIRED TABLE: Exact Table Name & Columns]" directly inside that section's "guidanceNotes"! DO NOT use markdown '#' or '##' hashes in headings.
-5. Return ONLY a valid JSON array (no extra commentary) where each item has:
-   - "title": string (clear heading tailored to the assignment brief)
+1. DO NOT impose any fixed or generic template (do NOT force "1. Introduction / 2. Critical Analysis & Literature Synthesis / 3. Empirical Evaluation & Applied Discussion / 4. Conclusion"). Mirror the EXACT tasks, questions, or parts requested in the brief 1-for-1 with concise, clear headings that follow the tasks and allocate "targetWords" proportionally to their mark weights!
+2. The sum of "targetWords" across all body sections (EXCLUDING References) should equal approximately ${session.targetWordCount} words. Include a final "References" section with "targetWords": 0 whenever academic citations are expected.
+3. In "guidanceNotes" for each section, specify the exact brief sub-questions, rubric criteria, and course textbook concepts to apply. CRITICAL FOR TABLES: whenever a task or rubric requires a table or matrix (e.g., Goal cascade / SMART goals table, KPI table, 90-day action plan table, SWOT, PESTEL, RACI, Comparison Matrix), you MUST write "[REQUIRED TABLE: Exact Table Name & Columns]" directly inside that section's "guidanceNotes"! DO NOT use markdown '#' or '##' hashes in headings.
+4. Return ONLY a raw JSON array (no extra prose, no commentary) where each item has:
+   - "title": string (concise heading aligned directly to the task)
    - "headingLevel": "h1" | "h2" | "h3"
    - "targetWords": number
-   - "guidanceNotes": string (detailed arguments, rubric criteria, frameworks/tables, and citation needs for this section)`;
+   - "guidanceNotes": string (brief sub-points, rubric criteria, [REQUIRED TABLE: ...], and course resource cues)`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
     dataUrl: img.dataUrl,
@@ -1289,18 +2702,302 @@ REQUIREMENTS:
     userPrompt,
     images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
     enableWebSearch,
+    maxOutputTokens: 3200,
     reasoningEffort: 'low',
     signal,
   });
 
-  return parseAiOutlineJson(rawText, session.targetWordCount, session.citationStyle);
+  const firstParsed = tryParseAiOutlineJson(
+    rawText,
+    session.targetWordCount,
+    session.citationStyle
+  );
+  const firstCoverage = firstParsed
+    ? validateOutlineTaskCoverage(firstParsed, briefReqs)
+    : {
+        ok: false,
+        missingTasks: briefReqs.tasks.map((t) => `Task ${t.number}: ${t.title}`),
+      };
+
+  const firstOk =
+    Boolean(firstParsed) &&
+    !isGenericFallbackOutline(firstParsed!) &&
+    firstCoverage.ok;
+
+  if (firstOk && firstParsed) {
+    return attachRequiredTablesToOutline(firstParsed, briefReqs);
+  }
+
+  if (!signal?.aborted) {
+    const failureReason = !firstParsed
+      ? 'Your previous response could not be parsed as a valid JSON array.'
+      : isGenericFallbackOutline(firstParsed)
+      ? 'Your previous response returned a generic boilerplate outline instead of mirroring the assignment brief tasks.'
+      : `Your previous outline missed required brief tasks: ${firstCoverage.missingTasks.join('; ')}.`;
+
+    const retryPrompt = `${failureReason}
+
+You MUST fix this right now and return ONLY a clean raw JSON array:
+[ { "title": "...", "headingLevel": "h1", "targetWords": 400, "guidanceNotes": "..." } ]
+
+MANDATORY OUTLINE STRUCTURE:${tasksDigest || `\nCover the topic "${session.topic || session.title}" thoroughly.`}
+- Total body targetWords (excluding References) MUST sum to ~${session.targetWordCount} words.
+- Every required table (${briefReqs.requiredTables.join(', ') || 'if any'}) MUST be tagged as [REQUIRED TABLE: ...] inside the corresponding section's guidanceNotes.
+- Include a final "References" section with "targetWords": 0.
+- Output ONLY the raw JSON array starting with '[' and ending with ']'. Zero prose before or after.`;
+
+    try {
+      const retryRaw = await callAiChatbot({
+        profile,
+        systemPrompt,
+        userPrompt: retryPrompt,
+        enableWebSearch: false,
+        maxOutputTokens: 3200,
+        reasoningEffort: 'low',
+        signal,
+      });
+      const retryParsed = tryParseAiOutlineJson(
+        retryRaw,
+        session.targetWordCount,
+        session.citationStyle
+      );
+      if (retryParsed && !isGenericFallbackOutline(retryParsed)) {
+        const retryCoverage = validateOutlineTaskCoverage(retryParsed, briefReqs);
+        if (retryCoverage.ok || briefReqs.tasks.length < 2) {
+          return attachRequiredTablesToOutline(retryParsed, briefReqs);
+        }
+      }
+    } catch (retryErr) {
+      if (
+        retryErr &&
+        typeof retryErr === 'object' &&
+        (retryErr as { name?: string }).name === 'AbortError'
+      ) {
+        throw retryErr;
+      }
+    }
+  }
+
+  if (briefReqs.tasks.length >= 2) {
+    return buildDeterministicOutlineFromBrief(
+      briefReqs,
+      session.targetWordCount,
+      session.citationStyle,
+      session.writingLanguage
+    );
+  }
+
+  if (firstParsed && !isGenericFallbackOutline(firstParsed)) {
+    return attachRequiredTablesToOutline(firstParsed, briefReqs);
+  }
+
+  return parseAiOutlineJson(
+    rawText,
+    session.targetWordCount,
+    session.citationStyle
+  );
 }
 
 export function isReferencesSectionTitle(title: string): boolean {
-  const normalized = (title || '').replace(/^\d+(\.\d+)*\.?\s*/, '').trim();
-  return /^(references|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)/i.test(
+  const normalized = (title || '')
+    .replace(/^[ \t]*#+[ \t]*/, '')
+    .replace(/^\d+(?:\.\d+)*\.?\s*/, '')
+    .replace(/^[ \t]*#+[ \t]*/, '')
+    .trim();
+  return /^(?:references?|reference list|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)\b/i.test(
     normalized
   );
+}
+
+function extractOutlineArrayFromParsedJson(parsed: unknown): unknown[] | null {
+  if (
+    Array.isArray(parsed) &&
+    parsed.length > 0 &&
+    parsed.some((item) => item && typeof item === 'object' && !Array.isArray(item))
+  ) {
+    return parsed;
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>;
+    for (const key of ['outline', 'sections', 'items', 'tasks']) {
+      const candidate = obj[key];
+      if (
+        Array.isArray(candidate) &&
+        candidate.length > 0 &&
+        candidate.some((item) => item && typeof item === 'object' && !Array.isArray(item))
+      ) {
+        return candidate;
+      }
+    }
+    for (const val of Object.values(obj)) {
+      if (
+        Array.isArray(val) &&
+        val.length > 0 &&
+        val.some((item) => item && typeof item === 'object' && !Array.isArray(item))
+      ) {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+
+function extractOutlineJsonArrayCandidate(rawText: string): unknown[] | null {
+  const tryParseArrayOrWrapper = (candidate: string): unknown[] | null => {
+    const cleaned = candidate.trim();
+    if (!cleaned) return null;
+    for (const attempt of [cleaned, repairJsonTrailingCommas(cleaned)]) {
+      try {
+        const parsed = JSON.parse(attempt) as unknown;
+        const arr = extractOutlineArrayFromParsedJson(parsed);
+        if (arr) return arr;
+      } catch {
+        // ignore parse failure
+      }
+    }
+    return null;
+  };
+
+  // 1. Prefer fenced ```json ... ``` or ``` ... ``` blocks anywhere in the output
+  const fenceRx = /```(?:json)?\s*([\s\S]*?)\s*```/gi;
+  let fm: RegExpExecArray | null;
+  while ((fm = fenceRx.exec(rawText)) !== null) {
+    const inner = (fm[1] || '').trim();
+    const direct = tryParseArrayOrWrapper(inner);
+    if (direct) return direct;
+  }
+
+  // 2. Scan for balanced JSON array `[ { ... } ]` or wrapper object `{ ... }`
+  const scanBalanced = (openCh: '[' | '{', closeCh: ']' | '}'): unknown[] | null => {
+    for (let i = 0; i < rawText.length; i++) {
+      if (rawText[i] !== openCh) continue;
+      if (openCh === '[') {
+        const lookahead = rawText.slice(i + 1, i + 45);
+        if (!/^\s*\{/.test(lookahead)) continue;
+      } else {
+        const lookahead = rawText.slice(i + 1, i + 80);
+        if (!/^\s*"/.test(lookahead)) continue;
+      }
+
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let j = i; j < rawText.length; j++) {
+        const ch = rawText[j];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\' && inString) {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (inString) continue;
+        if (ch === openCh) depth++;
+        else if (ch === closeCh) {
+          depth--;
+          if (depth === 0) {
+            const slice = rawText.slice(i, j + 1);
+            const parsed = tryParseArrayOrWrapper(slice);
+            if (parsed) return parsed;
+            break;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  return scanBalanced('[', ']') || scanBalanced('{', '}');
+}
+
+export function tryParseAiOutlineJson(
+  rawText: string,
+  _totalWords: number,
+  _citationStyle: string
+): WriterOutlineSection[] | null {
+  const parsed = extractOutlineJsonArrayCandidate(rawText || '');
+  if (!parsed || parsed.length === 0) return null;
+
+  const dedupedSections: WriterOutlineSection[] = [];
+  const seenTitles = new Set<string>();
+  let seenRefSection = false;
+  const baseTs = Date.now();
+
+  parsed.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      return;
+    }
+    const item = rawItem as {
+      title?: unknown;
+      headingLevel?: unknown;
+      targetWords?: unknown;
+      guidanceNotes?: unknown;
+    };
+    const level =
+      item.headingLevel === 'h2' || item.headingLevel === 'h3'
+        ? item.headingLevel
+        : 'h1';
+    const coercedTitle = (
+      typeof item.title === 'string'
+        ? item.title
+        : item.title != null && typeof item.title !== 'object'
+          ? String(item.title)
+          : ''
+    )
+      .replace(/^[ \t]*#+[ \t]*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const rawTitle = coercedTitle || `Section ${idx + 1}`;
+    const isRef = isReferencesSectionTitle(rawTitle);
+    const cleanTitle = isRef
+      ? rawTitle
+          .replace(/\s*\((?:APA|Harvard|MLA|IEEE|Chicago)[^)]*\)\s*$/i, '')
+          .trim() || 'References'
+      : rawTitle;
+
+    const titleDedupKey = cleanTitle.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (isRef) {
+      if (seenRefSection) return;
+      seenRefSection = true;
+    } else {
+      if (seenTitles.has(titleDedupKey)) return;
+      seenTitles.add(titleDedupKey);
+    }
+
+    const rawTarget = Number(item.targetWords);
+    const targetWords = isRef
+      ? 0
+      : Number.isFinite(rawTarget)
+        ? rawTarget > 0
+          ? Math.max(80, Math.round(rawTarget))
+          : Math.max(0, Math.round(rawTarget))
+        : 300;
+
+    const rawGuidance =
+      typeof item.guidanceNotes === 'string'
+        ? item.guidanceNotes
+        : item.guidanceNotes != null && typeof item.guidanceNotes !== 'object'
+          ? String(item.guidanceNotes)
+          : '';
+
+    dedupedSections.push({
+      id: `sec_${baseTs}_${dedupedSections.length}`,
+      order: dedupedSections.length + 1,
+      title: cleanTitle,
+      headingLevel: level,
+      targetWords: Math.max(0, targetWords),
+      guidanceNotes: stripMarkdownHashesFromText(rawGuidance.trim()),
+      content: '',
+      status: 'idle',
+    });
+  });
+
+  return dedupedSections.length > 0 ? dedupedSections : null;
 }
 
 export function parseAiOutlineJson(
@@ -1308,60 +3005,28 @@ export function parseAiOutlineJson(
   totalWords: number,
   citationStyle: string
 ): WriterOutlineSection[] {
-  const cleaned = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
+  const safeTotalWords =
+    Number.isFinite(totalWords) && totalWords > 0
+      ? Math.max(300, Math.round(totalWords))
+      : 1500;
 
-  const startIdx = cleaned.indexOf('[');
-  const endIdx = cleaned.lastIndexOf(']');
-  const jsonCandidate =
-    startIdx !== -1 && endIdx !== -1 && endIdx > startIdx
-      ? cleaned.slice(startIdx, endIdx + 1)
-      : cleaned;
-
-  try {
-    const parsed = JSON.parse(jsonCandidate) as Array<{
-      title?: string;
-      headingLevel?: string;
-      targetWords?: number;
-      guidanceNotes?: string;
-    }>;
-
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((item, idx) => {
-        const level =
-          item.headingLevel === 'h2' || item.headingLevel === 'h3'
-            ? item.headingLevel
-            : 'h1';
-        const rawTitle = (item.title || `Section ${idx + 1}`).trim();
-        const isRef = isReferencesSectionTitle(rawTitle);
-        // APA 7 / Harvard standard: heading is simply "References" (strip trailing "(APA)" / "(Harvard)" etc.)
-        const cleanTitle = isRef
-          ? rawTitle.replace(/\s*\((?:APA|Harvard|MLA|IEEE|Chicago)[^)]*\)\s*$/i, '').trim() || 'References'
-          : rawTitle;
-        return {
-          id: `sec_${Date.now()}_${idx}`,
-          order: idx + 1,
-          title: cleanTitle,
-          headingLevel: level,
-          targetWords: isRef ? 0 : Math.max(80, Number(item.targetWords) || 300),
-          guidanceNotes: stripMarkdownHashesFromText((item.guidanceNotes || '').trim()),
-          content: '',
-          status: 'idle',
-        };
-      });
-    }
-  } catch {
-    // Fallback below if model returned non-JSON markdown
+  const parsedSections = tryParseAiOutlineJson(
+    rawText,
+    safeTotalWords,
+    citationStyle
+  );
+  if (parsedSections && parsedSections.length > 0) {
+    return parsedSections;
   }
 
   // Fallback structured outline
-  const introWords = Math.round(totalWords * 0.15);
-  const body1Words = Math.round(totalWords * 0.35);
-  const body2Words = Math.round(totalWords * 0.35);
-  const conclWords = Math.max(150, totalWords - introWords - body1Words - body2Words);
+  const introWords = Math.max(0, Math.round(safeTotalWords * 0.15));
+  const body1Words = Math.max(0, Math.round(safeTotalWords * 0.35));
+  const body2Words = Math.max(0, Math.round(safeTotalWords * 0.35));
+  const conclWords = Math.max(
+    150,
+    safeTotalWords - introWords - body1Words - body2Words
+  );
 
   return [
     {
@@ -1437,38 +3102,32 @@ function clipText(text: string, maxChars: number): string {
 
 export interface CitationAnalysisResult {
   primaryCitations: string[];
+  rawPrimaryCitations: string[];
   secondaryCitations: string[];
   secondaryKeySet: Set<string>;
 }
 
+const NON_AUTHOR_NARRATIVE_LABEL_RX =
+  /^(?:In|As|See|By|From|With|For|Like|Unlike|While|Whereas|Although|However|Moreover|Furthermore|Similarly|Meanwhile|Specifically|Conversely|Notably|Consequently|Therefore|Additionally|Subsequently|Nevertheless|Nonetheless|Following|According\s+to|Based\s+on|Compared\s+to|Due\s+to|Prior\s+to|Pursuant\s+to|Appendix|Table|Figure|Fig\.?|Section|Part|Phase|Group|Model|Study|Option|Level|Grade|Type|Cohort|Class|Item|Version|Step|Stage|Factor|Track|Tier|Band|Scale|Form|Chapter|Chart|Graph|Diagram|Box|Panel|Exhibit|Equation|Eq\.?|Hypothesis|Interviewee|Respondent|Participant|Student|Teacher)(?:\s+(?:[A-Z0-9]{1,3}|[IVXLCDM]+|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten))?$/i;
+
 function citationKeyIdFromText(cite: string): string | null {
-  const inner = cite.replace(/^\(|\)$/g, '').trim();
-  const ym = inner.match(/(?:19|20)\d{2}/);
-  if (!ym) return null;
-  const year = ym[0];
-  const before = inner
-    .slice(0, ym.index)
-    .replace(/\(/g, ' ')
-    .replace(/\bet\s+al\.?/gi, ' ')
-    .replace(/['’]s\b/gi, '')
-    .replace(/[,\s]+$/g, '')
-    .trim();
-  const firstToken = before.split(/\s*(?:,|&|\band\b|\bvà\b|\s+)\s*/i)[0]?.trim() || '';
-  const norm = firstToken
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+  const parsed = parseCitationKey(cite);
+  if (!parsed) return null;
+  const norm = normName(parsed.firstSurname);
   if (!norm) return null;
-  return `${norm}_${year}`;
+  return `${norm}_${parsed.yearKey}`;
 }
 
 function cleanNarrativeAuthorMatch(raw: string): string {
-  return raw
-    .replace(
-      /^(?:According to|Following|As|In|See|By|From|With|For|Like|Unlike|While|Whereas|Although|However|Moreover|Furthermore|Similarly|Meanwhile|Specifically|Conversely|Notably|Consequently|Therefore|Additionally|Subsequently|Nevertheless|Nonetheless|Modelled by|Documented by|Synthesized by|Attributed to),?\s+/i,
-      ''
-    )
+  let out = raw.trim();
+  const leadRx =
+    /^(?:Theo|According to|Based on|Compared to|Following|As|In|See|By|From|With|For|Like|Unlike|While|Whereas|Although|However|Moreover|Furthermore|Similarly|Meanwhile|Specifically|Conversely|Notably|Consequently|Therefore|Additionally|Subsequently|Nevertheless|Nonetheless|Later|Recently|Historically|Importantly|Surprisingly|Interestingly|Clearly|Namely|Typically|Traditionally|Ultimately|Generally|Originally|Crucially|Essentially|Evidently|Fundamentally|Initially|Naturally|Obviously|Paradoxically|Presumably|Remarkably|Reportedly|Significantly|Undoubtedly|Unfortunately|First|Second|Third|Finally|Indeed|Instead|Overall|Thus|Hence|Yet|Modelled by|Documented by|Synthesized by|Attributed to),?\s+/i;
+  for (let i = 0; i < 3; i++) {
+    const stripped = out.replace(leadRx, '');
+    if (stripped === out) break;
+    out = stripped;
+  }
+  return out
     .replace(/(\bet\s+al\.?)['’]s\b/gi, '$1')
     .replace(/['’]s(?=\s*(?:\(|,|&|\band\b|\bvà\b|\bet\b))/gi, '')
     .replace(/\s+/g, ' ')
@@ -1488,14 +3147,70 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
     if (!map.has(key)) map.set(key, clean);
   };
 
+  const particlePrefix =
+    '(?:(?:[Vv]an|[Vv]on|[Dd]e|[Dd]el|[Dd]ella|[Dd]er|[Dd]en|[Ll]a|[Ll]e|[Dd]i|[Dd]a|[Dd]os)[ \\t]+)*';
+  const authorToken = `${particlePrefix}\\p{Lu}[\\p{L}'’-]+(?:[ \\t]+${particlePrefix}\\p{Lu}[\\p{L}'’-]+){0,5}`;
+  const multiAuthorChain = `${authorToken}(?:,[ \\t]*${authorToken})*,?[ \\t]+(?:&|and|và)[ \\t]+${authorToken}`;
+  const etAlAuthorChain = `${authorToken}[ \\t]+et[ \\t]+al\\.?`;
+  const narrativeAuthorChainPattern = `(?:${multiAuthorChain}|${etAlAuthorChain}|${authorToken})(?:['’]s)?`;
+  const narrativeAuthorAtEndRx = new RegExp(
+    `(?<![\\p{L}\\p{N}_])(${narrativeAuthorChainPattern})[ \\t]*$`,
+    'u'
+  );
+
+  const extractPrecedingNarrativeAuthor = (parenStartIndex: number): string => {
+    const preSlice = cleanedText.slice(
+      Math.max(0, parenStartIndex - 140),
+      parenStartIndex
+    );
+    const m = narrativeAuthorAtEndRx.exec(preSlice);
+    if (!m) return '';
+    const cleaned = cleanNarrativeAuthorMatch(`${m[1]} (2000)`);
+    const pIdx = cleaned.indexOf('(');
+    const head = (pIdx > 0 ? cleaned.slice(0, pIdx) : cleaned)
+      .replace(/(\bet\s+al\.?)['’]s$/i, '$1')
+      .replace(/['’]s$/i, '')
+      .trim();
+    if (!head || NON_AUTHOR_NARRATIVE_LABEL_RX.test(head)) return '';
+    return head;
+  };
+
+  const recordSecondaryChunk = (
+    secRaw: string,
+    parenStartIndex: number,
+    allowPrecedingNarrative: boolean
+  ) => {
+    const cleanSec = secRaw.trim();
+    if (!/(?:19|20)\d{2}/.test(cleanSec)) return;
+    const withoutPage = cleanSec
+      .replace(/,\s*pp?\.\s*\d+(?:\s*[–-]\s*\d+)?/gi, '')
+      .trim();
+    if (/[A-Za-zÀ-ỹ]{2,}/.test(withoutPage)) {
+      addTo(secondaryFound, `(${cleanSec})`);
+      const sid = citationKeyIdFromText(cleanSec);
+      if (sid) secondaryKeySet.add(sid);
+    } else if (allowPrecedingNarrative) {
+      const authorHead = extractPrecedingNarrativeAuthor(parenStartIndex);
+      if (authorHead) {
+        const yearTokens = withoutPage.match(/(?:19|20)\d{2}[a-z]?/gi) || [];
+        for (const yt of yearTokens) {
+          const entry = `${authorHead} (${yt})`;
+          addTo(secondaryFound, entry);
+          const sid = citationKeyIdFromText(entry);
+          if (sid) secondaryKeySet.add(sid);
+        }
+      }
+    }
+  };
+
   // 1. Parenthetical citations: (Smith, 2024), (Fredricks, Blumenfeld & Paris, 2004; Hiver et al., 2024)
-  //    For secondary citations like (Creswell, 2013, as cited in Kusumawati & Arifin, 2024)
-  //    or multi-source secondary parentheticals like (Long, 1983; Rutherford & Smith, 1988, as cited in Male, 2011),
-  //    APA/Harvard rules require ONLY the primary read source (right of "cited in") in References.
-  const parenRegex = /\(([^()]{2,160}(?:19|20)\d{2}[a-z]?[^()]{0,60})\)/g;
+  //    Also handles narrative secondary citations like "Vygotsky (1978, as cited in Smith, 2021)"
+  //    and parenthetical secondary citations like "(Creswell, 2013, as cited in Kusumawati & Arifin, 2024)".
+  const parenRegex = /\(([^()]{2,160}(?:19|20)\d{2}[a-z]?[^()]{0,120})\)/g;
   let m: RegExpExecArray | null;
   while ((m = parenRegex.exec(cleanedText)) !== null) {
     const rawParen = m[1].trim();
+    const parenStartIndex = m.index;
     // Check if the entire parenthetical ends with ", as cited in <PrimarySource>"
     const trailingCitedInMatch = rawParen.match(
       /^([\s\S]+?),\s*(?:(?:both|all)\s+)?(?:as\s+)?cited\s+in\s+([^;()]+)$/i
@@ -1504,12 +3219,8 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
       const secondaryBlob = trailingCitedInMatch[1].trim();
       const primaryPart = trailingCitedInMatch[2].trim();
       const secParts = secondaryBlob.split(';').map((p) => p.trim()).filter(Boolean);
-      for (const secRaw of secParts) {
-        if (/(?:19|20)\d{2}/.test(secRaw) && /[A-Za-zÀ-ỹ]{2,}/.test(secRaw)) {
-          addTo(secondaryFound, `(${secRaw})`);
-          const sid = citationKeyIdFromText(secRaw);
-          if (sid) secondaryKeySet.add(sid);
-        }
+      for (let sIdx = 0; sIdx < secParts.length; sIdx++) {
+        recordSecondaryChunk(secParts[sIdx], parenStartIndex, sIdx === 0);
       }
       if (/(?:19|20)\d{2}/.test(primaryPart) && /[A-Za-zÀ-ỹ]{2,}/.test(primaryPart)) {
         addTo(primaryFound, `(${primaryPart})`);
@@ -1518,15 +3229,12 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
     }
 
     const parts = rawParen.split(';').map((p) => p.trim()).filter(Boolean);
-    for (const rawPart of parts) {
+    for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+      const rawPart = parts[pIdx];
       const secondarySplit = rawPart.split(/\b(?:as\s+)?cited\s+in\b/i);
       if (secondarySplit.length > 1) {
         const secRaw = secondarySplit.slice(0, -1).join(' ').replace(/[,\s]+$/g, '').trim();
-        if (/(?:19|20)\d{2}/.test(secRaw) && /[A-Za-zÀ-ỹ]{2,}/.test(secRaw)) {
-          addTo(secondaryFound, `(${secRaw})`);
-          const sid = citationKeyIdFromText(secRaw);
-          if (sid) secondaryKeySet.add(sid);
-        }
+        recordSecondaryChunk(secRaw, parenStartIndex, pIdx === 0);
       }
       const part =
         secondarySplit.length > 1
@@ -1547,19 +3255,28 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
     }
   }
 
-  // 2. Narrative citations supporting 1, 2, 3, or 4+ authors and possessive/secondary cues:
-  //    e.g. "Krashen's (1981) distinction..., as cited in Male (2011)"
-  //    or "Bulilan et al.'s (2026) recent investigation"
-  //    or "Wang (2010) and Takahashi (2005), both as cited in Male (2011)"
-  const authorToken = "[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+(?:[ \\t]+[A-ZÀ-Ỹ][A-Za-zÀ-ỹ'’-]+)?";
+  // 2. Narrative citations supporting 1, 2, 3, 4+ authors, Vietnamese full names, orgs, nobiliary particles, and secondary cues
   const narrativeRegex = new RegExp(
-    `\\b${authorToken}(?:,[ \\t]*${authorToken})*(?:,?[ \\t]+(?:&|and|và)[ \\t]+${authorToken}|[ \\t]+et[ \\t]+al\\.?(?:['’]s)?)?(?:['’]s)?[ \\t]*\\((?:19|20)\\d{2}[a-z]?(?:[ \\t]*[,;][ \\t]*(?:19|20)\\d{2}[a-z]?)*\\)`,
-    'g'
+    `(?<![\\p{L}\\p{N}_])${narrativeAuthorChainPattern}[ \\t]*\\((?:19|20)\\d{2}[a-z]?(?:[ \\t]*[,;][ \\t]*(?:19|20)\\d{2}[a-z]?)*\\)`,
+    'gu'
   );
   let nm: RegExpExecArray | null;
   while ((nm = narrativeRegex.exec(cleanedText)) !== null) {
     const cleaned = cleanNarrativeAuthorMatch(nm[0]);
     if (!cleaned) continue;
+
+    const parenIdx = cleaned.indexOf('(');
+    const authorHead =
+      parenIdx > 0
+        ? cleaned
+            .slice(0, parenIdx)
+            .replace(/(\bet\s+al\.?)['’]s$/i, '$1')
+            .replace(/['’]s$/i, '')
+            .trim()
+        : '';
+    if (!authorHead || NON_AUTHOR_NARRATIVE_LABEL_RX.test(authorHead)) {
+      continue;
+    }
 
     const afterPos = nm.index + nm[0].length;
     const rawTail = cleanedText.slice(afterPos, afterPos + 150);
@@ -1573,17 +3290,8 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
         !/\b(?:whereas|while|however|although|yet)\b/i.test(tailBeforeOpenParen));
 
     const targetMap = isNarrativeSecondary ? secondaryFound : primaryFound;
-    const parenIdx = cleaned.indexOf('(');
     const years =
       parenIdx >= 0 ? cleaned.slice(parenIdx).match(/(?:19|20)\d{2}[a-z]?/g) || [] : [];
-    const authorHead =
-      parenIdx > 0
-        ? cleaned
-            .slice(0, parenIdx)
-            .replace(/(\bet\s+al\.?)['’]s$/i, '$1')
-            .replace(/['’]s$/i, '')
-            .trim()
-        : cleaned;
 
     if (years.length > 1 && parenIdx > 0) {
       for (const y of years) {
@@ -1606,6 +3314,7 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
   }
 
   // Exclude citations whose author+year key belongs to secondaryKeySet ("as cited in")
+  const rawPrimaryCitations = Array.from(primaryFound.values()).slice(0, 80);
   const filteredPrimary: string[] = [];
   for (const cite of primaryFound.values()) {
     const cid = citationKeyIdFromText(cite);
@@ -1615,6 +3324,7 @@ export function analyzeInTextCitations(text: string): CitationAnalysisResult {
 
   return {
     primaryCitations: filteredPrimary.slice(0, 60),
+    rawPrimaryCitations,
     secondaryCitations: Array.from(secondaryFound.values()).slice(0, 60),
     secondaryKeySet,
   };
@@ -1740,29 +3450,30 @@ export interface ParsedCitationKey {
   surnames: string[];
   firstSurname: string;
   year: string;
+  yearKey: string;
   hasEtAl: boolean;
   expectedAuthorCount: 'exact1' | 'exact2' | '3plus';
 }
 
-function normName(raw: string): string {
+function foldUnicodeToAsciiBase(raw: string): string {
   return (raw || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
     .replace(/ı/g, 'i')
+    .replace(/İ/g, 'I')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/ø/g, 'o')
+    .replace(/Ø/g, 'O')
+    .replace(/ł/g, 'l')
+    .replace(/Ł/g, 'L')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function normName(raw: string): string {
+  return foldUnicodeToAsciiBase(raw)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
-
-const CONTEXT_STOP_WORDS = new Set([
-  'that', 'this', 'with', 'from', 'they', 'them', 'their', 'there', 'these', 'those',
-  'have', 'been', 'were', 'being', 'which', 'what', 'when', 'where', 'while', 'about',
-  'into', 'over', 'after', 'before', 'between', 'under', 'through', 'during', 'without',
-  'within', 'against', 'among', 'study', 'studies', 'research', 'article', 'paper',
-  'review', 'analysis', 'findings', 'results', 'using', 'based', 'approach', 'method',
-  'methods', 'journal', 'international', 'university', 'press', 'also', 'more', 'most',
-  'such', 'than', 'only', 'other', 'some', 'many', 'much', 'very', 'however', 'therefore',
-  'của', 'trong', 'những', 'được', 'không', 'nghiên', 'cứu', 'bài', 'viết', 'phương', 'pháp',
-]);
 
 function extractMeaningfulTokens(text: string): Set<string> {
   const words = (text || '')
@@ -1820,22 +3531,28 @@ function extractCitationSentenceContext(
   return combined.join(' ').slice(0, 560);
 }
 
+const VALID_SURNAME_WITH_PARTICLES_RX =
+  /^(?:(?:van|von|de|del|della|der|den|la|le|di|da|dos|Van|Von|De|Del|Della|Der|Den|La|Le|Di|Da|Dos)\s+)*[A-ZÀ-Ỹ]/;
+
 export function parseCitationKey(cite: string): ParsedCitationKey | null {
   const inner = cite.replace(/^\(|\)$/g, '').trim();
-  const yearMatch = inner.match(/(?:19|20)\d{2}[a-z]?/);
+  const yearMatch = inner.match(/(?:19|20)\d{2}[a-z]?/i);
   if (!yearMatch) return null;
   const year = yearMatch[0].slice(0, 4);
+  const yearKey = yearMatch[0].toLowerCase();
   const beforeYear = inner.slice(0, yearMatch.index);
   const hasEtAl = /\bet\s+al\.?/i.test(beforeYear);
   const authorPart = beforeYear
     .replace(/\(/g, ' ')
+    .replace(/^(?:e\.g\.|i\.e\.|see|cf\.|compare|adapted\s+from)\s*,?\s*/i, '')
     .replace(/\bet\s+al\.?/gi, ' ')
+    .replace(/['’]s\b/gi, '')
     .replace(/[,\s]+$/g, '')
     .trim();
   const surnames = authorPart
     .split(/\s*(?:,|&|\band\b|\bvà\b)\s*/i)
     .map((s) => s.trim())
-    .filter((s) => /^[A-ZÀ-Ỹ]/.test(s) && s.length >= 2);
+    .filter((s) => VALID_SURNAME_WITH_PARTICLES_RX.test(s) && s.length >= 2);
   if (surnames.length === 0) return null;
   const expectedAuthorCount: ParsedCitationKey['expectedAuthorCount'] =
     hasEtAl || surnames.length >= 3
@@ -1848,6 +3565,7 @@ export function parseCitationKey(cite: string): ParsedCitationKey | null {
     surnames,
     firstSurname: surnames[0],
     year,
+    yearKey,
     hasEtAl,
     expectedAuthorCount,
   };
@@ -2073,7 +3791,11 @@ const PROPER_NOUN_WORDS_APA = new Set([
   'czech', 'hungarian', 'hungary', 'greek', 'greece', 'portuguese', 'portugal',
   'italian', 'italy', 'brazilian', 'brazil', 'argentinian', 'argentina',
   'peruvian', 'peru', 'erbil', 'tishk', 'teflin', 'mextesol', 'celta', 'delta',
-  'likert',
+  'likert', 'australia', 'america', 'england', 'europe', 'asia', 'africa',
+  'oceania', 'britain', 'scotland', 'wales', 'ireland', 'canada', 'zealand',
+  'melbourne', 'sydney', 'brisbane', 'perth', 'adelaide', 'london', 'paris',
+  'berlin', 'tokyo', 'beijing', 'shanghai', 'seoul', 'bangkok', 'saigon',
+  'hochiminh',
 ]);
 
 const KNOWN_ACADEMIC_ACRONYMS_RX =
@@ -2356,7 +4078,7 @@ export function normalizeReferenceEntryFormatting(
     // APA unquoted article title: Author (Year). Title Case Here. Journal...
     if (style === 'APA') {
       out = out.replace(
-        /(\((?:19|20)\d{2}[a-z]?\)\.\s+)([^.]{12,280}?)(\.\s+[A-ZÀ-Ỹ]|\.\s*$|$)/,
+        /(\((?:19|20)\d{2}[a-z]?\)\.\s+)([^.?!]{8,280}?)([.?!]\s+[A-ZÀ-Ỹ]|[.?!]\s*$|$)/,
         (_all, pre: string, titleInner: string, post: string) =>
           `${pre}${normalizeReferenceTitle(titleInner, style)}${post}`
       );
@@ -2514,7 +4236,7 @@ function formatCrossrefReference(
 export function extractReferenceTitle(entry: string): string {
   const afterYear = entry.split(/\((?:19|20)\d{2}[a-z]?\)\.?/)[1] || '';
   const quoted = afterYear.match(/^\s*['‘"“]([\s\S]{12,280}?)['’"”](?=\s*(?:,|\.|$))/);
-  const raw = quoted ? quoted[1] : afterYear.split(/\.\s|,\s(?=[A-Z])/)[0] || '';
+  const raw = quoted ? quoted[1] : afterYear.split(/[.?!]\s|,\s(?=[A-Z])/)[0] || '';
   return raw.trim();
 }
 
@@ -2609,7 +4331,7 @@ export function parsePreVerifiedCrossrefSources(
   const map = new Map<string, string>();
   if (!researchedSources) return map;
   const blockRx =
-    /\[S\d+\]\s+In-Text:\s*([^\r\n]+)\r?\n\s*Full\s+[^:\r\n]+:\s*([^\r\n]+)/g;
+    /\[(?:S|C)\d+\]\s+In-Text:\s*([^\r\n]+)\r?\n\s*Full\s+[^:\r\n]+:\s*([^\r\n]+)/g;
   let m: RegExpExecArray | null;
   while ((m = blockRx.exec(researchedSources)) !== null) {
     const inText = m[1].trim();
@@ -2618,7 +4340,7 @@ export function parsePreVerifiedCrossrefSources(
     const formatted = normalizeReferenceEntryFormatting(rawFull, style);
     const parsed = parseCitationKey(inText);
     if (parsed) {
-      const kId = `${normName(parsed.firstSurname)}_${parsed.year}`;
+      const kId = `${normName(parsed.firstSurname)}_${parsed.yearKey}`;
       if (!map.has(kId)) map.set(kId, formatted);
     }
     const ayKey = getEntryAuthorYearKey(formatted);
@@ -2793,12 +4515,11 @@ export async function buildCrossrefVerifiedReferences(
   onProgress?: (label: string) => void,
   signal?: AbortSignal
 ): Promise<CrossrefReferencesResult> {
-  const refSectionIdx = session.outline.findIndex((s) =>
-    /^(references|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)/i.test(
-      s.title.replace(/^\d+(\.\d+)*\.?\s*/, '').trim()
-    )
+  const effectiveSession = resolveEffectiveSessionForAnalysis(session);
+  const refSectionIdx = effectiveSession.outline.findIndex((s) =>
+    isReferencesSectionTitle(s.title)
   );
-  const bodyText = session.outline
+  const bodyText = effectiveSession.outline
     .filter((_, idx) => idx !== refSectionIdx)
     .map((s) => s.content || '')
     .join('\n\n');
@@ -2812,7 +4533,7 @@ export async function buildCrossrefVerifiedReferences(
   for (const c of citations) {
     const k = parseCitationKey(c);
     if (!k) continue;
-    const id = `${normName(k.firstSurname)}_${k.year}`;
+    const id = `${normName(k.firstSurname)}_${k.yearKey}`;
     if (seenKeys.has(id)) continue;
     seenKeys.add(id);
     keys.push(k);
@@ -2861,7 +4582,11 @@ export async function buildCrossrefVerifiedReferences(
     return afterYear.replace(/[^A-Za-zÀ-ỹ]/g, '').length < 12;
   };
 
-  const topicHint = (session.topic || session.title || '').slice(0, 120);
+  const briefReqs = extractBriefStructuralRequirements(effectiveSession);
+  const topicHint = stripFictionalEntitiesFromSearchQuery(
+    effectiveSession.topic || effectiveSession.title || '',
+    briefReqs.fictionalEntityNames
+  ).slice(0, 120);
   const quotedTopicMatch = (session.topic || session.title || '').match(
     /["“‘']([^"”’']{10,120})["”’']/
   );
@@ -2870,6 +4595,22 @@ export async function buildCrossrefVerifiedReferences(
     session.researchedSources,
     session.citationStyle
   );
+  for (const res of briefReqs.recommendedResources) {
+    const formattedRes = normalizeReferenceEntryFormatting(
+      res.fullRef,
+      session.citationStyle
+    );
+    if (res.authorYearKey && !preVerifiedSources.has(res.authorYearKey)) {
+      preVerifiedSources.set(res.authorYearKey, formattedRes);
+    }
+    const parsedInText = parseCitationKey(res.inText);
+    if (parsedInText) {
+      const kId = `${normName(parsedInText.firstSurname)}_${parsedInText.yearKey}`;
+      if (!preVerifiedSources.has(kId)) {
+        preVerifiedSources.set(kId, formattedRes);
+      }
+    }
+  }
   const finalEntries: string[] = [];
   const usedExisting = new Set<number>();
   const unverifiedCitations: string[] = [];
@@ -2880,8 +4621,16 @@ export async function buildCrossrefVerifiedReferences(
 
   // Sort non-secondary citations first so legitimate primary articles (like Male 2011) claim their real title before any secondary lookalike
   const orderedKeys = [...keys].sort((a, b) => {
-    const aSec = secondaryKeySet.has(`${normName(a.firstSurname)}_${a.year}`) ? 1 : 0;
-    const bSec = secondaryKeySet.has(`${normName(b.firstSurname)}_${b.year}`) ? 1 : 0;
+    const aSec =
+      secondaryKeySet.has(`${normName(a.firstSurname)}_${a.yearKey}`) ||
+      secondaryKeySet.has(`${normName(a.firstSurname)}_${a.year}`)
+        ? 1
+        : 0;
+    const bSec =
+      secondaryKeySet.has(`${normName(b.firstSurname)}_${b.yearKey}`) ||
+      secondaryKeySet.has(`${normName(b.firstSurname)}_${b.year}`)
+        ? 1
+        : 0;
     return aSec - bSec;
   });
 
@@ -2898,19 +4647,30 @@ export async function buildCrossrefVerifiedReferences(
 
     const results = await Promise.all(
       batch.map(async (key) => {
-        const keyId = `${normName(key.firstSurname)}_${key.year}`;
-        // Find existing entries for this exact citation (first surname + year), prioritizing entries with a doi.org link
-        const matchingIdx = existingEntries
+        const keyId = `${normName(key.firstSurname)}_${key.yearKey}`;
+        // Find existing entries for this exact citation (first surname + year/yearKey), prioritizing exact disambiguated year & doi.org link
+        const hasDisambigSuffix = key.yearKey !== key.year;
+        const rawMatched = existingEntries
           .map((e, idx) => ({ e, idx }))
           .filter(
             ({ e }) =>
               referenceStartsWithSurname(e, key.firstSurname) &&
-              e.includes(`(${key.year}`)
-          )
-          .sort(
-            (a, b) =>
-              (/doi\.org\//i.test(b.e) ? 1 : 0) - (/doi\.org\//i.test(a.e) ? 1 : 0)
+              (hasDisambigSuffix ? e.includes(`(${key.yearKey})`) : e.includes(`(${key.year}`))
           );
+        const matchingIdx = (
+          rawMatched.length > 0
+            ? rawMatched
+            : existingEntries
+                .map((e, idx) => ({ e, idx }))
+                .filter(
+                  ({ e }) =>
+                    referenceStartsWithSurname(e, key.firstSurname) &&
+                    e.includes(`(${key.year}`)
+                )
+        ).sort(
+          (a, b) =>
+            (/doi\.org\//i.test(b.e) ? 1 : 0) - (/doi\.org\//i.test(a.e) ? 1 : 0)
+        );
         const cleanHintEntry = matchingIdx.find(
           ({ e }) => !isPoisonedTitle(e, keyId) && !isStubEntry(e)
         );
@@ -3017,12 +4777,15 @@ export async function buildCrossrefVerifiedReferences(
             matchingIdx.map((m) => m.e)
           );
         }
-        const formatted = reconcileReferenceWithBodyFacts(
+        let formatted = reconcileReferenceWithBodyFacts(
           formatCrossrefReference(work, session.citationStyle),
           key,
           bodyText,
           session.citationStyle
         );
+        if (key.yearKey !== key.year && String(work.year) === key.year) {
+          formatted = formatted.replace(`(${work.year})`, `(${key.yearKey})`);
+        }
         const entryAyKey = getEntryAuthorYearKey(formatted);
         if (entryAyKey && usedAuthorYearKeys.has(entryAyKey)) {
           droppedDuplicateCount++;
@@ -3032,7 +4795,7 @@ export async function buildCrossrefVerifiedReferences(
         if (entryAyKey) usedAuthorYearKeys.add(entryAyKey);
         if (work.authors?.[0]) {
           const a0 = work.authors[0];
-          const fullAuthorKey = `${normName(a0.given || '')}${normName(a0.family || a0.name || '')}_${work.year}`;
+          const fullAuthorKey = `${normName(a0.given || '')}${normName(a0.family || a0.name || '')}_${key.yearKey || work.year}`;
           if (fullAuthorKey.length > 6) usedAuthorYearKeys.add(fullAuthorKey);
         }
         const t = normTitleKey(work.title);
@@ -3083,17 +4846,7 @@ export async function buildCrossrefVerifiedReferences(
             (!check.firstAuthorSurname ||
               surnameMatches(key.firstSurname, check.firstAuthorSurname));
           if (!ok && !check.networkError) {
-            kept = kept
-              .replace(
-                new RegExp(
-                  `(?:Available at:\\s*)?(?:https?:\\/\\/(?:dx\\.)?doi\\.org\\/|doi:\\s*)?${escapeRegExpForDoi(
-                    rawDoi
-                  )}[.)\\],;]*`,
-                  'gi'
-                ),
-                ''
-              )
-              .trim();
+            kept = stripInvalidDoiFromEntry(kept, rawDoi);
           }
         }
         kept = reconcileReferenceWithBodyFacts(
@@ -3160,9 +4913,10 @@ export async function buildCrossrefVerifiedReferences(
   const seen = new Set<string>();
   const seenAyMap = new Map<string, number>();
   for (const e of finalEntries) {
-    const k = normName(e).slice(0, 70);
-    if (seen.has(k)) continue;
     const ayKey = getEntryAuthorYearKey(e);
+    const tk = normTitleKey(extractReferenceTitle(e));
+    const k = ayKey && tk ? `${ayKey}|${tk}` : normName(e);
+    if (seen.has(k)) continue;
     if (ayKey) {
       const prevIdx = seenAyMap.get(ayKey);
       if (prevIdx !== undefined) {
@@ -3219,13 +4973,21 @@ function getCitationStyleGrammarRule(style: string): string {
 
 function buildVerifiedCitationWhitelistBlock(session: WriterSession): string {
   const verifiedLines: string[] = [];
+  const briefReqs = extractBriefStructuralRequirements(session);
+  if (briefReqs.recommendedResources.length > 0) {
+    briefReqs.recommendedResources.forEach((res, idx) => {
+      verifiedLines.push(
+        `[C${idx + 1}] In-Text: ${res.inText} | Full: ${res.fullRef}`
+      );
+    });
+  }
   const rawSources = session.researchedSources || '';
   const sMatches = rawSources.match(/^\[S\d+\]\s+In-Text:.*$/gm) || [];
   if (sMatches.length > 0) {
     verifiedLines.push(...sMatches.slice(0, 30));
   }
   if (verifiedLines.length === 0) return '';
-  return `\n=== VERIFIED IN-TEXT CITATION WHITELIST (USE THESE EXACT AUTHOR-YEAR CITATIONS) ===\n${verifiedLines.join(
+  return `\n=== VERIFIED IN-TEXT CITATION WHITELIST (PRIORITIZE [C1]..[CN] COURSE TEXTBOOKS FIRST, THEN [S1]..[SN]) ===\n${verifiedLines.join(
     '\n'
   )}\n`;
 }
@@ -3260,6 +5022,274 @@ function stripInlineAiMetaNotes(text: string): string {
     .replace(/\.\s*\./g, '.')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function splitMarkdownPipeRow(row: string): {
+  cells: string[];
+  hasClosingPipe: boolean;
+} {
+  const t = row.trim();
+  const hasLeadingPipe = t.startsWith('|');
+  const hasClosingPipe = t.endsWith('|') && t.length > 1;
+  let inner = hasLeadingPipe ? t.slice(1) : t;
+  if (hasClosingPipe) inner = inner.slice(0, -1);
+  return {
+    cells: inner.split('|').map((c) => c.trim()),
+    hasClosingPipe,
+  };
+}
+
+function isMarkdownTableSeparatorLine(line: string): boolean {
+  return /^\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?:\s*:?-{2,}:?\s*)?\|?$/.test(
+    line.trim()
+  );
+}
+
+function isPipeTableLine(line: string): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  if (t.startsWith('|')) return true;
+  return /\|.*\|/.test(t) && !/^https?:\/\//i.test(t);
+}
+
+export function detectTruncatedSectionOutput(
+  text: string,
+  targetWords: number,
+  requiresTable: boolean,
+  serverTruncated?: boolean
+): { truncated: boolean; reason: string; cleanPrefix: string } {
+  const rawTrimmed = (text || '').trim();
+  if (!rawTrimmed) {
+    return {
+      truncated: Boolean(serverTruncated),
+      reason: serverTruncated ? 'server_truncated' : '',
+      cleanPrefix: '',
+    };
+  }
+
+  const lines = rawTrimmed.split(/\r?\n/);
+  let lastIdx = lines.length - 1;
+  while (lastIdx >= 0 && !lines[lastIdx].trim()) lastIdx -= 1;
+  if (lastIdx < 0) {
+    return {
+      truncated: Boolean(serverTruncated),
+      reason: serverTruncated ? 'server_truncated' : '',
+      cleanPrefix: rawTrimmed,
+    };
+  }
+
+  const lastLine = lines[lastIdx].trim();
+  let prevIdx = lastIdx - 1;
+  while (prevIdx >= 0 && !lines[prevIdx].trim()) prevIdx -= 1;
+  const prevLine = prevIdx >= 0 ? lines[prevIdx].trim() : '';
+  const hasBlankBeforeLast = lastIdx > 0 && lines[lastIdx - 1].trim() === '';
+
+  // 1. Trailing dangling heading / standalone short title line at EOF with no body paragraph after it
+  const isPipeOrBulletOrUrlOrFigure =
+    /^\|/.test(lastLine) ||
+    /^[-*•]\s+/.test(lastLine) ||
+    /^\[FIGURE:/i.test(lastLine) ||
+    /https?:\/\/\S+|10\.\d{4,9}\/\S+/i.test(lastLine);
+  const hasTerminalPunct = /[.!?…)"'\]»]$/.test(lastLine);
+  const isExplicitNumberedSubheading = /^\d+(?:\.\d+)+\s+[A-Za-zÀ-ỹ]/.test(
+    lastLine
+  );
+  const prevEndedCleanly =
+    hasBlankBeforeLast ||
+    prevIdx === -1 ||
+    /[.!?…)"'\]»]$/.test(prevLine) ||
+    /^\|/.test(prevLine);
+  const lastLineWords = lastLine.split(/\s+/).filter(Boolean).length;
+  const startsWithMidProseConnector =
+    /^(?:additionally|moreover|furthermore|however|therefore|consequently|meanwhile|for\s+example|in\s+addition|as\s+a\s+result|specifically|similarly|although|because|whereas|since|while|when|if)\b/i.test(
+      lastLine
+    ) || /,\s*$/.test(lastLine);
+
+  if (
+    !isPipeOrBulletOrUrlOrFigure &&
+    lastLine.length <= 85 &&
+    prevEndedCleanly &&
+    (isExplicitNumberedSubheading ||
+      (!hasTerminalPunct &&
+        lastLineWords <= 12 &&
+        !startsWithMidProseConnector))
+  ) {
+    return {
+      truncated: true,
+      reason: 'dangling_heading',
+      cleanPrefix: rawTrimmed,
+    };
+  }
+
+  // 2. Incomplete / broken trailing Markdown pipe table
+  if (isPipeTableLine(lastLine)) {
+    let tableStartIdx = lastIdx;
+    while (tableStartIdx > 0 && isPipeTableLine(lines[tableStartIdx - 1])) {
+      tableStartIdx -= 1;
+    }
+    const tableLines = lines
+      .slice(tableStartIdx, lastIdx + 1)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (tableLines.length > 0) {
+      const headerInfo = splitMarkdownPipeRow(tableLines[0]);
+      const lastInfo = splitMarkdownPipeRow(lastLine);
+      const dataRows = tableLines.filter(
+        (l, idx) => idx > 0 && !isMarkdownTableSeparatorLine(l)
+      );
+      const rowHasEmptyTrailingCell =
+        lastInfo.cells.length >= 2 &&
+        lastInfo.cells.slice(0, -1).some((c) => c.length > 0) &&
+        lastInfo.cells[lastInfo.cells.length - 1].length === 0;
+      const isRowHalfWritten =
+        (headerInfo.hasClosingPipe && !lastInfo.hasClosingPipe) ||
+        (headerInfo.cells.length >= 2 &&
+          lastInfo.cells.length < headerInfo.cells.length) ||
+        rowHasEmptyTrailingCell;
+
+      // (i) Last line is separator row
+      if (isMarkdownTableSeparatorLine(lastLine) || tableLines.length === 1) {
+        const cleanPrefix =
+          tableLines.length === 1 && isRowHalfWritten
+            ? lines.slice(0, lastIdx).join('\n').trim()
+            : rawTrimmed;
+        return {
+          truncated: true,
+          reason: 'incomplete_table',
+          cleanPrefix: cleanPrefix || rawTrimmed,
+        };
+      }
+
+      // (ii) Last row has fewer pipe cells than header, missing closing pipe, or empty trailing cell(s)
+      if (isRowHalfWritten) {
+        const trimmedPrefix = lines.slice(0, lastIdx).join('\n').trim();
+        return {
+          truncated: true,
+          reason: 'incomplete_table',
+          cleanPrefix: trimmedPrefix || rawTrimmed,
+        };
+      }
+
+      // (iii) Only 1 data row sitting right at EOF with serverTruncated or missing final cell
+      const totalWordCount = rawTrimmed.split(/\s+/).filter(Boolean).length;
+      if (
+        dataRows.length <= 1 &&
+        (Boolean(serverTruncated) ||
+          rowHasEmptyTrailingCell ||
+          (requiresTable && targetWords > 0 && totalWordCount < targetWords * 0.45))
+      ) {
+        return {
+          truncated: true,
+          reason: 'incomplete_table',
+          cleanPrefix: rawTrimmed,
+        };
+      }
+    }
+  }
+
+  // 3. Abrupt mid-sentence cutoff
+  if (
+    lastLine.length > 20 &&
+    !isPipeTableLine(lastLine) &&
+    !/https?:\/\/\S+$|10\.\d{4,9}\/\S+$/i.test(lastLine) &&
+    !hasTerminalPunct
+  ) {
+    return {
+      truncated: true,
+      reason: 'mid_sentence',
+      cleanPrefix: rawTrimmed,
+    };
+  }
+
+  // 4. Explicit provider truncation signal
+  if (serverTruncated) {
+    return {
+      truncated: true,
+      reason: 'server_truncated',
+      cleanPrefix: rawTrimmed,
+    };
+  }
+
+  return {
+    truncated: false,
+    reason: '',
+    cleanPrefix: rawTrimmed,
+  };
+}
+
+function stitchContinuedSectionText(
+  cleanPrefix: string,
+  rawContinuation: string,
+  reason: string,
+  sectionTitle: string
+): string {
+  let cont = stripDuplicateLeadingHeading(
+    stripMarkdownHashesFromText(rawContinuation),
+    sectionTitle
+  ).trim();
+  if (!cont) return cleanPrefix;
+
+  if (reason === 'incomplete_table') {
+    const contLines = cont.split(/\r?\n/);
+    if (
+      contLines.length >= 2 &&
+      isPipeTableLine(contLines[0]) &&
+      isMarkdownTableSeparatorLine(contLines[1])
+    ) {
+      cont = contLines.slice(2).join('\n').trim();
+    } else if (
+      contLines.length >= 1 &&
+      isMarkdownTableSeparatorLine(contLines[0])
+    ) {
+      cont = contLines.slice(1).join('\n').trim();
+    }
+    if (!cont) return cleanPrefix;
+    return isPipeTableLine(cont.split(/\r?\n/)[0] || '')
+      ? `${cleanPrefix}\n${cont}`.trim()
+      : `${cleanPrefix}\n\n${cont}`.trim();
+  }
+
+  if (reason === 'dangling_heading') {
+    const lastPrefixLine =
+      cleanPrefix
+        .split(/\r?\n/)
+        .filter((l) => l.trim())
+        .pop()
+        ?.trim()
+        .toLowerCase() || '';
+    const contLines = cont.split(/\r?\n/);
+    const firstContLine = (contLines[0] || '').trim().toLowerCase();
+    if (
+      lastPrefixLine &&
+      firstContLine &&
+      (firstContLine === lastPrefixLine ||
+        firstContLine.replace(/[:.\s]+$/g, '') ===
+          lastPrefixLine.replace(/[:.\s]+$/g, ''))
+    ) {
+      cont = contLines.slice(1).join('\n').trim();
+    }
+    return cont ? `${cleanPrefix}\n\n${cont}`.trim() : cleanPrefix;
+  }
+
+  if (reason === 'mid_sentence') {
+    if (/^[,.;:!?)\]]/.test(cont)) {
+      return `${cleanPrefix}${cont}`.trim();
+    }
+    const prefixWords = cleanPrefix.split(/\s+/).filter(Boolean);
+    const contWords = cont.split(/\s+/).filter(Boolean);
+    for (let k = Math.min(5, prefixWords.length, contWords.length); k >= 2; k--) {
+      const tail = prefixWords.slice(-k).join(' ').toLowerCase();
+      const head = contWords.slice(0, k).join(' ').toLowerCase();
+      if (tail === head) {
+        cont = contWords.slice(k).join(' ').trim();
+        break;
+      }
+    }
+    return cont ? `${cleanPrefix} ${cont}`.trim() : cleanPrefix;
+  }
+
+  return `${cleanPrefix}\n\n${cont}`.trim();
 }
 
 function ensureCompleteTrailingSentence(text: string): string {
@@ -3313,10 +5343,7 @@ export async function generateSectionWithAi(
   const normalizedHeading = targetSection.title
     .replace(/^\d+(\.\d+)*\.?\s*/, '')
     .trim();
-  const isReferencesSection =
-    /^(references|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)/i.test(
-      normalizedHeading
-    );
+  const isReferencesSection = isReferencesSectionTitle(targetSection.title);
   const isConclusionSection =
     /^(conclusion|kết luận|summary and conclusion)/i.test(normalizedHeading);
 
@@ -3382,10 +5409,7 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
             .trim()
         );
         if (!line || line.length < 18 || isAiRefusalOrDisclaimerLine(line)) continue;
-        if (
-          /^(references|bibliography|tài liệu tham khảo)/i.test(line) &&
-          line.length < 50
-        ) {
+        if (isReferencesSectionTitle(line) && line.length < 50) {
           continue;
         }
         // Strip fake sequential DOIs or duplicate DOIs accidentally reused on another author
@@ -3393,17 +5417,7 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
         for (const doi of doiMatches) {
           const normDoi = doi.replace(/\.+$/, '').toLowerCase();
           if (isSuspiciousFakeDoi(normDoi) || seenDois.has(normDoi)) {
-            line = line
-              .replace(
-                new RegExp(
-                  `\\s*(?:https?:\\/\\/doi\\.org\\/|doi:\\s*)?${doi.replace(
-                    /[.*+?^${}()|[\]\\]/g,
-                    '\\$&'
-                  )}\\.?`,
-                  'gi'
-                ),
-                ''
-              )
+            line = stripInvalidDoiFromEntry(line, doi)
               .replace(/\s*Available at:\s*https?:\/\/\S+(?:\s*\(Accessed:[^)]+\))?\.?/gi, '')
               .trim();
           } else {
@@ -3412,14 +5426,15 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
         }
         line = reconcileReferenceWithBodyFacts(
           normalizeReferenceEntryFormatting(line, session.citationStyle),
-           null,
+          null,
           priorText,
           session.citationStyle
         );
-        const key = line.toLowerCase().replace(/[^a-z0-9à-ỹ]/gi, '').slice(0, 48);
+        const entryKeyId = getEntryAuthorYearKey(line);
+        const titleKey = normTitleKey(extractReferenceTitle(line));
+        const key = entryKeyId && titleKey ? `${entryKeyId}|${titleKey}` : normName(line);
         if (seen.has(key)) continue;
 
-        const entryKeyId = getEntryAuthorYearKey(line);
         if (entryKeyId) {
           const prevAyIdx = seenAuthorYears.get(entryKeyId);
           if (prevAyIdx !== undefined) {
@@ -3433,7 +5448,6 @@ CRITICAL ANTI-HALLUCINATION & ZERO-META RULES:
         }
 
         // Prevent cloned titles across different authors during live streaming / assembly
-        const titleKey = normTitleKey(extractReferenceTitle(line));
         if (titleKey.length >= 15) {
           const prevIdx = seenTitles.get(titleKey);
           if (prevIdx !== undefined) {
@@ -3687,15 +5701,7 @@ ${recoverableMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
                     if (!check.networkError && !check.exists) bad = true;
                   }
                   if (bad) {
-                    safeEntry = safeEntry
-                      .replace(
-                        new RegExp(
-                          `(?:Available at:\\s*)?(?:https?:\\/\\/(?:dx\\.)?doi\\.org\\/|doi:\\s*)?${escapeRegExpForDoi(rawDoi)}[.)\\],;]*`,
-                          'gi'
-                        ),
-                        ''
-                      )
-                      .trim();
+                    safeEntry = stripInvalidDoiFromEntry(safeEntry, rawDoi);
                   }
                 }
                 const ayKey = getEntryAuthorYearKey(safeEntry);
@@ -3750,7 +5756,13 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
     return mergeAndSortRefs(rawFallback.split(/\r?\n\s*\r?\n+/));
   }
 
-  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
+  const currentSectionCue = `${targetSection.title}\n${targetSection.guidanceNotes || ''}`;
+  const systemPrompt = buildSkillsAndContextSystemPrompt(
+    session,
+    skills,
+    'body',
+    currentSectionCue
+  );
 
   const fullOutlineMap = session.outline
     .map(
@@ -3811,20 +5823,106 @@ MANDATORY RULES:
     label: `${img.tag}: ${img.caption || img.name}`,
   }));
 
-  const raw = await callAiChatbot({
+  const maxOutTokens = Math.min(
+    8192,
+    Math.max(2600, Math.round((targetSection.targetWords || 450) * 4))
+  );
+
+  const detailedRes = await callAiChatbotDetailed({
     profile,
     systemPrompt,
     userPrompt,
     images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
     enableWebSearch,
+    maxOutputTokens: maxOutTokens,
     signal,
   });
-  let cleanedSection = ensureCompleteTrailingSentence(
-    stripDuplicateLeadingHeading(
-      stripMarkdownHashesFromText(raw),
-      targetSection.title
-    )
+
+  let rawCleaned = stripDuplicateLeadingHeading(
+    stripMarkdownHashesFromText(detailedRes.text),
+    targetSection.title
   );
+
+  let truncCheck = detectTruncatedSectionOutput(
+    rawCleaned,
+    targetSection.targetWords,
+    requiresStructuredTable,
+    detailedRes.truncated
+  );
+
+  for (
+    let contPass = 1;
+    contPass <= 2 && truncCheck.truncated && !signal?.aborted;
+    contPass++
+  ) {
+    onPartialText?.(
+      truncCheck.cleanPrefix,
+      `Phát hiện bị cắt đoạn (${truncCheck.reason}) ở "${targetSection.title}", đang viết tiếp phần còn lại (${contPass}/2)...`
+    );
+
+    const tailSlice = truncCheck.cleanPrefix.slice(-2400);
+    const contPrompt = `MODE: SEAMLESS TRUNCATION CONTINUATION (PASS ${contPass}/2)
+Section: "${targetSection.title}" | Target: ~${targetSection.targetWords} words | Style: ${session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
+Section Guidance: ${targetSection.guidanceNotes || 'Develop scholarly arguments with verified citations.'}
+Truncation Reason: ${truncCheck.reason}
+${verifiedWhitelistBlock}
+=== EXACT END OF WRITTEN SECTION SO FAR (DO NOT REPEAT THIS TEXT) ===
+${tailSlice}
+
+CONTINUATION RULES:
+1. Continue SEAMLESSLY from the exact end above. NEVER repeat earlier paragraphs, headings, or table headers already written.
+2. If the tail ends on a dangling sub-heading (e.g. "3.2 ..." or "Group decision-making"), immediately write the full analytical paragraph(s) for that subsection.
+3. If the tail ends inside an unfinished Markdown pipe table (| ... |), immediately output ONLY the remaining data rows (| ... | ... |) with the exact same number of columns, followed by analytical paragraphs interpreting the table.
+4. If the tail ends mid-sentence, immediately complete that exact sentence and finish the section cleanly with full punctuation.
+5. ONLY cite verified sources from the Whitelist/Context Files. Output ONLY the seamless continuation text (no intro, no markdown '#' hashes).`;
+
+    try {
+      const contRes = await callAiChatbotDetailed({
+        profile,
+        systemPrompt,
+        userPrompt: contPrompt,
+        enableWebSearch: false,
+        maxOutputTokens: Math.min(
+          4096,
+          Math.max(1800, Math.round((targetSection.targetWords || 450) * 2.5))
+        ),
+        reasoningEffort: 'low',
+        signal,
+      });
+
+      const stitched = stitchContinuedSectionText(
+        truncCheck.cleanPrefix,
+        contRes.text,
+        truncCheck.reason,
+        targetSection.title
+      );
+      if (stitched === truncCheck.cleanPrefix) {
+        break;
+      }
+      rawCleaned = stitched;
+      onPartialText?.(
+        rawCleaned,
+        `Đã nối tiếp hoàn chỉnh phần bị cắt ở "${targetSection.title}".`
+      );
+      truncCheck = detectTruncatedSectionOutput(
+        rawCleaned,
+        targetSection.targetWords,
+        requiresStructuredTable,
+        contRes.truncated
+      );
+    } catch (contErr) {
+      if (
+        contErr &&
+        typeof contErr === 'object' &&
+        (contErr as { name?: string }).name === 'AbortError'
+      ) {
+        throw contErr;
+      }
+      break;
+    }
+  }
+
+  let cleanedSection = ensureCompleteTrailingSentence(rawCleaned);
 
   // Guaranteed Table Fallback: if this section explicitly required a framework/table (SWOT, SMART, PESTEL, etc.)
   // and the model returned only paragraphs without a pipe table, synthesize and splice the exact Markdown table!
@@ -3881,6 +5979,7 @@ Rules:
 }
 
 export type AiRefineAction =
+  | 'surgical_edit'
   | 'rewrite_academic'
   | 'expand_depth'
   | 'condense'
@@ -3931,7 +6030,12 @@ export async function refineTextWithAi(
   enableWebSearch?: boolean,
   signal?: AbortSignal
 ): Promise<{ content: string; changeSummary: string }> {
-  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
+  const systemPrompt = buildSkillsAndContextSystemPrompt(
+    session,
+    skills,
+    'body',
+    `${sectionTitle}\n${customInstruction || ''}`
+  );
 
   let taskDirective = '';
   if (action === 'rewrite_academic') {
@@ -3952,6 +6056,84 @@ export async function refineTextWithAi(
 
   const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
   const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
+  const sessionVisionImages = (session.contextImages || []).map((img) => ({
+    dataUrl: img.dataUrl,
+    mimeType: img.mimeType,
+    label: `${img.tag}: ${img.caption || img.name}`,
+  }));
+
+  // STRICT SURGICAL PATCH MODE: modifies ONLY the exact spans matching user's instruction,
+  // preserving 100% of every unmentioned sentence and paragraph verbatim!
+  if (action === 'surgical_edit') {
+    const surgicalPrompt = `Section: "${sectionTitle}"
+MODE: SURGICAL PATCH-ONLY EDIT (DO NOT REWRITE THE WHOLE SECTION)
+User's Exact Edit Request: ${customInstruction.trim() || 'Fix only the specific errors without altering untouched sentences.'}
+Citation Style: ${session.citationStyle} (${citationGrammarRule})
+Language: ${session.writingLanguage}
+${verifiedWhitelistBlock}
+STRICT SURGICAL ISOLATION RULES:
+1. Identify ONLY the specific sentences or phrases inside ORIGINAL TEXT that must be changed to satisfy the user's request.
+2. LEAVE ALL OTHER SENTENCES AND PARAGRAPHS 100% UNTOUCHED — do NOT include unchanged paragraphs in your edits array.
+3. For each edit, copy "find" 100% CHARACTER-FOR-CHARACTER from ORIGINAL TEXT (unique enough to match only the intended occurrence, typically 1 exact sentence or targeted phrase).
+4. Provide "replace" as the exact seamless drop-in replacement for ONLY that "find" substring (preserve surrounding punctuation/capitalization, NEVER fabricate citations).
+5. Return STRICT VALID JSON ONLY (no markdown fences, no commentary):
+{
+  "edits": [
+    { "find": "EXACT verbatim substring from ORIGINAL TEXT", "replace": "Targeted replacement for ONLY that substring" }
+  ],
+  "changeSummary": "1–2 câu tiếng Việt nêu rõ đúng vị trí đã sửa cục bộ và xác nhận các đoạn còn lại giữ nguyên 100%."
+}
+
+=== ORIGINAL TEXT ===
+${currentText}`;
+
+    const rawJson = await callAiChatbot({
+      profile,
+      systemPrompt,
+      userPrompt: surgicalPrompt,
+      images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
+      enableWebSearch,
+      signal,
+    });
+
+    const patched = parseAndApplySurgicalJsonEdits(currentText, rawJson);
+    if (patched && patched.applied) {
+      return {
+        content: patched.content,
+        changeSummary: `${patched.changeSummary} [Vá cục bộ ${patched.appliedCount} vị trí · Giữ nguyên ${patched.stats.untouchedPercent}% nội dung gốc]`,
+      };
+    }
+
+    // Fallback when user asked for an insertion/addition or JSON failed to match:
+    // enforce strict verbatim preservation of all unmentioned paragraphs.
+    const fallbackPrompt = `Section: "${sectionTitle}"
+MODE: STRICT MINIMAL SURGICAL REVISION
+User's Exact Edit Request: ${customInstruction.trim()}
+Citation Style: ${session.citationStyle} (${citationGrammarRule})
+Language: ${session.writingLanguage}
+${verifiedWhitelistBlock}
+NON-NEGOTIABLE PRESERVATION RULE:
+- Modify ONLY the exact sentences/clauses required by the User's Exact Edit Request.
+- COPY EVERY OTHER SENTENCE AND PARAGRAPH 100% VERBATIM (word-for-word, punctuation-for-punctuation). Do NOT paraphrase or polish untouched parts.
+
+=== ORIGINAL TEXT ===
+${currentText}
+
+OUTPUT FORMAT:
+1. Output the full section text with ONLY the requested changes applied and all other text copied verbatim (do NOT prepend '#' or '##' hashes).
+2. On a new line output the exact marker: ${CHANGE_LOG_MARKER}
+3. Right after that marker, write 1-2 concise Vietnamese sentences describing ONLY what was changed.`;
+
+    const fallbackRaw = await callAiChatbot({
+      profile,
+      systemPrompt,
+      userPrompt: fallbackPrompt,
+      images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
+      enableWebSearch,
+      signal,
+    });
+    return splitChangeLogResponse(fallbackRaw, sectionTitle);
+  }
 
   const userPrompt = `Section: "${sectionTitle}"
 Task: ${taskDirective}
@@ -3970,12 +6152,6 @@ OUTPUT FORMAT:
 1. Output the revised academic text for this section (no conversational intro, do NOT prepend markdown '#' or '##' hashes).
 2. Immediately after the revised text, on a new line output the exact marker: ${CHANGE_LOG_MARKER}
 3. Right after that marker, write 1-2 concise Vietnamese sentences specifying EXACTLY which paragraphs/parts were modified and what was improved (e.g., "Đoạn 1-2: Nâng cấp văn phong học thuật; Đoạn 3: Mở rộng phân tích phản biện và bổ sung trích dẫn 2024.").`;
-
-  const sessionVisionImages = (session.contextImages || []).map((img) => ({
-    dataUrl: img.dataUrl,
-    mimeType: img.mimeType,
-    label: `${img.tag}: ${img.caption || img.name}`,
-  }));
 
   const raw = await callAiChatbot({
     profile,
@@ -3997,6 +6173,154 @@ export interface WordCountCalibrationResult {
 }
 
 /**
+ * Parses raw full-paper markdown/plain text into structured WriterOutlineSection[]
+ * while preserving headings, References sections, and matching existing section IDs when titles align.
+ */
+export function parseFullPaperOverrideToSections(
+  rawFullPaper: string,
+  baseSession?: Pick<WriterSession, 'outline' | 'targetWordCount' | 'writingLanguage'>
+): WriterOutlineSection[] {
+  const cleanLines = (rawFullPaper || '').replace(/\r\n/g, '\n').split('\n');
+  const explicitHeadingRx =
+    /^(?:(?:CHƯƠNG|PHẦN|MỤC|CHAPTER|PART|SECTION)\s+\d+[\.\:\-]?\s+.*|\d{1,2}(?:\.\d+)*\.?\s+[A-ZÀ-Ỹ][^\n]{2,110}|(?:LỜI MỞ ĐẦU|MỞ ĐẦU|ĐẶT VẤN ĐỀ|TÓM TẮT|ABSTRACT|INTRODUCTION|BACKGROUND|LITERATURE REVIEW|THEORETICAL FRAMEWORK|CONCEPTUAL FRAMEWORK|METHODOLOGY|METHODS|RESULTS|FINDINGS|DISCUSSION|CASE STUDY|RECOMMENDATIONS|LIMITATIONS|CONCLUSION|KẾT LUẬN|KẾT LUẬN VÀ KIẾN NGHỊ|REFERENCES?|REFERENCE LIST|BIBLIOGRAPHY|WORKS CITED|TÀI LIỆU THAM KHẢO|DANH MỤC TÀI LIỆU THAM KHẢO)(?:\s*\([^)]+\))?)$/i;
+  const standaloneRefLineRx =
+    /^(?:references?|reference list|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)(?:\s*\([^)]+\))?\s*:?\s*$/i;
+
+  const detected: Array<{
+    title: string;
+    headingLevel: 'h1' | 'h2' | 'h3';
+    lines: string[];
+  }> = [];
+
+  let currentBucket: {
+    title: string;
+    headingLevel: 'h1' | 'h2' | 'h3';
+    lines: string[];
+  } | null = null;
+
+  for (const rawLine of cleanLines) {
+    const hashMatch = /^[ \t]*(#{1,6})[ \t]+(.+)$/.exec(rawLine);
+    const stripped = stripMarkdownHashesFromText(rawLine)
+      .replace(/^\*\*|\*\*$/g, '')
+      .replace(/^__|__$/g, '')
+      .trim();
+    if (!stripped) {
+      if (currentBucket) currentBucket.lines.push('');
+      continue;
+    }
+
+    const isRefHeading = Boolean(
+      (hashMatch || /^\d+(?:\.\d+)*\.?\s*/.test(stripped)
+        ? isReferencesSectionTitle(stripped) &&
+          stripped.length <= 80 &&
+          !/\((?:19|20)\d{2}[a-z]?\)/.test(stripped)
+        : standaloneRefLineRx.test(stripped))
+    );
+
+    const isLikelyHeading =
+      isRefHeading ||
+      (stripped.length <= 125 &&
+        !/[.!?]$/.test(stripped) &&
+        (Boolean(hashMatch) || explicitHeadingRx.test(stripped)));
+
+    if (isLikelyHeading) {
+      if (currentBucket) detected.push(currentBucket);
+      const level: 'h1' | 'h2' | 'h3' =
+        hashMatch && hashMatch[1].length >= 3
+          ? 'h3'
+          : (hashMatch && hashMatch[1].length === 2) || /^\d+\.\d+/.test(stripped)
+            ? 'h2'
+            : 'h1';
+      currentBucket = {
+        title: stripped.replace(/:\s*$/, '').trim(),
+        headingLevel: level,
+        lines: [],
+      };
+    } else {
+      if (!currentBucket) {
+        currentBucket = {
+          title:
+            baseSession?.writingLanguage === 'Vietnamese'
+              ? '1. Nội dung bài viết'
+              : '1. Main Body',
+          headingLevel: 'h1',
+          lines: [],
+        };
+      }
+      currentBucket.lines.push(stripMarkdownHashesFromText(rawLine).trim());
+    }
+  }
+  if (currentBucket) detected.push(currentBucket);
+
+  const existingByNormTitle = new Map<string, WriterOutlineSection>();
+  for (const sec of baseSession?.outline || []) {
+    const key = normalizeHeadingForCompare(sec.title);
+    if (key && !existingByNormTitle.has(key)) {
+      existingByNormTitle.set(key, sec);
+    }
+  }
+
+  const safeTarget =
+    Number.isFinite(baseSession?.targetWordCount) &&
+    (baseSession?.targetWordCount || 0) > 0
+      ? Number(baseSession?.targetWordCount)
+      : 2000;
+  const bodyBucketCount = Math.max(
+    1,
+    detected.filter((d) => !isReferencesSectionTitle(d.title)).length
+  );
+  const perBodyTarget = Math.max(100, Math.round(safeTarget / bodyBucketCount));
+
+  return detected.map((d, idx) => {
+    const isRef = isReferencesSectionTitle(d.title);
+    const matched = existingByNormTitle.get(normalizeHeadingForCompare(d.title));
+    const body = d.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const wCount = body ? body.split(/\s+/).filter(Boolean).length : 0;
+    return {
+      id: matched?.id || `sec_full_${idx}`,
+      order: idx + 1,
+      title: d.title,
+      headingLevel: matched?.headingLevel || d.headingLevel,
+      targetWords: isRef
+        ? 0
+        : matched?.targetWords && matched.targetWords > 0
+          ? matched.targetWords
+          : perBodyTarget,
+      guidanceNotes: matched?.guidanceNotes || '',
+      content: body,
+      status: wCount > 0 ? 'completed' : 'idle',
+    };
+  });
+}
+
+/**
+ * Resolves the effective session view for auditing, word-count calibration, and citation analysis:
+ * when `viewMode === 'full_paper'` and `fullPaperOverride` is populated, parses `fullPaperOverride`
+ * into sections (preserving headings & References) instead of analyzing stale `session.outline`.
+ */
+export function resolveEffectiveSessionForAnalysis(
+  session: WriterSession
+): WriterSession {
+  if (
+    session?.viewMode === 'full_paper' &&
+    typeof session.fullPaperOverride === 'string' &&
+    session.fullPaperOverride.trim().length > 0
+  ) {
+    const parsedOutline = parseFullPaperOverrideToSections(
+      session.fullPaperOverride,
+      session
+    );
+    if (parsedOutline.length > 0) {
+      return {
+        ...session,
+        outline: parsedOutline,
+      };
+    }
+  }
+  return session;
+}
+
+/**
  * Exact Word Count Guard (±8% trigger -> targets ±5% of session.targetWordCount):
  * Checks total body word count (excluding References) and expands or condenses
  * up to 3 most-deviating body sections while preserving verified citations, tables, and [FIGURE:] tags.
@@ -4009,16 +6333,17 @@ export async function calibratePaperWordCount(
   onSectionAdjusted?: (sectionId: string, newContent: string) => void,
   onProgress?: (label: string) => void
 ): Promise<WordCountCalibrationResult> {
+  const effectiveSession = resolveEffectiveSessionForAnalysis(session);
   const countBodyWordsLocal = (txt: string): number =>
     txt
       .trim()
       .split(/\s+/)
       .filter(Boolean).length;
 
-  const bodySections = session.outline.filter(
+  const bodySections = effectiveSession.outline.filter(
     (s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0
   );
-  const targetWords = Math.max(0, Number(session.targetWordCount) || 0);
+  const targetWords = Math.max(0, Number(effectiveSession.targetWordCount) || 0);
   const beforeBodyWords = bodySections.reduce(
     (sum, s) => sum + countBodyWordsLocal(s.content),
     0
@@ -4083,9 +6408,14 @@ export async function calibratePaperWordCount(
     })
     .slice(0, 3);
 
-  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
-  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
-  const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
+  const systemPrompt = buildSkillsAndContextSystemPrompt(
+    effectiveSession,
+    skills,
+    'body',
+    candidates.map((c) => `${c.sec.title} ${c.sec.guidanceNotes || ''}`).join('\n')
+  );
+  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(effectiveSession);
+  const citationGrammarRule = getCitationStyleGrammarRule(effectiveSession.citationStyle);
   const adjustedSectionIds: string[] = [];
   let runningDeltaRemaining = totalDelta;
 
@@ -4118,8 +6448,8 @@ export async function calibratePaperWordCount(
 WORD COUNT CALIBRATION TASK:
 ${directive}
 
-Citation Style: ${session.citationStyle} (${citationGrammarRule})
-Language: ${session.writingLanguage}
+Citation Style: ${effectiveSession.citationStyle} (${citationGrammarRule})
+Language: ${effectiveSession.writingLanguage}
 ${verifiedWhitelistBlock}
 STRICT PRESERVATION RULES:
 1. NEVER invent new authors, years, DOIs, or statistics.
@@ -4145,7 +6475,20 @@ ${item.sec.content}`;
         )
       );
       const newWords = countBodyWordsLocal(cleaned);
-      if (cleaned.trim().length > 80 && newWords > 50) {
+      const currentTotalWords = beforeBodyWords + (totalDelta - runningDeltaRemaining);
+      const currentGap = Math.abs(currentTotalWords - targetWords);
+      const nextTotalWords = currentTotalWords + (newWords - item.actual);
+      const nextGap = Math.abs(nextTotalWords - targetWords);
+      const movedRightDirection = needExpand
+        ? newWords > item.actual
+        : newWords < item.actual;
+      const improvedGap = nextGap < currentGap;
+      if (
+        cleaned.trim().length > 80 &&
+        newWords > 50 &&
+        movedRightDirection &&
+        improvedGap
+      ) {
         onSectionAdjusted?.(item.sec.id, cleaned);
         adjustedSectionIds.push(item.sec.id);
         runningDeltaRemaining -= newWords - item.actual;
@@ -4289,7 +6632,7 @@ export async function analyzeAndPlanExistingDraftWithAi(
     session.writingLanguage
   );
 
-  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
+  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills, 'outline');
   const isVi = session.writingLanguage === 'Vietnamese';
   const modeDirective =
     mode === 'complete_and_expand'
@@ -4457,7 +6800,12 @@ export async function reviseOrCompleteSectionWithAi(
     throw new Error('Không tìm thấy mục cần sửa.');
   }
   const targetSection = session.outline[sectionIdx];
-  const systemPrompt = buildSkillsAndContextSystemPrompt(session, skills);
+  const systemPrompt = buildSkillsAndContextSystemPrompt(
+    session,
+    skills,
+    'body',
+    `${targetSection.title}\n${targetSection.guidanceNotes || ''}`
+  );
   const priorContext = buildSmartPriorContext(
     session.outline.slice(0, sectionIdx),
     'body'
@@ -4504,6 +6852,171 @@ OUTPUT FORMAT:
     signal,
   });
   return splitChangeLogResponse(raw, targetSection.title);
+}
+
+/**
+ * Surgical snippet-level patcher for localized Academic QA Audit issues.
+ * Replaces ONLY the exact `matchSnippet` spans flagged in `issues`, keeping 100% of every
+ * untouched sentence/paragraph in the section identical. Returns `applied: false` when issues
+ * require structural rewriting (heading splits, missing sub-sections, word-count shortfalls, or missing snippets).
+ */
+export async function surgicalPatchAuditSnippetsWithAi(
+  session: WriterSession,
+  targetSectionId: string,
+  issues: PaperAuditIssue[],
+  skills: SkillDocument[],
+  profile: AiProviderProfile,
+  enableWebSearch?: boolean,
+  signal?: AbortSignal
+): Promise<{
+  applied: boolean;
+  content: string;
+  fixedCount: number;
+  untouchedPercent: number;
+  changeSummary: string;
+}> {
+  const targetSection = session.outline.find((s) => s.id === targetSectionId);
+  if (!targetSection || !targetSection.content.trim() || issues.length === 0) {
+    return {
+      applied: false,
+      content: targetSection?.content || '',
+      fixedCount: 0,
+      untouchedPercent: 100,
+      changeSummary: '',
+    };
+  }
+
+  // Structural/whole-section issues should use full-section revision instead of snippet patching
+  const structuralRx =
+    /tiêu đề|sub-heading|chia tách(?:\s+mục)?|tiểu mục\s+\d+\.\d+|thiếu mục|bố cục|cấu trúc|quá ngắn|quá dài|số từ|truncat|dở dang|chưa hoàn thiện|thiếu phân tích toàn phần/i;
+  const hasStructuralIssue = issues.some(
+    (iss) =>
+      iss.category === 'completeness' ||
+      !iss.matchSnippet ||
+      iss.matchSnippet.trim().length < 6 ||
+      structuralRx.test(`${iss.title} ${iss.detail} ${iss.fixHint || ''}`)
+  );
+  if (hasStructuralIssue) {
+    return {
+      applied: false,
+      content: targetSection.content,
+      fixedCount: 0,
+      untouchedPercent: 100,
+      changeSummary: '',
+    };
+  }
+
+  const original = targetSection.content;
+  const usedRanges: Array<{ start: number; end: number }> = [];
+  const targets: Array<{
+    issue: PaperAuditIssue;
+    start: number;
+    end: number;
+    matchedText: string;
+  }> = [];
+
+  for (const iss of issues) {
+    const snippet = String(iss.matchSnippet || '').trim();
+    const found = findAnchoredSnippetRange(original, snippet, { usedRanges });
+    if (!found) {
+      // If any snippet cannot be located unambiguously, fall back cleanly so no issue is silently dropped
+      return {
+        applied: false,
+        content: original,
+        fixedCount: 0,
+        untouchedPercent: 100,
+        changeSummary: '',
+      };
+    }
+    usedRanges.push({ start: found.start, end: found.end });
+    targets.push({
+      issue: iss,
+      start: found.start,
+      end: found.end,
+      matchedText: found.matchedText,
+    });
+  }
+
+  const systemPrompt = buildSkillsAndContextSystemPrompt(
+    session,
+    skills,
+    'body',
+    `${targetSection.title}\n${targetSection.guidanceNotes || ''}`
+  );
+  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
+  const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
+  const patches: SurgicalRangePatch[] = [];
+
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    const textBefore = original.slice(Math.max(0, t.start - 360), t.start);
+    const textAfter = original.slice(
+      t.end,
+      Math.min(original.length, t.end + 360)
+    );
+
+    const prompt = `MODE: SURGICAL SINGLE-SPAN AUDIT FIX
+Section: "${targetSection.title}"
+Issue: ${t.issue.title}
+Detail: ${t.issue.detail}
+Fix Hint: ${t.issue.fixHint || 'Fix the exact defect cleanly without altering surrounding text.'}
+Citation Style: ${session.citationStyle} (${citationGrammarRule})
+Language: ${session.writingLanguage}
+${verifiedWhitelistBlock}
+STRICT RULES:
+1. Replace ONLY the exact text between <<<REVISE_START>>> and <<<REVISE_END>>>.
+2. NEVER repeat any word before <<<REVISE_START>>> or after <<<REVISE_END>>>.
+3. NEVER fabricate new authors, years, DOIs, or statistics.
+4. Return ONLY the replacement string (no tags, no markdown fences, no commentary).
+
+=== SURROUNDING CONTEXT (READ-ONLY) ===
+${textBefore}<<<REVISE_START>>>${t.matchedText}<<<REVISE_END>>>${textAfter}
+
+=== TARGET SPAN TO REPLACE ===
+${t.matchedText}`;
+
+    const rawFix = await callAiChatbot({
+      profile,
+      systemPrompt,
+      userPrompt: prompt,
+      enableWebSearch,
+      maxOutputTokens: Math.min(1200, Math.max(350, Math.round(t.matchedText.length * 2.4))),
+      signal,
+    });
+
+    const sanitized = sanitizeSurgicalReplacement(
+      rawFix,
+      t.matchedText,
+      textBefore,
+      textAfter
+    );
+    if (sanitized.rejectedReason || !sanitized.text) {
+      return {
+        applied: false,
+        content: original,
+        fixedCount: 0,
+        untouchedPercent: 100,
+        changeSummary: '',
+      };
+    }
+
+    patches.push({
+      id: t.issue.id || `audit_patch_${i + 1}`,
+      origStart: t.start,
+      origEnd: t.end,
+      before: t.matchedText,
+      after: sanitized.text,
+    });
+  }
+
+  const applied = applySurgicalPatches(original, patches);
+  return {
+    applied: true,
+    content: applied.text,
+    fixedCount: patches.length,
+    untouchedPercent: applied.stats.untouchedPercent,
+    changeSummary: `Vá cục bộ ${patches.length} vị trí lỗi kiểm duyệt (giữ nguyên ${applied.stats.untouchedPercent}% nội dung gốc trong mục này).`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -4564,9 +7077,7 @@ function isSuspiciousFakeDoiGlobal(doi: string): boolean {
 }
 
 function normalizeSurnameToken(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return foldUnicodeToAsciiBase(raw)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
@@ -4644,21 +7155,20 @@ export async function runDeterministicPaperAudit(
   verifiedDoiCount: number;
   invalidDoiCount: number;
 }> {
+  const effectiveSession = resolveEffectiveSessionForAnalysis(session);
   const issues: PaperAuditIssue[] = [];
   let issueSeq = 1;
   const pushIssue = (item: Omit<PaperAuditIssue, 'id'>) => {
     issues.push({ ...item, id: `det_${issueSeq++}` });
   };
 
-  const refSection = session.outline.find((s) =>
-    /^(references|bibliography|works cited|tài liệu tham khảo)/i.test(
-      s.title.trim()
-    )
+  const refSection = effectiveSession.outline.find((s) =>
+    isReferencesSectionTitle(s.title)
   );
-  const bodySections = session.outline.filter((s) => s.id !== refSection?.id);
+  const bodySections = effectiveSession.outline.filter((s) => s.id !== refSection?.id);
 
   // 1. Check empty or truncated sections
-  for (const sec of session.outline) {
+  for (const sec of effectiveSession.outline) {
     const trimmed = (sec.content || '').trim();
     if (!trimmed) {
       pushIssue({
@@ -4726,13 +7236,15 @@ export async function runDeterministicPaperAudit(
           continue;
         }
         const words = leftPart.split(/\s+/).filter(Boolean);
-        const lowercaseNonParticleWords = words.filter(
-          (w) =>
-            /^[a-zà-ỹ]{3,}$/.test(w.replace(/[^a-zà-ỹ]/g, '')) &&
+        const lowercaseNonParticleWords = words.filter((w) => {
+          const cleanWord = w.replace(/^[^A-Za-zÀ-ỹ]+|[^A-Za-zÀ-ỹ]+$/g, '');
+          return (
+            /^[a-zà-ỹ]{3,}$/.test(cleanWord) &&
             !/^(?:and|et|al|van|von|der|den|del|de|da|la|le|di|du|el|bin|binti|và|của)$/i.test(
-              w.replace(/[^a-zà-ỹ]/gi, '')
+              cleanWord
             )
-        );
+          );
+        });
         // An author surname list never has 2+ lowercase common words (whereas an article title in sentence case does)
         if (words.length >= 3 && lowercaseNonParticleWords.length >= 2) {
           titleAsAuthorMatches.push(tm[0]);
@@ -4809,21 +7321,130 @@ export async function runDeterministicPaperAudit(
       });
     }
 
-    // Check if the last non-empty line is abruptly truncated mid-sentence
-    const lastLine = trimmed.split(/\r?\n/).filter((l) => l.trim()).pop()?.trim() || '';
-    const endsCleanly = /[.!?…)"'\]»]$|https?:\/\/\S+$|10\.\d{4,9}\/\S+$/.test(lastLine);
-    if (lastLine.length > 25 && !endsCleanly) {
+    // Check dangling trailing heading, incomplete Markdown tables, and mid-sentence cutoffs
+    const bodyLines = trimmed.split(/\r?\n/);
+    const lastLine = bodyLines.filter((l) => l.trim()).pop()?.trim() || '';
+    const truncAudit = detectTruncatedSectionOutput(
+      trimmed,
+      sec.targetWords,
+      false
+    );
+
+    if (sec.id !== refSection?.id && truncAudit.reason === 'dangling_heading') {
       pushIssue({
         severity: 'critical',
         category: 'completeness',
-        title: `Nội dung cuối mục "${sec.title}" bị cắt cụt giữa câu`,
-        detail: `Đoạn cuối kết thúc dang dở: "...${lastLine.slice(-70)}"`,
+        title: `Tiêu đề mục con bị bỏ dở cuối mục "${sec.title}"`,
+        detail: `Mục kết thúc bằng tiêu đề "${lastLine}" mà chưa có đoạn phân tích nào bên dưới.`,
         sectionId: sec.id,
         sectionTitle: sec.title,
         autoFixable: true,
-        matchSnippet: lastLine.slice(-110),
-        fixHint: 'Hoàn thiện trọn vẹn câu/đoạn cuối bị cắt cụt, không để dang dở.',
+        matchSnippet: lastLine,
+        fixHint: `Viết tiếp đầy đủ đoạn phân tích triển khai cho tiêu đề "${lastLine}".`,
       });
+    } else {
+      const endsCleanly =
+        /[.!?…)"'\]»]$|https?:\/\/\S+$|10\.\d{4,9}\/\S+$/.test(lastLine);
+      if (
+        truncAudit.reason === 'mid_sentence' ||
+        (lastLine.length > 25 && !endsCleanly && !isPipeTableLine(lastLine))
+      ) {
+        pushIssue({
+          severity: 'critical',
+          category: 'completeness',
+          title: `Nội dung cuối mục "${sec.title}" bị cắt cụt giữa câu`,
+          detail: `Đoạn cuối kết thúc dang dở: "...${lastLine.slice(-70)}"`,
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          autoFixable: true,
+          matchSnippet: lastLine.slice(-110),
+          fixHint: 'Hoàn thiện trọn vẹn câu/đoạn cuối bị cắt cụt, không để dang dở.',
+        });
+      }
+    }
+
+    // Check every Markdown pipe table block inside body sections for truncation or column mismatch
+    if (sec.id !== refSection?.id) {
+      let idxLine = 0;
+      while (idxLine < bodyLines.length) {
+        if (!isPipeTableLine(bodyLines[idxLine])) {
+          idxLine += 1;
+          continue;
+        }
+        const startTbl = idxLine;
+        while (idxLine < bodyLines.length && isPipeTableLine(bodyLines[idxLine])) {
+          idxLine += 1;
+        }
+        const tblBlock = bodyLines
+          .slice(startTbl, idxLine)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const isAtEof =
+          idxLine >= bodyLines.length ||
+          bodyLines.slice(idxLine).every((l) => !l.trim());
+        if (tblBlock.length < 2 && !isAtEof) continue;
+
+        const headerInfo = splitMarkdownPipeRow(tblBlock[0]);
+        if (headerInfo.cells.length < 2) continue;
+
+        const dataRows = tblBlock.filter(
+          (row, rIdx) => rIdx > 0 && !isMarkdownTableSeparatorLine(row)
+        );
+        let brokenRow: string | null = null;
+        let brokenReason = '';
+
+        if (tblBlock.length === 1 && isAtEof) {
+          brokenRow = tblBlock[0];
+          brokenReason = 'Bảng chỉ có dòng tiêu đề và bị cắt ngang cuối mục';
+        } else if (
+          dataRows.length === 0 &&
+          tblBlock.some((r, rIdx) => rIdx > 0 && isMarkdownTableSeparatorLine(r))
+        ) {
+          brokenRow = tblBlock[tblBlock.length - 1];
+          brokenReason = 'Bảng dừng ngay sau dòng phân cách mà thiếu các dòng dữ liệu';
+        } else {
+          for (let rIdx = 1; rIdx < tblBlock.length; rIdx++) {
+            const row = tblBlock[rIdx];
+            if (isMarkdownTableSeparatorLine(row)) continue;
+            const rInfo = splitMarkdownPipeRow(row);
+            const hasEmptyTailCell =
+              rInfo.cells.length >= 2 &&
+              rInfo.cells.slice(0, -1).some((c) => c.length > 0) &&
+              rInfo.cells[rInfo.cells.length - 1].length === 0;
+            if (headerInfo.hasClosingPipe && !rInfo.hasClosingPipe) {
+              brokenRow = row;
+              brokenReason = 'Dòng bảng bị cắt cụt thiếu dấu "|" kết thúc';
+              break;
+            }
+            if (rInfo.cells.length !== headerInfo.cells.length) {
+              brokenRow = row;
+              brokenReason = `Số cột của dòng bảng (${rInfo.cells.length}) không khớp tiêu đề (${headerInfo.cells.length})`;
+              break;
+            }
+            if (hasEmptyTailCell) {
+              brokenRow = row;
+              brokenReason = 'Dòng bảng bị bỏ trống ô cuối cùng';
+              break;
+            }
+          }
+        }
+
+        if (brokenRow) {
+          pushIssue({
+            severity: 'critical',
+            category: 'completeness',
+            title: `Bảng Markdown trong mục "${sec.title}" bị cắt cụt hoặc thiếu dữ liệu`,
+            detail: `${brokenReason}: "${brokenRow.slice(0, 110)}"`,
+            sectionId: sec.id,
+            sectionTitle: sec.title,
+            autoFixable: true,
+            matchSnippet: brokenRow.slice(0, 140),
+            fixHint:
+              'Hoàn thiện đầy đủ các cột và các dòng dữ liệu còn thiếu của bảng Markdown này, kèm đoạn phân tích bên dưới.',
+          });
+          break;
+        }
+      }
     }
   }
 
@@ -5101,7 +7722,7 @@ export async function runDeterministicPaperAudit(
             const entryYearMatch = entry.match(/\(((?:19|20)\d{2})[a-z]?\)/);
             const entryYear = entryYearMatch ? Number(entryYearMatch[1]) : undefined;
             const firstSurnameToken = normalizeSurnameToken(
-              entry.split(/[,(\s]/)[0] || ''
+              (entry.split(/[,(]/)[0] || '').replace(/\s+(?:[A-ZÀ-Ỹ]\.?\s*)+$/, '').trim()
             );
             const crossrefSurnameToken = normalizeSurnameToken(
               res.firstAuthorSurname || ''
@@ -5139,19 +7760,25 @@ export async function runDeterministicPaperAudit(
     // 3c. In-Text <-> References 1-to-1 check & secondary-citation discipline check
     const allBodyText = bodySections.map((s) => s.content || '').join('\n\n');
     const bodyCitAnalysis = analyzeInTextCitations(allBodyText);
-    const inTextCitations = bodyCitAnalysis.primaryCitations;
-    const whitelistLinesText = (session.researchedSources || '')
-      .split(/\r?\n/)
-      .filter((l) => /^\[S\d+\]/.test(l.trim()))
-      .join('\n')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+    const inTextCitations = bodyCitAnalysis.rawPrimaryCitations;
+    const courseResourcesWhitelist = extractBriefStructuralRequirements(
+      effectiveSession
+    )
+      .recommendedResources.map((r) => `${r.inText} ${r.fullRef}`)
+      .join('\n');
+    const whitelistLinesText = foldUnicodeToAsciiBase(
+      [
+        courseResourcesWhitelist,
+        (session.researchedSources || '')
+          .split(/\r?\n/)
+          .filter((l) => /^\[(?:S|C)\d+\]/.test(l.trim()))
+          .join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    ).toLowerCase();
 
-    const normalizedRefText = refSection.content
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+    const normalizedRefText = foldUnicodeToAsciiBase(refSection.content).toLowerCase();
 
     const missingCitations: string[] = [];
     const typoMismatches: Array<{ cite: string; refAuthor: string; sectionId?: string }> = [];
@@ -5179,27 +7806,64 @@ export async function runDeterministicPaperAudit(
       return diffs + (a.length - i) + (b.length - j) === 1;
     };
 
+    const matchesMultiWordAuthorWithInitials = (
+      firstAuthor: string,
+      entryPrefixRaw: string
+    ): boolean => {
+      const nameParts = firstAuthor.trim().split(/\s+/).filter(Boolean);
+      if (nameParts.length < 2 || nameParts.length > 4) return false;
+      const refHead = (entryPrefixRaw.split(/\((?:19|20)\d{2}/)[0] || '').trim();
+      const refFirstAuthor = refHead.split(/\s*(?:,|&|\band\b|\bvà\b)\s*/i)[0] || '';
+      const surnameNorm = normalizeSurnameToken(nameParts[0]);
+      if (surnameNorm.length < 2 || normalizeSurnameToken(refFirstAuthor) !== surnameNorm) {
+        return false;
+      }
+      const restWords = nameParts.slice(1);
+      const expectedInitials = restWords
+        .map((w) => foldUnicodeToAsciiBase(w[0] || '').toLowerCase())
+        .join('');
+      const afterComma = refHead.slice(refFirstAuthor.length).split(/\s*(?:&|\band\b|\bvà\b)\s*/i)[0] || '';
+      const refInitials = normalizeSurnameToken(afterComma);
+      return expectedInitials.length > 0 && refInitials === expectedInitials;
+    };
+
+    const extractRefFirstAuthorChunk = (entry: string): string => {
+      const beforeYear = entry.split(/\((?:19|20)\d{2}/)[0] || '';
+      return (beforeYear.split(/\s*(?:,|&|\band\b|\bvà\b)\s*/i)[0] || '')
+        .replace(/\s+(?:[A-ZÀ-Ỹ]\.?\s*)+$/, '')
+        .trim();
+    };
+
     for (const cite of inTextCitations) {
-      const yearMatch = cite.match(/(19|20)\d{2}/);
-      const year = yearMatch ? yearMatch[0] : '';
-      const firstAuthor = cite.split(/[,&\s(]/)[0] || '';
+      const parsedCite = parseCitationKey(cite);
+      const firstAuthor =
+        parsedCite?.firstSurname ||
+        cite.replace(/^\(+/, '').split(/[,&\s(]/)[0] ||
+        '';
+      const year =
+        parsedCite?.year ||
+        (cite.match(/(?:19|20)\d{2}/)?.[0] ?? '');
+      const yearKey = parsedCite?.yearKey || year;
       const normAuthor = normalizeSurnameToken(firstAuthor);
       if (normAuthor.length < 2 || !year) continue;
 
-      const citeKeyId = `${normAuthor}_${year}`;
-      const isMarkedSecondaryElsewhere = bodyCitAnalysis.secondaryKeySet.has(citeKeyId);
+      const citeKeyId = `${normAuthor}_${yearKey}`;
+      const baseCiteKeyId = `${normAuthor}_${year}`;
+      const isMarkedSecondaryElsewhere =
+        bodyCitAnalysis.secondaryKeySet.has(citeKeyId) ||
+        bodyCitAnalysis.secondaryKeySet.has(baseCiteKeyId);
       const inCrossrefWhitelist =
         whitelistLinesText.includes(normAuthor) && whitelistLinesText.includes(year);
 
       const hasEntry = refEntries.some((entry) => {
-        const normEntry = entry
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase();
-        // Check that first author appears near the start of the reference entry (within first 70 chars)
+        const normEntry = foldUnicodeToAsciiBase(entry).toLowerCase();
+        const yearTokenToCheck = yearKey !== year ? yearKey : year;
+        const hasYear = normEntry.includes(yearTokenToCheck);
+        if (!hasYear) return false;
+        const normPrefix = normEntry.slice(0, 75).replace(/[^a-z0-9]/g, '');
         return (
-          normEntry.slice(0, 70).replace(/[^a-z0-9]/g, '').includes(normAuthor) &&
-          normEntry.includes(year)
+          normPrefix.includes(normAuthor) ||
+          matchesMultiWordAuthorWithInitials(firstAuthor, entry)
         );
       });
 
@@ -5207,9 +7871,10 @@ export async function runDeterministicPaperAudit(
         const leakSec = bodySections.find((s) => {
           const c = s.content || '';
           const secAnal = analyzeInTextCitations(c);
-          return secAnal.primaryCitations.some(
-            (pc) => citationKeyIdFromText(pc) === citeKeyId
-          );
+          return secAnal.rawPrimaryCitations.some((pc) => {
+            const pk = citationKeyIdFromText(pc);
+            return pk === citeKeyId || pk === baseCiteKeyId;
+          });
         });
         if (leakSec) {
           unattributedSecondaries.push({
@@ -5225,11 +7890,13 @@ export async function runDeterministicPaperAudit(
         // Check if it's a 1-char spelling typo against an existing Reference (e.g., Emyliani vs Emyliana)
         const nearEntry = refEntries.find((entry) => {
           if (!entry.includes(year)) return false;
-          const refFirstSurname = normalizeSurnameToken(entry.split(/[,(\s]/)[0] || '');
+          const refFirstSurname = normalizeSurnameToken(
+            extractRefFirstAuthorChunk(entry)
+          );
           return levenshtein1(normAuthor, refFirstSurname);
         });
         if (nearEntry) {
-          const refAuthorWord = nearEntry.split(/[,(\s]/)[0] || '';
+          const refAuthorWord = extractRefFirstAuthorChunk(nearEntry);
           const owningSec = bodySections.find((s) =>
             (s.content || '').toLowerCase().includes(firstAuthor.toLowerCase())
           );
@@ -5322,13 +7989,12 @@ export async function runAiPaperAudit(
   enableWebSearch?: boolean,
   signal?: AbortSignal
 ): Promise<PaperAuditReport> {
-  const digest = session.outline
+  const effectiveSession = resolveEffectiveSessionForAnalysis(session);
+  const digest = effectiveSession.outline
     .map((sec, idx) => {
       const text = (sec.content || '').trim();
       const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
-      const isRef = /^(references|bibliography|works cited|tài liệu tham khảo)/i.test(
-        sec.title.trim()
-      );
+      const isRef = isReferencesSectionTitle(sec.title);
       const preview = isRef
         ? text.slice(0, 2600)
         : text.length > 900
@@ -5439,7 +8105,7 @@ ${digest}`;
       if (Array.isArray(parsed.aiIssues)) {
         parsed.aiIssues.forEach((item, idx) => {
           if (!item.title) return;
-          const matchedSec = session.outline.find(
+          const matchedSec = effectiveSession.outline.find(
             (s) => s.id === item.sectionId
           );
           aiIssues.push({
@@ -5518,6 +8184,30 @@ function escapeRegExpForDoi(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function stripInvalidDoiFromEntry(entry: string, rawDoi: string): string {
+  const escaped = escapeRegExpForDoi(rawDoi);
+  return entry
+    .replace(
+      new RegExp(
+        `(?:Available\\s+at:\\s*)?(?:https?:\\/\\/(?:dx\\.)?doi\\.org\\/|https?:\\/\\/[^\\s]*?\\/|doi:\\s*)?${escaped}(?:\\/(?:full|abstract|pdf|html|epub|meta))?[.)\\],;]*(?:\\s*\\(Accessed:?[^)]*\\)[.)\\],;]*)?`,
+        'gi'
+      ),
+      ''
+    )
+    .replace(
+      /(?:Available\s+at:\s*)?\bdoi:\s*(?!10\.|https?:)(?:\(Accessed:?[^)]*\)[.)\],;]*)?/gi,
+      ''
+    )
+    .replace(
+      /Available\s+at:\s*(?!https?:|www\.)(?:\(Accessed:?[^)]*\)[.)\],;]*)?/gi,
+      ''
+    )
+    .replace(/\s+\./g, '.')
+    .replace(/\.\s*\./g, '.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /**
  * Surgical, deterministic-first References fixer:
  * 1) Deterministically strips every verified-bad / 404 / fake / duplicate DOI from existing entries (never breaks valid entries).
@@ -5560,20 +8250,7 @@ export async function fixReferencesTargetedWithAi(
     for (const rawDoi of foundDois) {
       const norm = normalizeExtractedDoi(rawDoi).toLowerCase();
       if (normalizedBadSet.has(norm) || isSuspiciousFakeDoiGlobal(rawDoi)) {
-        const escaped = escapeRegExpForDoi(rawDoi);
-        cleaned = cleaned
-          .replace(
-            new RegExp(
-              `(?:Available at:\\s*)?(?:https?:\\/\\/(?:dx\\.)?doi\\.org\\/|https?:\\/\\/[^\\s]*?)?${escaped}(?:\\/(?:full|abstract|pdf|html))?[.)\\],;]*`,
-              'gi'
-            ),
-            ''
-          )
-          .replace(/(?:doi:\s*|Available at:\s*)(?=[.,;\s]*$)/gi, '')
-          .replace(/\s+\./g, '.')
-          .replace(/\.\s*\./g, '.')
-          .replace(/\s{2,}/g, ' ')
-          .trim();
+        cleaned = stripInvalidDoiFromEntry(cleaned, rawDoi);
         strippedDoiCount++;
       }
     }
@@ -5655,17 +8332,7 @@ ${uniqueMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
           }
         }
         if (isBad) {
-          const escaped = escapeRegExpForDoi(rawDoi);
-          safeEntry = safeEntry
-            .replace(
-              new RegExp(
-                `(?:Available at:\\s*)?(?:https?:\\/\\/(?:dx\\.)?doi\\.org\\/|doi:\\s*)?${escaped}[.)\\],;]*`,
-                'gi'
-              ),
-              ''
-            )
-            .replace(/\s{2,}/g, ' ')
-            .trim();
+          safeEntry = stripInvalidDoiFromEntry(safeEntry, rawDoi);
         }
       }
       safeEntry = normalizeReferenceEntryFormatting(safeEntry, session.citationStyle);
@@ -5677,16 +8344,17 @@ ${uniqueMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
     }
   }
 
-  // Deduplicate (by normalized entry, author-year key, AND cloned title) & sort alphabetically
+  // Deduplicate (by author+year+title key and cloned title) & sort alphabetically
   const deduped: string[] = [];
   const seenKeys = new Set<string>();
   const seenTitles = new Set<string>();
   const seenAuthorYears = new Map<string, number>();
   for (const e of entries) {
     const formatted = normalizeReferenceEntryFormatting(e, session.citationStyle);
-    const key = formatted.toLowerCase().replace(/[^a-z0-9à-ỹ]/gi, '').slice(0, 52);
-    if (!key || seenKeys.has(key)) continue;
     const ayKey = getEntryAuthorYearKey(formatted);
+    const tk = normTitleKey(extractReferenceTitle(formatted));
+    const key = ayKey && tk ? `${ayKey}|${tk}` : normName(formatted);
+    if (!key || seenKeys.has(key)) continue;
     if (ayKey) {
       const prevIdx = seenAuthorYears.get(ayKey);
       if (prevIdx !== undefined) {
@@ -5696,7 +8364,6 @@ ${uniqueMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
         continue;
       }
     }
-    const tk = normTitleKey(extractReferenceTitle(formatted));
     if (tk.length >= 15 && seenTitles.has(tk)) continue;
     if (tk.length >= 15) seenTitles.add(tk);
     if (ayKey) seenAuthorYears.set(ayKey, deduped.length);

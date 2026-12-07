@@ -43,12 +43,22 @@ service cloud.firestore {
       return isVerifiedEmail() && request.auth.token.email.lower() == 'vule160404@gmail.com';
     }
 
-    function isAdmin() {
+    function isSystemOwner() {
       return isBootstrappedOwner()
         || (
           isVerifiedEmail()
           && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['owner', 'admin']
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        );
+    }
+
+    function isAdmin() {
+      return isSystemOwner()
+        || (
+          isVerifiedEmail()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
         )
         || (
@@ -94,8 +104,13 @@ service cloud.firestore {
     function isValidAttachmentItem(att) {
       return att is map
         && att.keys().hasAll(['id', 'name', 'category', 'sourceType', 'fileIdOrUrl', 'isPaymentLocked'])
-        && att.id is string && att.id.size() <= 128
-        && att.name is string && att.name.size() <= 240
+        && att.keys().hasOnly([
+          'id', 'name', 'category', 'sourceType', 'fileIdOrUrl', 'isPaymentLocked',
+          'mimeType', 'sizeBytes', 'previewMaxPages', 'turnitinScorePage',
+          'uploadedAt', 'isBackup', 'replacedAt', 'r2Key'
+        ])
+        && att.id is string && att.id.size() >= 1 && att.id.size() <= 128
+        && att.name is string && att.name.size() >= 1 && att.name.size() <= 240
         && att.category in ['brief', 'turnitin', 'draft', 'final']
         && att.sourceType in ['upload', 'url']
         && att.fileIdOrUrl is string && att.fileIdOrUrl.size() <= 1000
@@ -103,7 +118,29 @@ service cloud.firestore {
           (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_]+$'))
           || (att.sourceType == 'url' && (att.fileIdOrUrl == '' || att.fileIdOrUrl.matches('^https?://.*')))
         )
-        && att.isPaymentLocked is bool;
+        && att.isPaymentLocked is bool
+        && (!('mimeType' in att) || (att.mimeType is string && att.mimeType.size() <= 160))
+        && (!('sizeBytes' in att) || (att.sizeBytes is number && att.sizeBytes >= 0 && att.sizeBytes <= 104857600))
+        && (!('previewMaxPages' in att) || (att.previewMaxPages is number && att.previewMaxPages >= 0 && att.previewMaxPages <= 10000))
+        && (!('turnitinScorePage' in att) || (att.turnitinScorePage is number && att.turnitinScorePage >= 0 && att.turnitinScorePage <= 10000))
+        && (!('uploadedAt' in att) || isValidTimestampStr(att.uploadedAt))
+        && (!('isBackup' in att) || att.isBackup is bool)
+        && (!('replacedAt' in att) || (att.replacedAt is string && att.replacedAt.size() <= 40))
+        && (!('r2Key' in att) || (att.r2Key is string && att.r2Key.size() <= 500));
+    }
+
+    function isValidInquiryAttachmentItem(att) {
+      return isValidAttachmentItem(att);
+    }
+
+    function isValidInquiryAttachments(list) {
+      return list is list
+        && list.size() <= 5
+        && (list.size() <= 0 || isValidInquiryAttachmentItem(list[0]))
+        && (list.size() <= 1 || isValidInquiryAttachmentItem(list[1]))
+        && (list.size() <= 2 || isValidInquiryAttachmentItem(list[2]))
+        && (list.size() <= 3 || isValidInquiryAttachmentItem(list[3]))
+        && (list.size() <= 4 || isValidInquiryAttachmentItem(list[4]));
     }
 
     function isValidAttachmentsList(list) {
@@ -115,6 +152,17 @@ service cloud.firestore {
             isValidAttachmentItem(list[0])
             && isValidAttachmentItem(list[list.size() - 1])
           )
+        );
+    }
+
+    function isValidStaffOrderStatusUpdate(existingData, incomingData) {
+      return incomingData.orderStatus == existingData.orderStatus
+        || (
+          existingData.orderStatus == 'active'
+          && incomingData.orderStatus == 'completed'
+          && incomingData.stage == 'delivered_revision'
+          && incomingData.progressPercent == 100
+          && existingData.paymentStatus == 'fully_paid'
         );
     }
 
@@ -355,7 +403,7 @@ service cloud.firestore {
         && data.citationStyle in ['APA', 'Harvard', 'IEEE', 'MLA', 'Chicago', 'Other']
         && data.deadlineAt is number && data.deadlineAt > 0
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 3000))
-        && (!('attachments' in data) || (isValidAttachmentsList(data.attachments) && data.attachments.size() <= 5))
+        && (!('attachments' in data) || isValidInquiryAttachments(data.attachments))
         && data.status in ['new', 'converted', 'archived']
         && (!('convertedOrderCode' in data) || (data.convertedOrderCode is string && data.convertedOrderCode.size() <= 32))
         && isValidTimestampStr(data.createdAt)
@@ -399,7 +447,8 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'accepted'
           && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.acceptedByUid == uid
         )
-        || isAdmin()
+        || isSystemOwner()
+        || (isAdmin() && incoming().role != 'owner')
       );
       allow update: if isValidId(uid) && isValidUserProfile(incoming(), uid)
         && incoming().uid == existing().uid
@@ -407,17 +456,30 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (
           (
+            isSystemOwner()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'phoneNumber', 'specialty', 'updatedAt'])
+          )
+          || (
             isAdmin()
+            && existing().role != 'owner'
+            && incoming().role != 'owner'
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'phoneNumber', 'specialty', 'updatedAt'])
           )
           || (
             isOwner(uid)
+            && (existing().role != 'owner' || isSystemOwner())
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'specialty', 'savedOrderCodes', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(uid) && request.auth.uid != uid;
+      allow delete: if isValidId(uid)
+        && isSignedIn()
+        && request.auth.uid != uid
+        && (
+          isSystemOwner()
+          || (isAdmin() && existing().role != 'owner')
+        );
     }
 
     match /teamInvites/{inviteCode} {
@@ -484,8 +546,9 @@ service cloud.firestore {
             isActiveStaff()
             && existing().assignedStaffUid == request.auth.uid
             && incoming().clientId == existing().clientId
+            && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'stage', 'progressPercent', 'publicStatusNote', 'attachments', 'updatedAt'
+              'stage', 'progressPercent', 'publicStatusNote', 'orderStatus', 'attachments', 'updatedAt'
             ])
           )
         );
@@ -642,8 +705,9 @@ service cloud.firestore {
           )
           || (
             isAssignedToPortal(orderCode)
+            && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'stage', 'progressPercent', 'publicStatusNote', 'attachments', 'updatedAt'
+              'stage', 'progressPercent', 'publicStatusNote', 'orderStatus', 'attachments', 'updatedAt'
             ])
           )
         );

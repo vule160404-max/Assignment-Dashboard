@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,6 +13,7 @@ import {
   FileSpreadsheet,
   Loader2,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
   Table2,
@@ -43,8 +45,50 @@ import {
   RawAiRespondentRow,
 } from './googleFormHelpers';
 
+const GFORM_SIMULATOR_STORAGE_KEY = 'assigntrack_gform_simulator_v1';
+
+const DEFAULT_GFORM_TITLE =
+  'Khảo sát trải nghiệm sử dụng AI hỗ trợ viết bài học thuật của sinh viên';
+const DEFAULT_GFORM_DESC =
+  'Biểu mẫu thu thập dữ liệu nghiên cứu khoa học (thời gian hoàn thành ~3 phút). Mọi thông tin được bảo mật.';
+const DEFAULT_INTERVIEWEE_PROFILE =
+  'Sinh viên đại học năm 2–4 tại Việt Nam (chuyên ngành Kinh tế, Ngôn ngữ Anh, CNTT), thường dùng ChatGPT/Gemini/Grammarly để kiểm tra ngữ pháp và lên dàn ý bài tiểu luận tiếng Anh.';
+
+interface PersistedGFormSimulatorState {
+  formTitle?: string;
+  formDescription?: string;
+  themeId?: string;
+  collectEmail?: boolean;
+  acceptingResponses?: boolean;
+  questions?: GoogleFormQuestion[];
+  intervieweeProfile?: string;
+  respondentCount?: number;
+  appendMode?: 'replace' | 'append';
+  responses?: GoogleFormResponseRow[];
+}
+
+function loadSavedGFormState(): PersistedGFormSimulatorState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(GFORM_SIMULATOR_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as PersistedGFormSimulatorState;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 interface GoogleFormSimulatorPanelProps {
   onToast: (msg: string) => void;
+  likertMax?: 5 | 7;
+  onImportToDataLab?: (payload: {
+    title: string;
+    demographics?: Array<{ key: string; label: string; options: string[] }>;
+    constructs: any[];
+    rows: Record<string, any>[];
+    likertMax: 5 | 7;
+  }) => void;
 }
 
 function getScaleRange(q: GoogleFormQuestion): number[] {
@@ -55,17 +99,111 @@ function getScaleRange(q: GoogleFormQuestion): number[] {
   return arr;
 }
 
-export function GoogleFormSimulatorPanel({ onToast }: GoogleFormSimulatorPanelProps) {
+function normalizeTextKey(raw: string): string {
+  return raw.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Produces varied, non-cloned open-ended responses when synthesizing beyond available
+ * AI samples or when AI returns duplicate phrasing for different respondents.
+ */
+function synthesizeUniqueOpenText(
+  baseText: string,
+  pool: string[],
+  idx: number,
+  usedSet: Set<string>,
+  isParagraph: boolean
+): string {
+  const cleanBase = baseText.trim();
+  if (cleanBase && !usedSet.has(normalizeTextKey(cleanBase))) {
+    usedSet.add(normalizeTextKey(cleanBase));
+    return cleanBase;
+  }
+
+  const uniquePool = Array.from(new Set(pool.map((p) => p.trim()).filter(Boolean)));
+  const leadIns = isParagraph
+    ? [
+        'Theo trải nghiệm thực tế của tôi,',
+        'Ở góc độ cá nhân khi làm bài trên lớp,',
+        'Từ quá trình tự học gần đây,',
+        'Với khối lượng bài tập học kỳ hiện tại,',
+        'Nhìn từ thói quen ôn tập của nhóm tôi,',
+        'Trong các môn chuyên ngành gần đây,',
+      ]
+    : [
+        'Cá nhân tôi thấy',
+        'Thường thì',
+        'Theo tôi,',
+        'Điểm rõ nhất là',
+        'Thực tế là',
+        'Với tôi,',
+      ];
+  const tailInsights = isParagraph
+    ? [
+        'Tôi vẫn kiểm tra lại nguồn tài liệu gốc trước khi nộp để tránh sai sót.',
+        'Mình ưu tiên đối chiếu thêm giáo trình trên lớp cho chắc chắn.',
+        'Tuy nhiên vẫn cần rà lại cấu trúc lập luận theo đúng yêu cầu giảng viên.',
+        'Nhờ vậy tiết kiệm đáng kể thời gian chỉnh lỗi câu chữ.',
+        'Phần trích dẫn vẫn phải tự tra DOI và đối chiếu lại từng dòng.',
+      ]
+    : [
+        'và dễ kiểm soát tiến độ hơn.',
+        'nhất là khi gần hạn nộp bài.',
+        'giúp câu văn mạch lạc hơn rõ rệt.',
+        'nhưng vẫn cần đọc lại kỹ.',
+      ];
+
+  const sourceA = uniquePool[idx % Math.max(1, uniquePool.length)] || cleanBase || 'hỗ trợ rà soát ý và ngữ pháp khá nhanh';
+  const sourceB =
+    uniquePool[(idx * 3 + 1) % Math.max(1, uniquePool.length)] || sourceA;
+
+  const stripLead = (s: string) =>
+    s.replace(/^[A-ZÀ-Ỹ]/, (ch) => ch.toLowerCase()).replace(/[.]+$/, '');
+
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const lead = leadIns[(idx + attempt * 5) % leadIns.length];
+    const tail = tailInsights[(idx + attempt * 3) % tailInsights.length];
+    const pick = attempt % 2 === 0 ? sourceA : sourceB;
+    const candidate = isParagraph
+      ? `${lead} ${stripLead(pick)}. ${tail} (#${idx + 1})`
+      : `${lead} ${stripLead(pick)} ${tail} (#${idx + 1})`;
+    const key = normalizeTextKey(candidate);
+    if (!usedSet.has(key)) {
+      usedSet.add(key);
+      return candidate;
+    }
+  }
+
+  const fallback = `${cleanBase || sourceA} (Ý kiến phản hồi #${idx + 1})`;
+  usedSet.add(normalizeTextKey(fallback));
+  return fallback;
+}
+
+export function GoogleFormSimulatorPanel({
+  onToast,
+  likertMax = 5,
+  onImportToDataLab,
+}: GoogleFormSimulatorPanelProps) {
+  const initialSaved = useMemo(() => loadSavedGFormState(), []);
+
   const [formTitle, setFormTitle] = useState(
-    'Khảo sát trải nghiệm sử dụng AI hỗ trợ viết bài học thuật của sinh viên'
+    initialSaved.formTitle || DEFAULT_GFORM_TITLE
   );
   const [formDescription, setFormDescription] = useState(
-    'Biểu mẫu thu thập dữ liệu nghiên cứu khoa học (thời gian hoàn thành ~3 phút). Mọi thông tin được bảo mật.'
+    initialSaved.formDescription ?? DEFAULT_GFORM_DESC
   );
-  const [themeId, setThemeId] = useState<string>('purple');
-  const [collectEmail, setCollectEmail] = useState<boolean>(false);
-  const [acceptingResponses, setAcceptingResponses] = useState<boolean>(true);
-  const [questions, setQuestions] = useState<GoogleFormQuestion[]>(DEFAULT_FORM_QUESTIONS);
+  const [themeId, setThemeId] = useState<string>(initialSaved.themeId || 'purple');
+  const [collectEmail, setCollectEmail] = useState<boolean>(
+    Boolean(initialSaved.collectEmail)
+  );
+  const [acceptingResponses, setAcceptingResponses] = useState<boolean>(
+    initialSaved.acceptingResponses !== false
+  );
+  const [questions, setQuestions] = useState<GoogleFormQuestion[]>(
+    Array.isArray(initialSaved.questions) && initialSaved.questions.length > 0
+      ? initialSaved.questions
+      : DEFAULT_FORM_QUESTIONS
+  );
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
   // Add new question state
@@ -85,16 +223,24 @@ export function GoogleFormSimulatorPanel({ onToast }: GoogleFormSimulatorPanelPr
 
   // AI Interviewee Simulation
   const [intervieweeProfile, setIntervieweeProfile] = useState(
-    'Sinh viên đại học năm 2–4 tại Việt Nam (chuyên ngành Kinh tế, Ngôn ngữ Anh, CNTT), thường dùng ChatGPT/Gemini/Grammarly để kiểm tra ngữ pháp và lên dàn ý bài tiểu luận tiếng Anh.'
+    initialSaved.intervieweeProfile || DEFAULT_INTERVIEWEE_PROFILE
   );
-  const [respondentCount, setRespondentCount] = useState<number>(15);
-  const [appendMode, setAppendMode] = useState<'replace' | 'append'>('replace');
+  const [respondentCount, setRespondentCount] = useState<number>(
+    Number.isFinite(initialSaved.respondentCount)
+      ? Number(initialSaved.respondentCount)
+      : 15
+  );
+  const [appendMode, setAppendMode] = useState<'replace' | 'append'>(
+    initialSaved.appendMode === 'append' ? 'append' : 'replace'
+  );
   const [running, setRunning] = useState(false);
   const [progressLabel, setProgressLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   // Responses & Authentic Google Forms UI Navigation
-  const [responses, setResponses] = useState<GoogleFormResponseRow[]>([]);
+  const [responses, setResponses] = useState<GoogleFormResponseRow[]>(
+    Array.isArray(initialSaved.responses) ? initialSaved.responses : []
+  );
   const [mainMode, setMainMode] = useState<'form' | 'responses'>('form');
   const [gFormTab, setGFormTab] = useState<'summary' | 'question' | 'individual'>('summary');
   const [selectedQuestionIdx, setSelectedQuestionIdx] = useState(0);
@@ -106,6 +252,70 @@ export function GoogleFormSimulatorPanel({ onToast }: GoogleFormSimulatorPanelPr
   const [draftAnswers, setDraftAnswers] = useState<Record<string, GoogleFormAnswerValue>>({});
   const [draftOtherText, setDraftOtherText] = useState<Record<string, string>>({});
   const [submittedConfirmation, setSubmittedConfirmation] = useState(false);
+
+  // Persist Google Form state to localStorage (debounced 400ms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const snapshot: PersistedGFormSimulatorState = {
+          formTitle,
+          formDescription,
+          themeId,
+          collectEmail,
+          acceptingResponses,
+          questions,
+          intervieweeProfile,
+          respondentCount,
+          appendMode,
+          responses,
+        };
+        window.localStorage.setItem(
+          GFORM_SIMULATOR_STORAGE_KEY,
+          JSON.stringify(snapshot)
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    formTitle,
+    formDescription,
+    themeId,
+    collectEmail,
+    acceptingResponses,
+    questions,
+    intervieweeProfile,
+    respondentCount,
+    appendMode,
+    responses,
+  ]);
+
+  const handleResetForm = () => {
+    setFormTitle(DEFAULT_GFORM_TITLE);
+    setFormDescription(DEFAULT_GFORM_DESC);
+    setThemeId('purple');
+    setCollectEmail(false);
+    setAcceptingResponses(true);
+    setQuestions(DEFAULT_FORM_QUESTIONS);
+    setIntervieweeProfile(DEFAULT_INTERVIEWEE_PROFILE);
+    setRespondentCount(15);
+    setAppendMode('replace');
+    setResponses([]);
+    setDraftAnswers({});
+    setDraftOtherText({});
+    setDraftEmail('');
+    setSubmittedConfirmation(false);
+    setMainMode('form');
+    setEditingQuestionId(null);
+    setErrorMsg('');
+    try {
+      window.localStorage.removeItem(GFORM_SIMULATOR_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    onToast('Đã làm mới Google Form về cấu hình mặc định.');
+  };
 
   const activeTheme = useMemo(
     () => GOOGLE_FORM_THEMES.find((t) => t.id === themeId) || GOOGLE_FORM_THEMES[0],
@@ -303,8 +513,9 @@ Number of questions to generate: ${aiBuilderCount}`;
     setErrorMsg('');
     setProgressLabel('Đang chuẩn bị kịch bản phỏng vấn...');
 
-    const targetTotalAiRows = Math.min(24, Math.max(1, respondentCount));
-    const BATCH_SIZE = 6;
+    const CHUNK_SIZE = respondentCount > 20 ? 25 : Math.min(10, Math.max(1, respondentCount));
+    const maxAiChunks = 4;
+    const targetTotalAiRows = Math.min(CHUNK_SIZE * maxAiChunks, Math.max(1, respondentCount));
     const questionSpec = questions.map((q, idx) => ({
       index: idx + 1,
       id: q.id,
@@ -321,15 +532,15 @@ Number of questions to generate: ${aiBuilderCount}`;
       const systemPrompt = `You are role-playing as real survey interviewees/respondents completing a Google Form.
 Strict rules:
 1. Adopt the exact demographic, mindset, vocabulary, and realistic opinions of the target interviewee profile.
-2. Generate ${batchCount} distinct, realistic individual respondents (#${offset + 1} to #${offset + batchCount}, with natural variance—do NOT give identical robotic answers).
+2. Generate ${batchCount} distinct, realistic individual respondents (#${offset + 1} to #${offset + batchCount}, with natural variance—do NOT give identical robotic answers or repeat open-ended wording).
 3. Answer formats by question type:
    - "multiple_choice" / "dropdown": ONE exact string from "options" (or "Khác: <short text>" rarely if allowOther is true).
    - "checkboxes": array of 1–3 exact strings from "options".
    - "linear_scale": integer between scaleRange[0] and scaleRange[1].
    - "multiple_choice_grid": object mapping EVERY row in "gridRows" to ONE exact column string from "gridColumns".
    - "checkbox_grid": object mapping EVERY row in "gridRows" to an array of 1–2 exact column strings from "gridColumns".
-   - "short_answer": 1 concise natural sentence/phrase.
-   - "paragraph": 2–3 natural sentences with authentic human nuance.
+   - "short_answer": 1 concise natural sentence/phrase unique to this respondent.
+   - "paragraph": 2–3 natural sentences with authentic human nuance unique to this respondent.
    - "date": "YYYY-MM-DD" realistic date.
 4. JSON SAFETY: Return ONLY valid RFC-8259 JSON (no markdown fences, no trailing commas, no comments). Inside string values, NEVER use raw unescaped double quotes " (use single quotes ' instead) and NEVER put raw line breaks.
 {
@@ -361,11 +572,11 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
     try {
       const aiRows: RawAiRespondentRow[] = [];
-      const totalBatches = Math.ceil(targetTotalAiRows / BATCH_SIZE);
+      const totalBatches = Math.ceil(targetTotalAiRows / CHUNK_SIZE);
 
-      for (let offset = 0; offset < targetTotalAiRows; offset += BATCH_SIZE) {
-        const batchIdx = Math.floor(offset / BATCH_SIZE) + 1;
-        const batchCount = Math.min(BATCH_SIZE, targetTotalAiRows - offset);
+      for (let offset = 0; offset < targetTotalAiRows; offset += CHUNK_SIZE) {
+        const batchIdx = Math.floor(offset / CHUNK_SIZE) + 1;
+        const batchCount = Math.min(CHUNK_SIZE, targetTotalAiRows - offset);
         setProgressLabel(
           `Đang sinh đợt ${batchIdx}/${totalBatches} (${aiRows.length}/${targetTotalAiRows} phiếu)...`
         );
@@ -381,7 +592,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
               systemPrompt,
               userPrompt,
               enableWebSearch: false,
-              maxOutputTokens: 4500,
+              maxOutputTokens: batchCount > 12 ? 7500 : 4500,
               reasoningEffort: 'low',
             });
             const parsed = parseJsonPayload(raw);
@@ -409,20 +620,42 @@ ${JSON.stringify(questionSpec, null, 2)}`;
       const baseIndex = appendMode === 'append' ? responses.length : 0;
       const normalizedRows: GoogleFormResponseRow[] = [];
 
+      // Collect non-empty open-ended pools and track used texts per question so NO verbatim cloning occurs
+      const openEndedPoolByQId = new Map<string, string[]>();
+      const usedOpenTextsByQId = new Map<string, Set<string>>();
+      for (const q of questions) {
+        if (q.type === 'short_answer' || q.type === 'paragraph') {
+          const pool = aiRows
+            .map((r) => {
+              const v = r?.answers?.[q.id];
+              return typeof v === 'string' ? v.trim() : '';
+            })
+            .filter(Boolean);
+          openEndedPoolByQId.set(q.id, pool);
+          usedOpenTextsByQId.set(q.id, new Set());
+        }
+      }
+      const usedLabels = new Set<string>(responses.map((r) => r.respondentLabel));
+
       for (let i = 0; i < respondentCount; i++) {
-        const src = aiRows[i % aiRows.length];
+        const directSrc = i < aiRows.length ? aiRows[i] : undefined;
+        const fallbackSrc = aiRows[i % aiRows.length];
         const cleanAnswers: Record<string, GoogleFormAnswerValue> = {};
 
         for (const q of questions) {
-          const val = src?.answers?.[q.id];
+          const val = directSrc ? directSrc.answers?.[q.id] : fallbackSrc?.answers?.[q.id];
           if (q.type === 'multiple_choice' || q.type === 'dropdown') {
             const strVal = typeof val === 'string' ? val.trim() : '';
-            const matched =
+            const opts = q.options;
+            let matched =
               strVal &&
-              (q.options.includes(strVal) ||
+              (opts.includes(strVal) ||
                 (q.allowOther && strVal.toLowerCase().startsWith('khác:')))
                 ? strVal
-                : q.options[(i + q.title.length) % Math.max(1, q.options.length)] || '';
+                : opts[(i + q.title.length) % Math.max(1, opts.length)] || '';
+            if (!directSrc && opts.length > 1 && i % 2 === 1) {
+              matched = opts[(opts.indexOf(matched) + (i % (opts.length - 1)) + 1) % opts.length];
+            }
             cleanAnswers[q.id] = matched;
           } else if (q.type === 'checkboxes') {
             const arr = Array.isArray(val)
@@ -434,7 +667,15 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                       (q.allowOther && x.toLowerCase().startsWith('khác:'))
                   )
               : [];
-            cleanAnswers[q.id] = arr.length > 0 ? arr : q.options.slice(0, 1);
+            if (!directSrc && q.options.length >= 2) {
+              const rotated = [
+                q.options[i % q.options.length],
+                q.options[(i + 1 + (i % 2)) % q.options.length],
+              ];
+              cleanAnswers[q.id] = Array.from(new Set(rotated));
+            } else {
+              cleanAnswers[q.id] = arr.length > 0 ? arr : q.options.slice(0, 1);
+            }
           } else if (q.type === 'linear_scale') {
             const min = q.scaleMin ?? 1;
             const max = q.scaleMax ?? 5;
@@ -442,8 +683,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             let clamped = Number.isFinite(num)
               ? Math.max(min, Math.min(max, Math.round(num)))
               : Math.round((min + max) / 2);
-            if (i >= aiRows.length && i % 3 === 0) {
-              clamped = Math.max(min, Math.min(max, clamped + (i % 2 === 0 ? 1 : -1)));
+            if (!directSrc && i % 2 === 0) {
+              clamped = Math.max(min, Math.min(max, clamped + ((i % 3) - 1)));
             }
             cleanAnswers[q.id] = clamped;
           } else if (q.type === 'multiple_choice_grid') {
@@ -456,9 +697,15 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 : {};
             rows.forEach((r, rIdx) => {
               const rawCell = typeof srcObj[r] === 'string' ? String(srcObj[r]) : '';
-              obj[r] = cols.includes(rawCell)
+              let chosen = cols.includes(rawCell)
                 ? rawCell
                 : cols[(i + rIdx) % Math.max(1, cols.length)] || '';
+              if (!directSrc && cols.length > 2 && (i + rIdx) % 3 === 0) {
+                const curIdx = Math.max(0, cols.indexOf(chosen));
+                const shift = (i + rIdx) % 2 === 0 ? 1 : -1;
+                chosen = cols[Math.max(0, Math.min(cols.length - 1, curIdx + shift))];
+              }
+              obj[r] = chosen;
             });
             cleanAnswers[q.id] = obj;
           } else if (q.type === 'checkbox_grid') {
@@ -474,7 +721,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 ? (srcObj[r] as unknown[]).map(String).filter((c) => cols.includes(c))
                 : [];
               obj[r] =
-                rawArr.length > 0
+                rawArr.length > 0 && directSrc
                   ? rawArr
                   : cols.length > 0
                   ? [cols[(i + rIdx) % cols.length]]
@@ -483,24 +730,48 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             cleanAnswers[q.id] = obj;
           } else if (q.type === 'date') {
             const strVal = typeof val === 'string' ? val.trim() : '';
-            cleanAnswers[q.id] = /^\d{4}-\d{2}-\d{2}$/.test(strVal)
-              ? strVal
-              : new Date(now - i * 86400000).toISOString().slice(0, 10);
-          } else {
             cleanAnswers[q.id] =
+              directSrc && /^\d{4}-\d{2}-\d{2}$/.test(strVal)
+                ? strVal
+                : new Date(now - i * 86400000).toISOString().slice(0, 10);
+          } else {
+            const rawStr =
               typeof val === 'string' && val.trim() ? val.trim() : String(val ?? '');
+            const pool = openEndedPoolByQId.get(q.id) || [];
+            const usedSet = usedOpenTextsByQId.get(q.id) || new Set<string>();
+            cleanAnswers[q.id] = synthesizeUniqueOpenText(
+              rawStr,
+              pool,
+              baseIndex + i,
+              usedSet,
+              q.type === 'paragraph'
+            );
           }
         }
 
+        const respNum = baseIndex + i + 1;
+        const rawAiLabel = directSrc?.respondentLabel?.trim() || '';
+        let respondentLabel = `Người trả lời #${respNum}`;
+        if (rawAiLabel && !usedLabels.has(rawAiLabel)) {
+          respondentLabel = rawAiLabel.startsWith('Người trả lời')
+            ? rawAiLabel
+            : `Người trả lời #${respNum} · ${rawAiLabel}`;
+        }
+        while (usedLabels.has(respondentLabel)) {
+          respondentLabel = `Người trả lời #${respNum}_${Math.random().toString(36).slice(2, 5)}`;
+        }
+        usedLabels.add(respondentLabel);
+
         const ts = new Date(now - (respondentCount - i) * 185000);
         normalizedRows.push({
-          id: `resp_${Date.now()}_${baseIndex + i + 1}`,
+          id: `resp_${Date.now()}_${respNum}`,
           submittedAt: ts.toLocaleString('vi-VN'),
           respondentEmail: collectEmail
-            ? src?.respondentEmail || `respondent${baseIndex + i + 1}@gmail.com`
+            ? directSrc?.respondentEmail && i < aiRows.length
+              ? directSrc.respondentEmail
+              : `nguoitraloi${respNum}@gmail.com`
             : undefined,
-          respondentLabel:
-            src?.respondentLabel || `Đối tượng phỏng vấn #${baseIndex + i + 1}`,
+          respondentLabel,
           answers: cleanAnswers,
         });
       }
@@ -603,6 +874,160 @@ ${JSON.stringify(questionSpec, null, 2)}`;
       ...questions.map((q) => formatAnswerDisplay(q, r.answers[q.id])),
     ]);
     return { headers, rows };
+  };
+
+  const handlePushGformToDataLab = () => {
+    if (!onImportToDataLab) return;
+    if (responses.length === 0) {
+      onToast('Chưa có phản hồi nào để đẩy sang SPSS Data Lab.');
+      return;
+    }
+
+    const quantQuestions = questions.filter(
+      (q) => q.type === 'linear_scale' || q.type === 'multiple_choice_grid'
+    );
+    if (quantQuestions.length === 0) {
+      onToast(
+        'Biểu mẫu cần ít nhất 1 câu hỏi Thang đo tuyến tính hoặc Lưới trắc nghiệm để phân tích SPSS.'
+      );
+      return;
+    }
+
+    let maxDetectedScale = likertMax;
+    const constructs: Array<{
+      id: string;
+      code: string;
+      name: string;
+      role: 'independent' | 'dependent';
+      items: Array<{ code: string; label: string }>;
+    }> = [];
+
+    const itemConverters: Array<{
+      itemCode: string;
+      extract: (resp: GoogleFormResponseRow) => number | null;
+    }> = [];
+
+    quantQuestions.forEach((q, qIdx) => {
+      const isLastConstruct =
+        quantQuestions.length >= 2 && qIdx === quantQuestions.length - 1;
+      const role: 'independent' | 'dependent' = isLastConstruct
+        ? 'dependent'
+        : 'independent';
+      const code = isLastConstruct ? 'DV' : `F${qIdx + 1}`;
+
+      if (q.type === 'linear_scale') {
+        const sMax = q.scaleMax ?? 5;
+        if (sMax >= 6) maxDetectedScale = 7;
+        const itemCode = `${code}1`;
+        const cleanTitle = q.title.trim();
+        constructs.push({
+          id: `gf_${q.id}`,
+          code,
+          name: cleanTitle.slice(0, 64) || code,
+          role,
+          items: [{ code: itemCode, label: cleanTitle || code }],
+        });
+        itemConverters.push({
+          itemCode,
+          extract: (resp) => {
+            const raw = resp.answers[q.id];
+            const num = typeof raw === 'number' ? raw : Number(raw);
+            return Number.isFinite(num) ? num : null;
+          },
+        });
+      } else {
+        const gRows = q.gridRows || [];
+        const gCols = q.gridColumns || [];
+        if (gCols.length >= 6) maxDetectedScale = 7;
+        const items = gRows.map((rowLabel, rIdx) => {
+          const itemCode = `${code}${rIdx + 1}`;
+          itemConverters.push({
+            itemCode,
+            extract: (resp) => {
+              const gridAns = resp.answers[q.id];
+              if (!gridAns || typeof gridAns !== 'object' || Array.isArray(gridAns)) {
+                return null;
+              }
+              const colStr = (gridAns as Record<string, string | string[]>)[rowLabel];
+              if (typeof colStr !== 'string') return null;
+              const colIdx = gCols.indexOf(colStr);
+              if (colIdx !== -1) return colIdx + 1;
+              const parsed = Number(colStr);
+              return Number.isFinite(parsed) ? parsed : null;
+            },
+          });
+          return { code: itemCode, label: rowLabel };
+        });
+        if (items.length > 0) {
+          constructs.push({
+            id: `gf_${q.id}`,
+            code,
+            name: q.title.slice(0, 64),
+            role,
+            items,
+          });
+        }
+      }
+    });
+
+    if (constructs.length === 0) {
+      onToast('Không tìm thấy biến quan sát hợp lệ để đẩy sang Data Lab.');
+      return;
+    }
+
+    const demoQuestions = questions.filter(
+      (q) => q.type === 'multiple_choice' || q.type === 'dropdown'
+    );
+
+    const demographicsSchema: Array<{
+      key: string;
+      label: string;
+      options: string[];
+    }> = demoQuestions.map((dq, idx) => {
+      const key = `Q${idx + 1}`;
+      const seenOpts = new Set<string>(
+        (dq.options || []).map((o) => o.trim()).filter(Boolean)
+      );
+      for (const resp of responses) {
+        const val = resp.answers[dq.id];
+        if (typeof val === 'string' && val.trim()) {
+          seenOpts.add(val.trim());
+        }
+      }
+      return {
+        key,
+        label: dq.title.trim().slice(0, 64) || key,
+        options: Array.from(seenOpts),
+      };
+    });
+
+    const rows = responses.map((resp) => {
+      const values: Record<string, number | null> = {};
+      for (const conv of itemConverters) {
+        values[conv.itemCode] = conv.extract(resp);
+      }
+      const demographics: Record<string, string> = {};
+      demoQuestions.forEach((dq, idx) => {
+        const val = resp.answers[dq.id];
+        if (typeof val === 'string' && val.trim()) {
+          demographics[`Q${idx + 1}`] = val.trim();
+        }
+      });
+      return {
+        id: resp.id,
+        createdAt: new Date().toISOString(),
+        demographics,
+        values,
+      };
+    });
+
+    onImportToDataLab({
+      title: formTitle.trim() || 'Khảo sát Google Form',
+      demographics: demographicsSchema,
+      constructs,
+      rows,
+      likertMax: maxDetectedScale >= 6 ? 7 : 5,
+    });
   };
 
   const handleExportGoogleSheetsCsv = () => {
@@ -747,14 +1172,25 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             <UserCheck className="w-4 h-4" style={{ color: activeTheme.primary }} />
             <span>Thiết kế Form &amp; Đối tượng Phỏng vấn</span>
           </h3>
-          <button
-            type="button"
-            onClick={() => setShowAiBuilder((v) => !v)}
-            className="btn-press inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-50 hover:bg-purple-100 text-[#673AB7] border border-purple-200"
-          >
-            <Wand2 className="w-3 h-3" />
-            <span>AI Tạo Bộ Câu Hỏi</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleResetForm}
+              title="Đưa biểu mẫu và phản hồi về mặc định"
+              className="btn-press inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 text-slate-700 border border-zinc-200"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Làm mới form</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAiBuilder((v) => !v)}
+              className="btn-press inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-50 hover:bg-purple-100 text-[#673AB7] border border-purple-200"
+            >
+              <Wand2 className="w-3 h-3" />
+              <span>AI Tạo Bộ Câu Hỏi</span>
+            </button>
+          </div>
         </div>
 
         {/* AI Question Generator Drawer */}
@@ -1324,7 +1760,18 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             </div>
 
             {responses.length > 0 && (
-              <div className="flex items-center gap-1.5 pb-1.5 sm:pb-0">
+              <div className="flex flex-wrap items-center gap-1.5 pb-1.5 sm:pb-0">
+                {onImportToDataLab && (
+                  <button
+                    type="button"
+                    onClick={handlePushGformToDataLab}
+                    className="btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#12489B] hover:bg-[#0B2559] text-xs font-bold text-white shadow-2xs"
+                    title="Chuyển các câu thang đo/lưới sang bảng phân tích SPSS (Data Lab)"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Đẩy sang Phân tích SPSS (Data Lab)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowSheetsModal(true)}

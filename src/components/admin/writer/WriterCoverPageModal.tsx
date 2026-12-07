@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookMarked,
@@ -59,8 +59,12 @@ export function WriterCoverPageModal({
   const [draftTopic, setDraftTopic] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!isOpen) return;
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) return;
     const base = session.format.coverPage || DEFAULT_COVER_PAGE_CONFIG;
     const parsed = splitSchoolAndMajor(linkedClientSchoolMajor);
     setDraft({

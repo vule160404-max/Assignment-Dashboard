@@ -565,7 +565,35 @@ export async function updateOrderInquiryStatus(params: {
   }
 }
 
-export async function deleteOrderInquiry(inquiryId: string): Promise<void> {
+export async function deleteOrderInquiry(
+  inquiryId: string,
+  attachments?: AttachmentItem[],
+  orders?: OrderRecord[]
+): Promise<void> {
+  if (attachments && attachments.length > 0) {
+    const referencedUrls = new Set<string>();
+    for (const ord of orders || []) {
+      for (const att of ord.attachments || []) {
+        if (att.fileIdOrUrl) {
+          referencedUrls.add(att.fileIdOrUrl);
+        }
+      }
+    }
+    const orphanUploads = attachments.filter(
+      (att) =>
+        att.sourceType === 'upload' &&
+        att.fileIdOrUrl.startsWith('/api/files/') &&
+        !referencedUrls.has(att.fileIdOrUrl)
+    );
+    if (orphanUploads.length > 0) {
+      await Promise.allSettled(
+        orphanUploads.map((att) =>
+          deleteServerFile(att.fileIdOrUrl).catch(() => undefined)
+        )
+      );
+    }
+  }
+
   const path = `orderInquiries/${inquiryId}`;
   try {
     await deleteDoc(doc(db, 'orderInquiries', inquiryId));

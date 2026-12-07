@@ -48,6 +48,12 @@ export interface SampleCatalogIndex {
 export interface SampleArticleDetail extends SampleCatalogItem {
   toc: SampleTocItem[];
   html: string;
+  isPreSliced?: boolean;
+  unlockedWordCount?: number;
+  lockedWordCount?: number;
+  lockedSectionCount?: number;
+  unlockedHeadingIds?: string[];
+  lockedTeaserLines?: string[];
 }
 
 let catalogPromise: Promise<SampleCatalogIndex> | null = null;
@@ -66,6 +72,21 @@ function sanitizeCatalogItem<T extends SampleCatalogItem>(item: T): T {
     ...item,
     title: cleanPublicEditorialText(item.title),
     excerpt: cleanPublicEditorialText(item.excerpt),
+  };
+}
+
+function normalizeSampleArticleDetail(rawData: SampleArticleDetail): SampleArticleDetail {
+  return {
+    ...sanitizeCatalogItem(rawData),
+    toc: Array.isArray(rawData.toc)
+      ? rawData.toc.map((t) => ({ ...t, text: cleanPublicEditorialText(t.text) }))
+      : [],
+    html: rawData.html
+      ? rawData.html.replace(/[\u2013\u2014]/g, '-').replace(/[\u201C\u201D]/g, '"')
+      : rawData.html,
+    lockedTeaserLines: Array.isArray(rawData.lockedTeaserLines)
+      ? rawData.lockedTeaserLines.map((line) => cleanPublicEditorialText(line))
+      : rawData.lockedTeaserLines,
   };
 }
 
@@ -116,15 +137,7 @@ export function fetchSampleArticle(slug: string): Promise<SampleArticleDetail> {
         throw new Error(`Không thể tải nội dung bài mẫu (HTTP ${res.status})`);
       }
       const rawData = (await res.json()) as SampleArticleDetail;
-      const data: SampleArticleDetail = {
-        ...sanitizeCatalogItem(rawData),
-        toc: Array.isArray(rawData.toc)
-          ? rawData.toc.map((t) => ({ ...t, text: cleanPublicEditorialText(t.text) }))
-          : [],
-        html: rawData.html
-          ? rawData.html.replace(/[\u2013\u2014]/g, '-').replace(/[\u201C\u201D]/g, '"')
-          : rawData.html,
-      };
+      const data = normalizeSampleArticleDetail(rawData);
       articleCache.set(slug, data);
       inFlightArticles.delete(slug);
       return data;
@@ -136,6 +149,25 @@ export function fetchSampleArticle(slug: string): Promise<SampleArticleDetail> {
 
   inFlightArticles.set(slug, request);
   return request;
+}
+
+export async function fetchFullSampleArticleForAdmin(
+  slug: string,
+  authHeaders: Record<string, string>
+): Promise<SampleArticleDetail> {
+  const res = await fetch(`/api/samples/full/${encodeURIComponent(slug)}`, {
+    method: 'GET',
+    headers: authHeaders,
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(
+      errJson?.error || `Không thể tải toàn văn bài mẫu cho Admin (HTTP ${res.status}).`
+    );
+  }
+  const rawData = (await res.json()) as SampleArticleDetail;
+  return normalizeSampleArticleDetail(rawData);
 }
 
 export function getShortSchoolName(school: string): string {

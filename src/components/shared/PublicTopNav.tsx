@@ -201,7 +201,7 @@ export function PublicTopNav({
     },
     {
       idx: 3,
-      label: '122+ Bài mẫu',
+      label: '73 Bài mẫu',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(3);
@@ -539,7 +539,7 @@ export function PublicTopNav({
                     : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
                 }`}
               >
-                <span>122+ Bài mẫu</span>
+                <span>73 Bài mẫu</span>
               </button>
 
               <button

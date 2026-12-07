@@ -96,8 +96,8 @@ const HERO_SPOTLIGHTS: SpotlightFeature[] = [
     actionType: 'checker',
   },
   {
-    tag: '122+ BÀI MẪU',
-    title: 'Đọc thử miễn phí 122+ bài mẫu điểm cao từ 25 trường Đại học',
+    tag: '73 BÀI MẪU',
+    title: 'Đọc thử miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học',
     desc: 'Tham khảo cách trình bày và lập luận thực tế của các bài đạt điểm Giỏi & Xuất sắc tại RMIT, Swinburne, Melbourne.',
     ctaLabel: 'Xem kho bài mẫu',
     actionType: 'samples',
@@ -384,25 +384,25 @@ const FAQS: FaqItemData[] = [
   {
     num: '06',
     topic: 'academic',
-    tag: '122+ Bài mẫu',
+    tag: '73 Bài mẫu',
     q: 'Tôi có được xem thử bài mẫu hoặc kiểm tra đạo văn miễn phí trước không?',
     leadText: 'Hoàn toàn được. Bạn có thể đọc miễn phí ',
-    highlightPhrase: '122+ bài mẫu điểm cao từ 25 trường Đại học',
+    highlightPhrase: '73 bài mẫu điểm cao từ 25 trường Đại học',
     tailText: ' hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
     plainAnswer:
-      'Hoàn toàn được. Bạn có thể đọc miễn phí 122+ bài mẫu điểm cao từ 25 trường Đại học hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
+      'Hoàn toàn được. Bạn có thể đọc miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
     proofBadge: 'XEM MIỄN PHÍ',
     proofTitle: 'Xem Chất Lượng Thực Tế Trước Khi Quyết Định',
     proofDiagram:
-      'Đọc thử 122+ bài mẫu thực tế của các trường + Tự quét kiểm tra bài viết miễn phí trên web.',
+      'Đọc thử 73 bài mẫu thực tế của các trường + Tự quét kiểm tra bài viết miễn phí trên web.',
     proofSummary:
       'Bạn dễ dàng tự đánh giá cách hành văn, lập luận và trình bày của đội ngũ qua hàng trăm bài mẫu đạt điểm Giỏi & Xuất sắc.',
     proofRows: [
-      { label: 'Kho bài mẫu mở công khai', value: '122+ bài · 25 trường', accent: 'blue' },
+      { label: 'Kho bài mẫu mở công khai', value: '73 bài · 25 trường', accent: 'blue' },
       { label: 'Công cụ kiểm tra Đạo văn & AI', value: 'Miễn phí 100%', accent: 'teal' },
       { label: 'Khi đặt làm bài mới', value: 'Viết mới riêng 100%', accent: 'teal' },
     ],
-    proofActionLabel: 'Xem kho 122+ bài mẫu',
+    proofActionLabel: 'Xem kho 73 bài mẫu',
     proofActionType: 'samples',
   },
 ];
@@ -478,6 +478,7 @@ export function RoleSelectionGate({
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(1);
   const [focusedFaqIdx, setFocusedFaqIdx] = useState<number>(1);
   const [activePolicyTab, setActivePolicyTab] = useState<PolicyTabKey | null>(null);
+  const [sampleResetNonce, setSampleResetNonce] = useState(0);
 
   useEffect(() => {
     if (activePage !== 'home') return;
@@ -502,6 +503,7 @@ export function RoleSelectionGate({
 
   const openSampleLibrary = () => {
     setActivePage('samples');
+    setSampleResetNonce((n) => n + 1);
     onPageChange?.('samples');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -579,6 +581,7 @@ export function RoleSelectionGate({
         {activePage === 'samples' ? (
           <SampleLibraryView
             isAdmin={isAdmin}
+            resetToCatalogNonce={sampleResetNonce}
             onOrderNow={handleOrderWithPrefill}
             onBackHome={openHomePage}
           />
@@ -850,7 +853,7 @@ export function RoleSelectionGate({
                     </div>
                   </button>
 
-                  {/* Card 3: 122+ University Samples */}
+                  {/* Card 3: 73 University Samples */}
                   <button
                     type="button"
                     data-fan="3"
@@ -878,7 +881,7 @@ export function RoleSelectionGate({
                           activeFeatureIdx === 3 ? 'text-[#0B2559]' : 'text-[#334155]'
                         }`}
                       >
-                        Xem 122+ Bài mẫu điểm cao
+                        Xem 73 Bài mẫu điểm cao
                       </span>
                     </div>
 
@@ -890,7 +893,7 @@ export function RoleSelectionGate({
                               ĐH RMIT
                             </span>
                             <span className="px-1.5 py-0.5 rounded bg-[#EBF2FE] text-[9px] font-bold text-[#12489B] whitespace-nowrap shrink-0">
-                              67 bài mẫu
+                              35 bài mẫu
                             </span>
                           </div>
                           <div className="text-[9px] text-[#586882]">
@@ -1845,7 +1848,7 @@ export function RoleSelectionGate({
                   </div>
                   <div>
                     <div className="text-2xl sm:text-3xl font-semibold text-[#0B2559] font-mono tabular-nums">
-                      122+
+                      73
                     </div>
                     <div className="text-xs text-[#586882] mt-1">
                       Bài mẫu điểm HD mở đọc thử tại 25 trường
@@ -1927,7 +1930,7 @@ export function RoleSelectionGate({
                   onClick={openSampleLibrary}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Thư viện 122+ Bài mẫu
+                  Thư viện 73 Bài mẫu
                 </button>
                 <button
                   type="button"

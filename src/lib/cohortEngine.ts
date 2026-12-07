@@ -4,9 +4,14 @@ import {
   FontFamilyOption,
   LineSpacingOption,
   TextAlignmentOption,
+  WriterOutlineSection,
   WriterSession,
 } from '../components/admin/writer/types';
-import { extractInTextCitations, isReferencesSectionTitle } from './aiWriterClient';
+import {
+  extractInTextCitations,
+  isReferencesSectionTitle,
+  parseFullPaperOverrideToSections,
+} from './aiWriterClient';
 import { countWords } from './wordHumanizer';
 
 export interface CohortPoolSourceItem {
@@ -322,8 +327,13 @@ function formatInitials(given?: string): string {
 
 export function formatPoolSourceInText(
   work: CohortPoolSourceItem,
-  style: CitationStyle
+  style: CitationStyle,
+  refNumber?: number
 ): string {
+  if (style === 'IEEE') {
+    const num = typeof refNumber === 'number' && refNumber > 0 ? Math.trunc(refNumber) : 1;
+    return `[${num}]`;
+  }
   const fams = work.authors.map((a) => a.family).filter(Boolean);
   if (fams.length === 0) return `(${work.year})`;
   if (fams.length === 1) return `(${fams[0]}, ${work.year})`;
@@ -336,9 +346,10 @@ export function formatPoolSourceInText(
 
 export function formatPoolSourceFullRef(
   work: CohortPoolSourceItem,
-  style: CitationStyle
+  style: CitationStyle,
+  refNumber?: number
 ): string {
-  const doiUrl = `https://doi.org/${work.doi}`;
+  const doiUrl = work.doi ? `https://doi.org/${work.doi}` : '';
   const authorStrings = work.authors.map((a) => {
     const init = formatInitials(a.given);
     return init ? `${a.family}, ${init}` : a.family;
@@ -365,10 +376,36 @@ export function formatPoolSourceFullRef(
     : '';
   const pages = work.page ? `, ${work.page}` : '';
 
+  if (style === 'IEEE') {
+    const ieeeAuthors = work.authors.map((a) => {
+      const init = formatInitials(a.given);
+      return init ? `${init} ${a.family}` : a.family;
+    });
+    const ieeeAuthorBlock =
+      ieeeAuthors.length <= 1
+        ? ieeeAuthors[0] || ''
+        : ieeeAuthors.length === 2
+        ? `${ieeeAuthors[0]} and ${ieeeAuthors[1]}`
+        : `${ieeeAuthors.slice(0, -1).join(', ')}, and ${
+            ieeeAuthors[ieeeAuthors.length - 1]
+          }`;
+    const ieeePrefix =
+      typeof refNumber === 'number' && refNumber > 0 ? `[${Math.trunc(refNumber)}] ` : '';
+    return `${ieeePrefix}${ieeeAuthorBlock}, "${work.title}," ${
+      work.containerTitle
+    }${work.volume ? `, vol. ${work.volume}` : ''}${
+      work.issue ? `, no. ${work.issue}` : ''
+    }${work.page ? `, pp. ${work.page}` : ''}, ${work.year}${
+      work.doi ? `, doi: ${work.doi}` : ''
+    }.`;
+  }
+
   if (style === 'Harvard') {
     return `${authorBlock} (${work.year}) '${work.title}', ${work.containerTitle}${
       volIssue ? `, ${volIssue}` : ''
-    }${work.page ? `, pp. ${work.page}` : ''}. doi: ${work.doi}.`;
+    }${work.page ? `, pp. ${work.page}` : ''}.${
+      doiUrl ? ` Available at: ${doiUrl}.` : ''
+    }`;
   }
 
   if (style === 'MLA') {
@@ -381,13 +418,15 @@ export function formatPoolSourceFullRef(
       work.containerTitle
     }${work.volume ? `, vol. ${work.volume}` : ''}${
       work.issue ? `, no. ${work.issue}` : ''
-    }, ${work.year}${work.page ? `, pp. ${work.page}` : ''}, ${doiUrl}.`;
+    }, ${work.year}${work.page ? `, pp. ${work.page}` : ''}${
+      doiUrl ? `, ${doiUrl}` : ''
+    }.`;
   }
 
   // APA 7 default
   return `${authorBlock} (${work.year}). ${work.title}. ${work.containerTitle}${
     volIssue ? `, ${volIssue}` : ''
-  }${pages}. ${doiUrl}`;
+  }${pages}.${doiUrl ? ` ${doiUrl}` : ''}`;
 }
 
 async function queryCrossrefSlice(
@@ -586,8 +625,11 @@ function buildCrossrefSearchTextFromSlot(
 
   if (!rawCombined && !methodObj?.crossrefHint) return '';
 
-  // Keep English/ASCII words + acronyms, plus bridge key Vietnamese academic phrases into CrossRef keywords
+  // Transliterate Vietnamese/Unicode diacritics before ASCII filtering so Vietnamese briefs retain meaningful keywords
   const asciiTerms = rawCombined
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
     .replace(/[^\x20-\x7E]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -727,8 +769,8 @@ export function buildRandomSampledDossierForClone(
       ? `=== VERIFIED CROSSREF ACADEMIC SOURCES (RANDOMLY SAMPLED FOR THIS STUDENT: ${sampled.length} REAL PEER-REVIEWED WORKS — COMPLETE AUTHOR, YEAR, TITLE, JOURNAL, DOI) ===\n` +
         sampled
           .map((w, idx) => {
-            const inText = formatPoolSourceInText(w, citationStyle);
-            const fullRef = formatPoolSourceFullRef(w, citationStyle);
+            const inText = formatPoolSourceInText(w, citationStyle, idx + 1);
+            const fullRef = formatPoolSourceFullRef(w, citationStyle, idx + 1);
             return `[S${idx + 1}] In-Text: ${inText}\n    Full ${sessionCitationSafe(citationStyle)}: ${fullRef}`;
           })
           .join('\n')
@@ -892,23 +934,29 @@ export function buildCohortAntiSimilarityPromptBlock(
     ? activeArchetype.outlineDirectiveEn
     : activeArchetype.proseDirectiveEn;
 
+  const hasSampledPool = (meta.sampledSourceCount || 0) > 0;
   if (isVi) {
+    const sourceRuleVi = hasSampledPool
+      ? `\n5. TÍCH HỢP NGUỒN NGẪU NHIÊN: Sử dụng linh hoạt khoảng ${meta.sampledSourceCount} nguồn đã cấp ([S1]..[S${meta.sampledSourceCount}]), không liệt kê máy móc theo đúng thứ tự đánh số.`
+      : `\n5. TÍCH HỢP NGUỒN ĐA DẠNG: Lồng ghép các nguồn học thuật xác thực từ tệp đính kèm / dữ liệu nghiên cứu một cách tự nhiên, đa dạng hóa vị trí trích dẫn.`;
     return `\n\n=== CHẾ ĐỘ ĐA HÌNH CÙNG LỚP — BÀI #${meta.cloneIndex}/${meta.cohortSize} ===
 Bài này thuộc nhóm ${meta.cohortSize} sinh viên học CÙNG MỘT HỌC PHẦN nộp chung hệ thống kiểm tra chéo. Danh mục trích dẫn có thể giao thoa tự nhiên từ bể nguồn chung, NHƯNG PHƯƠNG PHÁP, CHỦ ĐỀ TIẾP CẬN, TÊN ĐỀ MỤC VÀ CÂU CHỮ THÂN BÀI PHẢI ĐỘC LẬP HOÀN TOÀN (KHÔNG TRÙNG CỤM >= 5 TỪ):
 1. PHƯƠNG PHÁP NGHIÊN CỨU & PHÂN TÍCH RIÊNG: ${methodInstruction}
 2. CẤU TRÚC DÀN Ý & LĂNG KÍNH TIẾP CẬN: ${structureInstruction}
 3. CẤM SAO CHÉP NGUYÊN VĂN CÂU ĐỀ BÀI: Tuyệt đối không lặp lại nguyên xi câu hỏi đề bài hay tiêu chí Rubric dài quá 4 từ liên tiếp làm tiêu đề mục hoặc câu mở đoạn.
-${focusParts.join('\n')}
-5. TÍCH HỢP NGUỒN NGẪU NHIÊN: Sử dụng linh hoạt khoảng ${meta.sampledSourceCount} nguồn đã cấp ([S1]..[S${meta.sampledSourceCount}]), không liệt kê máy móc theo đúng thứ tự đánh số.`;
+${focusParts.join('\n')}${sourceRuleVi}`;
   }
+
+  const sourceRuleEn = hasSampledPool
+    ? `\n5. NATURAL RANDOMIZED SOURCE INTEGRATION: Weave sources organically from this paper's sampled bibliography pack ([S1]..[S${meta.sampledSourceCount}]), varying citation placement and synthesis style.`
+    : `\n5. NATURAL SOURCE INTEGRATION: Weave verified academic sources from your attached brief/research context organically, varying citation placement and synthesis style.`;
 
   return `\n\n=== SAME-CLASS COHORT DIFFERENTIATION & ANTI-SIMILARITY ENGINE (PAPER #${meta.cloneIndex} OF ${meta.cohortSize}) ===
 CRITICAL CONTEXT: ${meta.cohortSize} students in the SAME class are submitting papers for this shared course brief. Natural overlap in foundational references is completely acceptable, BUT METHODOLOGY, ANALYTICAL ANGLE, SECTION HEADINGS, AND BODY PROSE MUST HAVE ZERO CONTIGUOUS PHRASE OVERLAP (>= 5 WORDS):
 1. ASSIGNED RESEARCH METHODOLOGY: ${methodInstruction}
 2. STRUCTURAL & RHETORICAL ARCHITECTURE: ${structureInstruction}
 3. NEVER PARROT PROMPT OR RUBRIC PHRASING: Never copy 5+ consecutive words verbatim from the assignment brief or rubric descriptors into your headings or topic sentences.
-${focusParts.join('\n')}
-5. NATURAL RANDOMIZED SOURCE INTEGRATION: Weave sources organically from this paper's sampled bibliography pack ([S1]..[S${meta.sampledSourceCount}]), varying citation placement and synthesis style.`;
+${focusParts.join('\n')}${sourceRuleEn}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -955,18 +1003,49 @@ interface IndexedSentence {
   tokens: string[];
 }
 
-function tokenizeNormalizedWords(text: string): string[] {
+function stripParentheticalCitationsForShingles(text: string): string {
   return (text || '')
-    .toLowerCase()
     .replace(/\[figure:\s*[^\]]+\]/gi, ' ')
+    .replace(
+      /\([^()]{0,220}?(?:19|20)\d{2}[a-z]?[^()]{0,120}?\)/gi,
+      ' '
+    )
+    .replace(/\[\d+(?:\s*[-–,]\s*\d+)*\]/g, ' ');
+}
+
+function tokenizeNormalizedWords(text: string): string[] {
+  return stripParentheticalCitationsForShingles(text)
+    .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 0);
 }
 
-function extractBodySentencesForSession(session: WriterSession): IndexedSentence[] {
+function resolveCohortEffectiveSections(
+  session: WriterSession
+): WriterOutlineSection[] {
+  const outline = Array.isArray(session.outline) ? session.outline : [];
+  const fullOverride = (session.fullPaperOverride || '').trim();
+  const hasDraftedOutlineBody = outline.some(
+    (sec) => !isReferencesSectionTitle(sec.title) && countWords(sec.content) >= 40
+  );
+  if (
+    fullOverride &&
+    (session.viewMode === 'full_paper' ||
+      outline.length === 0 ||
+      !hasDraftedOutlineBody)
+  ) {
+    const parsed = parseFullPaperOverrideToSections(fullOverride, session);
+    if (parsed.length > 0) return parsed;
+  }
+  return outline;
+}
+
+function extractBodySentencesForSession(
+  sections: WriterOutlineSection[]
+): IndexedSentence[] {
   const out: IndexedSentence[] = [];
-  for (const sec of session.outline || []) {
+  for (const sec of sections) {
     if (isReferencesSectionTitle(sec.title)) continue;
     const rawContent = (sec.content || '').trim();
     if (!rawContent) continue;
@@ -1060,30 +1139,35 @@ function findLongestCommonContiguousPhrase(
 export function computeCohortSimilarityReport(
   sessions: WriterSession[]
 ): CohortSimilarityMatrixReport {
-  const drafted = sessions.filter((s) =>
-    s.outline.some(
-      (sec) => !isReferencesSectionTitle(sec.title) && countWords(sec.content) >= 40
-    )
-  );
+  const resolvedEntries = sessions
+    .map((s) => ({
+      session: s,
+      effectiveSections: resolveCohortEffectiveSections(s),
+    }))
+    .filter(({ effectiveSections }) =>
+      effectiveSections.some(
+        (sec) => !isReferencesSectionTitle(sec.title) && countWords(sec.content) >= 40
+      )
+    );
 
   // Build ignored shingle set from the assignment prompt topic/subject so legitimate
   // mentions of the assigned course title aren't falsely flagged
   const ignoredShingles = new Set<string>();
-  for (const s of drafted) {
+  for (const { session: s } of resolvedEntries) {
     const topicTokens = tokenizeNormalizedWords(`${s.topic} ${s.subject}`);
     for (let i = 0; i <= topicTokens.length - 5; i++) {
       ignoredShingles.add(topicTokens.slice(i, i + 5).join(' '));
     }
   }
 
-  const prepared = drafted.map((s) => {
-    const sentences = extractBodySentencesForSession(s);
+  const prepared = resolvedEntries.map(({ session: s, effectiveSections }) => {
+    const sentences = extractBodySentencesForSession(effectiveSections);
     const { allShingles, totalWordCount } = buildShingleSet(
       sentences,
       5,
       ignoredShingles
     );
-    const bodyText = s.outline
+    const bodyText = effectiveSections
       .filter((sec) => !isReferencesSectionTitle(sec.title))
       .map((sec) => sec.content)
       .join('\n');
@@ -1223,7 +1307,7 @@ export function computeCohortSimilarityReport(
 
   return {
     computedAt: new Date().toLocaleTimeString('vi-VN'),
-    sessionCount: drafted.length,
+    sessionCount: resolvedEntries.length,
     maxSimilarityPercent,
     avgSimilarityPercent,
     pairs,

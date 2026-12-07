@@ -1,50 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import fs from 'fs';
-import path from 'path';
-
-const UPLOADS_DIR = process.env.VERCEL
-  ? path.resolve('/tmp', 'assigntrack-uploads')
-  : path.resolve(process.cwd(), 'uploads');
-const PREFS_FILE = path.join(UPLOADS_DIR, '.telegram-prefs.json');
-
-interface StoredNotificationPrefs {
-  telegramNotifyRevision: boolean;
-  telegramNotifyMessage: boolean;
-  telegramNotifyDeadline: boolean;
-  updatedAt: string;
-}
-
-const DEFAULT_PREFS: StoredNotificationPrefs = {
-  telegramNotifyRevision: true,
-  telegramNotifyMessage: true,
-  telegramNotifyDeadline: true,
-  updatedAt: '',
-};
-
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
-
-async function readJsonBody(
-  req: IncomingMessage & { body?: unknown }
-): Promise<Record<string, unknown>> {
-  if (req.method === 'GET' || req.method === 'HEAD') return {};
-  if (req.body && typeof req.body === 'object') {
-    return req.body as Record<string, unknown>;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as Record<string, unknown>;
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
-  return JSON.parse(raw) as Record<string, unknown>;
-}
+import {
+  type StoredNotificationPrefs,
+  checkIpRateLimit,
+  getClientIp,
+  loadNotificationPrefsUnified,
+  readJsonBody,
+  saveNotificationPrefsUnified,
+  sendJson,
+  verifyFirestoreClientEventRecord,
+  verifyTeamBearerToken,
+} from '../../../server/serverAuthAndStorage.js';
 
 function stripOuterQuotes(val: string): string {
   const trimmed = val.trim();
@@ -106,28 +71,6 @@ function formatTelegramApiError(status: number, description?: string): string {
   return desc || `Telegram Bot API trả về lỗi HTTP ${status}.`;
 }
 
-async function getNotificationPrefs(): Promise<StoredNotificationPrefs> {
-  try {
-    const raw = await fs.promises.readFile(PREFS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredNotificationPrefs>;
-    return {
-      telegramNotifyRevision: parsed.telegramNotifyRevision !== false,
-      telegramNotifyMessage: parsed.telegramNotifyMessage !== false,
-      telegramNotifyDeadline: parsed.telegramNotifyDeadline !== false,
-      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
-    };
-  } catch {
-    return DEFAULT_PREFS;
-  }
-}
-
-async function saveNotificationPrefs(
-  prefs: StoredNotificationPrefs
-): Promise<void> {
-  await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
-  await fs.promises.writeFile(PREFS_FILE, JSON.stringify(prefs), 'utf8');
-}
-
 async function dispatchTelegramHtml(
   htmlText: string
 ): Promise<{ ok: boolean; error?: string }> {
@@ -175,7 +118,9 @@ async function dispatchTelegramHtml(
   }
 }
 
-function resolveAction(req: IncomingMessage & { query?: Record<string, string | string[]> }): string {
+function resolveAction(
+  req: IncomingMessage & { query?: Record<string, string | string[]> }
+): string {
   const qAction = req.query?.action;
   if (typeof qAction === 'string' && qAction.trim()) {
     return qAction.trim().toLowerCase();
@@ -188,8 +133,14 @@ function resolveAction(req: IncomingMessage & { query?: Record<string, string | 
   return (segments[segments.length - 1] || '').toLowerCase();
 }
 
+const clientTelegramCooldowns = new Map<string, number>();
+const notifiedRecordIds = new Map<string, number>();
+
 export default async function handler(
-  req: IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> },
+  req: IncomingMessage & {
+    body?: unknown;
+    query?: Record<string, string | string[]>;
+  },
   res: ServerResponse
 ): Promise<void> {
   if (req.method === 'OPTIONS') {
@@ -199,25 +150,28 @@ export default async function handler(
   }
 
   const action = resolveAction(req);
-  const authHeader =
-    typeof req.headers.authorization === 'string' &&
-    req.headers.authorization.startsWith('Bearer ')
-      ? req.headers.authorization.trim()
-      : '';
-
   const isPublicClientAction =
     action === 'new-inquiry' || action === 'client-event';
 
-  if (!authHeader && !isPublicClientAction) {
-    sendJson(res, 401, {
-      ok: false,
-      error: 'Yêu cầu đăng nhập hợp lệ để thao tác với Telegram Bot.',
-    });
-    return;
+  let verifiedTeam: Awaited<ReturnType<typeof verifyTeamBearerToken>> | null =
+    null;
+  if (!isPublicClientAction) {
+    verifiedTeam = await verifyTeamBearerToken(req.headers?.authorization);
+    if (!verifiedTeam.ok) {
+      sendJson(res, verifiedTeam.status, {
+        ok: false,
+        error: verifiedTeam.error,
+      });
+      return;
+    }
   }
 
   // 1. GET /api/notifications/telegram/status
   if (action === 'status') {
+    if (req.method && req.method !== 'GET') {
+      sendJson(res, 405, { ok: false, error: 'Method Not Allowed. Use GET.' });
+      return;
+    }
     const env = inspectTelegramEnv();
     const configured = env.hasToken && env.hasChatId;
     if (!configured) {
@@ -276,6 +230,53 @@ export default async function handler(
     return;
   }
 
+  // 2. GET / PUT / POST /api/notifications/telegram/preferences
+  if (action === 'preferences') {
+    if (req.method === 'GET') {
+      const preferences = await loadNotificationPrefsUnified();
+      sendJson(res, 200, { ok: true, preferences });
+      return;
+    }
+
+    if (req.method !== 'POST' && req.method !== 'PUT') {
+      sendJson(res, 405, { ok: false, error: 'Method Not Allowed.' });
+      return;
+    }
+
+    if (!verifiedTeam || !verifiedTeam.ok || !verifiedTeam.isAdmin) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'Chỉ Admin mới có quyền cập nhật tùy chọn Telegram.',
+      });
+      return;
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Dữ liệu JSON không hợp lệ.' });
+      return;
+    }
+
+    const prefs: StoredNotificationPrefs = {
+      telegramNotifyRevision: body.telegramNotifyRevision !== false,
+      telegramNotifyMessage: body.telegramNotifyMessage !== false,
+      telegramNotifyDeadline: body.telegramNotifyDeadline !== false,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await saveNotificationPrefsUnified(prefs);
+      sendJson(res, 200, { ok: true, preferences: prefs });
+    } catch {
+      sendJson(res, 500, {
+        ok: false,
+        error: 'Không thể lưu tùy chọn Telegram phía máy chủ.',
+      });
+    }
+    return;
+  }
+
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method Not Allowed. Use POST.' });
     return;
@@ -286,26 +287,6 @@ export default async function handler(
     body = await readJsonBody(req);
   } catch {
     sendJson(res, 400, { ok: false, error: 'Dữ liệu JSON không hợp lệ.' });
-    return;
-  }
-
-  // 2. POST /api/notifications/telegram/preferences
-  if (action === 'preferences') {
-    const prefs: StoredNotificationPrefs = {
-      telegramNotifyRevision: body.telegramNotifyRevision !== false,
-      telegramNotifyMessage: body.telegramNotifyMessage !== false,
-      telegramNotifyDeadline: body.telegramNotifyDeadline !== false,
-      updatedAt: new Date().toISOString(),
-    };
-    try {
-      await saveNotificationPrefs(prefs);
-      sendJson(res, 200, { ok: true });
-    } catch {
-      sendJson(res, 500, {
-        ok: false,
-        error: 'Không thể lưu tùy chọn Telegram phía máy chủ.',
-      });
-    }
     return;
   }
 
@@ -362,16 +343,29 @@ export default async function handler(
 
   // 5. POST /api/notifications/telegram/client-event
   if (action === 'client-event') {
+    const rl = checkIpRateLimit(
+      'tg-client-event',
+      getClientIp(req),
+      12,
+      600_000
+    );
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      sendJson(res, 429, {
+        ok: false,
+        error: 'Quá nhiều yêu cầu thông báo từ địa chỉ IP này. Vui lòng thử lại sau.',
+      });
+      return;
+    }
+
     const env = inspectTelegramEnv();
     if (!env.hasToken || !env.hasChatId) {
       sendJson(res, 200, { ok: false, skipped: true });
       return;
     }
 
-    const orderCode =
-      typeof body.orderCode === 'string'
-        ? body.orderCode.trim().toUpperCase()
-        : '';
+    const rawOrderCode =
+      typeof body.orderCode === 'string' ? body.orderCode.trim() : '';
     const eventType =
       body.eventType === 'revision' || body.eventType === 'message'
         ? body.eventType
@@ -380,16 +374,16 @@ export default async function handler(
       typeof body.recordId === 'string' ? body.recordId.trim() : '';
 
     if (
-      !orderCode ||
-      !/^[A-Z0-9-]{4,32}$/.test(orderCode) ||
+      !/^[A-Za-z0-9_-]{3,40}$/.test(rawOrderCode) ||
       !eventType ||
-      !/^[a-zA-Z0-9_-]{4,64}$/.test(recordId)
+      !/^[A-Za-z0-9_-]{3,80}$/.test(recordId)
     ) {
       sendJson(res, 400, { ok: false, error: 'Dữ liệu sự kiện không hợp lệ.' });
       return;
     }
+    const orderCode = rawOrderCode.toUpperCase();
 
-    const prefs = await getNotificationPrefs();
+    const prefs = await loadNotificationPrefsUnified();
     if (eventType === 'revision' && !prefs.telegramNotifyRevision) {
       sendJson(res, 200, { ok: true, skipped: true });
       return;
@@ -399,15 +393,48 @@ export default async function handler(
       return;
     }
 
+    const now = Date.now();
+    for (const [k, ts] of notifiedRecordIds.entries()) {
+      if (now - ts > 15 * 60 * 1000) notifiedRecordIds.delete(k);
+    }
+    const dedupeKey = `${orderCode}:${eventType}:${recordId}`;
+    if (notifiedRecordIds.has(dedupeKey)) {
+      sendJson(res, 200, { ok: true, deduplicated: true });
+      return;
+    }
+
+    const cooldownKey = `${orderCode}:${eventType}`;
+    const lastSent = clientTelegramCooldowns.get(cooldownKey) || 0;
+    if (now - lastSent < 8000) {
+      sendJson(res, 200, { ok: true, throttled: true });
+      return;
+    }
+
+    const verified = await verifyFirestoreClientEventRecord({
+      orderCode,
+      eventType,
+      recordId,
+    });
+    if (!verified.ok) {
+      if (verified.skipped) {
+        sendJson(res, 200, { ok: true, skipped: true });
+        return;
+      }
+      sendJson(res, verified.status, { ok: false, error: verified.error });
+      return;
+    }
+
+    notifiedRecordIds.set(dedupeKey, now);
+    clientTelegramCooldowns.set(cooldownKey, now);
+
     const header =
       eventType === 'revision'
-        ? `<b>AssignTrack · Yêu cầu chỉnh sửa mới (#${escapeTelegramHtml(orderCode)})</b>`
-        : `<b>AssignTrack · Tin nhắn mới từ khách hàng (#${escapeTelegramHtml(orderCode)})</b>`;
+        ? `Yêu cầu chỉnh sửa mới · Đơn #${orderCode}`
+        : `Tin nhắn mới từ khách · Đơn #${orderCode}`;
     const html = [
-      header,
-      `Mã sự kiện: <code>${escapeTelegramHtml(recordId)}</code>`,
-      `Thời gian: ${new Date().toLocaleString('vi-VN')}`,
-      'Vui lòng mở Cổng Admin để xem chi tiết và phản hồi khách hàng.',
+      `<b>${escapeTelegramHtml(header)}</b>`,
+      `Người gửi: ${escapeTelegramHtml(verified.senderName)}`,
+      `Nội dung: ${escapeTelegramHtml(verified.summary)}`,
     ].join('\n');
 
     const result = await dispatchTelegramHtml(html);
@@ -421,6 +448,21 @@ export default async function handler(
 
   // 6. POST /api/notifications/telegram/new-inquiry (public guest order form submission)
   if (action === 'new-inquiry') {
+    const rl = checkIpRateLimit(
+      'tg-new-inquiry',
+      getClientIp(req),
+      6,
+      600_000
+    );
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      sendJson(res, 429, {
+        ok: false,
+        error: 'Bạn đã gửi quá nhiều phiếu đăng ký liên tiếp. Vui lòng thử lại sau ít phút.',
+      });
+      return;
+    }
+
     const env = inspectTelegramEnv();
     if (!env.hasToken || !env.hasChatId) {
       sendJson(res, 200, { ok: false, skipped: true });
@@ -429,7 +471,7 @@ export default async function handler(
 
     const inquiryCode =
       typeof body.inquiryCode === 'string'
-        ? body.inquiryCode.trim().toUpperCase().slice(0, 32)
+        ? body.inquiryCode.trim().toUpperCase().slice(0, 40)
         : '';
     const customerName =
       typeof body.customerName === 'string'
@@ -449,7 +491,7 @@ export default async function handler(
       typeof body.topic === 'string' ? body.topic.trim().slice(0, 240) : '';
     const wordCount =
       typeof body.wordCount === 'number' && Number.isFinite(body.wordCount)
-        ? Math.max(0, Math.round(body.wordCount))
+        ? Math.max(0, Math.min(500_000, Math.round(body.wordCount)))
         : 0;
     const citationStyle =
       typeof body.citationStyle === 'string'
@@ -463,14 +505,17 @@ export default async function handler(
       typeof body.notes === 'string' ? body.notes.trim().slice(0, 600) : '';
     const attachmentNames = Array.isArray(body.attachmentNames)
       ? body.attachmentNames
-          .filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
+          .filter(
+            (n: unknown): n is string =>
+              typeof n === 'string' && n.trim().length > 0
+          )
           .slice(0, 5)
           .map((n: string) => n.trim().slice(0, 120))
       : [];
 
     if (
       !inquiryCode ||
-      !/^[A-Z0-9-]{4,32}$/.test(inquiryCode) ||
+      !/^[A-Z0-9_-]{3,40}$/.test(inquiryCode) ||
       !customerName ||
       !contactInfo ||
       !subject ||
@@ -529,5 +574,8 @@ export default async function handler(
     return;
   }
 
-  sendJson(res, 404, { ok: false, error: `Unknown Telegram action: ${action}` });
+  sendJson(res, 404, {
+    ok: false,
+    error: `Unknown Telegram action: ${action}`,
+  });
 }

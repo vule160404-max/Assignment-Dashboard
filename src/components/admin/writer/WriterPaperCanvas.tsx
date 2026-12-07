@@ -20,7 +20,6 @@ import {
 import {
   PaperAuditIssue,
   isReferencesSectionTitle,
-  stripMarkdownHashesFromText,
 } from '../../../lib/aiWriterClient';
 import { countWords } from '../../../lib/wordHumanizer';
 import { CoverPageSheetPreview } from './CoverPageSheetPreview';
@@ -92,6 +91,48 @@ interface WriterPaperCanvasProps {
   ) => void;
 }
 
+function normalizeSectionTitleToken(raw: string): string {
+  return (raw || '')
+    .replace(/^[ \t]*#{1,6}[ \t]*/, '')
+    .replace(/^\*\*|\*\*$/g, '')
+    .replace(/^__|__$/g, '')
+    .replace(/[:.\-–—\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Preserves internal ## / ### sub-headings inside the canvas editor while
+ * stripping ONLY a leading `# <sectionTitle>` line if it duplicates `sec.title`.
+ */
+function stripMatchingLeadingTitleHash(
+  value: string,
+  sectionTitle: string
+): string {
+  if (!value) return '';
+  const normTitle = normalizeSectionTitleToken(sectionTitle);
+  if (!normTitle) return value;
+
+  const lines = value.split(/\r?\n/);
+  const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
+  if (firstNonEmptyIdx === -1) return value;
+
+  const firstLine = lines[firstNonEmptyIdx];
+  const leadingHashMatch = /^[ \t]*#[ \t]+(.+)$/.exec(firstLine);
+  if (!leadingHashMatch) return value;
+
+  if (normalizeSectionTitleToken(leadingHashMatch[1]) !== normTitle) {
+    return value;
+  }
+
+  lines.splice(firstNonEmptyIdx, 1);
+  if (firstNonEmptyIdx < lines.length && lines[firstNonEmptyIdx].trim() === '') {
+    lines.splice(firstNonEmptyIdx, 1);
+  }
+  return lines.join('\n');
+}
+
 export function WriterPaperCanvas({
   session,
   currentSectionId,
@@ -127,6 +168,41 @@ export function WriterPaperCanvas({
   const [manualCaptionDraft, setManualCaptionDraft] = useState('');
   const manualFileInputRef = useRef<HTMLInputElement | null>(null);
   const hideBubbleTimerRef = useRef<number | null>(null);
+  const historyTimerRef = useRef<number | null>(null);
+  const pendingHistoryRef = useRef<{ sectionId: string; content: string } | null>(
+    null
+  );
+
+  const flushPendingHistory = () => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const pending = pendingHistoryRef.current;
+    if (pending) {
+      pendingHistoryRef.current = null;
+      onUpdateSection(pending.sectionId, { content: pending.content }, true);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+      }
+      if (hideBubbleTimerRef.current !== null) {
+        window.clearTimeout(hideBubbleTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    pendingHistoryRef.current = null;
+  }, [session.id]);
 
   const insertMarkerIntoSection = (
     sec: WriterOutlineSection,
@@ -1239,17 +1315,47 @@ export function WriterPaperCanvas({
                       }
                     }}
                     onBlur={() => {
+                      flushPendingHistory();
                       if (editingSectionId === sec.id) {
                         setEditingSectionId(null);
                       }
                     }}
-                    onChange={(e) =>
-                      onUpdateSection(
-                        sec.id,
-                        { content: stripMarkdownHashesFromText(e.target.value) },
-                        true
-                      )
-                    }
+                    onChange={(e) => {
+                      const nextContent = stripMatchingLeadingTitleHash(
+                        e.target.value,
+                        sec.title
+                      );
+                      if (
+                        pendingHistoryRef.current &&
+                        pendingHistoryRef.current.sectionId !== sec.id
+                      ) {
+                        flushPendingHistory();
+                      }
+                      if (!pendingHistoryRef.current) {
+                        // Capture untouched pre-edit baseline before applying first keystroke
+                        onUpdateSection(sec.id, { content: sec.content }, true);
+                      }
+                      onUpdateSection(sec.id, { content: nextContent }, false);
+                      pendingHistoryRef.current = {
+                        sectionId: sec.id,
+                        content: nextContent,
+                      };
+                      if (historyTimerRef.current !== null) {
+                        window.clearTimeout(historyTimerRef.current);
+                      }
+                      historyTimerRef.current = window.setTimeout(() => {
+                        historyTimerRef.current = null;
+                        const pending = pendingHistoryRef.current;
+                        if (pending && pending.sectionId === sec.id) {
+                          pendingHistoryRef.current = null;
+                          onUpdateSection(
+                            pending.sectionId,
+                            { content: pending.content },
+                            true
+                          );
+                        }
+                      }, 700);
+                    }}
                     placeholder={`Bấm "Viết" ở mục "${sec.title}" hoặc gõ nội dung trực tiếp tại đây...`}
                     className="w-full bg-transparent text-slate-900 focus:outline-none resize-y border border-transparent focus:border-blue-200/80 rounded p-1"
                     style={{

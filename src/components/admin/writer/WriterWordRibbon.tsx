@@ -368,20 +368,21 @@ export function WriterWordRibbon({
               onChange={(e) => setCustomAiPrompt(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && customAiPrompt.trim() && !aiBusy) {
-                  onAiRefineSection('rewrite_academic', customAiPrompt);
+                  onAiRefineSection('surgical_edit', customAiPrompt);
                   setCustomAiPrompt('');
                 }
               }}
-              placeholder="Yêu cầu AI sửa mục đang chọn..."
+              placeholder="Yêu cầu AI sửa cục bộ (chỉ sửa đúng chỗ yêu cầu)..."
               className="flex-1 px-2.5 py-1 text-[11px] bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
             <button
               type="button"
               disabled={aiBusy || !customAiPrompt.trim()}
-              onClick={() => { onAiRefineSection('rewrite_academic', customAiPrompt); setCustomAiPrompt(''); }}
+              onClick={() => { onAiRefineSection('surgical_edit', customAiPrompt); setCustomAiPrompt(''); }}
+              title="Chế độ vá cục bộ: AI chỉ sửa đúng phần được yêu cầu, giữ nguyên phần còn lại"
               className="btn-press px-2.5 py-1 text-[11px] font-bold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-40"
             >
-              Chạy
+              Sửa cục bộ
             </button>
           </div>
         </div>

@@ -105,7 +105,7 @@ export function OrderFinanceSidebar({
           <button
             type="button"
             onClick={() => {
-              onChangePaidAmount(depositAmount);
+              onChangePaidAmount(Math.max(paidAmount, depositAmount));
               onConfirmDepositStageCheck();
             }}
             className="btn-press px-2.5 py-1 text-xs font-medium bg-amber-50 text-[#D97706] border border-amber-200 rounded-md hover:bg-amber-100"

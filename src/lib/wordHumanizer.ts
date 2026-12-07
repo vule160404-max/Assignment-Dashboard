@@ -5,6 +5,7 @@ export interface WordParagraph {
   text: string;
   isHeading: boolean;
   isEmpty: boolean;
+  isTocOrCaption?: boolean;
   skipReason?: 'table' | 'formula';
 }
 
@@ -12,6 +13,7 @@ export interface ParsedWordDocument {
   fileName: string;
   rawBuffer: ArrayBuffer;
   paragraphs: WordParagraph[];
+  skippedShortCount?: number;
 }
 
 export interface HumanizeChunk {
@@ -122,14 +124,92 @@ const PROTECTED_ABBR_PATTERNS: RegExp[] = [
   /\b(e\.g|i\.e|et al|etc|vs|cf|approx|est|incl|ca|viz)\./gi,
   /\b(Dr|Prof|Mr|Mrs|Ms|Sr|Jr|St|Rev|Hon|Pres|Gen|Col|Capt)\./g,
   /\b(Fig|Figs|Eq|Eqs|Tab|Tabs|Vol|No|Nos|pp|p|Ch|Sec|App|Art|Ref|Refs|Inc|Ltd|Corp|Co)\./gi,
-  /\b(U\.S|U\.K|U\.N|E\.U|Ph\.D|M\.A|B\.A|M\.Sc|B\.Sc)\./g,
+  /\b(U\.S(?:\.A)?|U\.K|U\.N|E\.U|Ph\.D|M\.A|B\.A|M\.Sc|B\.Sc)\./gi,
   /\b[A-Z]\./g,
 ];
+
+function isTocOrCaptionParagraph(normalized: string, styleVal = ''): boolean {
+  const lowerStyle = styleVal.toLowerCase();
+  if (lowerStyle.includes('toc') || lowerStyle.includes('caption')) {
+    return true;
+  }
+  if (!normalized) return false;
+  // TOC lines with dotted leaders & trailing page numbers
+  if (/\.\.{3,}\s*\d+\s*$/.test(normalized)) {
+    return true;
+  }
+  // Figure / Table captions (e.g. "Figure 1. ...", "Table 2: ...", "Bảng 1. ...", "Hình 2: ...")
+  if (
+    /^(?:figure|fig\.|table|chart|graph|bảng|hình|biểu đồ)\s+\d+(?:\.\d+)*\s*[:.\-–—]/i.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function countWords(text: string): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
   return trimmed.split(/\s+/).length;
+}
+
+const ILLEGAL_XML_1_0_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+function getNodeLocalName(node: Element): string {
+  return node.localName || node.nodeName.replace(/^.*:/, '');
+}
+
+function isInsideExcludedParagraphContainer(pNode: Element): boolean {
+  let curr: Node | null = pNode.parentNode;
+  while (curr && curr.nodeType === 1) {
+    const local = getNodeLocalName(curr as Element);
+    if (local === 'txbxContent' || local === 'Fallback') {
+      return true;
+    }
+    curr = curr.parentNode;
+  }
+  return false;
+}
+
+function getExtractableParagraphNodes(xmlDoc: Document): Element[] {
+  return Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, 'p')).filter(
+    (pNode) => !isInsideExcludedParagraphContainer(pNode)
+  );
+}
+
+function getParagraphTextNodes(pNode: Element): Element[] {
+  return Array.from(pNode.getElementsByTagNameNS(WORD_NS, 't')).filter((tNode) => {
+    let curr: Node | null = tNode.parentNode;
+    while (curr && curr !== pNode && curr.nodeType === 1) {
+      if (getNodeLocalName(curr as Element) === 'Fallback') {
+        return false;
+      }
+      curr = curr.parentNode;
+    }
+    return true;
+  });
+}
+
+function elementHasDrawingPayload(el: Element): boolean {
+  const local = getNodeLocalName(el);
+  if (local === 'drawing' || local === 'pict' || local === 'AlternateContent') {
+    return true;
+  }
+  const descendants = el.getElementsByTagName('*');
+  for (let i = 0; i < descendants.length; i += 1) {
+    const dLocal = getNodeLocalName(descendants[i]);
+    if (
+      dLocal === 'drawing' ||
+      dLocal === 'pict' ||
+      dLocal === 'AlternateContent'
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -158,12 +238,12 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
     throw new Error('Không tìm thấy phần thân văn bản trong file Word.');
   }
 
-  const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, 'p'));
+  const pNodes = getExtractableParagraphNodes(xmlDoc);
   const paragraphs: WordParagraph[] = pNodes.map((pNode, index) => {
     const pStyleNode = pNode.getElementsByTagNameNS(WORD_NS, 'pStyle')[0];
     const styleVal = (pStyleNode?.getAttribute('w:val') || pStyleNode?.getAttribute('val') || '').toLowerCase();
 
-    const tNodes = Array.from(pNode.getElementsByTagNameNS(WORD_NS, 't'));
+    const tNodes = getParagraphTextNodes(pNode);
     const rawText = tNodes.map((t) => t.textContent || '').join('');
     const normalized = rawText.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -187,25 +267,40 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
         : hasOmmlMath
         ? 'formula'
         : textSkipReason || undefined;
+    const isTocOrCaption = isTocOrCaptionParagraph(normalized, styleVal);
 
     return {
       index,
       text: normalized,
       isHeading: Boolean(normalized) && (looksLikeHeadingStyle || looksLikeShortTitle),
       isEmpty: normalized.length === 0,
+      ...(isTocOrCaption ? { isTocOrCaption: true } : {}),
       ...(skipReason ? { skipReason } : {}),
     };
   });
+
+  const refIdx = detectReferenceSectionStartIndex(paragraphs);
+  const skippedShortCount = paragraphs.filter(
+    (p) =>
+      !p.isEmpty &&
+      !p.isHeading &&
+      !p.skipReason &&
+      !p.isTocOrCaption &&
+      !(refIdx >= 0 && p.index >= refIdx) &&
+      countWords(p.text) < MIN_HUMANIZE_WORDS
+  ).length;
 
   return {
     fileName: file.name,
     rawBuffer,
     paragraphs,
+    skippedShortCount,
   };
 }
 
 function escapeXml(str: string): string {
-  return str
+  return (str || '')
+    .replace(ILLEGAL_XML_1_0_RE, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -260,6 +355,7 @@ export async function createWordDocumentFromText(
   const rawBuffer = await zip.generateAsync({ type: 'arraybuffer' });
   const paragraphs: WordParagraph[] = lines.map((line, index) => {
     const skipReason = detectTableOrFormulaInText(line) || undefined;
+    const isTocOrCaption = isTocOrCaptionParagraph(line);
     return {
       index,
       text: line,
@@ -270,21 +366,35 @@ export async function createWordDocumentFromText(
         !line.endsWith('.)') &&
         countWords(line) <= 14,
       isEmpty: false,
+      ...(isTocOrCaption ? { isTocOrCaption: true } : {}),
       ...(skipReason ? { skipReason } : {}),
     };
   });
+
+  const refIdx = detectReferenceSectionStartIndex(paragraphs);
+  const skippedShortCount = paragraphs.filter(
+    (p) =>
+      !p.isEmpty &&
+      !p.isHeading &&
+      !p.skipReason &&
+      !p.isTocOrCaption &&
+      !(refIdx >= 0 && p.index >= refIdx) &&
+      countWords(p.text) < MIN_HUMANIZE_WORDS
+  ).length;
 
   const safeTitle = title.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'assignment';
   return {
     fileName: safeTitle.endsWith('.docx') ? safeTitle : `${safeTitle}.docx`,
     rawBuffer,
     paragraphs,
+    skippedShortCount,
   };
 }
 
 /**
  * Patch modified paragraphs directly back into the original .docx word/document.xml
- * preserving paragraph styles (<w:pPr>) and primary run formatting (<w:rPr>).
+ * preserving <w:pPr>, <w:bookmarkStart>, <w:bookmarkEnd>, and the dominant run's <w:rPr>
+ * (selected by largest character count so short bold lead-ins don't restyle whole paragraphs).
  */
 export async function exportPatchedDocx(
   docData: ParsedWordDocument,
@@ -299,41 +409,197 @@ export async function exportPatchedDocx(
   const xmlText = await docEntry.async('string');
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
-  const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(WORD_NS, 'p'));
+  const pNodes = getExtractableParagraphNodes(xmlDoc);
+  const preservedLocalNames = new Set([
+    'pPr',
+    'bookmarkStart',
+    'bookmarkEnd',
+    'AlternateContent',
+  ]);
 
   for (const [idxStr, nextText] of Object.entries(updatedParagraphs)) {
     const idx = Number(idxStr);
     const pNode = pNodes[idx];
     if (!pNode) continue;
 
-    // Preserve paragraph properties (<w:pPr>) and first run's <w:rPr>
-    const firstRun = pNode.getElementsByTagNameNS(WORD_NS, 'r')[0] || null;
-    const firstRPr = firstRun
-      ? firstRun.getElementsByTagNameNS(WORD_NS, 'rPr')[0]?.cloneNode(true) || null
+    const sanitizedNextText = (nextText ?? '').replace(ILLEGAL_XML_1_0_RE, '');
+
+    // Pick dominant <w:r> by largest character count (excluding drawing-only/Fallback runs)
+    const runNodes = Array.from(pNode.getElementsByTagNameNS(WORD_NS, 'r'));
+    let dominantRun: Element | null = null;
+    let maxRunChars = -1;
+    for (const runEl of runNodes) {
+      let inExcluded = false;
+      let curr: Node | null = runEl.parentNode;
+      while (curr && curr !== pNode && curr.nodeType === 1) {
+        const l = getNodeLocalName(curr as Element);
+        if (l === 'Fallback' || l === 'txbxContent') {
+          inExcluded = true;
+          break;
+        }
+        curr = curr.parentNode;
+      }
+      if (inExcluded) continue;
+
+      const tNodes = getParagraphTextNodes(runEl);
+      const charCount = tNodes.reduce(
+        (sum, tEl) => sum + (tEl.textContent || '').length,
+        0
+      );
+      if (charCount > maxRunChars) {
+        maxRunChars = charCount;
+        dominantRun = runEl;
+      }
+    }
+    const dominantRPr = dominantRun
+      ? dominantRun.getElementsByTagNameNS(WORD_NS, 'rPr')[0] || null
       : null;
 
-    // Remove existing runs / hyperlinks / text containers while keeping <w:pPr>
-    const childrenToRemove: Node[] = [];
-    for (let i = 0; i < pNode.childNodes.length; i++) {
-      const child = pNode.childNodes[i];
-      if (child.nodeType === 1) {
-        const el = child as Element;
-        if (el.localName !== 'pPr') {
-          childrenToRemove.push(child);
+    const createTextRun = (textValue: string): Element => {
+      const newRun = xmlDoc.createElementNS(WORD_NS, 'w:r');
+      if (dominantRPr) {
+        newRun.appendChild(dominantRPr.cloneNode(true));
+      }
+      const newT = xmlDoc.createElementNS(WORD_NS, 'w:t');
+      newT.setAttribute('xml:space', 'preserve');
+      newT.textContent = textValue;
+      newRun.appendChild(newT);
+      return newRun;
+    };
+
+    const stripNonDrawingTextChildren = (container: Element) => {
+      const toDrop: Node[] = [];
+      for (let i = 0; i < container.childNodes.length; i += 1) {
+        const ch = container.childNodes[i];
+        if (ch.nodeType !== 1) continue;
+        const chEl = ch as Element;
+        const chLocal = getNodeLocalName(chEl);
+        if (chLocal === 't') {
+          toDrop.push(ch);
+        } else if (chLocal === 'r') {
+          if (elementHasDrawingPayload(chEl)) {
+            stripNonDrawingTextChildren(chEl);
+          } else {
+            toDrop.push(ch);
+          }
         }
       }
+      toDrop.forEach((n) => container.removeChild(n));
+    };
+
+    // Keep <w:pPr>, <w:bookmarkStart>, <w:bookmarkEnd>, <mc:AlternateContent>,
+    // any <w:r> containing <w:drawing>/<w:pict>/<mc:AlternateContent>, and <w:hyperlink> wrappers.
+    const childrenToRemove: Node[] = [];
+    const hyperlinks: Element[] = [];
+    let hadNonHyperlinkText = false;
+
+    for (let i = 0; i < pNode.childNodes.length; i += 1) {
+      const child = pNode.childNodes[i];
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      const local = getNodeLocalName(el);
+      if (preservedLocalNames.has(local)) {
+        continue;
+      }
+      if (local === 'hyperlink') {
+        hyperlinks.push(el);
+        continue;
+      }
+      if (local === 'r' && elementHasDrawingPayload(el)) {
+        stripNonDrawingTextChildren(el);
+        continue;
+      }
+      if (
+        local === 'r' &&
+        getParagraphTextNodes(el).some((t) => (t.textContent || '').length > 0)
+      ) {
+        hadNonHyperlinkText = true;
+      }
+      childrenToRemove.push(child);
     }
     childrenToRemove.forEach((child) => pNode.removeChild(child));
 
-    const newRun = xmlDoc.createElementNS(WORD_NS, 'w:r');
-    if (firstRPr) {
-      newRun.appendChild(firstRPr);
+    // Find the first direct <w:bookmarkEnd> so appended runs stay wrapped cleanly
+    let firstBookmarkEnd: Node | null = null;
+    for (let i = 0; i < pNode.childNodes.length; i += 1) {
+      const child = pNode.childNodes[i];
+      if (child.nodeType === 1 && getNodeLocalName(child as Element) === 'bookmarkEnd') {
+        firstBookmarkEnd = child;
+        break;
+      }
     }
-    const newT = xmlDoc.createElementNS(WORD_NS, 'w:t');
-    newT.setAttribute('xml:space', 'preserve');
-    newT.textContent = nextText;
-    newRun.appendChild(newT);
-    pNode.appendChild(newRun);
+
+    const insertRunBeforeTail = (runEl: Element) => {
+      if (firstBookmarkEnd && firstBookmarkEnd.parentNode === pNode) {
+        pNode.insertBefore(runEl, firstBookmarkEnd);
+      } else {
+        pNode.appendChild(runEl);
+      }
+    };
+
+    if (sanitizedNextText === '') {
+      // Explicitly emptied paragraph: keep drawings inside hyperlinks if any, otherwise drop text-only hyperlinks
+      for (const hl of hyperlinks) {
+        if (elementHasDrawingPayload(hl)) {
+          stripNonDrawingTextChildren(hl);
+        } else if (hl.parentNode === pNode) {
+          pNode.removeChild(hl);
+        }
+      }
+      continue;
+    }
+
+    if (hyperlinks.length === 1 && !hadNonHyperlinkText) {
+      const hl = hyperlinks[0];
+      const hlText = getParagraphTextNodes(hl)
+        .map((t) => t.textContent || '')
+        .join('');
+      if (!hlText || sanitizedNextText.indexOf(hlText) === -1) {
+        const hlRuns = Array.from(hl.getElementsByTagNameNS(WORD_NS, 'r'));
+        const firstTextRun = hlRuns.find((r) => !elementHasDrawingPayload(r));
+        const rPrClone = firstTextRun
+          ?.getElementsByTagNameNS(WORD_NS, 'rPr')[0]
+          ?.cloneNode(true);
+        stripNonDrawingTextChildren(hl);
+        const updatedRun = xmlDoc.createElementNS(WORD_NS, 'w:r');
+        if (rPrClone) {
+          updatedRun.appendChild(rPrClone);
+        } else if (dominantRPr) {
+          updatedRun.appendChild(dominantRPr.cloneNode(true));
+        }
+        const newT = xmlDoc.createElementNS(WORD_NS, 'w:t');
+        newT.setAttribute('xml:space', 'preserve');
+        newT.textContent = sanitizedNextText;
+        updatedRun.appendChild(newT);
+        hl.appendChild(updatedRun);
+        continue;
+      }
+    }
+
+    let cursor = 0;
+    for (const hl of hyperlinks) {
+      const hlText = getParagraphTextNodes(hl)
+        .map((t) => t.textContent || '')
+        .join('');
+      const matchIdx = hlText ? sanitizedNextText.indexOf(hlText, cursor) : -1;
+      if (matchIdx !== -1) {
+        if (matchIdx > cursor) {
+          pNode.insertBefore(
+            createTextRun(sanitizedNextText.slice(cursor, matchIdx)),
+            hl
+          );
+        }
+        cursor = matchIdx + hlText.length;
+      } else if (elementHasDrawingPayload(hl)) {
+        stripNonDrawingTextChildren(hl);
+      } else if (hl.parentNode === pNode) {
+        pNode.removeChild(hl);
+      }
+    }
+
+    if (cursor < sanitizedNextText.length) {
+      insertRunBeforeTail(createTextRun(sanitizedNextText.slice(cursor)));
+    }
   }
 
   const serializer = new XMLSerializer();
@@ -452,7 +718,17 @@ export function splitParagraphIntoTerminalPeriodSentences(paragraphText: string)
   return sentences;
 }
 
-export const MIN_HIX_CHUNK_WORDS = 50;
+/**
+ * Extracts abbreviation-safe terminal-period complete sentences from a paragraph.
+ */
+export function extractCompleteSentences(paragraphText: string): string[] {
+  return splitParagraphIntoTerminalPeriodSentences(paragraphText)
+    .filter((s) => s.endsWithPeriod)
+    .map((s) => s.text);
+}
+
+export const MIN_HUMANIZE_WORDS = 25;
+export const MIN_HIX_CHUNK_WORDS = MIN_HUMANIZE_WORDS;
 
 const REFERENCE_SECTION_HEADING_RE =
   /^(?:\d+(?:\.\d+)*\.?\s+)?(references|bibliography|works cited|reference list|list of references|appendix(?:\s+[a-z0-9]+)?|appendices|tài liệu tham khảo|phụ lục)\s*[:.]?$/i;
@@ -506,7 +782,7 @@ export function buildSentenceBoundaryChunks(
   let globalOrder = 0;
 
   for (const para of paragraphs) {
-    if (para.isEmpty || para.isHeading || para.skipReason) continue;
+    if (para.isEmpty || para.isHeading || para.skipReason || para.isTocOrCaption) continue;
     if (excludedParagraphIndices && excludedParagraphIndices.has(para.index)) continue;
 
     const sentences = splitParagraphIntoTerminalPeriodSentences(para.text).filter(
@@ -541,36 +817,84 @@ export function buildSentenceBoundaryChunks(
     const groupWordCount = (grp: SentenceSpan[]): number =>
       grp.reduce((sum, s) => sum + countWords(s.text), 0);
 
-    // Rebalance trailing chunk if it fell below 50 words by shifting whole sentences from previous chunk
-    if (rawGroups.length >= 2) {
-      const lastIdx = rawGroups.length - 1;
-      const lastGrp = rawGroups[lastIdx];
-      const prevGrp = rawGroups[lastIdx - 1];
+    // Rebalance any under-minimum groups (non-final and trailing) so complete sentences are never silently dropped
+    let idx = 0;
+    while (idx < rawGroups.length && rawGroups.length >= 2) {
+      const grp = rawGroups[idx];
+      if (groupWordCount(grp) >= minWordsPerChunk) {
+        idx += 1;
+        continue;
+      }
 
-      while (
-        groupWordCount(lastGrp) < minWordsPerChunk &&
-        prevGrp.length >= 2
-      ) {
-        const candidate = prevGrp[prevGrp.length - 1];
-        const candidateWords = countWords(candidate.text);
-        const nextPrevWords = groupWordCount(prevGrp) - candidateWords;
-        const nextLastWords = groupWordCount(lastGrp) + candidateWords;
-        if (nextPrevWords >= minWordsPerChunk && nextLastWords <= effectiveMax) {
-          prevGrp.pop();
-          lastGrp.unshift(candidate);
-        } else {
-          break;
+      const mergeCap = Math.max(effectiveMax + minWordsPerChunk, 125);
+      const isLast = idx === rawGroups.length - 1;
+
+      if (!isLast) {
+        const nextGrp = rawGroups[idx + 1];
+        if (nextGrp.length >= 2) {
+          const cand = nextGrp[0];
+          const candW = countWords(cand.text);
+          if (
+            groupWordCount(nextGrp) - candW >= minWordsPerChunk &&
+            groupWordCount(grp) + candW <= effectiveMax
+          ) {
+            nextGrp.shift();
+            grp.push(cand);
+            continue;
+          }
+        }
+
+        const prevGrp = idx > 0 ? rawGroups[idx - 1] : null;
+        const canMergePrev =
+          prevGrp !== null &&
+          groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap;
+        const canMergeNext =
+          groupWordCount(grp) + groupWordCount(nextGrp) <= mergeCap;
+
+        if (
+          canMergePrev &&
+          (!canMergeNext || groupWordCount(prevGrp!) <= groupWordCount(nextGrp))
+        ) {
+          prevGrp!.push(...grp);
+          rawGroups.splice(idx, 1);
+          idx = Math.max(0, idx - 1);
+          continue;
+        }
+        if (canMergeNext) {
+          grp.push(...nextGrp);
+          rawGroups.splice(idx + 1, 1);
+          continue;
+        }
+      } else {
+        const prevGrp = rawGroups[idx - 1];
+        while (
+          groupWordCount(grp) < minWordsPerChunk &&
+          prevGrp.length >= 2
+        ) {
+          const candidate = prevGrp[prevGrp.length - 1];
+          const candidateWords = countWords(candidate.text);
+          const nextPrevWords = groupWordCount(prevGrp) - candidateWords;
+          const nextLastWords = groupWordCount(grp) + candidateWords;
+          if (nextPrevWords >= minWordsPerChunk && nextLastWords <= effectiveMax) {
+            prevGrp.pop();
+            grp.unshift(candidate);
+          } else {
+            break;
+          }
+        }
+
+        if (
+          groupWordCount(grp) < minWordsPerChunk &&
+          groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap
+        ) {
+          prevGrp.push(...grp);
+          rawGroups.pop();
+          idx = Math.max(0, rawGroups.length - 1);
+          continue;
         }
       }
 
-      // If tail is still < 50 words, merge with previous chunk if combined size fits within limit
-      if (
-        groupWordCount(lastGrp) < minWordsPerChunk &&
-        groupWordCount(prevGrp) + groupWordCount(lastGrp) <= Math.max(effectiveMax, 125)
-      ) {
-        prevGrp.push(...lastGrp);
-        rawGroups.pop();
-      }
+      idx += 1;
     }
 
     for (const grp of rawGroups) {
@@ -601,8 +925,9 @@ export function buildSentenceBoundaryChunks(
   return chunks;
 }
 
-// Common valid English words containing digits or long consonant sequences to whitelist
-const ALPHANUM_WHITELIST = /^(covid-?19|co2|h2o|b2b|b2c|c2c|web3|5g|4g|4k|3d|2d|q[1-4]|iso\d+|m\d+|p\d+|\d+(st|nd|rd|th))$/i;
+// Common valid English words and tech/model identifiers containing digits to whitelist
+const ALPHANUM_WHITELIST =
+  /^(covid-?19|co2|h2o|n2o|o2|b2b|b2c|c2c|g2b|p2p|web[23]|5g|4g|6g|4k|8k|3d|2d|4d|gpt-?\d+(?:\.\d+)?[a-z]*(?:-[a-z0-9]+)*|llama-?\d+(?:\.\d+)?[a-z]*|claude-?\d+(?:\.\d+)?[a-z]*|gemini-?\d+(?:\.\d+)?[a-z]*|qwen-?\d+(?:\.\d+)?[a-z]*|ipv[46]|html5|css3|es\d+|mp[34]|q[1-4]|iso-?\d+|m\d+|p\d+|\d+(st|nd|rd|th))$/i;
 
 const UI_LEAK_PATTERNS = [
   'hix bypass',
@@ -709,10 +1034,10 @@ export function detectHixGlitch(
       suspectTokens.push(cleanTok);
     }
 
-    // 6+ consecutive consonants inside a lowercase word (keyboard smash / corrupted generation)
+    // 7+ consecutive consonants (treating y/Y as a vowel) inside a lowercase word (keyboard smash / corrupted generation)
     if (
       cleanTok === cleanTok.toLowerCase() &&
-      /[bcdfghjklmnpqrstvwxz]{6,}/.test(cleanTok)
+      /[bcdfghjklmnpqrstvwxz]{7,}/.test(cleanTok)
     ) {
       reasons.push(`Chuỗi phụ âm vô nghĩa nghi sinh lỗi: "${cleanTok}".`);
       suspectTokens.push(cleanTok);

@@ -19,8 +19,9 @@ import {
   openPrintableIntegrityReport,
   runIntegrityCheck,
 } from '../../lib/integrityCheckerClient';
+import { extractTextFromSkillFile } from '../../lib/docxBuilder';
 import { getSafeExternalUrl } from '../../lib/utils';
-import { countWords, parseDocxFile } from '../../lib/wordHumanizer';
+import { countWords } from '../../lib/wordHumanizer';
 
 interface ClientIntegrityCheckerViewProps {
   onToast: (msg: string) => void;
@@ -117,18 +118,18 @@ export function ClientIntegrityCheckerView({
     setLoadingFile(true);
     try {
       const lower = file.name.toLowerCase();
-      let extracted = '';
-      if (lower.endsWith('.docx')) {
-        const parsed = await parseDocxFile(file);
-        extracted = parsed.paragraphs
-          .filter((p) => !p.isEmpty)
-          .map((p) => p.text)
-          .join('\n\n');
-      } else if (lower.endsWith('.txt') || lower.endsWith('.md')) {
-        extracted = await file.text();
-      } else {
-        throw new Error('Chỉ hỗ trợ tải lên tệp Word (.docx), .txt hoặc .md.');
+      if (
+        !lower.endsWith('.docx') &&
+        !lower.endsWith('.pdf') &&
+        !lower.endsWith('.txt') &&
+        !lower.endsWith('.md')
+      ) {
+        throw new Error(
+          'Chỉ hỗ trợ tải lên tệp Word (.docx), PDF (.pdf), .txt hoặc .md.'
+        );
       }
+
+      const extracted = await extractTextFromSkillFile(file);
 
       if (!extracted.trim()) {
         throw new Error('Không đọc được nội dung văn bản từ tệp đã chọn.');
@@ -136,7 +137,7 @@ export function ClientIntegrityCheckerView({
 
       setTextInput(extracted.trim());
       setUploadedFileName(file.name);
-      setTitle(file.name.replace(/\.(docx|txt|md)$/i, ''));
+      setTitle(file.name.replace(/\.(docx|pdf|txt|md)$/i, ''));
       setReport(null);
       onToast(
         `Đã nạp ${countWords(extracted).toLocaleString('vi-VN')} từ từ "${file.name}".`
@@ -403,7 +404,7 @@ export function ClientIntegrityCheckerView({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".docx,.txt,.md"
+              accept=".docx,.pdf,.txt,.md"
               className="hidden"
               onChange={(e) => void handleUploadDocument(e.target.files)}
             />
@@ -439,7 +440,7 @@ export function ClientIntegrityCheckerView({
             ) : (
               <div className="space-y-1 max-w-md">
                 <p className="text-sm sm:text-[15px] font-semibold text-[#0A162E]">
-                  Kéo thả tệp Word (.docx) hoặc .txt vào đây
+                  Kéo thả tệp Word (.docx), PDF (.pdf) hoặc .txt vào đây
                 </p>
                 <p className="text-xs text-[#475874] leading-relaxed">
                   Hoặc nhấn{' '}

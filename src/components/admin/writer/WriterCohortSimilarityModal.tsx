@@ -20,6 +20,7 @@ import {
 } from '../../../lib/cohortEngine';
 import { getSafeExternalUrl } from '../../../lib/utils';
 import { parseDocxFile } from '../../../lib/wordHumanizer';
+import { getAdminAuthHeaders } from '../../../services/apiClient';
 import { AttachmentItem, OrderRecord } from '../../../types/domain';
 import { WriterSession } from './types';
 
@@ -102,6 +103,12 @@ export function WriterCohortSimilarityModal({
       setMode('orders');
     }
   }, [isOpen, sessions.length]);
+
+  useEffect(() => {
+    setOrderPairs([]);
+    setScannedOrderCount(0);
+    setOrderScanError('');
+  }, [activeSession?.id]);
 
   const orderCandidates = useMemo<OrderArchiveCandidate[]>(() => {
     const activeTokens = new Set(
@@ -190,7 +197,10 @@ export function WriterCohortSimilarityModal({
         let extracted = orderTextCacheRef.current.get(cacheKey);
         if (extracted === undefined) {
           try {
-            const resp = await fetch(cand.downloadUrl, { credentials: 'same-origin' });
+            const resp = await fetch(cand.downloadUrl, {
+              credentials: 'same-origin',
+              headers: await getAdminAuthHeaders(),
+            });
             if (!resp.ok) continue;
             const blob = await resp.blob();
             if (cand.attachment.name.toLowerCase().endsWith('.docx')) {

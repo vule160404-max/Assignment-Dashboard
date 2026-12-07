@@ -96,7 +96,8 @@ export function OrderAttachmentsTab({
                 className="w-full px-3 py-2 text-sm font-mono bg-white border border-zinc-200 rounded-lg"
               />
               <p className="text-[11px] text-zinc-500 mt-1">
-                Khách xem từ trang 1 đến trang {attTurnitinScorePage + 2}
+                Khách xem từ trang {Math.max(1, attTurnitinScorePage - 1)} đến trang{' '}
+                {attTurnitinScorePage + 1}
               </p>
             </div>
           )}
@@ -236,8 +237,12 @@ export function OrderAttachmentsTab({
                   Loại: {att.category}
                   {att.sizeBytes > 0 && ` · ${formatBytes(att.sizeBytes)}`}
                   {att.r2Key && ` · R2: ${att.r2Key}`}
-                  {att.category === 'turnitin' &&
-                    ` · Cửa sổ Turnitin: Trang 1–${(att.turnitinScorePage || 1) + 2}`}
+                  {att.category === 'turnitin' && (() => {
+                    const scorePage = Math.max(1, att.turnitinScorePage || 1);
+                    const startPage = Math.max(1, scorePage - 1);
+                    const endPage = scorePage + 1;
+                    return ` · Cửa sổ Turnitin: Trang ${startPage}-${endPage}`;
+                  })()}
                   {att.isPaymentLocked &&
                     ((att.previewMaxPages || 2) >= 999
                       ? ' · Khóa tải (xem rõ toàn bộ, không làm mờ)'

@@ -1,6 +1,6 @@
 import { SessionContextImage } from '../components/admin/writer/types';
 
-export const FIGURE_MARKER_REGEX = /^\[(?:FIGURE|IMAGE|IMG):\s*(IMG_\d+)\s*\]$/i;
+export const FIGURE_MARKER_REGEX = /^\[(?:FIGURE|IMAGE|IMG):\s*(IMG_[A-Z0-9_]+)\s*\]$/i;
 
 export function parseFigureMarkerTag(line: string): string | null {
   const m = (line || '').trim().match(FIGURE_MARKER_REGEX);
@@ -27,7 +27,7 @@ export function getNextImageTag(existing: SessionContextImage[] | undefined): st
 
 export function decodeBase64DataUrl(dataUrl: string): {
   mimeType: string;
-  ext: 'png' | 'jpeg';
+  ext: 'png' | 'jpeg' | 'webp';
   bytes: Uint8Array;
 } | null {
   const m = dataUrl
@@ -36,13 +36,22 @@ export function decodeBase64DataUrl(dataUrl: string): {
   if (!m) return null;
   const rawMime = m[1].toLowerCase();
   const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-  const ext: 'png' | 'jpeg' = mimeType === 'image/png' ? 'png' : 'jpeg';
-  const binary = atob(m[2].replace(/\s+/g, ''));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+  const ext: 'png' | 'jpeg' | 'webp' =
+    mimeType === 'image/png'
+      ? 'png'
+      : mimeType === 'image/webp'
+      ? 'webp'
+      : 'jpeg';
+  try {
+    const binary = atob(m[2].replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return { mimeType, ext, bytes };
+  } catch {
+    return null;
   }
-  return { mimeType, ext, bytes };
 }
 
 /**

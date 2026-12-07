@@ -64,7 +64,7 @@ function stripTags(html) {
     .trim();
 }
 
-function extractUnlockedParagraphsText(html, totalWords, ratio = 0.35) {
+function extractUnlockedParagraphsText(html, totalWords, ratio = 0.35, isPreSliced = false) {
   const paragraphMatches = String(html || '').match(/<(?:p|h1|h2|h3|li)[^>]*>[\s\S]*?<\/(?:p|h1|h2|h3|li)>/gi) || [];
   const targetWords = Math.max(180, Math.round((totalWords || 1800) * ratio));
   let count = 0;
@@ -75,7 +75,7 @@ function extractUnlockedParagraphsText(html, totalWords, ratio = 0.35) {
     const words = clean.split(/\s+/).length;
     blocks.push(clean);
     count += words;
-    if (count >= targetWords && blocks.length >= 3) break;
+    if (!isPreSliced && count >= targetWords && blocks.length >= 3) break;
   }
   return blocks;
 }
@@ -219,6 +219,9 @@ async function main() {
   const todayIso = new Date().toISOString().slice(0, 10);
   const sitemapEntries = [
     { loc: `${SITE_ORIGIN}/`, priority: '1.0', changefreq: 'daily' },
+    { loc: `${SITE_ORIGIN}/dat-bai`, priority: '0.92', changefreq: 'weekly' },
+    { loc: `${SITE_ORIGIN}/tra-cuu`, priority: '0.85', changefreq: 'weekly' },
+    { loc: `${SITE_ORIGIN}/check-ai`, priority: '0.90', changefreq: 'weekly' },
     { loc: `${SITE_ORIGIN}/samples`, priority: '0.95', changefreq: 'daily' },
   ];
 
@@ -247,7 +250,7 @@ async function main() {
       <h1>AssignTrack · Hỗ trợ Assignment, Essay &amp; Luận văn Đại học Quốc tế chuẩn High Distinction</h1>
       <p>Viết bài đúng chuyên ngành, bám sát Marking Rubric từng môn học tại RMIT, Swinburne, Melbourne, Deakin, Coventry, Northampton và các đại học Anh, Úc, Mỹ, Canada.</p>
       <nav aria-label="Danh mục học thuật">
-        <a href="/samples">Kho 122+ Bài Mẫu &amp; Phân Tích Mã Môn Học Quốc Tế</a>
+        <a href="/samples">Kho ${uniqueItems.length} Bài Mẫu &amp; Phân Tích Mã Môn Học Quốc Tế</a>
         ${schools
           .slice(0, 12)
           .map(
@@ -276,9 +279,9 @@ async function main() {
   const samplesHubUrl = `${SITE_ORIGIN}/samples`;
   const samplesHubHtml = injectSeoIntoShell(shellHtml, {
     title:
-      'Kho 122+ Bài Mẫu Assignment Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignTrack',
+      `Kho ${uniqueItems.length} Bài Mẫu Assignment Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignTrack`,
     description:
-      'Tra cứu 122+ bài mẫu Assignment, Report, Essay chuẩn High Distinction theo đúng mã môn học của 25 trường Đại học Quốc tế (RMIT, Swinburne, Deakin, Melbourne, Coventry...). Bóc tách Rubric & hỗ trợ viết bài mới độc bản 24/7.',
+      `Tra cứu ${uniqueItems.length} bài mẫu Assignment, Report, Essay chuẩn High Distinction theo đúng mã môn học của ${schools.length} trường Đại học Quốc tế (RMIT, Swinburne, Deakin, Melbourne, Coventry...). Bóc tách Rubric & hỗ trợ viết bài mới độc bản 24/7.`,
     canonicalUrl: samplesHubUrl,
     ogType: 'CollectionPage',
     jsonLd: {
@@ -324,6 +327,88 @@ async function main() {
   });
   await fs.mkdir(path.join(DIST_DIR, 'samples'), { recursive: true });
   await fs.writeFile(path.join(DIST_DIR, 'samples', 'index.html'), samplesHubHtml, 'utf8');
+
+  // 2b. Generate Static SEO Shells for Core Client Routes (/dat-bai, /tra-cuu, /check-ai)
+  const clientStaticRoutes = [
+    {
+      slug: 'dat-bai',
+      title: 'Đặt bài & Nhận báo giá trong 15 phút | AssignTrack',
+      description:
+        'Gửi đề bài Assignment, Essay, Luận văn & Rubric để được đội ngũ Thạc sĩ chuyên ngành hỗ trợ chuẩn High Distinction.',
+      ogType: 'website',
+      h1: 'Đăng ký đặt bài &amp; Nhận báo giá trong 15 phút',
+      lead: 'Gửi file đề bài, Marking Rubric và hạn nộp trực tiếp (không cần đăng ký tài khoản). Đội ngũ Thạc sĩ chuyên ngành báo giá cố định sau 15 phút, tặng kèm báo cáo Turnitin Non-Repository &amp; AI 0%.',
+      links: [
+        { href: '/samples', label: `Xem ${uniqueItems.length} bài mẫu điểm cao` },
+        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI miễn phí' },
+        { href: '/tra-cuu', label: 'Tra cứu tiến độ đơn hàng bằng Passcode' },
+      ],
+    },
+    {
+      slug: 'tra-cuu',
+      title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignTrack',
+      description:
+        'Theo dõi trực tuyến 6 mốc tiến độ bài làm, xem bản nháp, tải báo cáo Turnitin và thanh toán minh bạch.',
+      ogType: 'website',
+      h1: 'Tra cứu tiến độ đơn hàng trực tuyến bằng Mã Passcode',
+      lead: 'Nhập mã đơn bảo mật do AssignTrack cung cấp để theo dõi 6 mốc triển khai, xem trước bản nháp ngay trên trình duyệt, gửi góp ý giảng viên và tải file hoàn chỉnh.',
+      links: [
+        { href: '/dat-bai', label: 'Đặt bài mới & Nhận báo giá 15 phút' },
+        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI miễn phí' },
+        { href: '/samples', label: 'Thư viện Bài mẫu Đại học Quốc tế' },
+      ],
+    },
+    {
+      slug: 'check-ai',
+      title: 'Kiểm tra Đạo văn & Dấu vết AI miễn phí | AssignTrack',
+      description:
+        'Công cụ quét sơ bộ tỷ lệ trùng lặp và văn phong AI miễn phí từng câu · không lưu bài viết vào hệ thống.',
+      ogType: 'website',
+      h1: 'Kiểm tra Đạo văn &amp; Dấu vết AI miễn phí trực tuyến',
+      lead: 'Tải lên tệp Word (.docx), PDF hoặc dán đoạn văn bản để rà soát trùng lặp trên Crossref/OpenAlex và phân tích chỉ số ngôn ngữ AI từng câu hoàn toàn miễn phí.',
+      links: [
+        { href: '/dat-bai', label: 'Đặt sửa giảm AI & Đạo văn thủ công' },
+        { href: '/samples', label: 'Tham khảo Bài mẫu chuẩn HD' },
+        { href: '/tra-cuu', label: 'Tra cứu đơn hàng' },
+      ],
+    },
+  ];
+
+  for (const route of clientStaticRoutes) {
+    const canonicalUrl = `${SITE_ORIGIN}/${route.slug}`;
+    const routeHtml = injectSeoIntoShell(shellHtml, {
+      title: route.title,
+      description: route.description,
+      canonicalUrl,
+      ogType: route.ogType,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: route.title,
+        description: route.description,
+        url: canonicalUrl,
+        isPartOf: {
+          '@type': 'WebSite',
+          name: 'AssignTrack',
+          url: `${SITE_ORIGIN}/`,
+        },
+      },
+      rootInnerHtml: `
+        <main style="max-width:960px;margin:0 auto;padding:32px 16px;font-family:sans-serif">
+          <nav><a href="/">Trang chủ AssignTrack</a> / <span>${route.h1}</span></nav>
+          <h1>${route.h1}</h1>
+          <p>${route.lead}</p>
+          <ul>
+            ${route.links
+              .map((l) => `<li><a href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a></li>`)
+              .join('\n')}
+          </ul>
+        </main>`,
+    });
+    const outRouteDir = path.join(DIST_DIR, route.slug);
+    await fs.mkdir(outRouteDir, { recursive: true });
+    await fs.writeFile(path.join(outRouteDir, 'index.html'), routeHtml, 'utf8');
+  }
 
   // 3. Generate 25 University Hub Pages (dist/uni/<school-slug>/index.html)
   let generatedSchoolCount = 0;
@@ -420,7 +505,8 @@ async function main() {
     const unlockedParagraphs = extractUnlockedParagraphsText(
       article.html || '',
       item.wordCount || 2000,
-      0.35
+      0.35,
+      Boolean(article.isPreSliced)
     );
     const tocList = Array.isArray(article.toc) ? article.toc : [];
     const related = uniqueItems

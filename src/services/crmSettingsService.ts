@@ -81,6 +81,36 @@ export async function saveClient(
   }
 }
 
+export async function syncClientDisplayNameOnOrders(
+  clientId: string,
+  displayName: string,
+  orders: OrderRecord[]
+): Promise<void> {
+  const safeName = displayName.trim().slice(0, FIELD_LIMITS.clientNameMax);
+  if (!clientId || !safeName) return;
+  const targetOrders = orders.filter(
+    (o) => o.clientId === clientId && o.clientDisplayName !== safeName
+  );
+  if (targetOrders.length === 0) return;
+
+  const now = new Date().toISOString();
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < targetOrders.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      targetOrders.slice(i, i + CHUNK_SIZE).forEach((ord) => {
+        batch.update(doc(db, 'orders', ord.id), {
+          clientDisplayName: safeName,
+          updatedAt: now,
+        });
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'orders');
+  }
+}
+
 export async function deleteClient(clientId: string): Promise<void> {
   const path = `clients/${clientId}`;
   try {
@@ -123,7 +153,9 @@ export async function saveBankSettings(
     updatedAt: now,
   };
 
-  const targetOrders = allOrders.filter((o) => o.orderStatus !== 'cancelled');
+  const targetOrders = allOrders.filter(
+    (o) => o.orderStatus !== 'cancelled' && o.paymentStatus !== 'fully_paid'
+  );
 
   try {
     const firstBatch = writeBatch(db);

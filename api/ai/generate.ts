@@ -1,18 +1,16 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import {
+  type AiProviderKeyName,
+  checkIpRateLimit,
+  getClientIp,
+  getEnvAiProviderKey,
+  loadAiProviderKeysUnified,
+  readJsonBody,
+  sendJson,
+  verifyTeamBearerToken,
+} from '../../server/serverAuthAndStorage.js';
 
 export const maxDuration = 60;
-
-type AiProviderKeyName =
-  | 'perplexity'
-  | 'gemini'
-  | 'openai'
-  | 'anthropic'
-  | 'custom_openai';
-
-type StoredAiProviderSecrets = Partial<Record<AiProviderKeyName, string>>;
 
 interface AiInputImage {
   dataUrl: string;
@@ -70,19 +68,6 @@ function normalizeInputImages(raw: unknown): Array<{
   return out;
 }
 
-const AI_VAULT_COOKIE_NAME = 'assigntrack_ai_vault';
-const AI_VAULT_CIPHER_KEY = crypto.scryptSync(
-  process.env.VAULT_SECRET ||
-    'assigntrack-server-vault-v1-gen-lang-client-0888688386',
-  'assigntrack-vault-salt-2026',
-  32
-);
-
-const UPLOADS_DIR = process.env.VERCEL
-  ? path.resolve('/tmp', 'assigntrack-uploads')
-  : path.resolve(process.cwd(), 'uploads');
-const AI_KEYS_FILE = path.join(UPLOADS_DIR, '.ai-provider-keys.json');
-
 const PERPLEXITY_AGENT_PRESETS = new Set([
   'fast-search',
   'pro-search',
@@ -93,116 +78,16 @@ const PERPLEXITY_AGENT_PRESETS = new Set([
   'high',
 ]);
 
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
-
-async function readJsonBody(
-  req: IncomingMessage & { body?: unknown }
-): Promise<AiRequestBody> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body as AiRequestBody;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as AiRequestBody;
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
-  return JSON.parse(raw) as AiRequestBody;
-}
-
-function decryptVaultSeal(seal?: string | null): StoredAiProviderSecrets {
-  if (!seal || typeof seal !== 'string') return {};
-  const parts = seal.trim().split('.');
-  if (parts.length !== 3) return {};
-  try {
-    const iv = Buffer.from(parts[0], 'hex');
-    const tag = Buffer.from(parts[1], 'hex');
-    const encrypted = Buffer.from(parts[2], 'hex');
-    if (iv.length !== 12 || tag.length !== 16) return {};
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      AI_VAULT_CIPHER_KEY,
-      iv
-    );
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([
-      decipher.update(encrypted),
-      decipher.final(),
-    ]).toString('utf8');
-    const parsed = JSON.parse(decrypted) as StoredAiProviderSecrets;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function readVaultFromReq(req: IncomingMessage): StoredAiProviderSecrets {
-  let merged: StoredAiProviderSecrets = {};
-  const cookieHeader = req.headers?.cookie || '';
-  if (cookieHeader) {
-    for (const pair of cookieHeader.split(';')) {
-      const idx = pair.indexOf('=');
-      if (idx === -1) continue;
-      const k = pair.slice(0, idx).trim();
-      const v = pair.slice(idx + 1).trim();
-      if (k === AI_VAULT_COOKIE_NAME && v) {
-        merged = { ...merged, ...decryptVaultSeal(decodeURIComponent(v)) };
-      }
-    }
-  }
-  const sealHeader = req.headers?.['x-vault-seal'];
-  if (typeof sealHeader === 'string' && sealHeader.trim()) {
-    merged = { ...merged, ...decryptVaultSeal(sealHeader.trim()) };
-  }
-  return merged;
-}
-
-function getEnvKey(provider: string): string {
-  switch (provider) {
-    case 'perplexity':
-      return (process.env.PERPLEXITY_API_KEY || '').trim();
-    case 'gemini':
-      return (process.env.GEMINI_API_KEY || '').trim();
-    case 'openai':
-      return (process.env.OPENAI_API_KEY || '').trim();
-    case 'anthropic':
-      return (process.env.ANTHROPIC_API_KEY || '').trim();
-    case 'custom_openai':
-      return (
-        process.env.CUSTOM_OPENAI_API_KEY ||
-        process.env.NVIDIA_API_KEY ||
-        ''
-      ).trim();
-    default:
-      return '';
-  }
-}
-
 async function resolveProviderKey(
   req: IncomingMessage,
   provider: string,
   rawApiKey?: string
 ): Promise<string> {
   if (rawApiKey && rawApiKey.trim()) return rawApiKey.trim();
-  const fromHeaders = readVaultFromReq(req);
-  const headerKey = (fromHeaders[provider as AiProviderKeyName] || '').trim();
-  if (headerKey) return headerKey;
-  try {
-    const raw = await fs.promises.readFile(AI_KEYS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as StoredAiProviderSecrets;
-    const diskKey = (parsed[provider as AiProviderKeyName] || '').trim();
-    if (diskKey) return diskKey;
-  } catch {
-    // ignore
-  }
-  return getEnvKey(provider);
+  const vault = await loadAiProviderKeysUnified(req.headers?.cookie);
+  const vaultKey = (vault[provider as AiProviderKeyName] || '').trim();
+  if (vaultKey) return vaultKey;
+  return getEnvAiProviderKey(provider);
 }
 
 function resolveNvidiaModel(model: string): string {
@@ -234,9 +119,24 @@ export default async function handler(
     return;
   }
 
+  const auth = await verifyTeamBearerToken(req.headers?.authorization);
+  if (!auth.ok) {
+    sendJson(res, auth.status, { error: auth.error });
+    return;
+  }
+
+  const rl = checkIpRateLimit('ai-generate', getClientIp(req), 60, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    sendJson(res, 429, {
+      error: 'Quá nhiều yêu cầu AI trong 1 phút. Vui lòng thử lại sau giây lát.',
+    });
+    return;
+  }
+
   let body: AiRequestBody;
   try {
-    body = await readJsonBody(req);
+    body = (await readJsonBody(req)) as AiRequestBody;
   } catch {
     sendJson(res, 400, { error: 'Dữ liệu JSON gửi lên không hợp lệ.' });
     return;
@@ -267,6 +167,12 @@ export default async function handler(
     typeof body.temperature === 'number'
       ? Math.max(0, Math.min(1.5, body.temperature))
       : 0.4;
+  const requestedMaxTokens =
+    typeof body.maxOutputTokens === 'number' &&
+    Number.isFinite(body.maxOutputTokens) &&
+    body.maxOutputTokens > 0
+      ? Math.max(256, Math.min(16384, Math.round(body.maxOutputTokens)))
+      : undefined;
 
   if (!apiKey) {
     sendJson(res, 400, {
@@ -303,7 +209,10 @@ export default async function handler(
       ];
       const payload: Record<string, unknown> = {
         contents: [{ role: 'user', parts: geminiParts }],
-        generationConfig: { temperature },
+        generationConfig: {
+          temperature,
+          maxOutputTokens: requestedMaxTokens ?? 6144,
+        },
       };
       if (systemPrompt.trim()) {
         payload.systemInstruction = { parts: [{ text: systemPrompt }] };
@@ -329,14 +238,24 @@ export default async function handler(
       }
       const candidates = Array.isArray(data.candidates) ? data.candidates : [];
       const firstCandidate = candidates[0] as
-        | { content?: { parts?: { text?: string }[] } }
+        | { content?: { parts?: { text?: string }[] }; finishReason?: string }
         | undefined;
       const text = (firstCandidate?.content?.parts || [])
         .map((p) => p.text || '')
         .join('')
         .trim();
+      const finishReason =
+        typeof firstCandidate?.finishReason === 'string'
+          ? firstCandidate.finishReason
+          : undefined;
 
-      sendJson(res, 200, { text, model, provider });
+      sendJson(res, 200, {
+        text,
+        model,
+        provider,
+        truncated: finishReason === 'MAX_TOKENS',
+        finishReason,
+      });
       return;
     }
 
@@ -460,11 +379,7 @@ export default async function handler(
       const reqPayload: Record<string, unknown> = {
         input: agentInput,
         max_output_tokens:
-          typeof body.maxOutputTokens === 'number' && body.maxOutputTokens > 0
-            ? Math.min(8192, Math.round(body.maxOutputTokens))
-            : isResearchStep
-            ? 1800
-            : 4096,
+          requestedMaxTokens ?? (isResearchStep ? 1800 : 6144),
       };
       if (systemPrompt.trim()) {
         reqPayload.instructions = systemPrompt.trim();
@@ -516,9 +431,12 @@ export default async function handler(
       const timeoutHandle = setTimeout(() => controller.abort(), deadlineMs);
 
       let streamedText = '';
+      let hitDeadlineWhileStreaming = false;
       let completedResponse: {
         id?: string;
         model?: string;
+        status?: string;
+        incomplete_details?: { reason?: string };
         output_text?: string;
         output?: unknown[];
         usage?: unknown;
@@ -616,6 +534,8 @@ export default async function handler(
                     response?: {
                       id?: string;
                       model?: string;
+                      status?: string;
+                      incomplete_details?: { reason?: string };
                       output_text?: string;
                       output?: unknown[];
                       usage?: unknown;
@@ -633,7 +553,8 @@ export default async function handler(
                   ) {
                     streamedText = evt.text;
                   } else if (
-                    evt.type === 'response.completed' &&
+                    (evt.type === 'response.completed' ||
+                      evt.type === 'response.incomplete') &&
                     evt.response
                   ) {
                     completedResponse = evt.response;
@@ -657,6 +578,7 @@ export default async function handler(
             if (streamedText.trim().length < 120) {
               throw readErr;
             }
+            hitDeadlineWhileStreaming = true;
           } finally {
             try {
               reader.releaseLock();
@@ -709,6 +631,15 @@ export default async function handler(
           );
         }
 
+        const truncated =
+          hitDeadlineWhileStreaming ||
+          completedResponse?.status === 'incomplete';
+        const finishReason = hitDeadlineWhileStreaming
+          ? 'timeout_deadline'
+          : completedResponse?.incomplete_details?.reason ||
+            completedResponse?.status ||
+            'completed';
+
         sendJson(res, 200, {
           text: outputText,
           output_text: outputText,
@@ -716,6 +647,8 @@ export default async function handler(
           model: completedResponse?.model || trimmedTarget,
           provider: 'perplexity',
           schema: 'agent',
+          truncated,
+          finishReason,
           search_results: searchResults,
           annotations,
           usage: completedResponse?.usage,
@@ -813,7 +746,7 @@ export default async function handler(
 
       const payload: Record<string, unknown> = {
         model,
-        max_tokens: 8192,
+        max_tokens: requestedMaxTokens ?? 8192,
         temperature,
         messages: [{ role: 'user', content: anthropicContent }],
       };
@@ -855,8 +788,17 @@ export default async function handler(
         )
         .join('')
         .trim();
+      const stopReason =
+        typeof data.stop_reason === 'string' ? data.stop_reason : undefined;
 
-      sendJson(res, 200, { text, model, provider, schema: 'messages' });
+      sendJson(res, 200, {
+        text,
+        model,
+        provider,
+        schema: 'messages',
+        truncated: stopReason === 'max_tokens',
+        finishReason: stopReason,
+      });
       return;
     }
 
@@ -900,17 +842,23 @@ export default async function handler(
       messages.push({ role: 'user', content: userPrompt });
     }
 
+    const tokenBudget = requestedMaxTokens ?? 6144;
+    const chatPayload: Record<string, unknown> = {
+      model: resolvedModel,
+      messages,
+      temperature,
+      ...(/^(?:o[134]|gpt-5)/i.test(resolvedModel)
+        ? { max_completion_tokens: tokenBudget }
+        : { max_tokens: tokenBudget }),
+    };
+
     const resp = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model: resolvedModel,
-        messages,
-        temperature,
-      }),
+      body: JSON.stringify(chatPayload),
     });
 
     const rawText = await resp.text().catch(() => '');
@@ -983,10 +931,17 @@ export default async function handler(
       return;
     }
 
+    const finishReason =
+      typeof firstChoice?.finish_reason === 'string'
+        ? firstChoice.finish_reason
+        : undefined;
+
     sendJson(res, 200, {
       text,
       model: resolvedModel,
       provider,
+      truncated: finishReason === 'length',
+      finishReason,
       citations: Array.isArray(data.citations) ? data.citations : undefined,
       search_results: Array.isArray(data.search_results)
         ? data.search_results

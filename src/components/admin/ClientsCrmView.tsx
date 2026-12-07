@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Plus, Search, Trash2, User, X } from 'lucide-react';
-import { deleteClient, saveClient } from '../../services/firestoreService';
+import { AlertTriangle, Plus, Search, Trash2, User, X } from 'lucide-react';
+import {
+  deleteClient,
+  saveClient,
+  syncClientDisplayNameOnOrders,
+} from '../../services/firestoreService';
 import { formatVnd } from '../../lib/utils';
 import {
   CLIENT_TIERS,
@@ -52,6 +56,8 @@ export function ClientsCrmView({
   const [tier, setTier] = useState<ClientTier>('new');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [clientToDelete, setClientToDelete] = useState<ClientRecord | null>(null);
+  const [deletingClient, setDeletingClient] = useState(false);
 
   const openNew = () => {
     setEditing(null);
@@ -116,9 +122,10 @@ export function ClientsCrmView({
         .filter(Boolean)
         .join(' · ')
         .slice(0, FIELD_LIMITS.schoolMax);
+      const trimmedDisplayName = displayName.trim();
       await saveClient(
         {
-          displayName: displayName.trim(),
+          displayName: trimmedDisplayName,
           zaloNumber: zaloNumber.trim(),
           socialLink: socialLink.trim(),
           schoolMajor: combinedSchoolMajor,
@@ -128,6 +135,9 @@ export function ClientsCrmView({
         editing?.id,
         editing?.createdAt
       );
+      if (editing && editing.displayName.trim() !== trimmedDisplayName) {
+        await syncClientDisplayNameOnOrders(editing.id, trimmedDisplayName, orders);
+      }
       onToast(editing ? 'Đã cập nhật hồ sơ khách.' : 'Đã thêm khách hàng mới.');
       setShowForm(false);
     } catch (err) {
@@ -137,17 +147,38 @@ export function ClientsCrmView({
     }
   };
 
-  const handleDelete = async (c: ClientRecord) => {
-    const hasOrders = orders.some((o) => o.clientId === c.id);
-    if (hasOrders) {
-      onToast('Khách hàng đang có đơn hàng liên kết, không thể xóa.');
+  const requestDeleteClient = (c: ClientRecord) => {
+    const linkedOrdersCount = orders.filter((o) => o.clientId === c.id).length;
+    if (linkedOrdersCount > 0) {
+      onToast(
+        `Khách hàng "${c.displayName}" đang có ${linkedOrdersCount} đơn hàng liên kết, không thể xóa.`
+      );
       return;
     }
+    setClientToDelete(c);
+  };
+
+  const confirmDeleteClient = async () => {
+    if (!clientToDelete) return;
+    const linkedOrdersCount = orders.filter(
+      (o) => o.clientId === clientToDelete.id
+    ).length;
+    if (linkedOrdersCount > 0) {
+      onToast(
+        `Khách hàng "${clientToDelete.displayName}" đang có ${linkedOrdersCount} đơn hàng liên kết, không thể xóa.`
+      );
+      setClientToDelete(null);
+      return;
+    }
+    setDeletingClient(true);
     try {
-      await deleteClient(c.id);
-      onToast(`Đã xóa khách ${c.displayName}`);
+      await deleteClient(clientToDelete.id);
+      onToast(`Đã xóa khách ${clientToDelete.displayName}`);
+      setClientToDelete(null);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Xóa thất bại.');
+    } finally {
+      setDeletingClient(false);
     }
   };
 
@@ -294,7 +325,7 @@ export function ClientsCrmView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(c)}
+                            onClick={() => requestDeleteClient(c)}
                             aria-label="Xóa khách hàng"
                             className="btn-press p-1 text-zinc-400 hover:text-[#DC2626]"
                           >
@@ -457,6 +488,71 @@ export function ClientsCrmView({
           </form>
         </div>
       )}
+      {/* Delete Client Two-Step Confirmation Modal */}
+      {clientToDelete && (() => {
+        const linkedCount = orders.filter((o) => o.clientId === clientToDelete.id).length;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận xóa khách hàng"
+            className="modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              if (!deletingClient) setClientToDelete(null);
+            }}
+          >
+            <div
+              className="modal-panel bg-white border border-red-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-full bg-red-100 text-[#DC2626] flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Xác nhận xóa hồ sơ khách hàng
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Thao tác này sẽ xóa vĩnh viễn hồ sơ khách hàng khỏi danh sách CRM.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Khách hàng:</span>
+                  <span className="font-bold text-slate-900">{clientToDelete.displayName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Số đơn hàng liên kết:</span>
+                  <span className="font-mono font-bold text-slate-800">{linkedCount} đơn</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  disabled={deletingClient}
+                  onClick={() => setClientToDelete(null)}
+                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingClient}
+                  onClick={() => void confirmDeleteClient()}
+                  className="btn-press px-4 py-2 text-xs font-bold text-white bg-[#DC2626] hover:bg-red-700 rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{deletingClient ? 'Đang xóa...' : 'Xác nhận xóa'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

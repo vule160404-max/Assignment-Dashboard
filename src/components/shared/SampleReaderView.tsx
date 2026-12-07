@@ -48,8 +48,11 @@ import {
   slicePreviewHtmlAtRatio,
   syncDocumentSeoMeta,
   type OrderPrefillData,
+  type SlicedSamplePreview,
 } from '../../lib/sampleSeo';
+import { auth } from '../../lib/firebase';
 import {
+  fetchFullSampleArticleForAdmin,
   fetchSampleArticle,
   getShortSchoolName,
   type SampleArticleDetail,
@@ -94,6 +97,11 @@ export function SampleReaderView({
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
   const [adminUnlockFull, setAdminUnlockFull] = useState(false);
+  const [adminFullArticle, setAdminFullArticle] =
+    useState<SampleArticleDetail | null>(null);
+  const [loadingAdminFull, setLoadingAdminFull] = useState(false);
+  const [adminFullError, setAdminFullError] = useState<string | null>(null);
+  const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [gatePulse, setGatePulse] = useState(false);
 
@@ -106,6 +114,9 @@ export function SampleReaderView({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setAdminFullArticle(null);
+    setAdminFullError(null);
+    setMobileTocOpen(false);
 
     fetchSampleArticle(activeItem.slug)
       .then((data) => {
@@ -125,6 +136,53 @@ export function SampleReaderView({
       cancelled = true;
     };
   }, [activeItem.slug, reloadNonce]);
+
+  useEffect(() => {
+    if (!isAdmin || !adminUnlockFull || !article?.isPreSliced) return;
+    if (adminFullArticle?.slug === activeItem.slug) return;
+
+    let cancelled = false;
+    setLoadingAdminFull(true);
+    setAdminFullError(null);
+
+    (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) {
+          throw new Error('Không tìm thấy phiên đăng nhập Admin để mở khóa toàn văn.');
+        }
+        const full = await fetchFullSampleArticleForAdmin(activeItem.slug, {
+          Authorization: `Bearer ${token}`,
+        });
+        if (!cancelled) {
+          setAdminFullArticle(full);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAdminFullError(
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải toàn văn bài mẫu từ kho bảo mật.'
+          );
+          setAdminUnlockFull(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingAdminFull(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAdmin,
+    adminUnlockFull,
+    article?.isPreSliced,
+    activeItem.slug,
+    adminFullArticle?.slug,
+  ]);
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -252,19 +310,64 @@ export function SampleReaderView({
     });
   }, [article?.html]);
 
-  const slicedPreview = useMemo(
-    () =>
-      slicePreviewHtmlAtRatio(
-        sanitizedHtml,
-        article?.toc || [],
-        currentMeta.wordCount || 2000,
-        0.35
-      ),
-    [sanitizedHtml, article?.toc, currentMeta.wordCount]
-  );
+  const adminFullSanitizedHtml = useMemo(() => {
+    if (adminFullArticle?.slug !== activeItem.slug || !adminFullArticle.html) {
+      return '';
+    }
+    return DOMPurify.sanitize(adminFullArticle.html, {
+      USE_PROFILES: { html: true },
+      ADD_ATTR: [
+        'target',
+        'rel',
+        'loading',
+        'decoding',
+        'start',
+        'colspan',
+        'rowspan',
+        'scope',
+        'class',
+        'id',
+      ],
+    });
+  }, [adminFullArticle, activeItem.slug]);
 
-  const isFullUnlocked = Boolean(isAdmin && adminUnlockFull);
-  const renderedHtml = isFullUnlocked ? sanitizedHtml : slicedPreview.unlockedHtml;
+  const slicedPreview: SlicedSamplePreview = useMemo(() => {
+    if (article?.isPreSliced) {
+      return {
+        unlockedHtml: sanitizedHtml,
+        lockedTeaserLines:
+          article.lockedTeaserLines && article.lockedTeaserLines.length > 0
+            ? article.lockedTeaserLines
+            : [
+                '3. Critical Analysis & Empirical Rubric Evaluation',
+                'Synthesis of peer-reviewed frameworks, quantitative variance interpretation, and applied strategic matrix aligned with marking criteria.',
+                '4. Strategic Recommendations, Implementation Roadmap & References',
+                'Actionable managerial roadmap with KPI benchmarking, risk mitigation table, and academic references (DOI verified).',
+              ],
+        unlockedWordCount: article.unlockedWordCount ?? currentMeta.wordCount,
+        lockedWordCount: article.lockedWordCount ?? 0,
+        unlockedHeadingIds: new Set(article.unlockedHeadingIds || []),
+        lockedSectionCount: article.lockedSectionCount ?? 0,
+      };
+    }
+    return slicePreviewHtmlAtRatio(
+      sanitizedHtml,
+      article?.toc || [],
+      currentMeta.wordCount || 2000,
+      0.35
+    );
+  }, [article, sanitizedHtml, currentMeta.wordCount]);
+
+  const isFullUnlocked = Boolean(
+    isAdmin &&
+      adminUnlockFull &&
+      (!article?.isPreSliced || Boolean(adminFullSanitizedHtml))
+  );
+  const renderedHtml = isFullUnlocked
+    ? article?.isPreSliced
+      ? adminFullSanitizedHtml
+      : sanitizedHtml
+    : slicedPreview.unlockedHtml;
 
   const sidebarItems = useMemo(() => {
     const q = sidebarQuery.trim().toLowerCase();
@@ -468,17 +571,31 @@ export function SampleReaderView({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {adminFullError && (
+                <span className="text-[11px] font-medium text-rose-200 bg-rose-500/20 border border-rose-300/30 px-2.5 py-1 rounded-full">
+                  {adminFullError}
+                </span>
+              )}
               <button
                 type="button"
-                onClick={() => setAdminUnlockFull((v) => !v)}
-                className={`btn-press inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold transition-colors ${
+                disabled={loadingAdminFull}
+                onClick={() => {
+                  setAdminFullError(null);
+                  setAdminUnlockFull((v) => !v);
+                }}
+                className={`btn-press inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold transition-colors disabled:opacity-60 ${
                   adminUnlockFull
                     ? 'bg-emerald-500 text-white'
                     : 'bg-white/15 hover:bg-white/25 text-amber-200 border border-white/20'
                 }`}
               >
-                {adminUnlockFull ? (
+                {loadingAdminFull ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang tải 100% từ Vault...</span>
+                  </>
+                ) : adminUnlockFull ? (
                   <>
                     <Unlock className="w-3.5 h-3.5" />
                     <span>Admin: Đang mở 100% toàn văn (Bấm để xem khóa 35% như Khách)</span>
@@ -579,8 +696,70 @@ export function SampleReaderView({
           </div>
         </aside>
 
-        {/* CENTER: Course-Code Sniper Sheet + Rubric Analysis + 35% Preview + Conversion Gate + FAQs */}
+        {/* CENTER: Mobile Collapsible TOC + Course-Code Sniper Sheet + Rubric Analysis + 35% Preview + Conversion Gate + FAQs */}
         <div className="lg:col-span-6 space-y-6">
+          {article && article.toc.length > 0 && (
+            <div className="lg:hidden rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setMobileTocOpen((v) => !v)}
+                aria-expanded={mobileTocOpen}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ListTree className="w-4 h-4 text-[#12489B] shrink-0" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#0B2559] truncate">
+                    Mục lục bài viết ({article.toc.length} mục)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!isFullUnlocked && slicedPreview.lockedSectionCount > 0 && (
+                    <span className="text-[10.5px] font-mono font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                      {slicedPreview.lockedSectionCount} mục khóa
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-150 ${
+                      mobileTocOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              {mobileTocOpen && (
+                <nav
+                  aria-label="Mục lục bài viết trên di động"
+                  className="px-3 pb-3 pt-1 border-t border-slate-100 max-h-60 overflow-y-auto space-y-1"
+                >
+                  {article.toc.map((entry) => {
+                    const isEntryUnlocked =
+                      isFullUnlocked || slicedPreview.unlockedHeadingIds.has(entry.id);
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => {
+                          setMobileTocOpen(false);
+                          scrollToAnchorOrGate(entry.id, isEntryUnlocked);
+                        }}
+                        className={`w-full text-left py-1.5 rounded-lg text-xs hover:bg-blue-50 hover:text-[#12489B] transition-colors flex items-center justify-between gap-2 ${
+                          entry.level === 2
+                            ? 'pl-5 pr-2.5 text-slate-600 font-medium'
+                            : 'px-2.5 text-slate-800 font-semibold'
+                        }`}
+                      >
+                        <span className="line-clamp-2">{entry.text}</span>
+                        {!isEntryUnlocked && (
+                          <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
+            </div>
+          )}
+
           <article className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_10px_34px_rgba(11,37,89,0.05)] overflow-hidden">
             {/* Academic Cover Banner */}
             <header className="p-6 sm:p-8 border-b border-slate-200/80 bg-gradient-to-b from-slate-50/90 to-white space-y-5">
@@ -767,7 +946,9 @@ export function SampleReaderView({
                   />
 
                   {/* SNIPER 65% LOCKED CONVERSION CURTAIN */}
-                  {!isFullUnlocked && slicedPreview.lockedWordCount > 0 && (
+                  {!isFullUnlocked &&
+                    (slicedPreview.lockedWordCount > 0 ||
+                      slicedPreview.lockedSectionCount > 0) && (
                     <div
                       id="sniper-unlock-gate"
                       className={`seo-paywall-locked relative mt-2 rounded-3xl overflow-hidden border transition-[border-color,box-shadow] duration-300 ${
@@ -820,7 +1001,9 @@ export function SampleReaderView({
                           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-sky-200 bg-white/10 px-2.5 py-1 rounded-full">
                             <Lock className="w-3 h-3 text-amber-300" />
                             <span>
-                              Khóa 65% cuối ({slicedPreview.lockedWordCount.toLocaleString('vi-VN')} từ)
+                              {slicedPreview.lockedWordCount > 0
+                                ? `Khóa 65% cuối (${slicedPreview.lockedWordCount.toLocaleString('vi-VN')} từ)`
+                                : `Khóa ${slicedPreview.lockedSectionCount} phần chuyên sâu`}
                             </span>
                           </span>
                         </div>

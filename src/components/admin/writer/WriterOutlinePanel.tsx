@@ -5,6 +5,7 @@ import {
   Play,
   Plus,
   Sparkles,
+  Square,
   Trash2,
 } from 'lucide-react';
 import { isReferencesSectionTitle } from '../../../lib/aiWriterClient';
@@ -70,15 +71,25 @@ export function WriterOutlinePanel({
 
   return (
     <div className="tab-panel-enter flex flex-col">
-      {/* ───── Action Strip (hidden while Full Auto banner is active to avoid duplicate loaders/stop buttons) ───── */}
-      {!fullAutoRunning && (
+      {/* ───── Action Strip (visible stop button whenever writing/outlining is active) ───── */}
+      {(!fullAutoRunning || runningAllSections || generatingOutline) && (
         <div className="px-4 py-3 bg-white border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2">
           {generatingOutline || runningAllSections ? (
-            <div className="w-full flex items-center gap-2 text-[11.5px] font-semibold text-[#12489B]">
-              <span className="w-2 h-2 rounded-full bg-[#12489B] animate-pulse" />
-              <span>
-                {generatingOutline ? 'Đang lập dàn ý...' : 'Đang viết tuần tự...'}
-              </span>
+            <div className="w-full flex items-center justify-between gap-2 text-[11.5px] font-semibold text-[#12489B]">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-[#12489B] animate-pulse shrink-0" />
+                <span className="truncate">
+                  {generatingOutline ? 'Đang lập dàn ý...' : 'Đang viết tuần tự...'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onStopSequential}
+                className="btn-press shrink-0 px-2.5 py-1 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg inline-flex items-center gap-1 shadow-2xs transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Dừng viết</span>
+              </button>
             </div>
           ) : (
             <>

@@ -131,6 +131,13 @@ export function normalizeOrderCode(raw: string): string {
   return raw.trim().replace(/^#/, '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
 }
 
+export function canonicalizePaymentOrderCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
 export function getSafeExternalUrl(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
@@ -206,8 +213,11 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export function computePaymentStatus(totalAmount: number, paidAmount: number): PaymentStatus {
+  if (totalAmount <= 0) {
+    return paidAmount > 0 ? 'fully_paid' : 'unpaid';
+  }
   if (paidAmount <= 0) return 'unpaid';
-  if (paidAmount >= totalAmount && totalAmount > 0) return 'fully_paid';
+  if (paidAmount >= totalAmount) return 'fully_paid';
   return 'deposit_paid';
 }
 
@@ -251,14 +261,23 @@ export function resolveVietQrBankBin(rawBinOrName?: string): string {
     .trim();
   if (!cleaned) return '';
   if (/^\d{6}$/.test(cleaned)) return cleaned;
-  for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
-    if (re.test(cleaned)) return bin;
+  const withoutPrefix = cleaned
+    .replace(/^(?:ngan\s*hang(?:\s+tmcp|\s+thuong\s+mai\s+co\s+phan)?\s+)/i, '')
+    .trim();
+  const candidates = withoutPrefix && withoutPrefix !== cleaned
+    ? [cleaned, withoutPrefix]
+    : [cleaned];
+  for (const form of candidates) {
+    for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
+      if (re.test(form)) return bin;
+    }
+    const compact = form.replace(/[^a-zA-Z0-9]/g, '');
+    for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
+      if (re.test(compact)) return bin;
+    }
+    if (/^\d{6}$/.test(compact)) return compact;
   }
-  const compact = cleaned.replace(/[^a-zA-Z0-9]/g, '');
-  for (const [re, bin] of VIETQR_BANK_BIN_MAP) {
-    if (re.test(compact)) return bin;
-  }
-  return compact;
+  return '';
 }
 
 export function buildVietQrUrl(params: {
@@ -287,6 +306,7 @@ export function sanitizeOrderForTracking(
 ): TrackingPortalRecord {
   const isFullyPaid = order.paymentStatus === 'fully_paid';
   const sanitizedAttachments: AttachmentItem[] = (order.attachments || [])
+    .filter((a) => !a.isBackup)
     .slice(0, FIELD_LIMITS.attachmentsMax)
     .map((att) => ({
       ...att,

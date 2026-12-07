@@ -75,6 +75,8 @@ export function PdfPreviewModal({
   const [docxPreview, setDocxPreview] = useState<DocxPreviewPayload | null>(null);
   const [totalPages, setTotalPages] = useState<number>(0);
   const [originalTotalPages, setOriginalTotalPages] = useState<number>(0);
+  const [previewStartPage, setPreviewStartPage] = useState<number>(1);
+  const [previewEndPage, setPreviewEndPage] = useState<number>(0);
   const [imageObjectUrl, setImageObjectUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -129,6 +131,8 @@ export function PdfPreviewModal({
     setDocxPreview(null);
     setTotalPages(0);
     setOriginalTotalPages(0);
+    setPreviewStartPage(1);
+    setPreviewEndPage(0);
     setImageObjectUrl('');
     setError('');
 
@@ -144,6 +148,8 @@ export function PdfPreviewModal({
           }
 
           const headerOrig = Number(resp.headers.get('X-Original-Pages') || 0);
+          const headerStart = Number(resp.headers.get('X-Preview-Start-Page') || 0);
+          const headerEnd = Number(resp.headers.get('X-Preview-End-Page') || 0);
           const buffer = await resp.arrayBuffer();
           if (cancelled) return;
 
@@ -152,24 +158,75 @@ export function PdfPreviewModal({
           if (cancelled) return;
 
           const numPages = pdf.numPages;
+          const resolvedOriginalTotal = headerOrig > numPages ? headerOrig : numPages;
           setTotalPages(numPages);
-          setOriginalTotalPages(headerOrig > numPages ? headerOrig : numPages);
+          setOriginalTotalPages(resolvedOriginalTotal);
 
-          let clearLimit = numPages;
+          const isServerTrimmed =
+            headerOrig > numPages || (headerStart >= 1 && headerEnd >= headerStart);
+
+          let startOffset = 1;
+          let renderFromPdfPage = 1;
+          let renderToPdfPage = numPages;
+          let clearLimitPdfPage = numPages;
+
           if (isTurnitinCappedForViewer) {
             const scorePage = Math.max(1, attachment.turnitinScorePage || 1);
-            clearLimit = Math.min(numPages, scorePage + 2);
+            if (isServerTrimmed) {
+              startOffset =
+                headerStart >= 1
+                  ? headerStart
+                  : Math.max(1, Math.min(resolvedOriginalTotal, scorePage) - 1);
+              const resolvedEnd =
+                headerEnd >= startOffset
+                  ? headerEnd
+                  : Math.min(resolvedOriginalTotal, startOffset + numPages - 1);
+              setPreviewStartPage(startOffset);
+              setPreviewEndPage(resolvedEnd);
+              renderFromPdfPage = 1;
+              renderToPdfPage = numPages;
+              clearLimitPdfPage = numPages;
+            } else {
+              const windowStart = Math.max(
+                1,
+                Math.min(resolvedOriginalTotal, scorePage) - 1
+              );
+              const windowEnd = Math.min(resolvedOriginalTotal, scorePage + 1);
+              setPreviewStartPage(windowStart);
+              setPreviewEndPage(windowEnd);
+              startOffset = 1;
+              renderFromPdfPage = windowStart;
+              renderToPdfPage = windowEnd;
+              clearLimitPdfPage = windowEnd;
+            }
+          } else if (isPaymentLockedForViewer) {
+            if (isServerTrimmed) {
+              startOffset = headerStart >= 1 ? headerStart : 1;
+              const resolvedEnd =
+                headerEnd >= startOffset ? headerEnd : startOffset + numPages - 1;
+              setPreviewStartPage(startOffset);
+              setPreviewEndPage(resolvedEnd);
+              renderFromPdfPage = 1;
+              renderToPdfPage = numPages;
+              clearLimitPdfPage = numPages;
+            } else {
+              const draftLimit = Math.max(1, attachment.previewMaxPages || 2);
+              clearLimitPdfPage = Math.min(numPages, draftLimit);
+              renderFromPdfPage = 1;
+              renderToPdfPage =
+                clearLimitPdfPage < numPages
+                  ? Math.min(numPages, clearLimitPdfPage + 2)
+                  : numPages;
+              setPreviewStartPage(1);
+              setPreviewEndPage(clearLimitPdfPage);
+            }
+          } else {
+            setPreviewStartPage(1);
+            setPreviewEndPage(numPages);
           }
-          if (isPaymentLockedForViewer) {
-            const draftLimit = Math.max(1, attachment.previewMaxPages || 2);
-            clearLimit = Math.min(clearLimit, draftLimit);
-          }
-
-          const renderUntil =
-            clearLimit < numPages ? Math.min(numPages, clearLimit + 2) : numPages;
 
           const rendered: RenderedPage[] = [];
-          for (let pageNum = 1; pageNum <= renderUntil; pageNum++) {
+          for (let pageNum = renderFromPdfPage; pageNum <= renderToPdfPage; pageNum++) {
             if (cancelled) return;
             const page = await pdf.getPage(pageNum);
             const viewport = page.getViewport({ scale: 1.35 });
@@ -179,10 +236,13 @@ export function PdfPreviewModal({
             canvas.width = viewport.width;
             canvas.height = viewport.height;
             await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+            const displayPageNumber = isServerTrimmed
+              ? startOffset + pageNum - 1
+              : pageNum;
             rendered.push({
-              pageNumber: pageNum,
+              pageNumber: displayPageNumber,
               dataUrl: canvas.toDataURL('image/png'),
-              blurred: pageNum > clearLimit,
+              blurred: pageNum > clearLimitPdfPage,
             });
           }
 
@@ -336,7 +396,9 @@ export function PdfPreviewModal({
 
   if (!attachment) return null;
 
-  const canDownload = isAdmin || !attachment.isPaymentLocked || isFullyPaid;
+  const isTurnitin = attachment.category === 'turnitin';
+  const canDownload =
+    isAdmin || (!isPaymentLockedForViewer && !(isTurnitin && isPaymentLockedForViewer));
 
   const handleDownload = async () => {
     if (!canDownload) return;
@@ -376,9 +438,26 @@ export function PdfPreviewModal({
     a.remove();
   };
 
+  const turnitinScorePage = Math.max(1, attachment.turnitinScorePage || 1);
+  const computedTurnitinStart = Math.max(1, turnitinScorePage - 1);
+  const computedTurnitinEnd =
+    originalTotalPages > 0
+      ? Math.min(originalTotalPages, turnitinScorePage + 1)
+      : turnitinScorePage + 1;
+  const displayStartPage =
+    previewEndPage > 0 ? previewStartPage : computedTurnitinStart;
+  const displayEndPage =
+    previewEndPage > 0 ? previewEndPage : computedTurnitinEnd;
+
   let headerSubtitle = 'Toàn bộ tài liệu';
   if (isTurnitinCappedForViewer) {
-    headerSubtitle = `Báo cáo Turnitin/AI · Hiển thị từ trang 1 đến trang ${(attachment.turnitinScorePage || 1) + 2}`;
+    const windowLabel =
+      displayStartPage === displayEndPage
+        ? `trang ${displayStartPage}`
+        : `từ trang ${displayStartPage} đến trang ${displayEndPage}`;
+    headerSubtitle = isPaymentLockedForViewer
+      ? `Báo cáo Turnitin/AI · Hiển thị ${windowLabel} · Khóa tải xuống`
+      : `Báo cáo Turnitin/AI · Hiển thị ${windowLabel}`;
   } else if (isPaymentLockedForViewer && isClearPreviewUnlocked) {
     headerSubtitle =
       'Cho phép xem rõ toàn bộ nội dung (chỉ khóa tải xuống cho tới khi thanh toán đủ)';
@@ -501,7 +580,7 @@ export function PdfPreviewModal({
                         </p>
                         <p className="text-xs text-zinc-600 leading-relaxed">
                           {isTurnitinCappedForViewer && !isPaymentLockedForViewer
-                            ? 'Hệ thống chỉ hiển thị đến trang chứa tỷ lệ % và 2 trang kế tiếp để bảo mật báo cáo.'
+                            ? `Hệ thống chỉ hiển thị cửa sổ từ trang ${displayStartPage} đến trang ${displayEndPage} xung quanh tỷ lệ % để bảo mật báo cáo.`
                             : 'Vui lòng hoàn tất thanh toán số tiền còn lại để mở khóa toàn bộ bài làm và tải tệp gốc.'}
                         </p>
                       </div>
@@ -515,11 +594,15 @@ export function PdfPreviewModal({
             <div className="bg-white border border-amber-200 rounded-xl p-6 max-w-3xl mx-auto text-center space-y-2">
               <Lock className="w-5 h-5 text-[#D97706] mx-auto" />
               <p className="text-sm font-semibold text-slate-900">
-                Còn {hiddenPagesCount} trang tiếp theo đang được bảo vệ
+                {isTurnitinCappedForViewer
+                  ? `Còn ${hiddenPagesCount} trang khác nằm ngoài cửa sổ xem trước`
+                  : `Còn ${hiddenPagesCount} trang tiếp theo đang được bảo vệ`}
               </p>
               <p className="text-xs text-zinc-600 leading-relaxed max-w-md mx-auto">
-                {isTurnitinCappedForViewer && !isPaymentLockedForViewer
-                  ? 'Máy chủ chỉ trả về giới hạn các trang xung quanh tỷ lệ % Turnitin/AI.'
+                {isTurnitinCappedForViewer
+                  ? isPaymentLockedForViewer
+                    ? 'Hệ thống chỉ hiển thị giới hạn các trang xung quanh tỷ lệ % Turnitin/AI. Hoàn tất thanh toán để mở khóa tải tệp gốc.'
+                    : 'Máy chủ chỉ trả về giới hạn các trang xung quanh tỷ lệ % Turnitin/AI.'
                   : 'Hoàn tất thanh toán số tiền còn lại để mở khóa toàn bộ các trang và tải tệp gốc.'}
               </p>
             </div>
@@ -549,13 +632,49 @@ export function PdfPreviewModal({
                   </span>
                 </div>
               )}
-              <div className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden shadow-xs select-none">
+              <div
+                onContextMenu={(e) => {
+                  if (isPaymentLockedForViewer) e.preventDefault();
+                }}
+                onDragStart={(e) => {
+                  if (isPaymentLockedForViewer) e.preventDefault();
+                }}
+                className={`relative bg-white border border-zinc-200 rounded-xl overflow-hidden shadow-xs ${
+                  isPaymentLockedForViewer ? 'select-none' : ''
+                }`}
+              >
                 <img
                   src={imageObjectUrl}
                   alt={attachment.name}
-                  draggable={false}
+                  draggable={!isPaymentLockedForViewer}
+                  onContextMenu={(e) => {
+                    if (isPaymentLockedForViewer) e.preventDefault();
+                  }}
                   className="w-full block"
                 />
+                {isPaymentLockedForViewer && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none select-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4"
+                  >
+                    <div className="flex justify-end">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/55 text-white/90 text-[10px] font-semibold tracking-wide backdrop-blur-[1px]">
+                        <Lock className="w-2.5 h-2.5" />
+                        <span>ASSIGNTRACK PREVIEW · KHÓA TẢI XUỐNG</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-center opacity-25 -rotate-12">
+                      <span className="px-4 py-1.5 rounded-lg border border-slate-700/40 bg-white/30 text-slate-900 font-mono text-xs sm:text-sm font-bold tracking-widest uppercase">
+                        XEM TRƯỚC · CHỜ THANH TOÁN
+                      </span>
+                    </div>
+                    <div className="flex justify-start">
+                      <span className="px-2 py-0.5 rounded bg-slate-900/45 text-white/85 text-[10px] font-mono">
+                        Chỉ xem trực tuyến
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

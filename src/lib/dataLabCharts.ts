@@ -73,15 +73,27 @@ function drawRoundedRect(
   ctx.fill();
 }
 
+export type DataLabChartProject = SurveyProject & {
+  likertMax?: 5 | 7;
+};
+
 export function renderConstructMeansChart(
-  project: SurveyProject,
+  project: DataLabChartProject,
   analysis: FullStatsAnalysis
 ): GeneratedDataChart | null {
   const items = analysis.constructDescriptives;
   if (items.length === 0 || analysis.validN === 0) return null;
 
   const { canvas, ctx } = createCanvas();
-  const maxScale = project.likertScale;
+  const observedMax = Math.max(
+    0,
+    ...items.map((it) => Math.max(it.max || 0, it.mean || 0))
+  );
+  const maxScale = Math.max(
+    5,
+    project.likertMax || project.likertScale || 5,
+    Math.ceil(observedMax)
+  );
 
   drawChartHeader(
     ctx,
@@ -178,26 +190,35 @@ export function renderRegressionBetaChart(
     (a, b) => Math.abs(b.beta) - Math.abs(a.beta)
   );
 
+  const anovaPStr = fmtP(reg.anova.pValue);
+  const anovaPLabel = anovaPStr.startsWith('<')
+    ? `Sig. ${anovaPStr}`
+    : `Sig. = ${anovaPStr}`;
   drawChartHeader(
     ctx,
     `Mức độ tác động chuẩn hóa (Beta) lên ${reg.dependentName} (${reg.dependentCode})`,
     `Adjusted R² = ${fmtNum(reg.adjRSquare)} (${(reg.adjRSquare * 100).toFixed(
       1
-    )}%) · F = ${fmtNum(reg.anova.fStat, 2)} (Sig. ${fmtP(
-      reg.anova.pValue
-    )}) · N = ${reg.n}`
+    )}%) · F = ${fmtNum(reg.anova.fStat, 2)} (${anovaPLabel}) · N = ${reg.n}`
   );
 
   const plotLeft = 320;
   const plotRight = CHART_W - 150;
   const plotTop = 145;
-  const plotBottom = CHART_H - 80;
+  const plotBottom = CHART_H - 92;
   const plotW = plotRight - plotLeft;
   const plotH = plotBottom - plotTop;
-  const maxBeta = Math.max(
+  const hasNegative = sorted.some((c) => c.beta < -1e-6);
+  const minVal = hasNegative
+    ? Math.min(-0.2, ...sorted.map((c) => (c.beta < 0 ? c.beta * 1.2 : 0)))
+    : 0;
+  const maxVal = Math.max(
     0.5,
-    ...sorted.map((c) => Math.abs(c.beta) * 1.18)
+    ...sorted.map((c) => (c.beta > 0 ? c.beta * 1.18 : 0.15))
   );
+  const valSpan = Math.max(0.25, maxVal - minVal);
+  const valToX = (val: number) => plotLeft + ((val - minVal) / valSpan) * plotW;
+  const zeroX = valToX(0);
 
   // Vertical grid lines
   ctx.strokeStyle = '#E2E8F0';
@@ -207,13 +228,23 @@ export function renderRegressionBetaChart(
   ctx.textAlign = 'center';
   const steps = 5;
   for (let i = 0; i <= steps; i += 1) {
-    const val = (maxBeta / steps) * i;
-    const x = plotLeft + (val / maxBeta) * plotW;
+    const val = minVal + (valSpan / steps) * i;
+    const x = valToX(val);
     ctx.beginPath();
     ctx.moveTo(x, plotTop);
     ctx.lineTo(x, plotBottom);
     ctx.stroke();
     ctx.fillText(val.toFixed(2), x, plotBottom + 28);
+  }
+
+  // Zero axis baseline when negative betas exist
+  if (hasNegative) {
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(zeroX, plotTop);
+    ctx.lineTo(zeroX, plotBottom);
+    ctx.stroke();
   }
 
   const rowH = plotH / sorted.length;
@@ -222,7 +253,10 @@ export function renderRegressionBetaChart(
   sorted.forEach((coef, idx) => {
     const cy = plotTop + rowH * idx + rowH / 2;
     const barY = cy - barH / 2;
-    const barW = Math.max(6, (Math.abs(coef.beta) / maxBeta) * plotW);
+    const isNeg = coef.beta < 0;
+    const rawW = (Math.abs(coef.beta) / valSpan) * plotW;
+    const barW = Math.max(6, rawW);
+    const barX = isNeg ? zeroX - barW : zeroX;
 
     // Label on left
     ctx.textAlign = 'right';
@@ -235,20 +269,47 @@ export function renderRegressionBetaChart(
       coef.name.length > 30 ? `${coef.name.slice(0, 28)}…` : coef.name;
     ctx.fillText(shortLabel, plotLeft - 18, cy + 18);
 
-    // Bar
-    ctx.fillStyle = coef.supported ? '#0B2559' : '#94A3B8';
-    drawRoundedRect(ctx, plotLeft, barY, barW, barH, 8);
+    // Distinct color for positive vs negative vs unsupported Beta
+    ctx.fillStyle = !coef.supported
+      ? '#94A3B8'
+      : isNeg
+      ? '#D97706'
+      : '#0B2559';
+    drawRoundedRect(ctx, barX, barY, barW, barH, 8);
 
-    // Beta + Sig label on right of bar
+    // Signed Beta + significance stars label (never stripped via Math.abs)
+    const stars = coef.p < 0.01 ? '**' : coef.p < 0.05 ? '*' : '';
+    const pStr = fmtP(coef.p);
+    const pLabel = pStr.startsWith('<') ? `p ${pStr}` : `p = ${pStr}`;
+    const labelText = `β = ${fmtNum(coef.beta, 2)}${stars} (${pLabel})`;
     ctx.textAlign = 'left';
-    ctx.fillStyle = coef.supported ? '#059669' : '#64748B';
+    ctx.fillStyle = !coef.supported
+      ? '#64748B'
+      : isNeg
+      ? '#B45309'
+      : '#059669';
     ctx.font = '700 17px "JetBrains Mono", monospace';
-    ctx.fillText(
-      `β = ${fmtNum(coef.beta, 3)} (p ${fmtP(coef.p)})`,
-      plotLeft + barW + 14,
-      cy + 6
-    );
+    const labelX = isNeg ? zeroX + 14 : zeroX + barW + 14;
+    ctx.fillText(labelText, labelX, cy + 6);
   });
+
+  // Legend
+  ctx.fillStyle = '#0B2559';
+  drawRoundedRect(ctx, plotLeft, CHART_H - 36, 16, 16, 4);
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 14px "DM Sans", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Cùng chiều (β > 0, p < .05)', plotLeft + 24, CHART_H - 23);
+
+  ctx.fillStyle = '#D97706';
+  drawRoundedRect(ctx, plotLeft + 245, CHART_H - 36, 16, 16, 4);
+  ctx.fillStyle = '#334155';
+  ctx.fillText('Ngược chiều (β < 0, p < .05)', plotLeft + 269, CHART_H - 23);
+
+  ctx.fillStyle = '#94A3B8';
+  drawRoundedRect(ctx, plotLeft + 495, CHART_H - 36, 16, 16, 4);
+  ctx.fillStyle = '#334155';
+  ctx.fillText('Không có ý nghĩa', plotLeft + 519, CHART_H - 23);
 
   return {
     id: 'chart_regression',

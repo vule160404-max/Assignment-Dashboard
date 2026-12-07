@@ -412,8 +412,10 @@ export async function fetchPayPersonalLedger(): Promise<
 export async function testPayPersonalWebhookLive(params: {
   orderCode: string;
   amount: number;
-}): Promise<{ ok: boolean; paidConfirmed?: boolean; error?: string }> {
+  dryRun?: boolean;
+}): Promise<{ ok: boolean; paidConfirmed?: boolean; dryRun?: boolean; error?: string }> {
   const headers = await getAdminAuthHeaders();
+  const dryRun = params.dryRun ?? true;
   const res = await fetch('/api/payments/pay-personal-webhook', {
     method: 'POST',
     headers: {
@@ -429,17 +431,23 @@ export async function testPayPersonalWebhookLive(params: {
       transferType: 'in',
       transferAmount: params.amount,
       referenceCode: `TEST_${Date.now()}`,
+      dryRun,
     }),
   });
   const json = (await res.json().catch(() => ({}))) as {
     success?: boolean;
     paidConfirmed?: boolean;
+    dryRun?: boolean;
     error?: string;
   };
   if (!res.ok) {
     return { ok: false, error: json.error || `HTTP ${res.status}` };
   }
-  return { ok: Boolean(json.success), paidConfirmed: json.paidConfirmed };
+  return {
+    ok: Boolean(json.success),
+    paidConfirmed: json.paidConfirmed,
+    dryRun: json.dryRun,
+  };
 }
 
 export function triggerClientTelegramNotification(params: {

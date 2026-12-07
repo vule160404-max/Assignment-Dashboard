@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Bookmark,
   CheckCircle2,
-  Clock,
   Download,
   ExternalLink,
   Eye,
@@ -12,6 +11,7 @@ import {
   FileText,
   KeyRound,
   Lock,
+  LogOut,
   RefreshCw,
   Search,
   Send,
@@ -93,46 +93,7 @@ function saveRecentOrderCodes(codes: string[]): void {
   }
 }
 
-const PAID_LOOKUP_LOCK_WINDOW_MS = 15 * 60 * 1000;
 const PAID_LOCK_STORAGE_PREFIX = 'assigntrack_paid_lock_at_';
-
-function resolvePaidLockStartMs(
-  orderCode: string,
-  confirmedAt?: string | null
-): number {
-  if (confirmedAt) {
-    const parsed = Date.parse(confirmedAt);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      try {
-        localStorage.setItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`, String(parsed));
-      } catch {
-        // ignore storage errors
-      }
-      return parsed;
-    }
-  }
-  try {
-    const stored = localStorage.getItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`);
-    if (stored) {
-      const parsed = Number(stored);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        return parsed;
-      }
-    }
-    const now = Date.now();
-    localStorage.setItem(`${PAID_LOCK_STORAGE_PREFIX}${orderCode}`, String(now));
-    return now;
-  } catch {
-    return Date.now();
-  }
-}
-
-function formatCountdownMmSs(remainingMs: number): string {
-  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
 
 const CELEBRATION_CONFETTI = [
   { left: '8%', color: '#16A34A', x: '-28px', y: '145px', rot: '-210deg', delay: '0ms', dur: '1500ms' },
@@ -246,15 +207,19 @@ export function ClientPortalView({
       if (parsed.mode === 'client') {
         setHomeTabState(parsed.clientTab);
         setActiveCode(parsed.orderCode);
+        setCodeInput(parsed.orderCode);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Keep dedicated URL path and SEO title synchronized with active tab
+  // Keep dedicated URL path and SEO title synchronized with active tab and ?code=
   useEffect(() => {
-    const targetPath = buildClientTabPath(homeTab);
+    const targetPath = buildClientTabPath(
+      homeTab,
+      homeTab === 'lookup' ? activeCode : ''
+    );
     const currentFull = window.location.pathname + window.location.search;
     if (currentFull !== targetPath && window.location.pathname !== '/dat-bai') {
       window.history.replaceState({}, '', targetPath);
@@ -282,7 +247,7 @@ export function ClientPortalView({
         canonicalUrl: getCanonicalClientUrl('lookup'),
       });
     }
-  }, [homeTab]);
+  }, [homeTab, activeCode]);
 
   const setHomeTab = (nextTab: ClientPortalTab) => {
     const changed = nextTab !== homeTab;
@@ -303,7 +268,6 @@ export function ClientPortalView({
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
-  const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
   const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
 
   useEffect(() => {
@@ -378,7 +342,7 @@ export function ClientPortalView({
       } catch {
         // ignore storage errors
       }
-      window.history.replaceState({}, '', buildClientTabPath('lookup'));
+      window.history.replaceState({}, '', buildClientTabPath('lookup', normalized));
     } catch (err) {
       let detail = '';
       if (err instanceof Error && err.message) {
@@ -430,6 +394,21 @@ export function ClientPortalView({
     window.history.replaceState({}, '', buildClientTabPath('lookup'));
   };
 
+  const handleLogoutOrderOnDevice = () => {
+    const currentOrderCode = portal?.orderCode || activeCode;
+    if (currentOrderCode) {
+      removeRecentOrderCode(currentOrderCode);
+      try {
+        localStorage.removeItem(`${PAID_LOCK_STORAGE_PREFIX}${currentOrderCode}`);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setCodeInput('');
+    handleResetLookup();
+    onToast('Đã đăng xuất và xóa mã đơn khỏi trình duyệt trên thiết bị này.');
+  };
+
   const handleSubmitRevision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!portal || !revisionMsg.trim() || submittingRev) return;
@@ -464,20 +443,8 @@ export function ClientPortalView({
     : portal?.paymentStatus || 'unpaid';
   const effectivePaidAmount = isFullyPaid
     ? Math.max(portal?.paidAmount || 0, portal?.totalAmount || 0)
-    : (portal?.paidAmount || 0) + (serverPaymentStatus?.totalReceived || 0);
+    : Math.max(portal?.paidAmount || 0, serverPaymentStatus?.totalReceived || 0);
   const currentStageMeta = portal ? getStageMeta(effectiveStage) : null;
-
-  const lockStartMs =
-    portal && isFullyPaid
-      ? resolvePaidLockStartMs(portal.orderCode, serverPaymentStatus?.confirmedAt)
-      : null;
-  const remainingLockMs =
-    lockStartMs !== null
-      ? Math.max(0, lockStartMs + PAID_LOOKUP_LOCK_WINDOW_MS - liveTickMs)
-      : PAID_LOOKUP_LOCK_WINDOW_MS;
-  const isLookupLocked = Boolean(portal && isFullyPaid && remainingLockMs <= 0);
-  const isUrgentLock =
-    Boolean(portal && isFullyPaid && remainingLockMs > 0 && remainingLockMs <= 3 * 60 * 1000);
 
   useEffect(() => {
     if (!portal?.orderCode) {
@@ -511,7 +478,7 @@ export function ClientPortalView({
     const prev = prevFullyPaidRef.current;
     if (prev && prev.code === portal.orderCode && !prev.paid && isFullyPaid) {
       onToast(
-        'Thanh toán thành công! Toàn bộ bài làm đã được mở khóa. Trang tra cứu sẽ tự khóa sau 15 phút.'
+        'Thanh toán thành công! Toàn bộ bài làm đã được mở khóa.'
       );
       setShowCelebrationBurst(true);
       const timer = window.setTimeout(() => setShowCelebrationBurst(false), 2400);
@@ -521,22 +488,6 @@ export function ClientPortalView({
     prevFullyPaidRef.current = { code: portal.orderCode, paid: isFullyPaid };
   }, [portal?.orderCode, isFullyPaid]);
 
-  // Tick every 1s only when fully paid so the 15-minute lock countdown stays live
-  useEffect(() => {
-    if (!portal?.orderCode || !isFullyPaid) return;
-    setLiveTickMs(Date.now());
-    const timer = window.setInterval(() => {
-      setLiveTickMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [portal?.orderCode, isFullyPaid]);
-
-  // Close any open file preview immediately when the 15-minute lookup lock triggers
-  useEffect(() => {
-    if (isLookupLocked && previewAttachment) {
-      setPreviewAttachment(null);
-    }
-  }, [isLookupLocked, previewAttachment]);
   const displayName = portal ? `Khách đơn #${portal.orderCode}` : 'Khách hàng';
 
   const tabHeroMeta: Record<
@@ -578,7 +529,7 @@ export function ClientPortalView({
       titlePrefix: 'Kiểm tra sơ bộ',
       titleHighlight: 'Đạo văn & Dấu vết AI',
       subtitle:
-        'Tải lên tệp Word (.docx) hoặc dán đoạn văn để quét đối chiếu nguồn mở và đo chỉ số ngôn ngữ AI từng câu hoàn toàn miễn phí.',
+        'Tải lên tệp Word (.docx), PDF (.pdf) hoặc dán đoạn văn để quét đối chiếu nguồn mở và đo chỉ số ngôn ngữ AI từng câu hoàn toàn miễn phí.',
       badges: [
         'Miễn phí · Không cần đăng nhập',
         'Phân tích trực quan từng câu',
@@ -861,51 +812,6 @@ export function ClientPortalView({
             );
           }
 
-          if (isLookupLocked) {
-            return (
-              <div className="surface-enter max-w-xl mx-auto py-8">
-                <section className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs">
-                  <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700">
-                    <Lock className="w-6 h-6" />
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#16A34A] border border-emerald-200">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Đã hoàn tất thanh toán 100%
-                    </span>
-                    <h1 className="text-xl font-bold text-slate-900">
-                      Trang tra cứu đơn #{portal.orderCode} đã tự động khóa
-                    </h1>
-                    <p className="text-sm text-zinc-600 leading-relaxed">
-                      Sau khi thanh toán hết công nợ, hệ thống mở quyền tải tài liệu trong 15 phút và tự động khóa trang tra cứu để bảo vệ bài làm &amp; thông tin cá nhân của bạn.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={handleResetLookup}
-                      className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#0F172A] text-white rounded-xl hover:bg-slate-800"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      Tra cứu mã khác
-                    </button>
-                    <a
-                      href="https://zalo.me/0334438325"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-zinc-100 text-slate-800 rounded-xl hover:bg-zinc-200/80"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Liên hệ hỗ trợ mở lại (Zalo)
-                    </a>
-                  </div>
-                </section>
-              </div>
-            );
-          }
-
           return (
           <div className="surface-enter space-y-6">
             {/* Back + Update Timestamp */}
@@ -918,12 +824,22 @@ export function ClientPortalView({
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Tra cứu mã khác
               </button>
-              <span className="text-xs text-zinc-500 font-mono tabular-nums">
-                Cập nhật: {new Date(portal.updatedAt).toLocaleString('vi-VN')}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleLogoutOrderOnDevice}
+                  className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:border-rose-200 hover:bg-rose-50/70 text-[11.5px] font-semibold text-zinc-600 hover:text-rose-700 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Đăng xuất mã đơn trên máy này</span>
+                </button>
+                <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                  Cập nhật: {new Date(portal.updatedAt).toLocaleString('vi-VN')}
+                </span>
+              </div>
             </div>
 
-            {/* Payment Success Celebration & 15-Minute Auto-Lock Countdown */}
+            {/* Payment Success Celebration & Non-Blocking Device Security Notice */}
             {isFullyPaid && (
               <section className="payment-success-enter relative overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-50/60 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
                 {showCelebrationBurst && (
@@ -979,25 +895,12 @@ export function ClientPortalView({
                         Thanh toán thành công 100%!
                       </h2>
                       <p className="text-xs text-emerald-800/90 leading-relaxed">
-                        Cảm ơn bạn đã hoàn tất thanh toán. Toàn bộ bài làm &amp; tài liệu bên dưới đã sẵn sàng để tải xuống.
+                        Cảm ơn bạn đã hoàn tất thanh toán. Toàn bộ bài làm &amp; tài liệu bên dưới đã sẵn sàng để tải xuống bất cứ lúc nào.
                       </p>
                     </div>
                   </div>
 
                   <div className="flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-2 shrink-0">
-                    <div
-                      className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold ${
-                        isUrgentLock
-                          ? 'bg-red-50 border-red-200 text-[#DC2626] animate-pulse'
-                          : 'bg-amber-50 border-amber-200 text-amber-900'
-                      }`}
-                    >
-                      <Clock className="w-3.5 h-3.5 shrink-0" />
-                      <span>Khóa trang sau</span>
-                      <span className="font-mono text-sm font-bold tabular-nums">
-                        {formatCountdownMmSs(remainingLockMs)}
-                      </span>
-                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -1010,30 +913,32 @@ export function ClientPortalView({
                       <Download className="w-3.5 h-3.5" />
                       Tải bài xuống ngay
                     </button>
+                    <button
+                      type="button"
+                      onClick={handleLogoutOrderOnDevice}
+                      className="btn-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white hover:bg-emerald-50/70 text-slate-700 border border-emerald-200 rounded-xl whitespace-nowrap"
+                    >
+                      <LogOut className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Đăng xuất mã đơn trên máy này</span>
+                    </button>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 pt-1">
-                  <div className="h-1.5 bg-emerald-100 rounded-full overflow-hidden">
-                    <div
-                      className={`progress-fill h-full w-full ${
-                        isUrgentLock ? 'bg-[#DC2626]' : 'bg-[#16A34A]'
-                      }`}
-                      style={{
-                        transform: `scaleX(${Math.max(
-                          0,
-                          Math.min(1, remainingLockMs / PAID_LOOKUP_LOCK_WINDOW_MS)
-                        )})`,
-                      }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-emerald-800/80">
-                    Để bảo mật bài làm, trang tra cứu sẽ tự động khóa sau{' '}
-                    <span className="font-mono font-semibold tabular-nums">
-                      {formatCountdownMmSs(remainingLockMs)}
-                    </span>
-                    . Vui lòng tải toàn bộ tệp về thiết bị trước khi hết thời gian.
-                  </p>
+                <div className="rounded-xl bg-white/80 border border-emerald-200/80 px-3.5 py-2.5 flex items-start gap-2 text-[11.5px] text-emerald-900/90 leading-relaxed">
+                  <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Gợi ý bảo mật:</strong> Bạn vẫn có thể mở lại mã đơn này bất kỳ lúc nào. Nếu đang sử dụng máy tính công cộng hoặc thiết bị dùng chung, hãy nhấn{' '}
+                    <strong>&ldquo;Đăng xuất mã đơn trên máy này&rdquo;</strong> sau khi tải xong tài liệu để xóa mã đơn khỏi trình duyệt. Nếu cần hỗ trợ thêm, nhắn Zalo{' '}
+                    <a
+                      href="https://zalo.me/0916045202"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#12489B] hover:underline"
+                    >
+                      0916.045.202
+                    </a>
+                    .
+                  </span>
                 </div>
               </section>
             )}
@@ -1238,14 +1143,20 @@ export function ClientPortalView({
                               <p className="text-xs text-zinc-500">
                                 {CATEGORY_LABELS[att.category]}
                                 {att.sizeBytes > 0 && ` · ${formatBytes(att.sizeBytes)}`}
-                                {att.category === 'turnitin' &&
-                                  ` · Xem đến trang ${(att.turnitinScorePage || 1) + 2}`}
+                                {att.category === 'turnitin' && (() => {
+                                  const scorePage = Math.max(1, att.turnitinScorePage || 1);
+                                  const startPage = Math.max(1, scorePage - 1);
+                                  const endPage = scorePage + 1;
+                                  return ` · Xem trang ${startPage} đến trang ${endPage}`;
+                                })()}
                                 {locked &&
                                   ((att.previewMaxPages || 2) >= 999
                                     ? ' · Khóa tải (xem rõ toàn bộ)'
                                     : att.mimeType.startsWith('image/') ||
                                       /\.(png|jpe?g|webp|gif)$/i.test(att.name)
                                     ? ' · Khóa tải (xem trước Poster có dấu mờ)'
+                                    : att.category === 'turnitin'
+                                    ? ' · Khóa tải'
                                     : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}
                               </p>
 
@@ -1304,7 +1215,7 @@ export function ClientPortalView({
 
                 {/* Revision Request Section */}
                 <section
-                  id="order-attachments-section"
+                  id="order-revisions-section"
                   className={`bg-white border rounded-xl p-5 space-y-4 transition-colors ${
                     isFullyPaid ? 'border-emerald-200/90' : 'border-zinc-200'
                   }`}
@@ -1431,7 +1342,7 @@ export function ClientPortalView({
 
       {/* Clean Footer (padded right/bottom so floating Zalo/Messenger dock never overlaps links) */}
       <footer className="bg-white border-t border-zinc-200/90 pt-8 pb-28 sm:pb-12 px-4 sm:px-6 lg:px-8 mt-auto">
-        <div className="max-w-7xl mx-auto space-y-5 pr-16">
+        <div className="max-w-7xl mx-auto space-y-5 sm:pr-16">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
             <div className="space-y-1.5">
               <BrandLogo />

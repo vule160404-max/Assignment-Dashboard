@@ -22,6 +22,7 @@ export interface HixHumanizeResult {
   ok: boolean;
   outputText?: string;
   assignedTabId?: number;
+  retryable?: boolean;
   errorCode?: string;
   error?: string;
 }
@@ -40,6 +41,7 @@ interface ExtensionMessageResponse {
   status?: 'running' | 'done' | 'error';
   step?: string;
   outputText?: string;
+  retryable?: boolean;
   errorCode?: string;
   error?: string;
 }
@@ -60,6 +62,7 @@ function sendBridgeRequest(
     mode?: HixBypassMode;
     jobId?: string;
     tabId?: number;
+    globalStop?: boolean;
   },
   timeoutMs: number
 ): Promise<ExtensionMessageResponse> {
@@ -285,6 +288,7 @@ export async function humanizeChunkViaExtension(
         return {
           ok: false,
           assignedTabId,
+          retryable: Boolean(pollResp.retryable),
           errorCode: pollResp.errorCode || 'HIX_ERROR',
           error: pollResp.error || 'HIX Bypass không trả về văn bản hợp lệ.',
         };
@@ -316,10 +320,33 @@ export async function humanizeChunkViaExtension(
   }
 }
 
-export async function cancelHixExtensionRun(jobId?: string, tabId?: number): Promise<void> {
+/**
+ * Aborts an active HIX run ONLY for a specific `tabId` (or `jobId`),
+ * unless `globalStop === true`. Never aborts unrelated parallel HIX tabs when
+ * pausing a single session whose `hixTabId` hasn't been assigned yet.
+ */
+export async function abortHixCurrentRun(
+  tabId?: number,
+  jobId?: string,
+  globalStop = false
+): Promise<void> {
+  if (typeof tabId !== 'number' && !jobId && !globalStop) {
+    return;
+  }
   try {
-    await sendBridgeRequest({ type: 'CANCEL_HUMANIZE', jobId, tabId }, 1500);
+    await sendBridgeRequest(
+      { type: 'CANCEL_HUMANIZE', jobId, tabId, globalStop },
+      1500
+    );
   } catch {
     // Ignore if bridge not present
   }
+}
+
+export async function cancelHixExtensionRun(
+  jobId?: string,
+  tabId?: number,
+  globalStop = false
+): Promise<void> {
+  await abortHixCurrentRun(tabId, jobId, globalStop);
 }

@@ -155,7 +155,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Áp dụng cho các đơn hàng đăng ký gói có cam kết mức điểm (<em>Standard 55-64</em>, <em>Premium 65-74</em>, <em>Ultra Distinction 75-85+</em>).
+                    Áp dụng cho các đơn hàng đăng ký gói có cam kết mức điểm (<em>Standard 65% - 74%</em>, <em>Premium 75% - 84%</em>, <em>Ultra Premium 85%+</em>).
                   </li>
                   <li>
                     Nếu điểm số thực tế thấp hơn mức cam kết của gói đã chọn (và bài nộp không bị khách hàng tự ý sửa sai lệch nội dung), AssignTrack sẽ hoàn trả từ <strong>30% đến 100%</strong> giá trị đơn hàng tương ứng với mức chênh lệch bậc điểm theo thỏa thuận đơn hàng.

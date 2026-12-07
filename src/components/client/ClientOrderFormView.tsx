@@ -38,19 +38,25 @@ function generateDraftInquiryCode(): string {
 const ZALO_URL = 'https://zalo.me/0916045202';
 const MESSENGER_URL = 'https://www.facebook.com/messages/t/61596358456580';
 
-function getDefaultDeadlineInput(): string {
-  const d = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
-  d.setHours(23, 0, 0, 0);
+function formatLocalDatetimeInput(ms: number): string {
+  const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
     d.getHours()
   )}:${pad(d.getMinutes())}`;
 }
 
+function getDefaultDeadlineInput(): string {
+  const d = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+  d.setHours(23, 0, 0, 0);
+  return formatLocalDatetimeInput(d.getTime());
+}
+
 interface ClientOrderFormViewProps {
   defaultServiceType?: string;
   orderPrefill?: OrderPrefillData;
   compactModal?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onGoToLookup?: () => void;
   onClose?: () => void;
   onToast?: (msg: string) => void;
@@ -60,6 +66,7 @@ export function ClientOrderFormView({
   defaultServiceType,
   orderPrefill,
   compactModal = false,
+  onDirtyChange,
   onGoToLookup,
   onClose,
   onToast,
@@ -89,6 +96,40 @@ export function ClientOrderFormView({
   const [submittedInquiry, setSubmittedInquiry] = useState<OrderInquiry | null>(
     null
   );
+  const [minDeadlineInput] = useState(() =>
+    formatLocalDatetimeInput(Date.now() + 60 * 60 * 1000)
+  );
+
+  const initialServiceType =
+    orderPrefill?.serviceType || defaultServiceType || ORDER_INQUIRY_SERVICES[0];
+  const initialSubject = orderPrefill?.subject || '';
+  const initialTopic = orderPrefill?.topic || '';
+  const initialWordCount = orderPrefill?.wordCount || '2000';
+  const initialCitationStyle = orderPrefill?.citationStyle || 'APA';
+  const initialNotes = orderPrefill?.notes || '';
+
+  const isDirty =
+    !submittedInquiry &&
+    (customerName.trim().length > 0 ||
+      contactInfo.trim().length > 0 ||
+      attachments.length > 0 ||
+      uploadingFiles ||
+      serviceType !== initialServiceType ||
+      subject !== initialSubject ||
+      topic !== initialTopic ||
+      wordCount !== initialWordCount ||
+      citationStyle !== initialCitationStyle ||
+      notes !== initialNotes);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   useEffect(() => {
     if (defaultServiceType) {
@@ -190,6 +231,12 @@ export function ClientOrderFormView({
     const deadlineMs = deadlineInput ? new Date(deadlineInput).getTime() : 0;
     if (!deadlineMs || Number.isNaN(deadlineMs)) {
       setErrorMsg('Vui lòng chọn thời hạn nộp bài hợp lệ.');
+      return;
+    }
+    if (deadlineMs <= Date.now()) {
+      setErrorMsg(
+        'Hạn nộp (Deadline) phải nằm trong tương lai (sau thời điểm hiện tại).'
+      );
       return;
     }
 
@@ -446,6 +493,7 @@ export function ClientOrderFormView({
       {/* Right Concise Registration Form */}
       <form
         onSubmit={handleSubmit}
+        noValidate
         className={
           compactModal
             ? 'bg-white rounded-2xl border border-zinc-200/90 p-5 sm:p-6 space-y-4'
@@ -473,7 +521,10 @@ export function ClientOrderFormView({
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 flex items-center gap-2">
+          <div
+            role="alert"
+            className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 flex items-center gap-2"
+          >
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -602,6 +653,7 @@ export function ClientOrderFormView({
               <Calendar className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="datetime-local"
+                min={minDeadlineInput}
                 value={deadlineInput}
                 onChange={(e) => setDeadlineInput(e.target.value)}
                 required
@@ -632,7 +684,7 @@ export function ClientOrderFormView({
               Tải lên file đề bài / Rubric (Tùy chọn)
             </label>
             <span className="text-[11px] text-zinc-400">
-              {attachments.length}/5 tệp · PDF, Word, Excel, PPT, Ảnh, ZIP (≤ 20 MB)
+              {attachments.length}/5 tệp · PDF, Word, Excel, PPT, Data, ZIP/RAR, Ảnh (≤ 20 MB)
             </span>
           </div>
 
@@ -640,7 +692,7 @@ export function ClientOrderFormView({
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.zip"
+            accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.zip,.rar,.7z,.sav,.dta,.sps,.do,.r,.py,.ipynb,.png,.jpg,.jpeg,.webp,.txt"
             onChange={(e) => void handleFilesSelected(e.target.files)}
             className="hidden"
           />

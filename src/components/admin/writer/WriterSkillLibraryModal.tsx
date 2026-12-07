@@ -42,7 +42,11 @@ export function WriterSkillLibraryModal({
 
   const handleToggleSkill = (id: string) => {
     onUpdateSkills(
-      skills.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+      skills.map((s) =>
+        s.id === id
+          ? { ...s, enabled: !s.enabled, updatedAt: new Date().toISOString() }
+          : s
+      )
     );
   };
 
@@ -102,6 +106,11 @@ export function WriterSkillLibraryModal({
   };
 
   const handleDeleteSkill = (id: string) => {
+    const target = skills.find((s) => s.id === id);
+    if (target?.isBuiltIn) {
+      onToast('Skill mặc định không thể xóa. Bạn có thể tắt dấu chọn để vô hiệu hóa.');
+      return;
+    }
     const next = skills.filter((s) => s.id !== id);
     onUpdateSkills(next);
     if (selectedSkillId === id) {
@@ -248,8 +257,15 @@ export function WriterSkillLibraryModal({
                         {skill.enabled && <Check className="w-3 h-3" />}
                       </button>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {skill.name}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-bold text-slate-900 truncate">
+                            {skill.name}
+                          </span>
+                          {skill.isBuiltIn && (
+                            <span className="shrink-0 px-1.5 py-px rounded bg-blue-100/80 text-[#12489B] text-[9.5px] font-semibold">
+                              Mặc định
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] font-mono text-zinc-500 truncate flex items-center gap-1 mt-0.5">
                           <FileText className="w-3 h-3 shrink-0" />
@@ -259,17 +275,19 @@ export function WriterSkillLibraryModal({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteSkill(skill.id);
-                      }}
-                      title="Xóa Skill này"
-                      className="p-1 text-zinc-400 hover:text-rose-600 rounded"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {!skill.isBuiltIn && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteSkill(skill.id);
+                        }}
+                        title="Xóa Skill này"
+                        className="p-1 text-zinc-400 hover:text-rose-600 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                   {skill.description && (
                     <p className="text-[11px] text-zinc-600 mt-1.5 line-clamp-2">

@@ -578,7 +578,7 @@ export function runFullSurveyAnalysis(project: SurveyProject): FullStatsAnalysis
             t,
             p,
             vif,
-            supported: p < 0.05 && b > 0,
+            supported: p < 0.05 && Math.abs(b) > 1e-9,
           };
         }
       );
@@ -953,7 +953,7 @@ export function parseCsvIntoSurveyRows(
     const demographics: Record<string, string> = {};
     for (const code of demoCodes) {
       const idx = headerIndexMap.get(code.toLowerCase());
-      demographics[code] = idx !== undefined ? cells[idx] || '' : '';
+      demographics[code] = idx !== undefined ? (cells[idx] ?? '').trim() : '';
     }
     const values: Record<string, number | null> = {};
     for (const code of itemCodes) {
@@ -961,8 +961,13 @@ export function parseCsvIntoSurveyRows(
       if (idx === undefined) {
         values[code] = null;
       } else {
-        const num = Number(cells[idx]);
-        values[code] = Number.isFinite(num) ? num : null;
+        const raw = (cells[idx] ?? '').trim();
+        if (raw === '') {
+          values[code] = null;
+        } else {
+          const num = Number(raw);
+          values[code] = Number.isFinite(num) ? num : null;
+        }
       }
     }
     rows.push({
@@ -1011,20 +1016,29 @@ export function buildApaStatsReportText(
   lines.push('', '2. ĐỘ TIN CẬY THANG ĐO (CRONBACH ALPHA) & ĐIỂM TRUNG BÌNH NHÂN TỐ:');
   for (const cr of analysis.cronbachResults) {
     const desc = analysis.constructDescriptives.find((d) => d.code === cr.code);
+    const alphaSummary =
+      cr.itemCount < 2
+        ? `Cronbach's Alpha = N/A (biến đơn, 1 mục hỏi)`
+        : `Cronbach's Alpha = ${fmtNum(cr.alpha)} (${
+            cr.passed ? 'ĐẠT' : 'CẦN XEM LẠI'
+          })`;
     lines.push(
       `- ${cr.code} (${cr.name}, ${cr.role === 'dependent' ? 'Biến phụ thuộc' : 'Biến độc lập'}): ` +
-        `${cr.itemCount} biến quan sát | Cronbach's Alpha = ${fmtNum(cr.alpha)} (${
-          cr.passed ? 'ĐẠT' : 'CẦN XEM LẠI'
-        }) | Mean = ${fmtNum(desc?.mean || 0, 2)}, SD = ${fmtNum(desc?.sd || 0, 2)}`
+        `${cr.itemCount} biến quan sát | ${alphaSummary} | Mean = ${fmtNum(
+          desc?.mean || 0,
+          2
+        )}, SD = ${fmtNum(desc?.sd || 0, 2)}`
     );
     for (const it of cr.items) {
       lines.push(
         `    * ${it.code}: Mean = ${fmtNum(it.mean, 2)}, SD = ${fmtNum(
           it.sd,
           2
-        )}, Corrected Item-Total r = ${fmtNum(
-          it.correctedItemTotal
-        )}, Alpha if Deleted = ${fmtNum(it.alphaIfDeleted)}`
+        )}, Corrected Item-Total r = ${
+          cr.itemCount < 2 ? 'N/A' : fmtNum(it.correctedItemTotal)
+        }, Alpha if Deleted = ${
+          cr.itemCount < 2 ? 'N/A' : fmtNum(it.alphaIfDeleted)
+        }`
       );
     }
   }
@@ -1062,6 +1076,11 @@ export function buildApaStatsReportText(
       `- Hệ số hồi quy (Coefficients):`
     );
     for (const coef of reg.coefficients) {
+      const conclusionLabel = coef.supported
+        ? coef.b >= 0
+          ? 'CHẤP NHẬN GIẢ THUYẾT (tác động cùng chiều, p < 0.05)'
+          : 'CHẤP NHẬN GIẢ THUYẾT (tác động ngược chiều có ý nghĩa thống kê, p < 0.05)'
+        : 'BÁC BỎ GIẢ THUYẾT';
       lines.push(
         `    * ${coef.code} (${coef.name}): B = ${fmtNum(
           coef.b
@@ -1070,7 +1089,7 @@ export function buildApaStatsReportText(
         )}, t = ${fmtNum(coef.t, 2)}, Sig. = ${fmtP(coef.p)}, VIF = ${fmtNum(
           coef.vif,
           2
-        )} => ${coef.supported ? 'CHẤP NHẬN GIẢ THUYẾT (p < 0.05)' : 'BÁC BỎ GIẢ THUYẾT'}`
+        )} => ${conclusionLabel}`
       );
     }
   }

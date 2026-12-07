@@ -3,9 +3,11 @@ import {
   AlertCircle,
   Award,
   BookOpen,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  Crosshair,
   Download,
   FileText,
   GitCompare,
@@ -14,8 +16,11 @@ import {
   Image as ImageIcon,
   Loader2,
   Microscope,
+  Pencil,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
+  Undo2,
   Upload,
   Wand2,
   X,
@@ -30,9 +35,25 @@ import {
 } from '../../lib/aiWriterClient';
 import { extractTextFromSkillFile } from '../../lib/docxBuilder';
 import {
+  DocxParagraphSpan,
+  SurgicalRangePatch,
+  applySurgicalPatches,
+  buildDocxParagraphPatchMap,
+  buildDocxTextAndParagraphSpans,
+  findAnchoredSnippetRange,
+  hasRangeOverlap,
+  mapOriginalRangeToOutput,
+  mapOutputRangeToOriginal,
+  repairJsonTrailingCommas,
+  sanitizeSurgicalReplacement,
+} from '../../lib/surgicalRevision';
+import {
+  ParsedWordDocument,
   computeWordDiff,
   countWords,
   createWordDocumentFromText,
+  exportPatchedDocx,
+  parseDocxFile,
 } from '../../lib/wordHumanizer';
 import { CitationStyle } from '../../types/domain';
 
@@ -40,6 +61,7 @@ interface PaperGraderReviserViewProps {
   onToast: (message: string) => void;
 }
 
+type AuditMode = 'full_panel' | 'targeted_revision';
 type IssueSeverity = 'high' | 'medium' | 'low';
 type IssueCategory =
   | 'knowledge'
@@ -74,6 +96,7 @@ interface GradedIssue {
   suggestion: string;
   matchStart: number;
   matchEnd: number;
+  isManual?: boolean;
 }
 
 interface GradeReport {
@@ -85,12 +108,11 @@ interface GradeReport {
   issues: GradedIssue[];
 }
 
-interface AppliedChange {
+interface AppliedChange extends SurgicalRangePatch {
   issueId: string;
   category: IssueCategory;
   reason: string;
-  before: string;
-  after: string;
+  isManual?: boolean;
 }
 
 type ViewTab = 'highlight' | 'compare';
@@ -189,6 +211,39 @@ OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES):
   ]
 }`;
 
+const TARGETED_REVISION_SCAN_PROMPT = `You are a Surgical Academic Revision Specialist operating in STRICT SCOPE-LOCKED REVISION MODE.
+
+YOUR CORE MANDATE (NON-NEGOTIABLE):
+The user has provided specific revision instructions / feedback ("USER'S STRICT REVISION SCOPE").
+1. Flag ONLY the exact words, phrases, citations, or sentences that DIRECTLY need to be edited to fulfill the user's explicit revision instructions.
+2. DO NOT flag, nitpick, rephrase, or touch ANY paragraph, section, or sentence that is outside the user's stated scope — even if you think it could be improved stylistically. Zero collateral edits!
+3. Keep every "originalSnippet" as tightly scoped as possible (the minimal faulty phrase or 1-2 sentences, copied 100% CHARACTER-FOR-CHARACTER from the paper) and provide "contextSentence" (the exact full sentence containing originalSnippet) so the patch engine locks to the exact right occurrence.
+4. If a chunk contains NO span matching the user's revision scope, return "issues": []. NEVER invent issues in unrelated chunks.
+
+OUTPUT FORMAT (STRICT VALID JSON ONLY — NO MARKDOWN FENCES):
+{
+  "overallScore": 78,
+  "gradeLabel": "Chế độ Sửa cục bộ (Scope-Locked)",
+  "panelVerdict": {
+    "lecturerView": "Tóm tắt ngắn bằng tiếng Việt các vị trí đúng theo yêu cầu sửa của bạn trong bài.",
+    "mastersView": "Xác nhận phạm vi giữ nguyên các phần không liên quan để không làm xáo trộn lập luận gốc.",
+    "phdReviewerView": "Lưu ý chuyên môn nhỏ (nếu có) để đảm bảo các chỗ sửa cục bộ khớp mượt với ngữ cảnh xung quanh."
+  },
+  "summary": "Tóm tắt ngắn 2–3 câu bằng tiếng Việt nêu rõ đúng các vị trí sẽ sửa và xác nhận phần còn lại của bài được giữ nguyên 100%.",
+  "criteria": [],
+  "issues": [
+    {
+      "id": "iss_1",
+      "category": "knowledge | logic | evidence | methodology | citation | presentation | academic_tone | grammar",
+      "severity": "high | medium | low",
+      "originalSnippet": "EXACT verbatim word/phrase/sentence copied from the paper",
+      "contextSentence": "Exact full sentence containing originalSnippet",
+      "reason": "Giải thích ngắn gọn bằng tiếng Việt vì sao đúng đoạn này khớp với yêu cầu sửa.",
+      "suggestion": "Hướng dẫn sửa cục bộ chuẩn xác bằng tiếng Việt (chỉ sửa đúng lỗi này, giữ nguyên phần còn lại)."
+    }
+  ]
+}`;
+
 function buildTargetedRevisionSystemPrompt(
   citationStyle: CitationStyle,
   writingLanguage: 'English' | 'Vietnamese'
@@ -197,109 +252,23 @@ function buildTargetedRevisionSystemPrompt(
     citationStyle === 'Other'
       ? 'the exact citation style used in the paper / assignment brief'
       : `${citationStyle} academic citation standards`;
-  return `You are a Senior Academic Editor & Postdoctoral Writing Specialist revising a highlighted defective span inside a university/postgraduate paper.
+  return `You are a Surgical Academic Copy-Editor performing a STRICTLY LOCALIZED drop-in replacement inside a university/postgraduate paper.
 
-REVISION RULES:
-1. Fix the EXACT defect identified in "Reason to Fix" and "Suggestion" completely:
+NON-NEGOTIABLE SURGICAL ISOLATION RULES:
+1. Inside "SURROUNDING CONTEXT", the ONLY text you are allowed to replace is enclosed strictly between <<<REVISE_START>>> and <<<REVISE_END>>>.
+2. NEVER repeat, copy, paraphrase, or alter ANY word, punctuation mark, or sentence that appears BEFORE <<<REVISE_START>>> or AFTER <<<REVISE_END>>>.
+3. NEVER expand a narrow fix (word/phrase/single sentence) into a multi-sentence rewrite or add unrequested commentary. Keep length closely proportional to the defect being fixed.
+4. Fix the EXACT defect identified in "Reason to Fix" and "Suggestion" completely:
    - If "knowledge": correct the theoretical/conceptual/statistical inaccuracy using precise disciplinary terminology without inventing unverified empirical numbers.
    - If "logic": eliminate the fallacy, add appropriate epistemic hedging (e.g., "suggests", "indicates within this cohort"), and establish clear analytical reasoning.
    - If "evidence" or "citation": preserve ONLY real citations already verified in the paper/context; fix exact ${styleDesc} punctuation, casing, "&" vs. "and", or secondary citation ("as cited in...") syntax; NEVER fabricate a new author, year, or DOI.
    - If "presentation", "academic_tone", or "grammar": rewrite into crisp, natural, peer-reviewed scholarly prose free of AI clichés ("rapidly evolving", "delve into", "crucial role", "undeniably", "intricate tapestry"), matching the surrounding sentence grammar seamlessly.
-2. Seamless Drop-In Replacement:
-   - Your output will directly replace "TARGET SNIPPET TO REVISE" inside "SURROUNDING CONTEXT".
-   - Preserve exact grammatical continuity with the text immediately before and after the snippet (check capitalization, leading/trailing punctuation, and connectors).
-3. Language & Purity:
+5. Seamless Drop-In Continuity:
+   - Your output will be spliced verbatim in place of <<<REVISE_START>>>...<<<REVISE_END>>>.
+   - Preserve exact capitalization, leading/trailing punctuation, and grammatical flow with the immediately preceding and following text.
+6. Language & Purity:
    - Write strictly in ${writingLanguage}.
-   - Return ONLY the replacement text — NO quotation marks wrapping the output, NO explanations, NO markdown fences.`;
-}
-
-function findFlexibleIndex(
-  haystack: string,
-  needle: string,
-  fromOffset = 0
-): { start: number; end: number; matchedText: string } | null {
-  const cleanNeedle = needle.trim();
-  if (!cleanNeedle || cleanNeedle.length < 3) return null;
-
-  const sub = haystack.slice(fromOffset);
-  const exactIdx = sub.indexOf(cleanNeedle);
-  if (exactIdx !== -1) {
-    const start = fromOffset + exactIdx;
-    return {
-      start,
-      end: start + cleanNeedle.length,
-      matchedText: haystack.slice(start, start + cleanNeedle.length),
-    };
-  }
-
-  const escapedTokens = cleanNeedle
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (escapedTokens.length === 0) return null;
-  try {
-    const rx = new RegExp(escapedTokens.join('\\s+'), 'i');
-    const m = rx.exec(sub);
-    if (m && m.index !== undefined) {
-      const start = fromOffset + m.index;
-      return {
-        start,
-        end: start + m[0].length,
-        matchedText: haystack.slice(start, start + m[0].length),
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function findSnippetRangeWithContext(
-  haystack: string,
-  needle: string,
-  contextSentence?: string,
-  usedRanges?: Array<{ start: number; end: number }>
-): { start: number; end: number; matchedText: string } | null {
-  const cleanNeedle = needle.trim();
-  if (!cleanNeedle || cleanNeedle.length < 3) return null;
-
-  const overlapsUsed = (start: number, end: number) =>
-    Boolean(usedRanges?.some((r) => !(end <= r.start || start >= r.end)));
-
-  // 1. Anchor inside contextSentence first (critical for short 1-3 word typo/term highlights!)
-  if (contextSentence && contextSentence.trim().length >= cleanNeedle.length) {
-    const ctxMatch = findFlexibleIndex(haystack, contextSentence.trim(), 0);
-    if (ctxMatch) {
-      const inner = findFlexibleIndex(
-        haystack.slice(ctxMatch.start, ctxMatch.end),
-        cleanNeedle,
-        0
-      );
-      if (inner) {
-        const absStart = ctxMatch.start + inner.start;
-        const absEnd = ctxMatch.start + inner.end;
-        if (!overlapsUsed(absStart, absEnd)) {
-          return {
-            start: absStart,
-            end: absEnd,
-            matchedText: haystack.slice(absStart, absEnd),
-          };
-        }
-      }
-    }
-  }
-
-  // 2. Scan across haystack skipping already-claimed ranges
-  let offset = 0;
-  while (offset < haystack.length) {
-    const found = findFlexibleIndex(haystack, cleanNeedle, offset);
-    if (!found) break;
-    if (!overlapsUsed(found.start, found.end)) {
-      return found;
-    }
-    offset = found.start + 1;
-  }
-  return null;
+   - Return ONLY the exact replacement string — NO <<<REVISE_START>>>/<<<REVISE_END>>> tags, NO wrapping quotation marks (unless the original snippet itself was quoted), NO explanations, NO markdown fences.`;
 }
 
 function splitPaperIntoAuditChunks(
@@ -371,7 +340,7 @@ function runDeterministicCitationPreScan(
     const hasAuthorInRefs = refNorm.includes(surNorm);
     const hasYearInRefs = refPart.includes(key.year);
     if (!hasAuthorInRefs || !hasYearInRefs) {
-      const range = findSnippetRangeWithContext(bodyPart, cite, undefined, usedRanges);
+      const range = findAnchoredSnippetRange(bodyPart, cite, { usedRanges });
       if (range) {
         usedRanges.push({ start: range.start, end: range.end });
         preIssues.push({
@@ -399,12 +368,18 @@ function parseJsonFromAi(raw: string): unknown {
   try {
     return JSON.parse(cleaned);
   } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    try {
+      return JSON.parse(repairJsonTrailingCommas(cleaned));
+    } catch {
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        return JSON.parse(
+          repairJsonTrailingCommas(cleaned.slice(firstBrace, lastBrace + 1))
+        );
+      }
+      throw new Error('AI không trả về đúng định dạng JSON.');
     }
-    throw new Error('AI không trả về đúng định dạng JSON.');
   }
 }
 
@@ -413,10 +388,16 @@ export function PaperGraderReviserView({
 }: PaperGraderReviserViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rubricInputRef = useRef<HTMLInputElement | null>(null);
+  const paperCanvasRef = useRef<HTMLDivElement | null>(null);
+
+  const [auditMode, setAuditMode] = useState<AuditMode>('full_panel');
+  const [revisionScopeNotes, setRevisionScopeNotes] = useState('');
 
   const [fileName, setFileName] = useState('');
   const [originalText, setOriginalText] = useState('');
-  const [revisedText, setRevisedText] = useState('');
+  const [parsedDocx, setParsedDocx] = useState<ParsedWordDocument | null>(null);
+  const [docxSpans, setDocxSpans] = useState<DocxParagraphSpan[]>([]);
+
   const [rubricText, setRubricText] = useState('');
   const [rubricFileNames, setRubricFileNames] = useState<string[]>([]);
   const [rubricImages, setRubricImages] = useState<
@@ -432,42 +413,104 @@ export function PaperGraderReviserView({
   const [errorMsg, setErrorMsg] = useState('');
 
   const [report, setReport] = useState<GradeReport | null>(null);
+  const [manualIssues, setManualIssues] = useState<GradedIssue[]>([]);
   const [appliedChanges, setAppliedChanges] = useState<Record<string, AppliedChange>>({});
+  const [selectedBatchIds, setSelectedBatchIds] = useState<Record<string, boolean>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<IssueCategory | 'all'>('all');
   const [activeViewTab, setActiveViewTab] = useState<ViewTab>('highlight');
   const [compareMode, setCompareMode] = useState<'cards' | 'full_diff'>('cards');
   const [isEditingSource, setIsEditingSource] = useState(true);
 
-  const activeText = revisedText || originalText;
+  // Manual inline adjustment of an applied patch
+  const [editingChangeId, setEditingChangeId] = useState<string | null>(null);
+  const [editingChangeDraft, setEditingChangeDraft] = useState('');
+
+  // Mouse-highlighted surgical edit on untouched text
+  const [manualSelection, setManualSelection] = useState<{
+    origStart: number;
+    origEnd: number;
+    text: string;
+  } | null>(null);
+  const [manualInstruction, setManualInstruction] = useState('');
+  const [revisingSelection, setRevisingSelection] = useState(false);
+
+  // Deterministic immutable-baseline reconstruction: EVERY character outside appliedChanges is 100% untouched
+  const surgicalResult = useMemo(
+    () => applySurgicalPatches(originalText, Object.values(appliedChanges)),
+    [originalText, appliedChanges]
+  );
+  const activeText = surgicalResult.text;
+  const appliedRanges = surgicalResult.appliedRanges;
+  const preservationStats = surgicalResult.stats;
+
   const totalWords = useMemo(() => countWords(originalText), [originalText]);
   const revisedCount = Object.keys(appliedChanges).length;
 
+  const allIssues = useMemo(() => {
+    const merged = [...(report?.issues || []), ...manualIssues];
+    return merged.sort((a, b) => a.matchStart - b.matchStart);
+  }, [report, manualIssues]);
+
   const filteredIssues = useMemo(() => {
-    if (!report) return [];
-    if (categoryFilter === 'all') return report.issues;
-    return report.issues.filter((i) => i.category === categoryFilter);
-  }, [report, categoryFilter]);
+    if (categoryFilter === 'all') return allIssues;
+    return allIssues.filter((i) => i.category === categoryFilter);
+  }, [allIssues, categoryFilter]);
+
+  const selectedPendingIssues = useMemo(
+    () =>
+      allIssues.filter(
+        (iss) => !appliedChanges[iss.id] && (selectedBatchIds[iss.id] ?? true)
+      ),
+    [allIssues, appliedChanges, selectedBatchIds]
+  );
 
   const handleUploadFile = async (file: File | null) => {
     if (!file) return;
     setErrorMsg('');
     try {
-      const extracted = await extractTextFromSkillFile(file);
-      const trimmed = extracted.trim();
-      if (!trimmed) {
+      const isDocx = /\.docx$/i.test(file.name);
+      let nextText = '';
+      let nextDocx: ParsedWordDocument | null = null;
+      let nextSpans: DocxParagraphSpan[] = [];
+
+      if (isDocx) {
+        const parsed = await parseDocxFile(file);
+        const built = buildDocxTextAndParagraphSpans(parsed);
+        if (built.fullText.trim()) {
+          nextText = built.fullText;
+          nextDocx = parsed;
+          nextSpans = built.spans;
+        }
+      } else {
+        const extracted = await extractTextFromSkillFile(file);
+        nextText = extracted.trim();
+      }
+
+      if (!nextText) {
         onToast('Không trích xuất được nội dung từ file này.');
         return;
       }
+
       setFileName(file.name);
-      setOriginalText(trimmed);
-      setRevisedText(trimmed);
+      setOriginalText(nextText);
+      setParsedDocx(nextDocx);
+      setDocxSpans(nextSpans);
       setReport(null);
+      setManualIssues([]);
       setAppliedChanges({});
+      setSelectedBatchIds({});
       setSelectedIssueId(null);
+      setManualSelection(null);
+      setEditingChangeId(null);
       setCategoryFilter('all');
       setIsEditingSource(false);
-      onToast(`Đã nạp "${file.name}" (${countWords(trimmed).toLocaleString('vi-VN')} từ).`);
+      setActiveViewTab('highlight');
+      onToast(
+        nextDocx
+          ? `Đã nạp "${file.name}" (${countWords(nextText).toLocaleString('vi-VN')} từ · Giữ nguyên 100% cấu trúc .docx gốc khi xuất).`
+          : `Đã nạp "${file.name}" (${countWords(nextText).toLocaleString('vi-VN')} từ).`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể đọc file.';
       setErrorMsg(msg);
@@ -538,7 +581,15 @@ export function PaperGraderReviserView({
   const handleGradeAndHighlight = async () => {
     const trimmed = originalText.trim();
     if (trimmed.length < 60) {
-      onToast('Vui lòng dán hoặc tải lên bài viết (tối thiểu 60 ký tự) để chấm.');
+      onToast('Vui lòng dán hoặc tải lên bài viết (tối thiểu 60 ký tự) để quét.');
+      return;
+    }
+
+    const isTargetedMode = auditMode === 'targeted_revision';
+    if (isTargetedMode && revisionScopeNotes.trim().length < 5) {
+      onToast(
+        'Hãy nhập yêu cầu sửa cụ thể (hoặc bôi đen trực tiếp trên bài để sửa cục bộ đúng đoạn cần sửa).'
+      );
       return;
     }
 
@@ -553,13 +604,27 @@ export function PaperGraderReviserView({
       }
     }
 
+    // Keep baseline offsets 100% aligned with `originalText`
+    if (trimmed !== originalText) {
+      setOriginalText(trimmed);
+      setParsedDocx(null);
+      setDocxSpans([]);
+    }
+
     setGrading(true);
-    setGradingProgressLabel('Đang quét trích dẫn & chuẩn bị Hội đồng chấm...');
+    setGradingProgressLabel(
+      isTargetedMode
+        ? 'Đang khoanh vùng chính xác các vị trí khớp yêu cầu sửa...'
+        : 'Đang quét trích dẫn & chuẩn bị Hội đồng chấm...'
+    );
     setErrorMsg('');
     setReport(null);
+    setManualIssues([]);
     setAppliedChanges({});
+    setSelectedBatchIds({});
+    setManualSelection(null);
+    setEditingChangeId(null);
     setCategoryFilter('all');
-    setRevisedText(trimmed);
     setIsEditingSource(false);
     setActiveViewTab('highlight');
 
@@ -571,8 +636,15 @@ export function PaperGraderReviserView({
         : citationStyle;
 
     try {
-      // 1. Deterministic Citation & Reference Pre-Audit
-      const deterministicIssues = runDeterministicCitationPreScan(trimmed, citationStyle);
+      // 1. Deterministic Citation Pre-Audit (in targeted mode, ONLY run if user explicitly asked about citations)
+      const wantsCitationCheck =
+        !isTargetedMode ||
+        /citation|trích dẫn|reference|tài liệu tham khảo|apa|harvard|ieee|mla|chicago|doi|nguồn/i.test(
+          revisionScopeNotes
+        );
+      const deterministicIssues = wantsCitationCheck
+        ? runDeterministicCitationPreScan(trimmed, citationStyle)
+        : [];
       const usedRanges: Array<{ start: number; end: number }> = deterministicIssues.map(
         (d) => ({ start: d.matchStart, end: d.matchEnd })
       );
@@ -586,7 +658,11 @@ export function PaperGraderReviserView({
       for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
         const chunk = chunks[cIdx];
         setGradingProgressLabel(
-          chunks.length > 1
+          isTargetedMode
+            ? chunks.length > 1
+              ? `Đang dò đúng chỗ cần sửa theo yêu cầu (Phần ${cIdx + 1}/${chunks.length})...`
+              : 'Đang khoanh vùng đúng các chỗ cần sửa (giữ nguyên phần còn lại)...'
+            : chunks.length > 1
             ? `Hội đồng đang chấm & soi lỗi từng câu (Phần ${cIdx + 1}/${chunks.length})...`
             : 'Hội đồng Đại học · Thạc sĩ · Tiến sĩ đang chấm & soi từng câu chữ...'
         );
@@ -594,19 +670,25 @@ export function PaperGraderReviserView({
         const userPrompt = `Citation Style: ${styleLabel}
 Writing Language: ${writingLanguage}
 ${
+  isTargetedMode
+    ? `USER'S STRICT REVISION SCOPE (ONLY flag spans directly matching this request — ignore everything else):\n${revisionScopeNotes.trim()}\n\n`
+    : ''
+}${
   chunks.length > 1
     ? `Document Segment: Part ${cIdx + 1} of ${chunks.length} (Total paper length: ${totalWords} words).\n`
     : ''
 }${rubricText.trim() ? `Rubric / Assignment Prompt:\n${rubricText.trim().slice(0, 12000)}\n\n` : ''}${
           rubricImages.length > 0
-            ? `Attached Rubric Images (${rubricImages.length}): Read every criterion/band/weight shown in the attached rubric image(s) and grade strictly against them.\n\n`
+            ? `Attached Rubric Images (${rubricImages.length}): Read every criterion/band/weight shown in the attached rubric image(s).\n\n`
             : ''
         }=== SUBMITTED PAPER ${chunks.length > 1 ? `(PART ${cIdx + 1}/${chunks.length})` : ''} ===
 ${chunk.text}`;
 
         const raw = await callAiChatbot({
           profile,
-          systemPrompt: GRADER_SYSTEM_PROMPT,
+          systemPrompt: isTargetedMode
+            ? TARGETED_REVISION_SCAN_PROMPT
+            : GRADER_SYSTEM_PROMPT,
           userPrompt,
           images:
             cIdx === 0 && rubricImages.length > 0
@@ -651,19 +733,21 @@ ${chunk.text}`;
               end: Math.min(chunk.text.length, r.end - chunk.startOffset),
             }));
 
-          const localMatch = findSnippetRangeWithContext(
-            chunk.text,
-            snippet,
-            ctxSent,
-            localUsed
-          );
+          const localMatch = findAnchoredSnippetRange(chunk.text, snippet, {
+            contextSentence: ctxSent,
+            usedRanges: localUsed,
+          });
           const absMatch = localMatch
             ? {
                 start: chunk.startOffset + localMatch.start,
                 end: chunk.startOffset + localMatch.end,
                 matchedText: localMatch.matchedText,
               }
-            : findSnippetRangeWithContext(trimmed, snippet, ctxSent, usedRanges);
+            : findAnchoredSnippetRange(trimmed, snippet, {
+                contextSentence: ctxSent,
+                anchorStart: chunk.startOffset,
+                usedRanges,
+              });
 
           if (!absMatch) continue;
           usedRanges.push({ start: absMatch.start, end: absMatch.end });
@@ -682,8 +766,8 @@ ${chunk.text}`;
             severity: sev,
             originalSnippet: absMatch.matchedText,
             contextSentence: ctxSent,
-            reason: String(item?.reason || 'Cần chuẩn hóa độ chính xác học thuật.'),
-            suggestion: String(item?.suggestion || 'Viết lại chuẩn xác, rõ luận cứ hơn.'),
+            reason: String(item?.reason || 'Cần chỉnh sửa theo yêu cầu học thuật.'),
+            suggestion: String(item?.suggestion || 'Chỉnh sửa cục bộ đúng trọng tâm, giữ nguyên ngữ cảnh xung quanh.'),
             matchStart: absMatch.start,
             matchEnd: absMatch.end,
           });
@@ -703,6 +787,8 @@ ${chunk.text}`;
       const avgScore =
         chunkScores.length > 0
           ? Math.round(chunkScores.reduce((a, b) => a + b, 0) / chunkScores.length)
+          : isTargetedMode
+          ? 80
           : 72;
 
       const criteria: GradedCriterion[] = Array.isArray(primaryReportMeta?.criteria)
@@ -718,39 +804,58 @@ ${chunk.text}`;
       const panelVerdict: PanelVerdict = {
         lecturerView: String(
           rawVerdict?.lecturerView ||
-            'Đã rà soát độ bám đề, bố cục trình bày và quy chuẩn trích dẫn.'
+            (isTargetedMode
+              ? 'Đã khoanh vùng đúng các vị trí khớp yêu cầu chỉnh sửa.'
+              : 'Đã rà soát độ bám đề, bố cục trình bày và quy chuẩn trích dẫn.')
         ),
         mastersView: String(
           rawVerdict?.mastersView ||
-            'Đã đánh giá chiều sâu tổng quan lý thuyết và lập luận phản biện.'
+            (isTargetedMode
+              ? 'Toàn bộ các đoạn không liên quan được khóa nguyên trạng.'
+              : 'Đã đánh giá chiều sâu tổng quan lý thuyết và lập luận phản biện.')
         ),
         phdReviewerView: String(
           rawVerdict?.phdReviewerView ||
-            'Đã kiểm định độ chặt chẽ phương pháp luận, tính nhất quán logic và độ tin cậy nguồn.'
+            (isTargetedMode
+              ? 'Các bản vá cục bộ sẽ khớp mượt ngữ pháp với ngữ cảnh liền kề.'
+              : 'Đã kiểm định độ chặt chẽ phương pháp luận, tính nhất quán logic và độ tin cậy nguồn.')
         ),
       };
 
       const finalReport: GradeReport = {
         overallScore: avgScore,
-        gradeLabel: String(primaryReportMeta?.gradeLabel || 'Đã thẩm định'),
+        gradeLabel: String(
+          primaryReportMeta?.gradeLabel ||
+            (isTargetedMode ? 'Chế độ Sửa cục bộ' : 'Đã thẩm định')
+        ),
         panelVerdict,
         summary: String(
           primaryReportMeta?.summary ||
-            'Hội đồng đã hoàn tất chấm điểm và đánh dấu chi tiết từng câu chữ cần chỉnh sửa.'
+            (isTargetedMode
+              ? `Đã tìm thấy ${combinedIssues.length} vị trí đúng theo yêu cầu sửa; toàn bộ các phần khác được giữ nguyên 100%.`
+              : 'Hội đồng đã hoàn tất chấm điểm và đánh dấu chi tiết từng câu chữ cần chỉnh sửa.')
         ),
         criteria,
         issues: combinedIssues,
       };
 
+      const initialChecks: Record<string, boolean> = {};
+      for (const iss of combinedIssues) {
+        initialChecks[iss.id] = true;
+      }
+
       setReport(finalReport);
+      setSelectedBatchIds(initialChecks);
       if (combinedIssues.length > 0) {
         setSelectedIssueId(combinedIssues[0].id);
       }
       onToast(
-        `Hội đồng đã chấm (${finalReport.overallScore}/100) và tô ${combinedIssues.length} vị trí lỗi trên toàn bài.`
+        isTargetedMode
+          ? `Đã khoanh vùng ${combinedIssues.length} vị trí đúng yêu cầu sửa (các phần khác giữ nguyên 100%).`
+          : `Hội đồng đã chấm (${finalReport.overallScore}/100) và tô ${combinedIssues.length} vị trí lỗi trên toàn bài.`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi khi chấm bài bằng AI.';
+      const msg = err instanceof Error ? err.message : 'Lỗi khi quét bài bằng AI.';
       setErrorMsg(msg);
       onToast(msg);
     } finally {
@@ -759,10 +864,14 @@ ${chunk.text}`;
     }
   };
 
+  /**
+   * Surgically revises ONLY `[issue.matchStart, issue.matchEnd]` anchored on immutable `originalText`.
+   * Guarantees zero offset drift, blocks overlapping mutations, strips context bleed, and guards against over-expansion.
+   */
   const reviseSingleIssue = async (
     issue: GradedIssue,
-    currentPaperText: string
-  ): Promise<{ nextPaper: string; change: AppliedChange } | null> => {
+    existingChanges: Record<string, AppliedChange>
+  ): Promise<AppliedChange> => {
     const settings = loadAiChatbotSettings();
     const { profile } = resolveEffectiveWriterConfig(settings);
     if (!profile.apiKey.trim()) {
@@ -772,16 +881,33 @@ ${chunk.text}`;
       }
     }
 
-    const range = findSnippetRangeWithContext(
-      currentPaperText,
-      issue.originalSnippet,
-      issue.contextSentence
-    );
-    if (!range) return null;
+    const origStart = issue.matchStart;
+    const origEnd = issue.matchEnd;
+    if (
+      !Number.isFinite(origStart) ||
+      !Number.isFinite(origEnd) ||
+      origStart < 0 ||
+      origEnd <= origStart ||
+      origEnd > originalText.length
+    ) {
+      throw new Error('Không xác định được vị trí gốc hợp lệ để thay thế cục bộ.');
+    }
 
-    const ctxStart = Math.max(0, range.start - 420);
-    const ctxEnd = Math.min(currentPaperText.length, range.end + 420);
-    const surrounding = currentPaperText.slice(ctxStart, ctxEnd);
+    const otherChanges = Object.values(existingChanges).filter(
+      (c) => c.issueId !== issue.id
+    );
+    if (hasRangeOverlap(origStart, origEnd, otherChanges)) {
+      throw new Error(
+        'Vị trí này đang giao với một đoạn đã sửa khác. Hãy hoàn tác đoạn đó trước nếu muốn sửa lại.'
+      );
+    }
+
+    const origSnippet = originalText.slice(origStart, origEnd);
+    const textBefore = originalText.slice(Math.max(0, origStart - 420), origStart);
+    const textAfter = originalText.slice(
+      origEnd,
+      Math.min(originalText.length, origEnd + 420)
+    );
 
     const systemPrompt = buildTargetedRevisionSystemPrompt(
       citationStyle,
@@ -791,63 +917,59 @@ ${chunk.text}`;
     const userPrompt = `Issue Category: ${CATEGORY_LABELS[issue.category]}
 Severity: ${SEVERITY_LABELS[issue.severity]}
 Reason to Fix: ${issue.reason}
-Academic Editor Suggestion: ${issue.suggestion}
+Revision Instruction: ${issue.suggestion}
 
-=== SURROUNDING CONTEXT ===
-${surrounding}
+=== SURROUNDING CONTEXT (READ-ONLY — NEVER REPEAT TEXT OUTSIDE <<<REVISE_START>>>...<<<REVISE_END>>>) ===
+${textBefore}<<<REVISE_START>>>${origSnippet}<<<REVISE_END>>>${textAfter}
 
-=== TARGET SNIPPET TO REVISE ===
-${range.matchedText}`;
+=== TARGET SNIPPET INSIDE <<<REVISE_START>>>...<<<REVISE_END>>> ===
+${origSnippet}`;
 
     const rawRevised = await callAiChatbot({
       profile,
       systemPrompt,
       userPrompt,
       enableWebSearch: false,
-      maxOutputTokens: 900,
+      maxOutputTokens: Math.min(1400, Math.max(450, Math.round(origSnippet.length * 2.5))),
       reasoningEffort: 'low',
     });
 
-    const cleanRevised = rawRevised
-      .trim()
-      .replace(/^["“]|["”]$/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!cleanRevised) return null;
-
-    const nextPaper =
-      currentPaperText.slice(0, range.start) +
-      cleanRevised +
-      currentPaperText.slice(range.end);
+    const sanitized = sanitizeSurgicalReplacement(
+      rawRevised,
+      origSnippet,
+      textBefore,
+      textAfter
+    );
+    if (sanitized.rejectedReason || !sanitized.text) {
+      throw new Error(
+        sanitized.rejectedReason || 'AI không trả về bản sửa cục bộ hợp lệ.'
+      );
+    }
 
     return {
-      nextPaper,
-      change: {
-        issueId: issue.id,
-        category: issue.category,
-        reason: issue.reason,
-        before: range.matchedText,
-        after: cleanRevised,
-      },
+      id: issue.id,
+      issueId: issue.id,
+      origStart,
+      origEnd,
+      category: issue.category,
+      reason: issue.reason,
+      before: origSnippet,
+      after: sanitized.text,
+      isManual: issue.isManual,
     };
   };
 
   const handleReviseOne = async (issue: GradedIssue) => {
-    if (revisingId || revisingAll) return;
+    if (revisingId || revisingAll || revisingSelection) return;
     setRevisingId(issue.id);
     setErrorMsg('');
     try {
-      const res = await reviseSingleIssue(issue, activeText);
-      if (!res) {
-        onToast('Không tìm thấy đoạn gốc để thay thế.');
-        return;
-      }
-      setRevisedText(res.nextPaper);
+      const change = await reviseSingleIssue(issue, appliedChanges);
       setAppliedChanges((prev) => ({
         ...prev,
-        [issue.id]: res.change,
+        [issue.id]: change,
       }));
-      onToast('Đã sửa chuẩn học thuật đoạn đã tô. Xem tab So sánh để đối chiếu cũ/mới.');
+      onToast('Đã vá cục bộ đúng chỗ đã tô — các phần còn lại giữ nguyên 100%.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi sửa đoạn bằng AI.';
       setErrorMsg(msg);
@@ -858,34 +980,49 @@ ${range.matchedText}`;
   };
 
   const handleReviseAll = async () => {
-    if (!report || revisingAll || revisingId) return;
-    const pending = report.issues.filter((iss) => !appliedChanges[iss.id]);
-    if (pending.length === 0) {
-      setActiveViewTab('compare');
+    if (revisingAll || revisingId || revisingSelection) return;
+    if (selectedPendingIssues.length === 0) {
+      if (revisedCount > 0) {
+        setActiveViewTab('compare');
+      } else {
+        onToast('Hãy tích chọn ít nhất 1 lỗi cần sửa.');
+      }
       return;
     }
 
     setRevisingAll(true);
     setErrorMsg('');
-    let workingText = activeText;
-    const newChanges: Record<string, AppliedChange> = { ...appliedChanges };
+    const workingChanges: Record<string, AppliedChange> = { ...appliedChanges };
     let fixedCount = 0;
+    let skippedOverlapCount = 0;
 
     try {
-      for (const issue of pending) {
-        setRevisingId(issue.id);
-        const res = await reviseSingleIssue(issue, workingText);
-        if (res) {
-          workingText = res.nextPaper;
-          newChanges[issue.id] = res.change;
-          fixedCount += 1;
-          setRevisedText(workingText);
-          setAppliedChanges({ ...newChanges });
+      for (const issue of selectedPendingIssues) {
+        if (
+          hasRangeOverlap(
+            issue.matchStart,
+            issue.matchEnd,
+            Object.values(workingChanges)
+          )
+        ) {
+          skippedOverlapCount += 1;
+          continue;
         }
+        setRevisingId(issue.id);
+        const change = await reviseSingleIssue(issue, workingChanges);
+        workingChanges[issue.id] = change;
+        fixedCount += 1;
+        setAppliedChanges({ ...workingChanges });
       }
       if (fixedCount > 0) {
         setActiveViewTab('compare');
-        onToast(`Đã sửa xong ${fixedCount} chỗ đã tô & lập bản so sánh cũ/mới!`);
+        onToast(
+          `Đã sửa cục bộ ${fixedCount} vị trí đã chọn${
+            skippedOverlapCount > 0
+              ? ` (bỏ qua ${skippedOverlapCount} vị trí trùng vùng)`
+              : ''
+          } — toàn bộ phần còn lại giữ nguyên 100%!`
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi sửa hàng loạt.';
@@ -894,6 +1031,180 @@ ${range.matchedText}`;
     } finally {
       setRevisingId(null);
       setRevisingAll(false);
+    }
+  };
+
+  const handleUndoChange = (issueId: string) => {
+    const existing = appliedChanges[issueId];
+    if (!existing) return;
+    setAppliedChanges((prev) => {
+      const next = { ...prev };
+      delete next[issueId];
+      return next;
+    });
+    if (existing.isManual) {
+      setManualIssues((prev) => prev.filter((m) => m.id !== issueId));
+    }
+    if (editingChangeId === issueId) {
+      setEditingChangeId(null);
+      setEditingChangeDraft('');
+    }
+    onToast('Đã hoàn tác đúng vị trí này về nguyên văn ban đầu.');
+  };
+
+  const handleStartEditChange = (chg: AppliedChange) => {
+    setEditingChangeId(chg.issueId);
+    setEditingChangeDraft(chg.after);
+  };
+
+  const handleSaveManualEdit = (issueId: string) => {
+    const trimmed = editingChangeDraft.trim();
+    if (!trimmed) {
+      onToast('Nội dung thay thế không được để trống.');
+      return;
+    }
+    setAppliedChanges((prev) => {
+      const target = prev[issueId];
+      if (!target) return prev;
+      const boundarySource = target.before || target.after;
+      const leadSpace = /^\s+/.exec(boundarySource)?.[0] || '';
+      const trailSpace = /\s+$/.exec(boundarySource)?.[0] || '';
+      return {
+        ...prev,
+        [issueId]: {
+          ...target,
+          after: `${leadSpace}${trimmed}${trailSpace}`,
+        },
+      };
+    });
+    setEditingChangeId(null);
+    setEditingChangeDraft('');
+    onToast('Đã lưu bản chỉnh tay cục bộ cho vị trí này.');
+  };
+
+  const handleDocumentMouseUp = () => {
+    if (isEditingSource || activeViewTab !== 'highlight' || !paperCanvasRef.current) {
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!paperCanvasRef.current.contains(range.commonAncestorContainer)) {
+      return;
+    }
+
+    const findSegEl = (node: Node | null): HTMLElement | null => {
+      const el =
+        node?.nodeType === Node.ELEMENT_NODE
+          ? (node as HTMLElement)
+          : node?.parentElement || null;
+      return el?.closest<HTMLElement>('[data-seg-out-start]') || null;
+    };
+
+    const startEl = findSegEl(range.startContainer);
+    const endEl = findSegEl(range.endContainer);
+    if (!startEl || !endEl) return;
+    if (
+      !startEl.contains(range.startContainer) ||
+      !endEl.contains(range.endContainer)
+    ) {
+      return;
+    }
+
+    const startBase = Number(startEl.dataset.segOutStart);
+    const endBase = Number(endEl.dataset.segOutStart);
+    if (!Number.isFinite(startBase) || !Number.isFinite(endBase)) return;
+
+    const computeSegCharOffset = (
+      segEl: HTMLElement,
+      container: Node,
+      offset: number
+    ): number => {
+      const preRange = document.createRange();
+      preRange.setStart(segEl, 0);
+      preRange.setEnd(container, offset);
+      return preRange.toString().length;
+    };
+
+    const selOutStart =
+      startBase +
+      computeSegCharOffset(startEl, range.startContainer, range.startOffset);
+    const selOutEnd =
+      endBase +
+      computeSegCharOffset(endEl, range.endContainer, range.endOffset);
+    if (selOutEnd - selOutStart < 3) return;
+
+    const mapped = mapOutputRangeToOriginal(selOutStart, selOutEnd, appliedRanges);
+    if (!mapped) {
+      setManualSelection(null);
+      onToast(
+        'Đoạn vừa bôi đen giao với vùng đã sửa. Hãy hoàn tác vùng đó trước hoặc chọn đoạn chưa sửa.'
+      );
+      return;
+    }
+
+    const slice = originalText.slice(mapped.origStart, mapped.origEnd);
+    if (!slice.trim()) return;
+
+    // Trim leading/trailing whitespace inside the highlighted bounds so replacement boundaries stay crisp
+    const leadWs = /^\s+/.exec(slice)?.[0].length || 0;
+    const trailWs = /\s+$/.exec(slice)?.[0].length || 0;
+    const tightStart = mapped.origStart + leadWs;
+    const tightEnd = mapped.origEnd - trailWs;
+    if (tightEnd - tightStart < 2) return;
+
+    setManualSelection({
+      origStart: tightStart,
+      origEnd: tightEnd,
+      text: originalText.slice(tightStart, tightEnd),
+    });
+  };
+
+  const handleReviseManualSelection = async () => {
+    if (!manualSelection || revisingSelection || revisingId || revisingAll) return;
+    const instruction = manualInstruction.trim();
+    if (instruction.length < 3) {
+      onToast('Vui lòng nhập yêu cầu sửa ngắn gọn cho đoạn vừa bôi đen.');
+      return;
+    }
+
+    setRevisingSelection(true);
+    setErrorMsg('');
+    try {
+      const newIssueId = `manual_${Date.now()}`;
+      const manualIssue: GradedIssue = {
+        id: newIssueId,
+        category: 'academic_tone',
+        severity: 'medium',
+        originalSnippet: manualSelection.text,
+        reason: `Sửa cục bộ theo yêu cầu trực tiếp: ${instruction}`,
+        suggestion: instruction,
+        matchStart: manualSelection.origStart,
+        matchEnd: manualSelection.origEnd,
+        isManual: true,
+      };
+
+      const change = await reviseSingleIssue(manualIssue, appliedChanges);
+      setManualIssues((prev) => [...prev, manualIssue]);
+      setAppliedChanges((prev) => ({
+        ...prev,
+        [newIssueId]: change,
+      }));
+      setSelectedIssueId(newIssueId);
+      setManualSelection(null);
+      setManualInstruction('');
+      window.getSelection()?.removeAllRanges();
+      onToast(
+        'Đã sửa cục bộ đúng đoạn vừa bôi đen — toàn bộ các đoạn khác giữ nguyên 100%!'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi khi sửa đoạn bôi đen.';
+      setErrorMsg(msg);
+      onToast(msg);
+    } finally {
+      setRevisingSelection(false);
     }
   };
 
@@ -916,6 +1227,32 @@ ${range.matchedText}`;
       const baseName = fileName
         ? fileName.replace(/\.[^.]+$/, '') + '_Revised'
         : 'Revised_Paper';
+
+      if (parsedDocx && docxSpans.length > 0) {
+        const { updatedParagraphs, touchedCount, skippedProtectedCount } =
+          buildDocxParagraphPatchMap(
+            originalText,
+            docxSpans,
+            Object.values(appliedChanges)
+          );
+        const blob = await exportPatchedDocx(parsedDocx, updatedParagraphs);
+        const outName = `${baseName}.docx`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = outName;
+        a.click();
+        URL.revokeObjectURL(url);
+        onToast(
+          `Đã xuất "${outName}" — chỉ vá ${touchedCount}/${docxSpans.length} đoạn thay đổi, giữ nguyên 100% định dạng Word gốc${
+            skippedProtectedCount > 0
+              ? ` (bảo vệ ${skippedProtectedCount} vùng bảng/công thức)`
+              : ''
+          }.`
+        );
+        return;
+      }
+
       const doc = await createWordDocumentFromText(baseName, activeText);
       const blob = new Blob([doc.rawBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -933,21 +1270,35 @@ ${range.matchedText}`;
   };
 
   const fullWordDiff = useMemo(() => {
-    if (!report || revisedCount === 0) return [];
+    if (revisedCount === 0) return [];
     return computeWordDiff(originalText, activeText);
-  }, [report, revisedCount, originalText, activeText]);
+  }, [revisedCount, originalText, activeText]);
 
-  // Render highlighted spans inside the paper canvas
+  // Render highlighted spans inside the paper canvas using EXACT deterministic offsets (zero indexOf drift!)
   const highlightedSegments = useMemo(() => {
-    if (!report || report.issues.length === 0) {
+    if (!activeText) {
+      return [] as Array<{
+        text: string;
+        outStart: number;
+        outEnd: number;
+        issue: GradedIssue | null;
+        change: AppliedChange | null;
+      }>;
+    }
+
+    if (allIssues.length === 0) {
       return [
         {
           text: activeText,
+          outStart: 0,
+          outEnd: activeText.length,
           issue: null as GradedIssue | null,
           change: null as AppliedChange | null,
         },
       ];
     }
+
+    const appliedRangeById = new Map(appliedRanges.map((r) => [r.id, r]));
 
     type SpanMatch = {
       start: number;
@@ -957,45 +1308,60 @@ ${range.matchedText}`;
     };
 
     const spans: SpanMatch[] = [];
-    const claimed: Array<{ start: number; end: number }> = [];
-
-    for (const iss of report.issues) {
-      if (categoryFilter !== 'all' && iss.category !== categoryFilter) continue;
+    for (const iss of filteredIssues) {
       const change = appliedChanges[iss.id] || null;
-      const targetText = change ? change.after : iss.originalSnippet;
-      const range = findSnippetRangeWithContext(
-        activeText,
-        targetText,
-        change ? undefined : iss.contextSentence,
-        claimed
-      );
-      if (!range) continue;
-      claimed.push({ start: range.start, end: range.end });
-      spans.push({
-        start: range.start,
-        end: range.end,
-        issue: iss,
-        change,
-      });
+      if (change) {
+        const ar = appliedRangeById.get(iss.id);
+        if (ar) {
+          spans.push({
+            start: ar.outStart,
+            end: ar.outEnd,
+            issue: iss,
+            change,
+          });
+        }
+      } else {
+        const mapped = mapOriginalRangeToOutput(
+          iss.matchStart,
+          iss.matchEnd,
+          appliedRanges
+        );
+        if (mapped && mapped.end <= activeText.length) {
+          spans.push({
+            start: mapped.start,
+            end: mapped.end,
+            issue: iss,
+            change: null,
+          });
+        }
+      }
     }
 
-    spans.sort((a, b) => a.start - b.start);
+    spans.sort((a, b) => a.start - b.start || a.end - b.end);
+
     const out: Array<{
       text: string;
+      outStart: number;
+      outEnd: number;
       issue: GradedIssue | null;
       change: AppliedChange | null;
     }> = [];
     let cursor = 0;
     for (const sp of spans) {
+      if (sp.start < cursor) continue;
       if (sp.start > cursor) {
         out.push({
           text: activeText.slice(cursor, sp.start),
+          outStart: cursor,
+          outEnd: sp.start,
           issue: null,
           change: null,
         });
       }
       out.push({
         text: activeText.slice(sp.start, sp.end),
+        outStart: sp.start,
+        outEnd: sp.end,
         issue: sp.issue,
         change: sp.change,
       });
@@ -1004,12 +1370,14 @@ ${range.matchedText}`;
     if (cursor < activeText.length) {
       out.push({
         text: activeText.slice(cursor),
+        outStart: cursor,
+        outEnd: activeText.length,
         issue: null,
         change: null,
       });
     }
     return out;
-  }, [activeText, report, appliedChanges, categoryFilter]);
+  }, [activeText, allIssues.length, filteredIssues, appliedChanges, appliedRanges]);
 
   return (
     <div className="space-y-4">
@@ -1019,10 +1387,10 @@ ${range.matchedText}`;
           <div>
             <h2 className="text-base font-bold text-[#0B2559] flex items-center gap-2">
               <ClipboardCheck className="w-5 h-5 text-[#12489B]" />
-              <span>Hội đồng Chấm điểm, Soi lỗi Từng câu chữ &amp; Sửa bài (AI)</span>
+              <span>Hội đồng Chấm điểm, Soi lỗi Từng câu chữ &amp; Sửa bài Cục bộ (AI)</span>
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Mô phỏng Hội đồng 3 cấp (Giảng viên Đại học · Hội đồng Thạc sĩ · Phản biện Tiến sĩ) quét toàn văn không giới hạn độ dài, tô chính xác từng từ/mệnh đề/câu sai và đối chiếu Bản cũ ↔ Bản mới.
+              Cơ chế vá cục bộ (Surgical Patch): chỉ thay đúng từ/câu được chọn, giữ nguyên 100% các đoạn còn lại và bảo toàn định dạng Word gốc (.docx).
             </p>
           </div>
 
@@ -1063,17 +1431,92 @@ ${range.matchedText}`;
             >
               {grading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : auditMode === 'targeted_revision' ? (
+                <Crosshair className="w-3.5 h-3.5 text-amber-300" />
               ) : (
                 <Highlighter className="w-3.5 h-3.5 text-amber-300" />
               )}
               <span>
                 {grading
-                  ? gradingProgressLabel || 'Hội đồng đang chấm...'
+                  ? gradingProgressLabel || 'Đang xử lý...'
+                  : auditMode === 'targeted_revision'
+                  ? 'Khoanh vùng đúng chỗ cần sửa'
                   : 'Hội đồng Chấm & Tô lỗi'}
               </span>
             </button>
           </div>
         </div>
+
+        {/* Mode Switcher: Full 3-Tier Audit vs Scope-Locked Surgical Revision */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 gap-1">
+            <button
+              type="button"
+              onClick={() => setAuditMode('full_panel')}
+              className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                auditMode === 'full_panel'
+                  ? 'bg-white text-[#0B2559] shadow-xs border border-zinc-200/80'
+                  : 'text-zinc-600 hover:text-slate-900'
+              }`}
+            >
+              <Highlighter className="w-3.5 h-3.5 text-[#12489B]" />
+              <span>Chấm &amp; Soi toàn bài (3 cấp)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuditMode('targeted_revision')}
+              className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                auditMode === 'targeted_revision'
+                  ? 'bg-[#0B2559] text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-slate-900'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Chế độ Sửa cục bộ (Chỉ sửa đúng yêu cầu)</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {parsedDocx && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Giữ nguyên định dạng Word gốc (.docx XML)</span>
+              </span>
+            )}
+            {revisedCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#0B2559] font-semibold">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#12489B]" />
+                <span>
+                  Chỉ sửa {preservationStats.patchCount} vị trí · Giữ nguyên{' '}
+                  {preservationStats.untouchedPercent}% văn bản gốc (
+                  {preservationStats.untouchedParagraphs}/{preservationStats.totalParagraphs} đoạn không bị đụng tới)
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Focused Scope Box for Targeted Revision Mode */}
+        {auditMode === 'targeted_revision' && (
+          <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200/80 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-[#0B2559] flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5 text-[#12489B]" />
+                <span>Yêu cầu sửa cụ thể (AI CHỈ khoanh vùng &amp; sửa đúng nội dung dưới đây, bỏ qua mọi phần khác)</span>
+              </label>
+              <span className="text-[11px] text-zinc-500">
+                Hoặc bôi đen trực tiếp bất kỳ câu nào trên bài để sửa ngay lập tức
+              </span>
+            </div>
+            <textarea
+              value={revisionScopeNotes}
+              onChange={(e) => setRevisionScopeNotes(e.target.value)}
+              rows={2}
+              placeholder="Ví dụ: Chỉ sửa các lỗi trích dẫn APA ở phần Literature Review, chỉnh lại câu kết luận bớt khẳng định tuyệt đối, tuyệt đối giữ nguyên phần Methodology và số liệu bảng..."
+              className="w-full px-3 py-2 text-xs leading-relaxed bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+            />
+          </div>
+        )}
 
         {/* Settings Strip */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-zinc-100 items-start">
@@ -1251,10 +1694,15 @@ ${range.matchedText}`;
                   <button
                     type="button"
                     onClick={() => void handleDownloadRevisedDocx()}
+                    title={
+                      parsedDocx
+                        ? 'Xuất .docx bằng cơ chế vá XML trực tiếp — giữ nguyên 100% bảng, hình, font, header/footer gốc'
+                        : 'Xuất file .docx từ văn bản đã sửa'
+                    }
                     className="btn-press px-2 py-1 text-[11px] font-bold rounded bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1"
                   >
                     <Download className="w-3 h-3" />
-                    <span>Tải .DOCX</span>
+                    <span>{parsedDocx ? 'Tải .DOCX (Giữ định dạng)' : 'Tải .DOCX'}</span>
                   </button>
                 </>
               )}
@@ -1263,12 +1711,27 @@ ${range.matchedText}`;
 
           {activeViewTab === 'highlight' ? (
             isEditingSource ? (
-              <div className="p-4">
+              <div className="p-4 space-y-2">
+                {parsedDocx && (
+                  <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                    Lưu ý: Nếu bạn chỉnh trực tiếp trong ô văn bản thô bên dưới, liên kết bảo toàn XML của file Word gốc (.docx) sẽ được đặt lại. Để giữ 100% định dạng Word gốc, hãy chuyển sang tab <strong>Xem bản tô lỗi</strong> và bôi đen chọn đoạn cần sửa.
+                  </div>
+                )}
                 <textarea
                   value={originalText}
                   onChange={(e) => {
                     setOriginalText(e.target.value);
-                    setRevisedText(e.target.value);
+                    if (parsedDocx) {
+                      setParsedDocx(null);
+                      setDocxSpans([]);
+                    }
+                    if (report || manualIssues.length > 0 || revisedCount > 0) {
+                      setReport(null);
+                      setManualIssues([]);
+                      setAppliedChanges({});
+                      setSelectedBatchIds({});
+                      setManualSelection(null);
+                    }
                   }}
                   rows={22}
                   placeholder="Dán toàn bộ nội dung bài viết có sẵn vào đây hoặc bấm 'Tải bài (.docx / .pdf)' ở trên..."
@@ -1277,25 +1740,89 @@ ${range.matchedText}`;
               </div>
             ) : (
               <div className="p-6 sm:p-8 max-h-[820px] overflow-y-auto space-y-3">
+                {/* Interactive Mouse-Selection Surgical Edit Bar */}
+                {manualSelection ? (
+                  <div className="sticky top-0 z-10 p-3 rounded-xl bg-[#0B2559] text-white shadow-md space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                          <Crosshair className="w-3.5 h-3.5" />
+                          <span>Sửa cục bộ đúng đoạn đang bôi đen ({countWords(manualSelection.text)} từ)</span>
+                        </div>
+                        <p className="text-[11px] text-blue-100 italic line-clamp-2 font-serif">
+                          “{manualSelection.text}”
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualSelection(null);
+                          setManualInstruction('');
+                        }}
+                        className="text-blue-200 hover:text-white p-0.5"
+                        title="Đóng"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={manualInstruction}
+                        onChange={(e) => setManualInstruction(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && manualInstruction.trim() && !revisingSelection) {
+                            void handleReviseManualSelection();
+                          }
+                        }}
+                        placeholder="Nhập yêu cầu sửa đúng đoạn này (VD: Viết trang trọng hơn / Sửa lỗi APA / Bớt khẳng định tuyệt đối)..."
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white text-slate-900 rounded-lg focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={revisingSelection || manualInstruction.trim().length < 3}
+                        onClick={() => void handleReviseManualSelection()}
+                        className="btn-press px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 disabled:opacity-40 inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        {revisingSelection ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{revisingSelection ? 'Đang vá...' : 'Sửa đúng đoạn này'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  activeText.length > 0 && (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600">
+                      <Crosshair className="w-3.5 h-3.5 text-[#12489B] shrink-0" />
+                      <span>
+                        <strong>Mẹo sửa cục bộ:</strong> Kéo chuột bôi đen bất kỳ từ/câu nào bên dưới để yêu cầu AI vá đúng chỗ đó mà không làm ảnh hưởng các phần khác.
+                      </span>
+                    </div>
+                  )
+                )}
+
                 {/* Severity Legend & Category Filter Pills */}
-                {report && (
+                {allIssues.length > 0 && (
                   <div className="space-y-2.5 pb-3 mb-3 border-b border-zinc-100">
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-600">
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <span className="w-3 h-3 rounded bg-rose-200 border border-rose-500" />
-                        Nghiêm trọng ({report.issues.filter((i) => i.severity === 'high').length})
+                        Nghiêm trọng ({allIssues.filter((i) => i.severity === 'high').length})
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <span className="w-3 h-3 rounded bg-amber-200 border border-amber-500" />
-                        Cần sửa ({report.issues.filter((i) => i.severity === 'medium').length})
+                        Cần sửa ({allIssues.filter((i) => i.severity === 'medium').length})
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <span className="w-3 h-3 rounded bg-sky-200 border border-sky-500" />
-                        Tinh chỉnh ({report.issues.filter((i) => i.severity === 'low').length})
+                        Tinh chỉnh ({allIssues.filter((i) => i.severity === 'low').length})
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-500" />
-                        Đã sửa ({revisedCount})
+                        Đã vá cục bộ ({revisedCount})
                       </span>
                     </div>
 
@@ -1309,10 +1836,10 @@ ${range.matchedText}`;
                             : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
                         }`}
                       >
-                        Tất cả ({report.issues.length})
+                        Tất cả ({allIssues.length})
                       </button>
                       {(Object.keys(CATEGORY_LABELS) as IssueCategory[]).map((cat) => {
-                        const cnt = report.issues.filter((i) => i.category === cat).length;
+                        const cnt = allIssues.filter((i) => i.category === cat).length;
                         if (cnt === 0) return null;
                         return (
                           <button
@@ -1333,10 +1860,18 @@ ${range.matchedText}`;
                   </div>
                 )}
 
-                <div className="text-[15px] leading-[1.9] text-slate-800 whitespace-pre-wrap font-serif">
+                <div
+                  ref={paperCanvasRef}
+                  onMouseUp={handleDocumentMouseUp}
+                  className="text-[15px] leading-[1.9] text-slate-800 whitespace-pre-wrap font-serif"
+                >
                   {highlightedSegments.map((seg, idx) => {
                     if (!seg.issue) {
-                      return <span key={idx}>{seg.text}</span>;
+                      return (
+                        <span key={idx} data-seg-out-start={seg.outStart}>
+                          {seg.text}
+                        </span>
+                      );
                     }
                     const iss = seg.issue;
                     const isSelected = selectedIssueId === iss.id;
@@ -1352,14 +1887,15 @@ ${range.matchedText}`;
                     return (
                       <mark
                         key={idx}
+                        data-seg-out-start={seg.outStart}
                         data-grader-mark-id={iss.id}
                         onClick={() => setSelectedIssueId(iss.id)}
                         title={
                           isDone
-                            ? 'Đã sửa bởi AI (click xem chi tiết)'
+                            ? 'Đã vá cục bộ (click xem chi tiết hoặc hoàn tác)'
                             : `[${CATEGORY_LABELS[iss.category]}] ${iss.reason}`
                         }
-                        className={`cursor-pointer px-0.5 rounded-xs transition-all ${colorCls} ${
+                        className={`cursor-pointer px-0.5 rounded-xs transition-colors ${colorCls} ${
                           isSelected ? 'ring-2 ring-[#0B2559] ring-offset-1' : ''
                         }`}
                       >
@@ -1402,10 +1938,11 @@ ${range.matchedText}`;
                 <button
                   type="button"
                   onClick={() => {
-                    setRevisedText(originalText);
                     setAppliedChanges({});
+                    setManualIssues([]);
+                    setEditingChangeId(null);
                     setActiveViewTab('highlight');
-                    onToast('Đã khôi phục về bản gốc ban đầu.');
+                    onToast('Đã khôi phục toàn bộ về nguyên văn ban đầu.');
                   }}
                   className="text-xs text-zinc-500 hover:text-rose-600 inline-flex items-center gap-1"
                 >
@@ -1416,66 +1953,115 @@ ${range.matchedText}`;
 
               {compareMode === 'cards' ? (
                 <div className="space-y-3">
-                  {Object.values(appliedChanges).map((chg, idx) => {
-                    const diffParts = computeWordDiff(chg.before, chg.after);
-                    return (
-                      <div
-                        key={chg.issueId}
-                        className="border border-zinc-200 rounded-xl p-4 space-y-3 bg-zinc-50/40"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#0B2559]">
-                            Thay đổi #{idx + 1} · {CATEGORY_LABELS[chg.category]}
-                          </span>
-                          <span className="text-[11px] text-zinc-500">{chg.reason}</span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
-                          <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200/80">
-                            <div className="text-[10px] font-bold uppercase text-rose-700 mb-1">
-                              Bản cũ (Trước khi sửa)
+                  {Object.values(appliedChanges)
+                    .sort((a, b) => a.origStart - b.origStart)
+                    .map((chg, idx) => {
+                      const diffParts = computeWordDiff(chg.before, chg.after);
+                      const isEditingThis = editingChangeId === chg.issueId;
+                      return (
+                        <div
+                          key={chg.issueId}
+                          className="border border-zinc-200 rounded-xl p-4 space-y-3 bg-zinc-50/40"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-bold text-[#0B2559]">
+                                Thay đổi #{idx + 1} ·{' '}
+                                {chg.isManual
+                                  ? 'Bôi đen sửa cục bộ'
+                                  : CATEGORY_LABELS[chg.category]}
+                              </span>
+                              <p className="text-[11px] text-zinc-500 mt-0.5">{chg.reason}</p>
                             </div>
-                            <p className="text-rose-950 font-serif">{chg.before}</p>
-                          </div>
-                          <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80">
-                            <div className="text-[10px] font-bold uppercase text-emerald-700 mb-1">
-                              Bản mới (Hội đồng AI đã sửa)
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditingThis
+                                    ? setEditingChangeId(null)
+                                    : handleStartEditChange(chg)
+                                }
+                                className="btn-press px-2 py-1 text-[11px] font-semibold rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 text-slate-700 inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3 text-[#12489B]" />
+                                <span>{isEditingThis ? 'Hủy sửa tay' : 'Chỉnh tay'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUndoChange(chg.issueId)}
+                                className="btn-press px-2 py-1 text-[11px] font-semibold rounded-md border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 inline-flex items-center gap-1"
+                              >
+                                <Undo2 className="w-3 h-3" />
+                                <span>Hoàn tác chỗ này</span>
+                              </button>
                             </div>
-                            <p className="text-emerald-950 font-serif">{chg.after}</p>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
+                            <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200/80">
+                              <div className="text-[10px] font-bold uppercase text-rose-700 mb-1">
+                                Bản cũ (Nguyên văn trước khi sửa)
+                              </div>
+                              <p className="text-rose-950 font-serif">{chg.before}</p>
+                            </div>
+                            <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80">
+                              <div className="text-[10px] font-bold uppercase text-emerald-700 mb-1">
+                                Bản mới (Đã vá cục bộ)
+                              </div>
+                              {isEditingThis ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    value={editingChangeDraft}
+                                    onChange={(e) => setEditingChangeDraft(e.target.value)}
+                                    rows={3}
+                                    className="w-full p-2 text-xs font-serif bg-white border border-emerald-300 rounded-lg focus:outline-none focus:border-[#12489B]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveManualEdit(chg.issueId)}
+                                    className="btn-press px-2.5 py-1 text-[11px] font-bold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    <span>Lưu bản chỉnh tay</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <p className="text-emerald-950 font-serif">{chg.after}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-2.5 rounded-lg bg-white border border-zinc-200 text-xs leading-relaxed font-serif">
+                            <span className="text-[10px] font-sans font-bold uppercase text-zinc-400 mr-2">
+                              Diff từng từ:
+                            </span>
+                            {diffParts.map((part, pIdx) => {
+                              if (part.type === 'removed') {
+                                return (
+                                  <del
+                                    key={pIdx}
+                                    className="bg-rose-100 text-rose-800 line-through px-0.5 rounded mx-0.5"
+                                  >
+                                    {part.value}
+                                  </del>
+                                );
+                              }
+                              if (part.type === 'added') {
+                                return (
+                                  <ins
+                                    key={pIdx}
+                                    className="bg-emerald-100 text-emerald-900 no-underline font-semibold px-0.5 rounded mx-0.5"
+                                  >
+                                    {part.value}
+                                  </ins>
+                                );
+                              }
+                              return <span key={pIdx}>{part.value}</span>;
+                            })}
                           </div>
                         </div>
-
-                        <div className="p-2.5 rounded-lg bg-white border border-zinc-200 text-xs leading-relaxed font-serif">
-                          <span className="text-[10px] font-sans font-bold uppercase text-zinc-400 mr-2">
-                            Diff từng từ:
-                          </span>
-                          {diffParts.map((part, pIdx) => {
-                            if (part.type === 'removed') {
-                              return (
-                                <del
-                                  key={pIdx}
-                                  className="bg-rose-100 text-rose-800 line-through px-0.5 rounded mx-0.5"
-                                >
-                                  {part.value}
-                                </del>
-                              );
-                            }
-                            if (part.type === 'added') {
-                              return (
-                                <ins
-                                  key={pIdx}
-                                  className="bg-emerald-100 text-emerald-900 no-underline font-semibold px-0.5 rounded mx-0.5"
-                                >
-                                  {part.value}
-                                </ins>
-                              );
-                            }
-                            return <span key={pIdx}>{part.value}</span>;
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl border border-zinc-200 bg-white text-[15px] leading-[1.85] whitespace-pre-wrap font-serif">
@@ -1508,30 +2094,36 @@ ${range.matchedText}`;
           )}
         </div>
 
-        {/* Right Sidebar: 3-Tier Panel Score Card & Highlighted Issues */}
+        {/* Right Sidebar: 3-Tier Panel Score Card & Surgical Issues List */}
         <div className="lg:col-span-5 xl:col-span-4 space-y-3">
-          {report ? (
-            <>
-              {/* Score & 3-Tier Examination Panel Card */}
-              <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                      Điểm Hội đồng Thẩm định
-                    </div>
+          {report && (
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    {auditMode === 'targeted_revision'
+                      ? 'Phạm vi Sửa cục bộ'
+                      : 'Điểm Hội đồng Thẩm định'}
+                  </div>
+                  {auditMode === 'full_panel' ? (
                     <div className="text-2xl font-extrabold text-[#0B2559] mt-0.5">
                       {report.overallScore}
                       <span className="text-sm font-normal text-zinc-400">/100</span>
                     </div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#12489B] border border-blue-200">
-                    {report.gradeLabel}
-                  </span>
+                  ) : (
+                    <div className="text-sm font-bold text-[#0B2559] mt-0.5">
+                      {report.issues.length} vị trí khớp yêu cầu
+                    </div>
+                  )}
                 </div>
+                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#12489B] border border-blue-200">
+                  {report.gradeLabel}
+                </span>
+              </div>
 
-                <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>
+              <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>
 
-                {/* 3-Tier Panel Perspectives */}
+              {auditMode === 'full_panel' && (
                 <div className="space-y-2 pt-2 border-t border-zinc-100">
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
@@ -1563,136 +2155,224 @@ ${range.matchedText}`;
                     </p>
                   </div>
                 </div>
+              )}
 
-                {report.criteria.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-zinc-100">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-zinc-500">
-                      <Award className="w-3.5 h-3.5 text-[#12489B]" />
-                      <span>Bảng điểm thành phần</span>
-                    </div>
-                    {report.criteria.map((c, idx) => (
-                      <div key={idx} className="space-y-0.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-700">{c.name}</span>
-                          <span className="font-mono font-bold text-[#12489B]">
-                            {c.score}/{c.maxScore}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-zinc-500 leading-snug">{c.comment}</p>
-                      </div>
-                    ))}
+              {report.criteria.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-zinc-100">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-zinc-500">
+                    <Award className="w-3.5 h-3.5 text-[#12489B]" />
+                    <span>Bảng điểm thành phần</span>
                   </div>
-                )}
-              </div>
+                  {report.criteria.map((c, idx) => (
+                    <div key={idx} className="space-y-0.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-700">{c.name}</span>
+                        <span className="font-mono font-bold text-[#12489B]">
+                          {c.score}/{c.maxScore}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 leading-snug">{c.comment}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-              {/* Issues List + Fix All Button */}
-              <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
-                <div className="flex items-center justify-between gap-2">
+          {allIssues.length > 0 ? (
+            /* Issues List + Selective Batch Fix Button */
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
                   <h3 className="text-xs font-bold text-[#0B2559] uppercase tracking-wide">
-                    Lỗi đã tô ({filteredIssues.length}/{report.issues.length})
+                    Vị trí cần sửa ({filteredIssues.length}/{allIssues.length})
                   </h3>
-                  <button
-                    type="button"
-                    disabled={revisingAll || Boolean(revisingId)}
-                    onClick={() => void handleReviseAll()}
-                    className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white disabled:opacity-40 inline-flex items-center gap-1.5"
-                  >
-                    {revisingAll ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3 h-3 text-amber-300" />
-                    )}
-                    <span>
-                      {revisingAll
-                        ? 'Đang sửa...'
-                        : revisedCount === report.issues.length
-                        ? 'Xem so sánh'
-                        : 'Sửa tất cả bằng AI'}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-2 mt-0.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        for (const iss of allIssues) next[iss.id] = true;
+                        setSelectedBatchIds(next);
+                      }}
+                      className="text-[#12489B] hover:underline font-medium"
+                    >
+                      Chọn tất cả
+                    </button>
+                    <span className="text-zinc-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        for (const iss of allIssues) next[iss.id] = false;
+                        setSelectedBatchIds(next);
+                      }}
+                      className="text-zinc-500 hover:underline font-medium"
+                    >
+                      Bỏ chọn tất cả
+                    </button>
+                  </div>
                 </div>
 
-                <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
-                  {filteredIssues.map((iss) => {
-                    const globalIdx = report.issues.findIndex((x) => x.id === iss.id);
-                    const isDone = Boolean(appliedChanges[iss.id]);
-                    const isSelected = selectedIssueId === iss.id;
-                    const isBusy = revisingId === iss.id;
-                    return (
-                      <div
-                        key={iss.id}
-                        onClick={() => handleSelectIssue(iss.id)}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer space-y-2 ${
-                          isSelected
-                            ? 'border-[#12489B] bg-blue-50/30 shadow-sm'
-                            : 'border-zinc-200 bg-white hover:border-zinc-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-slate-800">
-                            #{globalIdx + 1} · {CATEGORY_LABELS[iss.category]}
-                          </span>
-                          {isDone ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                              <CheckCircle2 className="w-3 h-3" />
-                              Đã sửa
-                            </span>
-                          ) : (
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                iss.severity === 'high'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : iss.severity === 'medium'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-sky-100 text-sky-700'
-                              }`}
-                            >
-                              {SEVERITY_LABELS[iss.severity]}
-                            </span>
+                <button
+                  type="button"
+                  disabled={revisingAll || Boolean(revisingId) || revisingSelection}
+                  onClick={() => void handleReviseAll()}
+                  className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white disabled:opacity-40 inline-flex items-center gap-1.5"
+                >
+                  {revisingAll ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3 text-amber-300" />
+                  )}
+                  <span>
+                    {revisingAll
+                      ? 'Đang vá...'
+                      : selectedPendingIssues.length === 0 && revisedCount > 0
+                      ? 'Xem so sánh'
+                      : `Sửa các lỗi đã chọn (${selectedPendingIssues.length})`}
+                  </span>
+                </button>
+              </div>
+
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                {filteredIssues.map((iss) => {
+                  const globalIdx = allIssues.findIndex((x) => x.id === iss.id);
+                  const applied = appliedChanges[iss.id];
+                  const isDone = Boolean(applied);
+                  const isSelected = selectedIssueId === iss.id;
+                  const isBusy = revisingId === iss.id;
+                  const isChecked = selectedBatchIds[iss.id] ?? true;
+
+                  return (
+                    <div
+                      key={iss.id}
+                      onClick={() => handleSelectIssue(iss.id)}
+                      className={`p-3 rounded-xl border transition-colors cursor-pointer space-y-2 ${
+                        isSelected
+                          ? 'border-[#12489B] bg-blue-50/30 shadow-sm'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {!isDone && (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                setSelectedBatchIds((prev) => ({
+                                  ...prev,
+                                  [iss.id]: e.target.checked,
+                                }));
+                              }}
+                              title="Tích chọn để đưa vào đợt sửa cục bộ"
+                              className="w-3.5 h-3.5 accent-[#12489B] rounded cursor-pointer shrink-0"
+                            />
                           )}
+                          <span className="text-[11px] font-bold text-slate-800 truncate">
+                            #{globalIdx + 1} ·{' '}
+                            {iss.isManual
+                              ? 'Bôi đen sửa cục bộ'
+                              : CATEGORY_LABELS[iss.category]}
+                          </span>
                         </div>
-
-                        <p className="text-[11px] italic text-zinc-700 line-clamp-3 bg-zinc-50 px-2 py-1 rounded border border-zinc-100 font-serif">
-                          “{iss.originalSnippet}”
-                        </p>
-                        <p className="text-xs text-slate-700 leading-snug">{iss.reason}</p>
-                        <p className="text-[11px] text-[#12489B] leading-snug">
-                          <strong>Hướng sửa:</strong> {iss.suggestion}
-                        </p>
-
-                        {!isDone && (
-                          <button
-                            type="button"
-                            disabled={isBusy || revisingAll}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleReviseOne(iss);
-                            }}
-                            className="btn-press w-full py-1.5 text-[11px] font-bold rounded-lg bg-[#12489B] hover:bg-[#0B2559] text-white disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
+                        {isDone ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Đã vá
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                              iss.severity === 'high'
+                                ? 'bg-rose-100 text-rose-700'
+                                : iss.severity === 'medium'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-sky-100 text-sky-700'
+                            }`}
                           >
-                            {isBusy ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Wand2 className="w-3 h-3" />
-                            )}
-                            <span>{isBusy ? 'AI đang sửa...' : 'Sửa chỗ này bằng AI'}</span>
-                          </button>
+                            {SEVERITY_LABELS[iss.severity]}
+                          </span>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+
+                      <p className="text-[11px] italic text-zinc-700 line-clamp-3 bg-zinc-50 px-2 py-1 rounded border border-zinc-100 font-serif">
+                        “{iss.originalSnippet}”
+                      </p>
+                      <p className="text-xs text-slate-700 leading-snug">{iss.reason}</p>
+                      <p className="text-[11px] text-[#12489B] leading-snug">
+                        <strong>Hướng sửa:</strong> {iss.suggestion}
+                      </p>
+
+                      {isDone && applied ? (
+                        <div
+                          className="space-y-1.5 pt-1 border-t border-zinc-100"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <p className="text-[11px] text-emerald-900 bg-emerald-50/80 border border-emerald-200/80 px-2 py-1 rounded font-serif line-clamp-3">
+                            <strong>Bản mới:</strong> “{applied.after}”
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleStartEditChange(applied);
+                                setActiveViewTab('compare');
+                                setCompareMode('cards');
+                              }}
+                              className="btn-press flex-1 py-1 text-[11px] font-semibold rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-slate-700 inline-flex items-center justify-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3 text-[#12489B]" />
+                              <span>Chỉnh tay</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUndoChange(iss.id)}
+                              className="btn-press flex-1 py-1 text-[11px] font-semibold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 inline-flex items-center justify-center gap-1"
+                            >
+                              <Undo2 className="w-3 h-3" />
+                              <span>Hoàn tác chỗ này</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy || revisingAll || revisingSelection}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleReviseOne(iss);
+                          }}
+                          className="btn-press w-full py-1.5 text-[11px] font-bold rounded-lg bg-[#12489B] hover:bg-[#0B2559] text-white disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Wand2 className="w-3 h-3" />
+                          )}
+                          <span>{isBusy ? 'AI đang vá cục bộ...' : 'Sửa đúng chỗ này bằng AI'}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            </>
+            </div>
           ) : (
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 text-center space-y-2.5 text-zinc-500">
-              <Highlighter className="w-8 h-8 mx-auto text-[#12489B]/60" />
+              <ShieldCheck className="w-8 h-8 mx-auto text-[#12489B]/70" />
               <div className="text-sm font-semibold text-slate-800">
-                Hội đồng Thẩm định 3 cấp sẵn sàng chấm
+                {auditMode === 'targeted_revision'
+                  ? 'Chế độ Sửa cục bộ (Giữ nguyên 100% phần khác)'
+                  : 'Hội đồng Thẩm định 3 cấp sẵn sàng chấm & sửa cục bộ'}
               </div>
               <p className="text-xs leading-relaxed">
-                Tải bài viết hoặc dán nội dung vào ô bên trái (kèm Rubric ảnh/Word/PDF nếu có), sau đó bấm{' '}
-                <strong>Hội đồng Chấm &amp; Tô lỗi</strong>. AI sẽ quét toàn bài, tô màu từng từ/câu sai (kiến thức, lý luận, phương pháp, trích dẫn, trình bày) và lập bản đối chiếu Bản cũ ↔ Bản mới.
+                Tải file Word (.docx) hoặc dán bài viết vào bên trái. Bạn có thể{' '}
+                <strong>bôi đen trực tiếp từng câu cần sửa</strong>, nhập yêu cầu ở{' '}
+                <strong>Chế độ Sửa cục bộ</strong>, hoặc bấm{' '}
+                <strong>Hội đồng Chấm &amp; Tô lỗi</strong> rồi tích chọn đúng lỗi muốn sửa. Mọi phần còn lại và định dạng Word gốc đều được bảo toàn nguyên vẹn.
               </p>
             </div>
           )}

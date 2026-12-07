@@ -3,7 +3,10 @@ import {
   DEFAULT_COVER_PAGE_CONFIG,
   WriterSession,
 } from '../components/admin/writer/types';
-import { stripDuplicateLeadingHeading } from './aiWriterClient';
+import {
+  isReferencesSectionTitle,
+  stripDuplicateLeadingHeading,
+} from './aiWriterClient';
 import {
   findSessionImageByTag,
   parseFigureMarkerTag,
@@ -25,13 +28,268 @@ const SCALE = 2;
 const CANVAS_W = Math.round(A4_PT_W * SCALE); // 1191 px
 const CANVAS_H = Math.round(A4_PT_H * SCALE); // 1684 px
 
+const INLINE_BOLD_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9*])\\*\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*\\*(?!\\*)';
+const INLINE_UNDERLINE_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9_:/])(?!__(?:init|main|name|file|doc|dict|class|str|repr|len|iter|next|enter|exit|call|new|del|all|slots|version)__(?![A-Za-zÀ-ỹ0-9_]))__(?![\\s_])([^_\n]+?)(?<![\\s_])__(?![A-Za-zÀ-ỹ0-9_])';
+const INLINE_ITALIC_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9*])\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*(?![A-Za-zÀ-ỹ0-9*])';
+
+const INLINE_BOLD_RE = new RegExp(INLINE_BOLD_SOURCE, 'g');
+const INLINE_UNDERLINE_RE = new RegExp(INLINE_UNDERLINE_SOURCE, 'g');
+const INLINE_ITALIC_RE = new RegExp(INLINE_ITALIC_SOURCE, 'g');
+const INLINE_TOKEN_RE = new RegExp(
+  `(${INLINE_BOLD_SOURCE}|${INLINE_UNDERLINE_SOURCE}|${INLINE_ITALIC_SOURCE})`,
+  'g'
+);
+
+const DECIMAL_STAT_PHRASE_RE =
+  /^\d+\.\d+(?:\.\d+)*\s+(?:percent(?:age)?|points?|million|billion|trillion|thousand|hundred|times|fold|level|levels|years?|months?|weeks?|days?|hours?|minutes?|seconds?|kg|mg|km|cm|mm|usd|eur|gbp|vnd|triệu|tỷ|nghìn|ngàn|phần\s+trăm|lần|năm|tháng|tuần|ngày|giờ|phút|giây|điểm|mức|per\s+cent|out\s+of|of\s+(?:the|all|total)|more|less|higher|lower|greater|fewer|respondents?|participants?|students?|firms?|companies|cases?|samples?|observations?|units?|items?|dollars?|euros?)\b/i;
+
+function isImplicitNumericSubHeading(para: string, isRefSec: boolean): boolean {
+  if (isRefSec) return false;
+  if (!/^\d+\.\d+(?:\.\d+)*\.?\s+[A-Za-zÀ-ỹ0-9]/.test(para)) return false;
+  if (para.length > 110) return false;
+  const wordCount = para.split(/\s+/).filter(Boolean).length;
+  if (wordCount > 14) return false;
+  if (/[.,;?!]["'”’)\]]*$/.test(para)) return false;
+  if (DECIMAL_STAT_PHRASE_RE.test(para)) return false;
+  return true;
+}
+
 function stripMarkdown(raw: string): string {
   return raw
     .replace(/^[ \t]*#{1,6}[ \t]*/, '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(INLINE_BOLD_RE, '$1')
+    .replace(INLINE_UNDERLINE_RE, '$1')
+    .replace(INLINE_ITALIC_RE, '$1')
     .trim();
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatInlineHtmlCell(raw: string): string {
+  const input = raw.trim();
+  if (!input) return '';
+  INLINE_TOKEN_RE.lastIndex = 0;
+  let out = '';
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = INLINE_TOKEN_RE.exec(input)) !== null) {
+    if (match.index > lastIdx) {
+      out += escapeHtml(input.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      out += `<strong>${escapeHtml(token.slice(2, -2))}</strong>`;
+    } else if (token.startsWith('__') && token.endsWith('__')) {
+      out += `<u>${escapeHtml(token.slice(2, -2))}</u>`;
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      out += `<em>${escapeHtml(token.slice(1, -1))}</em>`;
+    } else {
+      out += escapeHtml(token);
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (lastIdx < input.length) {
+    out += escapeHtml(input.slice(lastIdx));
+  }
+  return out;
+}
+
+function isPipeTableRowLine(line: string): boolean {
+  const t = line.trim();
+  if (!t.includes('|')) return false;
+  if (t.startsWith('|')) {
+    return (t.match(/\|/g) || []).length >= 2;
+  }
+  return /^[^|\n]+(?:\|[^|\n]+)+$/.test(t);
+}
+
+function isPipeTableSeparatorLine(line: string): boolean {
+  const t = line.trim();
+  const hasOuterPipes = t.startsWith('|') && t.endsWith('|');
+  const inner = t.replace(/^\|/, '').replace(/\|$/, '');
+  const cells = inner.split('|').map((c) => c.trim());
+  if (cells.length === 0) return false;
+  if (hasOuterPipes && cells.length >= 2) {
+    return cells.every((c) => /^:?-{1,}:?$/.test(c));
+  }
+  return cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function parsePipeCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((c) => c.trim());
+}
+
+function parsePipeAlignments(
+  separatorLine: string | undefined,
+  colCount: number
+): Array<'left' | 'center' | 'right'> {
+  if (!separatorLine) {
+    return Array.from({ length: colCount }, () => 'left');
+  }
+  const cells = parsePipeCells(separatorLine);
+  return Array.from({ length: colCount }, (_, idx) => {
+    const spec = (cells[idx] || '').trim();
+    if (spec.startsWith(':') && spec.endsWith(':')) return 'center';
+    if (spec.endsWith(':')) return 'right';
+    return 'left';
+  });
+}
+
+interface ParsedMarkdownTable {
+  headers: string[];
+  rows: string[][];
+  alignments: Array<'left' | 'center' | 'right'>;
+}
+
+function parseMarkdownTableBlock(tableLines: string[]): ParsedMarkdownTable | null {
+  if (tableLines.length < 2) return null;
+  const sepIdx = tableLines.findIndex((l) => isPipeTableSeparatorLine(l));
+  const hasValidSeparator = sepIdx >= 1;
+  if (!hasValidSeparator && !tableLines.every((l) => l.trim().startsWith('|'))) {
+    return null;
+  }
+
+  const dataRows = tableLines
+    .filter((l) => !isPipeTableSeparatorLine(l))
+    .map(parsePipeCells)
+    .filter((cells) => cells.length > 0);
+  if (dataRows.length === 0) return null;
+
+  const colCount = Math.max(...dataRows.map((r) => r.length));
+  const alignments = parsePipeAlignments(
+    sepIdx >= 0 ? tableLines[sepIdx] : undefined,
+    colCount
+  );
+  const normalizeRow = (row: string[]) =>
+    Array.from({ length: colCount }, (_, idx) => (row[idx] || '').trim());
+
+  return {
+    headers: normalizeRow(dataRows[0]),
+    rows: dataRows.slice(1).map(normalizeRow),
+    alignments,
+  };
+}
+
+/**
+ * Pure helper converting Markdown pipe tables (`| Header 1 | Header 2 |` + `| --- | --- |`)
+ * into styled HTML `<table><thead>...</thead><tbody>...</tbody></table>` blocks while
+ * leaving surrounding prose lines intact.
+ */
+export function convertMarkdownTablesToHtml(markdown: string): string {
+  const lines = (markdown || '').split(/\r?\n/);
+  const out: string[] = [];
+  let tableBuf: string[] = [];
+
+  const flushTable = () => {
+    if (tableBuf.length === 0) return;
+    const parsed = parseMarkdownTableBlock(tableBuf);
+    if (!parsed) {
+      out.push(...tableBuf);
+      tableBuf = [];
+      return;
+    }
+
+    const thCells = parsed.headers
+      .map((cell, idx) => {
+        const align = parsed.alignments[idx] || 'left';
+        return `<th style="padding:8px 10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;color:#0f172a;text-align:${align};vertical-align:top;">${formatInlineHtmlCell(
+          stripMarkdown(cell)
+        )}</th>`;
+      })
+      .join('');
+
+    const bodyRowsHtml = parsed.rows
+      .map((row, rIdx) => {
+        const bg = rIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
+        const tdCells = row
+          .map((cell, idx) => {
+            const align = parsed.alignments[idx] || 'left';
+            return `<td style="padding:7px 10px;border:1px solid #cbd5e1;background:${bg};color:#0f172a;text-align:${align};vertical-align:top;line-height:1.45;">${formatInlineHtmlCell(
+              cell
+            )}</td>`;
+          })
+          .join('');
+        return `<tr>${tdCells}</tr>`;
+      })
+      .join('');
+
+    out.push(
+      `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:0.92em;"><thead><tr>${thCells}</tr></thead><tbody>${bodyRowsHtml}</tbody></table>`
+    );
+    tableBuf = [];
+  };
+
+  for (const line of lines) {
+    if (isPipeTableRowLine(line)) {
+      tableBuf.push(line);
+    } else {
+      flushTable();
+      out.push(line);
+    }
+  }
+  flushTable();
+
+  return out.join('\n');
+}
+
+type PdfContentBlock =
+  | { kind: 'table'; table: ParsedMarkdownTable }
+  | { kind: 'line'; text: string; headingLevel?: 1 | 2 | 3 };
+
+function parseBodyBlocksForPdf(cleanBody: string): PdfContentBlock[] {
+  const lines = (cleanBody || '').split(/\r?\n/);
+  const blocks: PdfContentBlock[] = [];
+  let tableBuf: string[] = [];
+
+  const flushTable = () => {
+    if (tableBuf.length === 0) return;
+    const parsed = parseMarkdownTableBlock(tableBuf);
+    if (parsed) {
+      blocks.push({ kind: 'table', table: parsed });
+    } else {
+      for (const tl of tableBuf) {
+        const clean = stripMarkdown(tl);
+        if (clean) blocks.push({ kind: 'line', text: clean });
+      }
+    }
+    tableBuf = [];
+  };
+
+  for (const line of lines) {
+    if (isPipeTableRowLine(line)) {
+      tableBuf.push(line);
+    } else {
+      flushTable();
+      const trimmed = line.trim();
+      const hashMatch = trimmed.match(/^(#{1,6})[ \t]+(.+)$/);
+      if (hashMatch) {
+        const clean = stripMarkdown(hashMatch[2]);
+        if (clean) {
+          const level = Math.min(3, hashMatch[1].length) as 1 | 2 | 3;
+          blocks.push({ kind: 'line', text: clean, headingLevel: level });
+        }
+      } else {
+        const clean = stripMarkdown(line);
+        if (clean) blocks.push({ kind: 'line', text: clean });
+      }
+    }
+  }
+  flushTable();
+
+  return blocks;
 }
 
 function wrapTextLines(
@@ -123,10 +381,19 @@ export async function exportWriterSessionToPdf(
   const paraGapPx = Math.round(((fmt.paragraphSpacingAfterPt || 6) + 4) * SCALE * 0.85);
   const firstLineIndentPx = fmt.firstLineIndent ? Math.round(36 * SCALE) : 0;
 
-  const totalWords = session.outline.reduce((sum, sec) => {
-    const w = sec.content.trim() ? sec.content.trim().split(/\s+/).length : 0;
-    return sum + w;
-  }, 0);
+  const isFullPaperMode =
+    session.viewMode === 'full_paper' &&
+    Boolean(session.fullPaperOverride?.trim());
+
+  const totalWords = isFullPaperMode
+    ? (session.fullPaperOverride || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length
+    : session.outline.reduce((sum, sec) => {
+        const w = sec.content.trim() ? sec.content.trim().split(/\s+/).length : 0;
+        return sum + w;
+      }, 0);
 
   const pageCanvases: HTMLCanvasElement[] = [];
 
@@ -308,18 +575,115 @@ export async function exportWriterSessionToPdf(
 
   let pdfFigureCounter = 0;
 
-  for (const sec of session.outline) {
-    const cleanSecTitle = stripMarkdown(sec.title);
-    const isRefSec =
-      /^(references|bibliography|works cited|tài liệu tham khảo|danh mục tài liệu tham khảo)/i.test(
-        cleanSecTitle.replace(/^\d+(\.\d+)*\.?\s*/, '').trim()
-      );
+  const drawPdfTable = (table: ParsedMarkdownTable) => {
+    const colCount = Math.max(1, table.headers.length);
+    const tableFontPx = Math.max(18, Math.round(baseFontPx * 0.88));
+    const cellLineH = Math.round(tableFontPx * 1.35);
+    const cellPadX = Math.round(8 * SCALE);
+    const cellPadY = Math.round(6 * SCALE);
 
-    // Heading
+    // Compute balanced column widths based on max natural word/string lengths
+    current.ctx.font = `700 ${tableFontPx}px ${fontStack}`;
+    const colWeights = Array.from({ length: colCount }, (_, cIdx) => {
+      const allCells = [
+        stripMarkdown(table.headers[cIdx] || ''),
+        ...table.rows.map((r) => stripMarkdown(r[cIdx] || '')),
+      ];
+      const maxLen = Math.max(8, ...allCells.map((txt) => Math.min(48, txt.length)));
+      return Math.sqrt(maxLen);
+    });
+    const totalWeight = colWeights.reduce((a, b) => a + b, 0) || colCount;
+    const minColW = Math.min(Math.round(70 * SCALE), Math.floor(contentW / colCount));
+    const rawWidths = colWeights.map((w) =>
+      Math.max(minColW, Math.floor((w / totalWeight) * contentW))
+    );
+    const widthSum = rawWidths.reduce((a, b) => a + b, 0);
+    const colWidths = rawWidths.map((w, idx) =>
+      idx === colCount - 1
+        ? Math.max(
+            40,
+            contentW -
+              rawWidths
+                .slice(0, -1)
+                .reduce((a, b) => a + Math.round((b / widthSum) * contentW), 0)
+          )
+        : Math.round((w / widthSum) * contentW)
+    );
+
+    const layoutRow = (cells: string[], bold: boolean) => {
+      current.ctx.font = `${bold ? '700' : '400'} ${tableFontPx}px ${fontStack}`;
+      const wrappedCells = cells.map((cell, cIdx) => {
+        const clean = stripMarkdown(cell);
+        const availW = Math.max(24, colWidths[cIdx] - cellPadX * 2);
+        return clean ? wrapTextLines(current.ctx, clean, availW) : [];
+      });
+      const maxLines = Math.max(1, ...wrappedCells.map((lines) => lines.length));
+      const height = maxLines * cellLineH + cellPadY * 2;
+      return { wrappedCells, height };
+    };
+
+    const drawRow = (cells: string[], isHeader: boolean, rowIdx: number) => {
+      const { wrappedCells, height } = layoutRow(cells, isHeader);
+      if (cursorY + height > bottomLimitY && cursorY > topY) {
+        commitBodyPage();
+        if (!isHeader) {
+          // Repeat table header on continued page
+          drawRow(table.headers, true, -1);
+        }
+      }
+
+      const bg = isHeader
+        ? '#F1F5F9'
+        : rowIdx % 2 === 1
+        ? '#F8FAFC'
+        : '#FFFFFF';
+
+      let cellX = marginPx;
+      for (let cIdx = 0; cIdx < colCount; cIdx++) {
+        const cw = colWidths[cIdx];
+        current.ctx.fillStyle = bg;
+        current.ctx.fillRect(cellX, cursorY, cw, height);
+
+        current.ctx.strokeStyle = isHeader ? '#94A3B8' : '#CBD5E1';
+        current.ctx.lineWidth = 1;
+        current.ctx.strokeRect(cellX, cursorY, cw, height);
+
+        current.ctx.fillStyle = '#0F172A';
+        current.ctx.font = `${isHeader ? '700' : '400'} ${tableFontPx}px ${fontStack}`;
+        const align = table.alignments[cIdx] || 'left';
+        current.ctx.textAlign = align;
+
+        const lines = wrappedCells[cIdx];
+        let lineY = cursorY + cellPadY;
+        for (const ln of lines) {
+          const textX =
+            align === 'center'
+              ? cellX + cw / 2
+              : align === 'right'
+              ? cellX + cw - cellPadX
+              : cellX + cellPadX;
+          current.ctx.fillText(ln, textX, lineY);
+          lineY += cellLineH;
+        }
+        cellX += cw;
+      }
+      current.ctx.textAlign = 'left';
+      cursorY += height;
+    };
+
+    cursorY += Math.round(4 * SCALE);
+    drawRow(table.headers, true, -1);
+    for (let rIdx = 0; rIdx < table.rows.length; rIdx++) {
+      drawRow(table.rows[rIdx], false, rIdx);
+    }
+    cursorY += paraGapPx;
+  };
+
+  const drawHeading = (title: string, level: 1 | 2 | 3) => {
     const headingFontPx =
-      sec.headingLevel === 'h1'
+      level === 1
         ? Math.round(baseFontPx * 1.25)
-        : sec.headingLevel === 'h2'
+        : level === 2
         ? Math.round(baseFontPx * 1.12)
         : baseFontPx;
     const headingLineH = Math.round(headingFontPx * 1.35);
@@ -328,7 +692,7 @@ export async function exportWriterSessionToPdf(
     current.ctx.fillStyle = '#0F172A';
     current.ctx.textAlign = 'left';
 
-    const hLines = wrapTextLines(current.ctx, cleanSecTitle, contentW);
+    const hLines = wrapTextLines(current.ctx, title, contentW);
     ensureSpace(hLines.length * headingLineH + lineHeightPx * 2);
 
     // Re-apply font & color after potential page break in ensureSpace
@@ -337,35 +701,49 @@ export async function exportWriterSessionToPdf(
     current.ctx.textAlign = 'left';
 
     tocEntries.push({
-      title: cleanSecTitle,
-      level: sec.headingLevel === 'h1' ? 1 : 2,
+      title,
+      level: level === 1 ? 1 : 2,
       bodyPageIndex: bodyCanvases.length,
     });
 
     if (cursorY > topY) {
-      cursorY += Math.round(10 * SCALE);
+      cursorY += Math.round((level === 1 ? 10 : 6) * SCALE);
     }
     for (const hl of hLines) {
       current.ctx.fillText(hl, marginPx, cursorY);
       cursorY += headingLineH;
     }
-    cursorY += Math.round(6 * SCALE);
+    cursorY += Math.round((level === 1 ? 6 : 4) * SCALE);
+  };
 
-    // Body paragraphs
-    const cleanBody = stripDuplicateLeadingHeading(sec.content || '', sec.title || '');
-    const rawParas = cleanBody
-      .split(/\r?\n+/)
-      .map((l) => stripMarkdown(l))
-      .filter(Boolean);
+  const renderBodyBlocks = async (
+    bodyBlocks: PdfContentBlock[],
+    initialIsRefSec: boolean,
+    allowDynamicRefSection: boolean
+  ) => {
+    let activeRefSec = initialIsRefSec;
 
-    for (const para of rawParas) {
+    for (const block of bodyBlocks) {
+      if (block.kind === 'table') {
+        drawPdfTable(block.table);
+        continue;
+      }
+
+      const para = block.text;
       const figTag = parseFigureMarkerTag(para);
       if (figTag) {
         const matchedImg = findSessionImageByTag(session.contextImages, figTag);
         if (matchedImg) {
+          pdfFigureCounter += 1;
+          const figPrefix =
+            session.writingLanguage === 'Vietnamese'
+              ? `Hình ${pdfFigureCounter}.`
+              : `Figure ${pdfFigureCounter}.`;
+          const captionStr = `${figPrefix} ${matchedImg.caption || matchedImg.name}`;
+          const captionFontPx = Math.max(18, Math.round(baseFontPx * 0.9));
+
           try {
             const loaded = await loadHtmlImage(matchedImg.dataUrl);
-            pdfFigureCounter += 1;
             const maxDrawW = Math.round(contentW * 0.88);
             const maxDrawH = Math.round(330 * SCALE);
             const natW = Math.max(1, loaded.naturalWidth || matchedImg.width || 800);
@@ -373,7 +751,6 @@ export async function exportWriterSessionToPdf(
             const ratio = Math.min(maxDrawW / natW, maxDrawH / natH, 1);
             const drawW = Math.round(natW * ratio);
             const drawH = Math.round(natH * ratio);
-            const captionFontPx = Math.max(18, Math.round(baseFontPx * 0.9));
             const captionBlockH = Math.round(34 * SCALE);
 
             ensureSpace(drawH + captionBlockH + Math.round(16 * SCALE));
@@ -384,60 +761,51 @@ export async function exportWriterSessionToPdf(
             current.ctx.lineWidth = 1;
             current.ctx.strokeRect(drawX, cursorY, drawW, drawH);
             cursorY += drawH + Math.round(16 * SCALE);
-
-            const figPrefix =
-              session.writingLanguage === 'Vietnamese'
-                ? `Hình ${pdfFigureCounter}.`
-                : `Figure ${pdfFigureCounter}.`;
-            const captionStr = `${figPrefix} ${matchedImg.caption || matchedImg.name}`;
-            current.ctx.font = `italic ${captionFontPx}px ${fontStack}`;
-            current.ctx.fillStyle = '#334155';
-            current.ctx.textAlign = 'center';
-            const capLines = wrapTextLines(current.ctx, captionStr, contentW);
-            for (const cl of capLines) {
-              current.ctx.fillText(cl, CANVAS_W / 2, cursorY);
-              cursorY += Math.round(captionFontPx * 1.35);
-            }
-            current.ctx.textAlign = 'left';
-            cursorY += paraGapPx;
-            continue;
           } catch {
-            // fall through if image fails to load
+            ensureSpace(Math.round(40 * SCALE));
+            cursorY += Math.round(6 * SCALE);
           }
+
+          current.ctx.font = `italic ${captionFontPx}px ${fontStack}`;
+          current.ctx.fillStyle = '#334155';
+          current.ctx.textAlign = 'center';
+          const capLines = wrapTextLines(current.ctx, captionStr, contentW);
+          for (const cl of capLines) {
+            current.ctx.fillText(cl, CANVAS_W / 2, cursorY);
+            cursorY += Math.round(captionFontPx * 1.35);
+          }
+          current.ctx.textAlign = 'left';
+          cursorY += paraGapPx;
+          continue;
         }
       }
 
-      const isSubHeading =
-        !isRefSec &&
-        /^\d+\.\d+(?:\.\d+)?\.?\s+\S/.test(para) &&
-        para.length <= 130;
-
-      if (isSubHeading) {
-        const subFontPx = Math.round(baseFontPx * 1.08);
-        const subLineH = Math.round(subFontPx * 1.35);
-        current.ctx.font = `700 ${subFontPx}px ${fontStack}`;
-        current.ctx.fillStyle = '#0F172A';
-        current.ctx.textAlign = 'left';
-        const subLines = wrapTextLines(current.ctx, para, contentW);
-        ensureSpace(subLines.length * subLineH + lineHeightPx);
-
-        // Re-apply font & color after potential page break
-        current.ctx.font = `700 ${subFontPx}px ${fontStack}`;
-        current.ctx.fillStyle = '#0F172A';
-        current.ctx.textAlign = 'left';
-
-        tocEntries.push({
-          title: para,
-          level: 2,
-          bodyPageIndex: bodyCanvases.length,
-        });
-
-        cursorY += Math.round(6 * SCALE);
-        for (const sl of subLines) {
-          current.ctx.fillText(sl, marginPx, cursorY);
-          cursorY += subLineH;
+      if (block.headingLevel) {
+        if (allowDynamicRefSection) {
+          if (isReferencesSectionTitle(para)) {
+            activeRefSec = true;
+          } else if (block.headingLevel === 1) {
+            activeRefSec = false;
+          }
         }
-        cursorY += Math.round(4 * SCALE);
+        drawHeading(para, block.headingLevel);
+        continue;
+      }
+
+      if (
+        allowDynamicRefSection &&
+        para.length <= 65 &&
+        para.split(/\s+/).filter(Boolean).length <= 6 &&
+        !/[.,;?!]$/.test(para) &&
+        isReferencesSectionTitle(para)
+      ) {
+        activeRefSec = true;
+        drawHeading(para, 1);
+        continue;
+      }
+
+      if (isImplicitNumericSubHeading(para, activeRefSec)) {
+        drawHeading(para, 2);
         continue;
       }
 
@@ -445,12 +813,12 @@ export async function exportWriterSessionToPdf(
       current.ctx.fillStyle = '#0F172A';
       current.ctx.textAlign = 'left';
 
-      const hangIndent = isRefSec ? Math.round(32 * SCALE) : 0;
-      const indent0 = isRefSec ? 0 : firstLineIndentPx;
+      const hangIndent = activeRefSec ? Math.round(32 * SCALE) : 0;
+      const indent0 = activeRefSec ? 0 : firstLineIndentPx;
       const pLines = wrapTextLines(
         current.ctx,
         para,
-        isRefSec ? contentW - hangIndent : contentW,
+        activeRefSec ? contentW - hangIndent : contentW,
         indent0
       );
 
@@ -462,11 +830,11 @@ export async function exportWriterSessionToPdf(
         current.ctx.textAlign = 'left';
         const line = pLines[li];
         const x =
-          marginPx + (li === 0 ? indent0 : isRefSec ? hangIndent : 0);
+          marginPx + (li === 0 ? indent0 : activeRefSec ? hangIndent : 0);
         const availW =
-          contentW - (li === 0 ? indent0 : isRefSec ? hangIndent : 0);
+          contentW - (li === 0 ? indent0 : activeRefSec ? hangIndent : 0);
 
-        if (!isRefSec && fmt.textAlign === 'justify') {
+        if (!activeRefSec && fmt.textAlign === 'justify') {
           drawJustifiedLine(
             current.ctx,
             line,
@@ -481,6 +849,27 @@ export async function exportWriterSessionToPdf(
         cursorY += lineHeightPx;
       }
       cursorY += paraGapPx;
+    }
+  };
+
+  if (isFullPaperMode) {
+    const fullBlocks = parseBodyBlocksForPdf(session.fullPaperOverride || '');
+    await renderBodyBlocks(fullBlocks, false, true);
+  } else {
+    for (const sec of session.outline) {
+      const cleanSecTitle = stripMarkdown(sec.title);
+      const isRefSec = isReferencesSectionTitle(cleanSecTitle);
+      const secLevel: 1 | 2 | 3 =
+        sec.headingLevel === 'h1' ? 1 : sec.headingLevel === 'h2' ? 2 : 3;
+
+      drawHeading(cleanSecTitle, secLevel);
+
+      const cleanBody = stripDuplicateLeadingHeading(
+        sec.content || '',
+        sec.title || ''
+      );
+      const bodyBlocks = parseBodyBlocksForPdf(cleanBody);
+      await renderBodyBlocks(bodyBlocks, isRefSec, false);
     }
   }
 

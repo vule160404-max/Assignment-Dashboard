@@ -140,7 +140,12 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     };
   }
 
-  if (portalParam === 'client') {
+  if (
+    portalParam === 'client' ||
+    tabParam === 'order' ||
+    tabParam === 'checker' ||
+    tabParam === 'lookup'
+  ) {
     const clientTab: ClientPortalTab =
       tabParam === 'order' || tabParam === 'checker' || tabParam === 'lookup'
         ? tabParam
@@ -163,10 +168,11 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
   };
 }
 
-export function buildClientTabPath(tab: ClientPortalTab, _orderCode?: string): string {
+export function buildClientTabPath(tab: ClientPortalTab, orderCode?: string): string {
   if (tab === 'order') return '/dat-bai';
   if (tab === 'checker') return '/check-ai';
-  return '/tra-cuu';
+  const trimmed = orderCode ? orderCode.trim() : '';
+  return trimmed ? `/tra-cuu?code=${encodeURIComponent(trimmed)}` : '/tra-cuu';
 }
 
 export function buildAdminTabPath(tab?: AdminTabKey | null): string {

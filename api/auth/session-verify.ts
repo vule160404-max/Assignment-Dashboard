@@ -1,37 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-
-const ADMIN_EMAIL = (
-  process.env.ADMIN_OWNER_EMAIL || 'vule160404@gmail.com'
-)
-  .trim()
-  .toLowerCase();
-const REMOVED_LEGACY_EMAIL = 'cycloneielts@gmail.com';
-
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
-
-function decodeJwtPayload(token: string): {
-  sub?: string;
-  email?: string;
-  email_verified?: boolean;
-} | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const json = Buffer.from(padded, 'base64').toString('utf8');
-    return JSON.parse(json) as {
-      sub?: string;
-      email?: string;
-      email_verified?: boolean;
-    };
-  } catch {
-    return null;
-  }
-}
+import {
+  sendJson,
+  verifyTeamBearerToken,
+} from '../../server/serverAuthAndStorage.js';
 
 export default async function handler(
   req: IncomingMessage,
@@ -43,43 +14,38 @@ export default async function handler(
     return;
   }
 
-  const authHeader = req.headers?.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    sendJson(res, 200, {
-      ok: true,
+  if (req.method && req.method !== 'POST' && req.method !== 'GET') {
+    sendJson(res, 405, {
+      ok: false,
       authorized: false,
-      isAdmin: false,
-      isOwner: false,
-      isRemovedLegacy: false,
+      error: 'Method Not Allowed.',
     });
     return;
   }
 
-  const token = authHeader.slice(7).trim();
-  const payload = decodeJwtPayload(token);
-  const email = (payload?.email || '').trim().toLowerCase();
-
-  if (email === REMOVED_LEGACY_EMAIL) {
-    sendJson(res, 200, {
-      ok: true,
+  const auth = await verifyTeamBearerToken(req.headers?.authorization);
+  if (!auth.ok) {
+    sendJson(res, auth.status, {
+      ok: false,
       authorized: false,
       isAdmin: false,
       isOwner: false,
-      isRemovedLegacy: true,
+      isRevoked: Boolean(auth.isRemovedLegacy),
+      isRemovedLegacy: Boolean(auth.isRemovedLegacy),
+      error: auth.error,
     });
     return;
   }
-
-  const isOwner = Boolean(
-    email && payload?.email_verified && email === ADMIN_EMAIL
-  );
 
   sendJson(res, 200, {
     ok: true,
-    authorized: isOwner,
-    isAdmin: isOwner,
-    isOwner,
+    authorized: true,
+    uid: auth.uid,
+    email: auth.email,
+    role: auth.role,
+    isAdmin: auth.isAdmin,
+    isOwner: auth.role === 'owner',
+    isRevoked: false,
     isRemovedLegacy: false,
-    uid: payload?.sub,
   });
 }

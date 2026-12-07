@@ -1,10 +1,9 @@
-import {
-  analyzeDocumentIntegrity,
-  type AnalyzedSentence,
-  type DetectedAiPhrase,
-  type IntegrityAnalysisReport,
-  type IntegrityCheckOptions,
-  type MatchedSourceItem,
+import type {
+  AnalyzedSentence,
+  DetectedAiPhrase,
+  IntegrityAnalysisReport,
+  IntegrityCheckOptions,
+  MatchedSourceItem,
 } from '../../server/integrityAnalyzer';
 import { getSafeExternalUrl } from './utils';
 
@@ -24,6 +23,22 @@ Digital financial literacy is not merely technical familiarity; it encompasses r
 
 References
 Demirgüç-Kunt, A., Klapper, L., Singer, D., & Ansar, S. (2022). The Global Findex Database 2021: Financial inclusion, digital payments, and resilience in the age of COVID-19. World Bank Group.`;
+
+async function runOfflineIntegrityFallback(params: {
+  text: string;
+  title?: string;
+  excludeReferences?: boolean;
+  excludeQuotes?: boolean;
+}): Promise<IntegrityAnalysisReport> {
+  const { analyzeDocumentIntegrity } = await import(
+    '../../server/integrityAnalyzer'
+  );
+  return await analyzeDocumentIntegrity(params.text, {
+    title: params.title,
+    excludeReferences: params.excludeReferences,
+    excludeQuotes: params.excludeQuotes,
+  });
+}
 
 export async function runIntegrityCheck(params: {
   text: string;
@@ -52,11 +67,7 @@ export async function runIntegrityCheck(params: {
 
     // If serverless endpoint fails (e.g. 500/502/504/404), execute directly in browser via CORS-enabled scholarly APIs
     if (resp.status >= 500 || resp.status === 404 || !parsed) {
-      return await analyzeDocumentIntegrity(params.text, {
-        title: params.title,
-        excludeReferences: params.excludeReferences,
-        excludeQuotes: params.excludeQuotes,
-      });
+      return await runOfflineIntegrityFallback(params);
     }
 
     throw new Error(
@@ -64,11 +75,7 @@ export async function runIntegrityCheck(params: {
     );
   } catch (err) {
     if (err instanceof TypeError) {
-      return await analyzeDocumentIntegrity(params.text, {
-        title: params.title,
-        excludeReferences: params.excludeReferences,
-        excludeQuotes: params.excludeQuotes,
-      });
+      return await runOfflineIntegrityFallback(params);
     }
     throw err;
   }

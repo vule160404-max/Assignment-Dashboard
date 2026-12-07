@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, Clock, FileText, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, FileText, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { OrderPrefillData } from '../../lib/sampleSeo';
 import { ClientOrderFormView } from './ClientOrderFormView';
 
@@ -21,12 +21,31 @@ export function QuickOrderModal({
   onGoToLookup,
   onToast,
 }: QuickOrderModalProps) {
+  const [isFormDirty, setIsFormDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const requestClose = useCallback(() => {
+    if (isFormDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  }, [isFormDirty, onClose]);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsFormDirty(false);
+      setConfirmDiscardOpen(false);
+      return;
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (confirmDiscardOpen) {
+          setConfirmDiscardOpen(false);
+        } else {
+          requestClose();
+        }
       }
     };
     const prevOverflow = document.body.style.overflow;
@@ -37,7 +56,7 @@ export function QuickOrderModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, confirmDiscardOpen, requestClose]);
 
   if (!isOpen || typeof document === 'undefined') {
     return null;
@@ -48,12 +67,12 @@ export function QuickOrderModal({
       role="dialog"
       aria-modal="true"
       aria-label="Phiếu đăng ký đặt bài nhanh"
-      onClick={onClose}
+      onClick={requestClose}
       className="fixed inset-0 z-[110] bg-[#071A42]/60 backdrop-blur-[3px] flex items-center justify-center p-3 sm:p-5"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[92vh] bg-white rounded-3xl border border-slate-200/90 shadow-[0_24px_70px_rgba(7,26,66,0.35)] overflow-hidden flex flex-col"
+        className="relative w-full max-w-3xl max-h-[92vh] bg-white rounded-3xl border border-slate-200/90 shadow-[0_24px_70px_rgba(7,26,66,0.35)] overflow-hidden flex flex-col"
       >
         {/* Crisp Compact Navy Modal Header with 1-Click Close */}
         <div className="px-5 py-4 sm:px-6 bg-gradient-to-r from-[#071A42] via-[#0B2559] to-[#12489B] text-white flex items-start justify-between gap-4 shrink-0">
@@ -93,7 +112,7 @@ export function QuickOrderModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Đóng cửa sổ đặt bài"
             title="Đóng (ESC) · quay lại ngay trang đang xem"
             className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold shrink-0 transition-colors"
@@ -109,14 +128,66 @@ export function QuickOrderModal({
             compactModal
             defaultServiceType={defaultServiceType}
             orderPrefill={orderPrefill}
+            onDirtyChange={setIsFormDirty}
             onGoToLookup={() => {
+              setIsFormDirty(false);
+              setConfirmDiscardOpen(false);
               onClose();
               onGoToLookup();
             }}
-            onClose={onClose}
+            onClose={() => {
+              setIsFormDirty(false);
+              setConfirmDiscardOpen(false);
+              onClose();
+            }}
             onToast={onToast}
           />
         </div>
+
+        {confirmDiscardOpen && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Xác nhận đóng biểu mẫu"
+            className="absolute inset-0 z-20 bg-slate-950/45 backdrop-blur-[1.5px] flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-sm bg-white rounded-2xl border border-zinc-200 p-5 shadow-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4.5 h-4.5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Đóng phiếu đăng ký?
+                  </h3>
+                  <p className="text-xs text-zinc-600 leading-relaxed">
+                    Bạn đang nhập dở thông tin hoặc đã tải tệp đề bài lên. Nếu đóng ngay bây giờ, dữ liệu vừa nhập sẽ không được lưu.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDiscardOpen(false)}
+                  className="btn-press px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-xs font-semibold text-slate-800 transition-colors"
+                >
+                  Tiếp tục nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFormDirty(false);
+                    setConfirmDiscardOpen(false);
+                    onClose();
+                  }}
+                  className="btn-press px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white transition-colors"
+                >
+                  Đóng &amp; bỏ dữ liệu
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

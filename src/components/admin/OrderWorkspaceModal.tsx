@@ -171,6 +171,7 @@ export function OrderWorkspaceModal({
       setConfirmDelete(false);
       setPendingDeleteUrls([]);
       setUnsavedUploadedUrls([]);
+      setRevReplies({});
       return;
     }
 
@@ -188,6 +189,13 @@ export function OrderWorkspaceModal({
     setConfirmDelete(false);
     setPendingDeleteUrls([]);
     setUnsavedUploadedUrls([]);
+    setAttAllowClearPreview(false);
+    setAttCategory('final');
+    setAttLocked(true);
+    setAttPreviewPages(2);
+    setAttTurnitinScorePage(1);
+    setExternalUrl('');
+    setExternalName('');
 
     if (editingOrder) {
       setOrderCode(editingOrder.orderCode);
@@ -321,6 +329,12 @@ export function OrderWorkspaceModal({
     return () => unsub();
   }, [isOpen, editingOrder]);
 
+  useEffect(() => {
+    if (attCategory === 'turnitin') {
+      setAttLocked(true);
+    }
+  }, [attCategory]);
+
   const handleCloseModal = useCallback(async () => {
     if (unsavedUploadedUrls.length > 0) {
       await Promise.allSettled(unsavedUploadedUrls.map((u) => deleteServerFile(u)));
@@ -354,12 +368,18 @@ export function OrderWorkspaceModal({
     }
     setUploadingFile(true);
     try {
+      const effectiveAttLocked = attCategory === 'turnitin' ? true : attLocked;
       const shouldLock =
-        (attCategory === 'draft' || attCategory === 'final') && attLocked;
+        (attCategory === 'draft' ||
+          attCategory === 'final' ||
+          attCategory === 'turnitin') &&
+        effectiveAttLocked;
       const previewPages =
-        shouldLock && !(attAllowClearPreview && !isStaffMode)
-          ? Math.max(1, attPreviewPages)
-          : 999;
+        attCategory === 'turnitin'
+          ? 3
+          : shouldLock && !(attAllowClearPreview && !isStaffMode)
+            ? Math.max(1, attPreviewPages)
+            : 999;
       const scorePage =
         attCategory === 'turnitin' ? Math.max(1, attTurnitinScorePage) : undefined;
       const uploaded = await uploadFileToServer(file, {
@@ -410,8 +430,12 @@ export function OrderWorkspaceModal({
       onToast(`Tối đa ${FIELD_LIMITS.attachmentsMax} tệp cho mỗi đơn.`);
       return;
     }
+    const effectiveAttLocked = attCategory === 'turnitin' ? true : attLocked;
     const shouldLock =
-      (attCategory === 'draft' || attCategory === 'final') && attLocked;
+      (attCategory === 'draft' ||
+        attCategory === 'final' ||
+        attCategory === 'turnitin') &&
+      effectiveAttLocked;
     const item: AttachmentItem = {
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: externalName.trim() || safeUrl,
@@ -422,9 +446,11 @@ export function OrderWorkspaceModal({
       sizeBytes: 0,
       isPaymentLocked: shouldLock,
       previewMaxPages:
-        shouldLock && !(attAllowClearPreview && !isStaffMode)
-          ? Math.max(1, attPreviewPages)
-          : 999,
+        attCategory === 'turnitin'
+          ? 3
+          : shouldLock && !(attAllowClearPreview && !isStaffMode)
+            ? Math.max(1, attPreviewPages)
+            : 999,
       ...(attCategory === 'turnitin'
         ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
         : {}),
@@ -489,12 +515,29 @@ export function OrderWorkspaceModal({
       return;
     }
 
+    const hasUnsentRevisionReply = revisions.some((rev) => {
+      if (rev.status === 'resolved') return false;
+      const draftReply = (revReplies[rev.id] || '').trim();
+      const savedReply = (rev.adminReply || '').trim();
+      return draftReply.length > 0 && draftReply !== savedReply;
+    });
+    if (
+      hasUnsentRevisionReply &&
+      !window.confirm(
+        'Bạn có nội dung phản hồi yêu cầu sửa bài chưa bấm Gửi. Vẫn lưu và đóng?'
+      )
+    ) {
+      return;
+    }
+
     setSaving(true);
     try {
       let resolvedClientId = clientId;
       let resolvedClientName =
-        editingOrder?.clientDisplayName ||
         clients.find((c) => c.id === clientId)?.displayName ||
+        (clientId === editingOrder?.clientId || !clientId
+          ? editingOrder?.clientDisplayName
+          : '') ||
         '';
 
       if (!isStaffMode) {
@@ -625,10 +668,12 @@ export function OrderWorkspaceModal({
 
   const handleCopyZaloTemplate = async (template: ZaloTemplateType) => {
     const resolvedClientDisplay =
-      editingOrder?.clientDisplayName ||
       (showNewClientInline
         ? newClientName.trim()
-        : clients.find((c) => c.id === clientId)?.displayName || '') ||
+        : clients.find((c) => c.id === clientId)?.displayName) ||
+      (clientId === editingOrder?.clientId || !clientId
+        ? editingOrder?.clientDisplayName
+        : '') ||
       'bạn';
     const deadlineMs = new Date(deadlineLocal).getTime();
     const message = buildClientZaloMessage(
@@ -858,37 +903,47 @@ export function OrderWorkspaceModal({
                 </div>
 
                 {/* Staff Assignee Selector (Admin Only) */}
-                {!isStaffMode && (
-                  <div className="border border-zinc-200 rounded-xl p-4 space-y-2 bg-white">
-                    <label className="block text-xs font-semibold text-slate-900">
-                      Nhân sự phụ trách đơn này
-                    </label>
-                    <select
-                      value={assignedStaffUid}
-                      onChange={(e) => {
-                        const uid = e.target.value;
-                        const matched = teamMembers.find((m) => m.uid === uid);
-                        setAssignedStaffUid(uid);
-                        setAssignedStaffName(matched ? matched.displayName : '');
-                      }}
-                      className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                    >
-                      <option value="">-- Chưa phân công (Admin tự xử lý) --</option>
-                      {teamMembers
-                        .filter(
-                          (m) =>
-                            m.status === 'active' &&
-                            (m.role === 'staff' || m.role === 'admin' || m.role === 'owner')
-                        )
-                        .map((m) => (
+                {!isStaffMode && (() => {
+                  const activeStaffMembers = teamMembers.filter(
+                    (m) =>
+                      m.status === 'active' &&
+                      (m.role === 'staff' || m.role === 'admin' || m.role === 'owner')
+                  );
+                  const assignedStaffMissingFromActive =
+                    Boolean(assignedStaffUid) &&
+                    !activeStaffMembers.some((m) => m.uid === assignedStaffUid);
+
+                  return (
+                    <div className="border border-zinc-200 rounded-xl p-4 space-y-2 bg-white">
+                      <label className="block text-xs font-semibold text-slate-900">
+                        Nhân sự phụ trách đơn này
+                      </label>
+                      <select
+                        value={assignedStaffUid}
+                        onChange={(e) => {
+                          const uid = e.target.value;
+                          const matched = teamMembers.find((m) => m.uid === uid);
+                          setAssignedStaffUid(uid);
+                          setAssignedStaffName(matched ? matched.displayName : '');
+                        }}
+                        className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                      >
+                        <option value="">-- Chưa phân công (Admin tự xử lý) --</option>
+                        {assignedStaffMissingFromActive && (
+                          <option value={assignedStaffUid}>
+                            {assignedStaffName || 'CTV ngừng HĐ'} (Ngừng HĐ)
+                          </option>
+                        )}
+                        {activeStaffMembers.map((m) => (
                           <option key={m.uid} value={m.uid}>
                             {m.displayName} ({m.role === 'staff' ? 'Nhân sự' : 'Admin'})
                             {m.specialty ? ` · ${m.specialty}` : ''}
                           </option>
                         ))}
-                    </select>
-                  </div>
-                )}
+                      </select>
+                    </div>
+                  );
+                })()}
 
                 {/* Client Selection or Inline New Client */}
                 {!isStaffMode ? (

@@ -38,8 +38,6 @@ import {
 } from './services/firestoreService';
 import { UserProfile } from './types/domain';
 
-const PORTAL_MODE_STORAGE_KEY = 'assigntrack_portal_mode_v1';
-
 function resolveInitialPortalState(): {
   mode: PortalMode;
   rolePage: 'home' | 'samples';
@@ -48,37 +46,25 @@ function resolveInitialPortalState(): {
 } {
   const parsed = parseAppRoute(window.location);
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
-  const hasExplicitRoute =
-    pathname !== '/' || window.location.search.length > 0;
+  const params = new URLSearchParams(window.location.search);
+  const hasExplicitPortalQuery =
+    params.has('code') || params.has('tab') || params.has('portal');
 
-  if (hasExplicitRoute) {
+  // Bare '/' without explicit portal/code/tab params must always land on the public homepage
+  if (pathname === '/' && !hasExplicitPortalQuery && parsed.rolePage === 'home') {
     return {
-      mode: parsed.mode,
-      rolePage: parsed.rolePage,
-      clientTab: parsed.clientTab,
-      orderCode: parsed.orderCode,
+      mode: 'select',
+      rolePage: 'home',
+      clientTab: 'lookup',
+      orderCode: '',
     };
   }
 
-  try {
-    const saved = localStorage.getItem(PORTAL_MODE_STORAGE_KEY);
-    if (saved === 'admin' || saved === 'client') {
-      return {
-        mode: saved,
-        rolePage: 'home',
-        clientTab: 'lookup',
-        orderCode: '',
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-
   return {
-    mode: 'select',
-    rolePage: 'home',
-    clientTab: 'lookup',
-    orderCode: '',
+    mode: parsed.mode,
+    rolePage: parsed.rolePage,
+    clientTab: parsed.clientTab,
+    orderCode: parsed.orderCode,
   };
 }
 
@@ -236,11 +222,6 @@ export default function App() {
       nextMode: PortalMode,
       extraParams?: { tab?: ClientPortalTab; code?: string; page?: 'home' | 'samples' }
     ) => {
-      try {
-        localStorage.setItem(PORTAL_MODE_STORAGE_KEY, nextMode);
-      } catch {
-        // ignore
-      }
       const nextUrl = buildPortalUrl({
         mode: nextMode,
         page: extraParams?.page,

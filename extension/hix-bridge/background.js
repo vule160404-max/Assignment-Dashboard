@@ -6,8 +6,8 @@ const HIX_URL_PATTERNS = [
 ];
 
 const APP_URL_PATTERNS = [
-  'http://localhost:3000/*',
-  'http://127.0.0.1:3000/*',
+  'http://localhost/*',
+  'http://127.0.0.1/*',
   'https://assigntrack.site/*',
   'https://*.assigntrack.site/*',
   'https://*.run.app/*',
@@ -16,6 +16,36 @@ const APP_URL_PATTERNS = [
   'https://*.web.app/*',
   'https://*.firebaseapp.com/*',
 ];
+
+function isAllowedOriginUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'http:' &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      host === 'assigntrack.site' ||
+      host.endsWith('.assigntrack.site') ||
+      host.endsWith('.run.app') ||
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.pages.dev') ||
+      host.endsWith('.web.app') ||
+      host.endsWith('.firebaseapp.com') ||
+      host === 'hixbypass.com' ||
+      host.endsWith('.hixbypass.com') ||
+      host === 'bypass.hix.ai' ||
+      host.endsWith('.hix.ai')
+    );
+  } catch (_err) {
+    return false;
+  }
+}
 
 async function autoInjectExistingTabs() {
   try {
@@ -127,8 +157,13 @@ async function sendToHixTabWithAutoInject(tabId, message) {
   }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+function handleBridgeMessage(message, sender, sendResponse) {
   if (!message || !message.type) {
+    return false;
+  }
+  const senderUrl = sender?.url || sender?.tab?.url || '';
+  if (senderUrl && !isAllowedOriginUrl(senderUrl)) {
+    sendResponse({ ok: false, error: 'Origin không được phép kết nối AssignTrack HIX Bridge.' });
     return false;
   }
 
@@ -288,6 +323,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         : jobId
           ? jobToTabMap.get(jobId)
           : undefined;
+    const isGlobalStop = Boolean(message.globalStop);
 
     (async () => {
       if (typeof requestedTabId === 'number') {
@@ -295,7 +331,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         await chrome.tabs
           .sendMessage(requestedTabId, { type: 'ABORT_CURRENT', jobId: jobId || undefined })
           .catch(() => undefined);
-      } else {
+      } else if (isGlobalStop) {
         const tabs = await queryHixTabsSorted();
         await Promise.all(
           tabs
@@ -315,4 +351,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   return false;
-});
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) =>
+  handleBridgeMessage(message, sender, sendResponse)
+);
+
+if (chrome.runtime.onMessageExternal) {
+  chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) =>
+    handleBridgeMessage(message, sender, sendResponse)
+  );
+}

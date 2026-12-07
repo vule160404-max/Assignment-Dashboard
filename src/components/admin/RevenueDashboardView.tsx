@@ -36,6 +36,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     const staffBuckets = new Map<
       string,
       {
+        staffKey: string;
         staffName: string;
         orderCount: number;
         totalValue: number;
@@ -96,9 +97,14 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       existing.orders += 1;
       monthlyBuckets.set(key, existing);
 
-      if (o.assignedStaffName || payoutAmt > 0) {
+      if (o.assignedStaffUid || o.assignedStaffName || payoutAmt > 0) {
+        const staffKey =
+          o.assignedStaffUid ||
+          (o.assignedStaffName || '').trim().toLowerCase() ||
+          'unassigned';
         const staffName = o.assignedStaffName?.trim() || 'Chưa phân công';
-        const sb = staffBuckets.get(staffName) || {
+        const sb = staffBuckets.get(staffKey) || {
+          staffKey,
           staffName,
           orderCount: 0,
           totalValue: 0,
@@ -106,12 +112,15 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           paidPayout: 0,
           unpaidPayout: 0,
         };
+        if (sb.staffName === 'Chưa phân công' && staffName !== 'Chưa phân công') {
+          sb.staffName = staffName;
+        }
         sb.orderCount += 1;
         sb.totalValue += isCancelled ? realizedPaid : o.totalAmount;
         sb.totalPayout += payoutAmt;
         if (isPayoutPaid) sb.paidPayout += payoutAmt;
         else sb.unpaidPayout += payoutAmt;
-        staffBuckets.set(staffName, sb);
+        staffBuckets.set(staffKey, sb);
       }
 
       if (payoutAmt > 0) {
@@ -119,11 +128,13 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       }
     }
 
-    const totalNonCancelled = completedCount + activeCount;
-    const totalAll = totalNonCancelled + cancelledCount;
+    const resolvedCount = completedCount + cancelledCount;
+    const totalAll = resolvedCount + activeCount;
     const cancelRate = totalAll > 0 ? Math.round((cancelledCount / totalAll) * 100) : 0;
-    const successRate = totalAll > 0 ? Math.round((completedCount / totalAll) * 100) : 0;
-    const netProfit = totalCollected - totalPayoutAllocated;
+    const successRate =
+      resolvedCount > 0 ? Math.round((completedCount / resolvedCount) * 100) : 0;
+    const cashNetProfit = totalCollected - totalPayoutPaid;
+    const projectedNetProfit = totalCollected + totalReceivable - totalPayoutAllocated;
 
     const chartRows = Array.from(monthlyBuckets.entries())
       .sort(([a], [b]) => a.localeCompare(b))
@@ -150,7 +161,10 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       totalPayoutAllocated,
       totalPayoutPaid,
       totalPayoutUnpaid,
-      netProfit,
+      cashNetProfit,
+      projectedNetProfit,
+      activeCount,
+      resolvedCount,
       completedCount,
       cancelledCount,
       cancelRate,
@@ -260,27 +274,35 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
         <div className="p-5">
           <p className="text-xs text-zinc-500">
-            Lợi nhuận ròng · {stats.completedCount} xong · {stats.cancelRate}% hủy
+            Lợi nhuận ròng (Doanh thu đã thu trừ Chi phí CTV đã chi)
           </p>
           <p
             className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${
-              stats.netProfit >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
+              stats.cashNetProfit >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
             }`}
           >
-            {stats.netProfit < 0 ? '-' : ''}
-            {formatVnd(Math.abs(stats.netProfit))}
+            {stats.cashNetProfit < 0 ? '-' : ''}
+            {formatVnd(Math.abs(stats.cashNetProfit))}
+          </p>
+          <p className="text-[11px] text-zinc-500 mt-1 font-mono tabular-nums">
+            Tổng lợi nhuận dự kiến theo hợp đồng:{' '}
+            <span className="font-semibold text-slate-700">
+              {stats.projectedNetProfit < 0 ? '-' : ''}
+              {formatVnd(Math.abs(stats.projectedNetProfit))}
+            </span>{' '}
+            · {stats.completedCount} xong · {stats.activeCount} đang làm · {stats.cancelRate}% hủy
           </p>
         </div>
       </div>
 
       {/* Monthly Bar Breakdown */}
       <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900">
             Biểu đồ thu nhập & lãi ròng theo tháng
           </h3>
           <span className="text-xs text-zinc-500 font-mono tabular-nums">
-            Tỷ lệ hoàn thành: {stats.successRate}%
+            Tỷ lệ hoàn thành: {stats.resolvedCount > 0 ? `${stats.successRate}%` : 'Chưa có đơn chốt'} ({stats.completedCount}/{stats.resolvedCount} đơn chốt · {stats.activeCount} đang làm)
           </span>
         </div>
 
@@ -367,7 +389,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {stats.staffRows.map((row) => (
-                  <tr key={row.staffName} className="hover-row">
+                  <tr key={row.staffKey} className="hover-row">
                     <td className="py-3 px-5 font-medium text-slate-900">
                       {row.staffName}
                     </td>

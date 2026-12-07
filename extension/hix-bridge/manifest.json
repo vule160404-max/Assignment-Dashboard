@@ -9,8 +9,8 @@
     "https://*.hixbypass.com/*",
     "https://bypass.hix.ai/*",
     "https://*.hix.ai/*",
-    "http://localhost:3000/*",
-    "http://127.0.0.1:3000/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
     "https://assigntrack.site/*",
     "https://*.assigntrack.site/*",
     "https://*.run.app/*",
@@ -19,6 +19,19 @@
     "https://*.web.app/*",
     "https://*.firebaseapp.com/*"
   ],
+  "externally_connectable": {
+    "matches": [
+      "http://localhost/*",
+      "http://127.0.0.1/*",
+      "https://assigntrack.site/*",
+      "https://*.assigntrack.site/*",
+      "https://*.run.app/*",
+      "https://*.vercel.app/*",
+      "https://*.pages.dev/*",
+      "https://*.web.app/*",
+      "https://*.firebaseapp.com/*"
+    ]
+  },
   "background": {
     "service_worker": "background.js"
   },
@@ -29,8 +42,8 @@
   "content_scripts": [
     {
       "matches": [
-        "http://localhost:3000/*",
-        "http://127.0.0.1:3000/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
         "https://assigntrack.site/*",
         "https://*.assigntrack.site/*",
         "https://*.run.app/*",

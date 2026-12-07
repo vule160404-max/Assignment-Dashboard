@@ -31,6 +31,7 @@ import { SampleReaderView } from './SampleReaderView';
 
 interface SampleLibraryViewProps {
   isAdmin?: boolean;
+  resetToCatalogNonce?: number;
   onOrderNow: (prefill?: OrderPrefillData) => void;
   onBackHome: () => void;
 }
@@ -60,6 +61,7 @@ function buildPaginationWindow(current: number, total: number): Array<number | '
 
 export function SampleLibraryView({
   isAdmin = false,
+  resetToCatalogNonce = 0,
   onOrderNow,
 }: SampleLibraryViewProps) {
   const [catalog, setCatalog] = useState<SampleCatalogIndex | null>(null);
@@ -97,6 +99,18 @@ export function SampleLibraryView({
   const [attachmentFilter, setAttachmentFilter] = useState<AttachmentFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    if (!resetToCatalogNonce) return;
+    setSelectedSlug(null);
+    setPendingCourseCode(null);
+    setPendingSchoolSlug(null);
+    setSchoolFilter('all');
+    setCurrentPage(1);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/samples') {
+      window.history.pushState({}, '', '/samples');
+    }
+  }, [resetToCatalogNonce]);
 
   useEffect(() => {
     let cancelled = false;
@@ -430,7 +444,7 @@ export function SampleLibraryView({
                   : 'Thư viện Bài mẫu Học thuật'}
               </h1>
               <p className="text-xs sm:text-sm text-[#475874] max-w-[68ch] leading-relaxed">
-                Lưu trữ {items.length || 79} bài luận, báo cáo và phân tích số liệu đạt High Distinction từ{' '}
+                Lưu trữ {items.length || 73} bài luận, báo cáo và phân tích số liệu đạt High Distinction từ{' '}
                 {schools.length || 25} trường Đại học Quốc tế (Úc, Anh, Mỹ, Canada) để đối chiếu cấu trúc Rubric &amp; trích dẫn.
               </p>
             </div>

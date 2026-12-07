@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -36,27 +36,56 @@ export function WriterDeliverModal({
   onClose,
   onToast,
 }: WriterDeliverModalProps) {
-  const [selectedOrderCode, setSelectedOrderCode] = useState<string>(
-    session.linkedOrderCode || orders[0]?.orderCode || ''
-  );
+  const [selectedOrderCode, setSelectedOrderCode] = useState<string>(() => {
+    const matched = session.linkedOrderCode
+      ? orders.find((o) => o.orderCode === session.linkedOrderCode)
+      : undefined;
+    return matched ? matched.orderCode : '';
+  });
   const [deliveryMode, setDeliveryMode] = useState<'final' | 'draft'>('final');
   const [delivering, setDelivering] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const selectedOrder = useMemo(() => {
-    return (
-      orders.find((o) => o.orderCode === selectedOrderCode) ||
-      orders.find((o) => o.orderCode === session.linkedOrderCode) ||
-      orders[0] ||
-      null
-    );
-  }, [orders, selectedOrderCode, session.linkedOrderCode]);
+    if (!selectedOrderCode) return null;
+    return orders.find((o) => o.orderCode === selectedOrderCode) || null;
+  }, [orders, selectedOrderCode]);
 
   const isFullyPaid = selectedOrder?.paymentStatus === 'fully_paid';
   const [isLocked, setIsLocked] = useState<boolean>(!isFullyPaid);
-  const [note, setNote] = useState<string>(
-    'Đã hoàn thành và bàn giao bài hoàn chỉnh cho quý khách.'
+  const [note, setNote] = useState<string>(() =>
+    isFullyPaid
+      ? 'Đã hoàn thành và bàn giao bài hoàn chỉnh cho quý khách.'
+      : 'Đã bàn giao bản hoàn chỉnh. Quý khách vui lòng kiểm tra và hoàn tất thanh toán để tải file đầy đủ.'
   );
+
+  const lastResetKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!isOpen) {
+      lastResetKeyRef.current = '';
+      return;
+    }
+    const linked = session.linkedOrderCode || '';
+    const resetKey = `${session.id}::${linked}`;
+    if (lastResetKeyRef.current === resetKey) return;
+    lastResetKeyRef.current = resetKey;
+
+    const matchedOrd = linked
+      ? orders.find((o) => o.orderCode === linked) || null
+      : null;
+    const ordIsFullyPaid = matchedOrd?.paymentStatus === 'fully_paid';
+
+    setSelectedOrderCode(matchedOrd ? matchedOrd.orderCode : '');
+    setDeliveryMode('final');
+    setErrorMsg('');
+    setIsLocked(!ordIsFullyPaid);
+    setNote(
+      ordIsFullyPaid
+        ? 'Đã hoàn thành và bàn giao bài hoàn chỉnh cho quý khách.'
+        : 'Đã bàn giao bản hoàn chỉnh. Quý khách vui lòng kiểm tra và hoàn tất thanh toán để tải file đầy đủ.'
+    );
+  }, [isOpen, session.id, session.linkedOrderCode, orders]);
 
   // Sync default lock and note when order or delivery mode changes
   const handleSelectOrder = (code: string) => {
@@ -72,16 +101,17 @@ export function WriterDeliverModal({
             : 'Đã bàn giao bản hoàn chỉnh. Quý khách vui lòng kiểm tra và hoàn tất thanh toán để tải file đầy đủ.'
           : 'Đã có bản thảo (Draft). Quý khách vui lòng xem trước và góp ý nếu cần.'
       );
+    } else {
+      setIsLocked(true);
     }
   };
 
   const handleChangeMode = (mode: 'final' | 'draft') => {
     setDeliveryMode(mode);
+    setIsLocked(!isFullyPaid);
     if (mode === 'draft') {
-      setIsLocked(false);
       setNote('Đã có bản thảo (Draft). Quý khách vui lòng xem trước và góp ý nếu cần.');
     } else {
-      setIsLocked(!isFullyPaid);
       setNote(
         isFullyPaid
           ? 'Đã hoàn thành và bàn giao bài hoàn chỉnh cho quý khách.'
@@ -297,6 +327,18 @@ export function WriterDeliverModal({
                 ? 'Khách hàng có thể đọc rõ 3 trang đầu (Bìa + Mục lục + Trang nội dung đầu) và xem hiệu ứng làm mờ các trang sau. Hệ thống sẽ tự động mở khóa toàn bộ khi khách thanh toán 100%.'
                 : 'Khách hàng có thể bấm tải trực tiếp toàn bộ file Word .DOCX về máy ngay trên Portal.'}
             </p>
+            {!isFullyPaid && !isLocked && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2 leading-relaxed">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Cảnh báo công nợ:</strong>{' '}
+                  {selectedOrder
+                    ? `Đơn hàng còn nợ ${formatVnd(debtAmount)}. `
+                    : 'Đơn hàng chưa tất toán 100%. '}
+                  Bỏ chọn khóa tải sẽ cho phép khách tải toàn bộ tệp .DOCX đầy đủ ngay lập tức.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Status Note Textarea */}

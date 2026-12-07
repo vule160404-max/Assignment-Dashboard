@@ -5,7 +5,10 @@ import {
   SectionHeadingLevel,
   WriterSession,
 } from '../components/admin/writer/types';
-import { stripDuplicateLeadingHeading } from './aiWriterClient';
+import {
+  isReferencesSectionTitle,
+  stripDuplicateLeadingHeading,
+} from './aiWriterClient';
 import { countWords, parseDocxFile } from './wordHumanizer';
 import {
   decodeBase64DataUrl,
@@ -13,8 +16,12 @@ import {
   parseFigureMarkerTag,
 } from './writerImageUtils';
 
+const ILLEGAL_XML_1_0_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
 function escapeXml(str: string): string {
-  return str
+  return (str || '')
+    .replace(ILLEGAL_XML_1_0_RE, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -24,6 +31,7 @@ function escapeXml(str: string): string {
 
 export function normalizeCoverTitleSpacing(raw: string): string {
   return (raw || '')
+    .replace(ILLEGAL_XML_1_0_RE, '')
     .trim()
     .replace(/([A-Za-zÀ-ỹ0-9])([“"])(?=[A-Za-zÀ-ỹ0-9])/g, '$1 $2');
 }
@@ -74,9 +82,198 @@ async function extractTextFromPdfFile(file: File): Promise<string> {
   }
 }
 
+const DOCX_WORD_NS =
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+function getXmlLocalName(node: Node): string {
+  const el = node as Element;
+  return el.localName || node.nodeName.replace(/^.*:/, '');
+}
+
+function extractWordParagraphText(pNode: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    const local = getXmlLocalName(el);
+    if (
+      local === 'Fallback' ||
+      local === 'instrText' ||
+      local === 'delText'
+    ) {
+      return;
+    }
+    if (local === 't') {
+      parts.push(el.textContent || '');
+      return;
+    }
+    if (local === 'tab' || local === 'br' || local === 'cr') {
+      parts.push(' ');
+      return;
+    }
+    for (let i = 0; i < el.childNodes.length; i += 1) {
+      walk(el.childNodes[i]);
+    }
+  };
+  walk(pNode);
+  return parts
+    .join('')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractWordTableCellParagraphs(tcNode: Element): string[] {
+  const cellSegments: string[] = [];
+  const collectFromContainer = (container: Element) => {
+    for (let i = 0; i < container.childNodes.length; i += 1) {
+      const child = container.childNodes[i];
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      const local = getXmlLocalName(el);
+      if (local === 'Fallback') continue;
+      if (local === 'p') {
+        const txt = extractWordParagraphText(el);
+        if (txt) cellSegments.push(txt);
+      } else if (local === 'tbl') {
+        const nested = extractWordTableMarkdown(el);
+        if (nested) {
+          cellSegments.push(nested);
+        }
+      } else if (local === 'sdt') {
+        for (let j = 0; j < el.childNodes.length; j += 1) {
+          const sdtChild = el.childNodes[j];
+          if (
+            sdtChild.nodeType === 1 &&
+            getXmlLocalName(sdtChild) === 'sdtContent'
+          ) {
+            collectFromContainer(sdtChild as Element);
+          }
+        }
+      }
+    }
+  };
+  collectFromContainer(tcNode);
+  return cellSegments;
+}
+
+function extractWordTableCellText(tcNode: Element): string {
+  const cellSegments = extractWordTableCellParagraphs(tcNode).map((seg) =>
+    seg.replace(/\n+/g, '; ')
+  );
+  let merged = '';
+  for (const seg of cellSegments) {
+    if (!merged) {
+      merged = seg;
+    } else if (/[.!?:;,)]$/.test(merged)) {
+      merged += ` ${seg}`;
+    } else {
+      merged += `; ${seg}`;
+    }
+  }
+  return merged
+    .replace(/\|/g, '/')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractWordTableMarkdown(tblNode: Element): string {
+  const rowLines: string[] = [];
+  for (let i = 0; i < tblNode.childNodes.length; i += 1) {
+    const trCandidate = tblNode.childNodes[i];
+    if (trCandidate.nodeType !== 1 || getXmlLocalName(trCandidate) !== 'tr') {
+      continue;
+    }
+    const trEl = trCandidate as Element;
+    const tcNodes: Element[] = [];
+    for (let j = 0; j < trEl.childNodes.length; j += 1) {
+      const tcCandidate = trEl.childNodes[j];
+      if (tcCandidate.nodeType !== 1 || getXmlLocalName(tcCandidate) !== 'tc') {
+        continue;
+      }
+      tcNodes.push(tcCandidate as Element);
+    }
+    if (tcNodes.length === 1) {
+      // Single-column layout box row (common in university Assignment Brief Word templates):
+      // preserve individual paragraphs/bullets/references on separate lines instead of flattening into one pipe cell.
+      const paras = extractWordTableCellParagraphs(tcNodes[0]);
+      if (paras.length > 0) {
+        rowLines.push(paras.join('\n'));
+      }
+      continue;
+    }
+    const cells = tcNodes.map((tc) => extractWordTableCellText(tc));
+    if (cells.length > 0 && cells.some((c) => c.length > 0)) {
+      rowLines.push(`| ${cells.join(' | ')} |`);
+    }
+  }
+  return rowLines.join('\n');
+}
+
+async function extractDocxTextPreservingTables(file: File): Promise<string> {
+  if (typeof DOMParser === 'undefined') {
+    throw new Error('DOMParser unavailable');
+  }
+  const rawBuffer = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(rawBuffer);
+  const docEntry = zip.file('word/document.xml');
+  if (!docEntry) {
+    throw new Error('Missing word/document.xml');
+  }
+  const xmlText = await docEntry.async('string');
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+  if (xmlDoc.querySelector('parsererror')) {
+    throw new Error('XML parse error');
+  }
+  const body =
+    xmlDoc.getElementsByTagNameNS(DOCX_WORD_NS, 'body')[0] ||
+    xmlDoc.getElementsByTagName('w:body')[0];
+  if (!body) {
+    throw new Error('Missing w:body');
+  }
+
+  const blocks: string[] = [];
+  const collectBodyChildren = (container: Element) => {
+    for (let i = 0; i < container.childNodes.length; i += 1) {
+      const child = container.childNodes[i];
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      const local = getXmlLocalName(el);
+      if (local === 'Fallback') continue;
+      if (local === 'p') {
+        const text = extractWordParagraphText(el);
+        if (text) blocks.push(text);
+      } else if (local === 'tbl') {
+        const tableMd = extractWordTableMarkdown(el);
+        if (tableMd) blocks.push(tableMd);
+      } else if (local === 'sdt') {
+        for (let j = 0; j < el.childNodes.length; j += 1) {
+          const sdtChild = el.childNodes[j];
+          if (
+            sdtChild.nodeType === 1 &&
+            getXmlLocalName(sdtChild) === 'sdtContent'
+          ) {
+            collectBodyChildren(sdtChild as Element);
+          }
+        }
+      }
+    }
+  };
+  collectBodyChildren(body);
+  return blocks.join('\n\n').trim();
+}
+
 export async function extractTextFromSkillFile(file: File): Promise<string> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.docx')) {
+    try {
+      const structured = await extractDocxTextPreservingTables(file);
+      if (structured) return structured;
+    } catch {
+      // Fallback to flat paragraph parser if DOMParser or XML inspection fails
+    }
     const parsed = await parseDocxFile(file);
     return parsed.paragraphs
       .filter((p) => !p.isEmpty)
@@ -102,17 +299,32 @@ interface CollectedTocHeading {
   pageNumber: number;
 }
 
+const INLINE_BOLD_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9*])\\*\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*\\*(?!\\*)';
+const INLINE_UNDERLINE_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9_:/])(?!__(?:init|main|name|file|doc|dict|class|str|repr|len|iter|next|enter|exit|call|new|del|all|slots|version)__(?![A-Za-zÀ-ỹ0-9_]))__(?![\\s_])([^_\n]+?)(?<![\\s_])__(?![A-Za-zÀ-ỹ0-9_])';
+const INLINE_ITALIC_SOURCE =
+  '(?<![A-Za-zÀ-ỹ0-9*])\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*(?![A-Za-zÀ-ỹ0-9*])';
+
+const INLINE_BOLD_RE = new RegExp(INLINE_BOLD_SOURCE, 'g');
+const INLINE_UNDERLINE_RE = new RegExp(INLINE_UNDERLINE_SOURCE, 'g');
+const INLINE_ITALIC_RE = new RegExp(INLINE_ITALIC_SOURCE, 'g');
+const INLINE_TOKEN_RE = new RegExp(
+  `(${INLINE_BOLD_SOURCE}|${INLINE_UNDERLINE_SOURCE}|${INLINE_ITALIC_SOURCE})`,
+  'g'
+);
+
 /**
  * Parses inline markdown/HTML-lite markers:
  * **bold**, *italic*, __underline__
  */
 function parseInlineRuns(line: string): InlineRun[] {
   const runs: InlineRun[] = [];
-  const tokenRegex = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
+  INLINE_TOKEN_RE.lastIndex = 0;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = tokenRegex.exec(line)) !== null) {
+  while ((match = INLINE_TOKEN_RE.exec(line)) !== null) {
     if (match.index > lastIdx) {
       runs.push({ text: line.slice(lastIdx, match.index) });
     }
@@ -142,9 +354,9 @@ function parseInlineRuns(line: string): InlineRun[] {
 
 function stripInlineMarkdown(str: string): string {
   return str
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(INLINE_BOLD_RE, '$1')
+    .replace(INLINE_UNDERLINE_RE, '$1')
+    .replace(INLINE_ITALIC_RE, '$1')
     .trim();
 }
 
@@ -265,16 +477,19 @@ function isMarkdownTableLine(line: string): boolean {
 }
 
 function isMarkdownTableSeparatorLine(line: string): boolean {
-  const inner = line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '');
+  const t = line.trim();
+  const hasOuterPipes = t.startsWith('|') && t.endsWith('|');
+  const inner = t.replace(/^\|/, '').replace(/\|$/, '');
   const cells = inner.split('|').map((c) => c.trim());
-  return (
-    cells.length > 0 &&
-    cells.every((c) => /^:?-{2,}:?$/.test(c))
-  );
+  if (cells.length === 0) return false;
+  if (hasOuterPipes && cells.length >= 2) {
+    return cells.every((c) => /^:?-{1,}:?$/.test(c));
+  }
+  return cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
+
+const DECIMAL_STAT_PHRASE_RE =
+  /^\d+\.\d+(?:\.\d+)*\s+(?:percent(?:age)?|points?|million|billion|trillion|thousand|hundred|times|fold|level|levels|years?|months?|weeks?|days?|hours?|minutes?|seconds?|kg|mg|km|cm|mm|usd|eur|gbp|vnd|triệu|tỷ|nghìn|ngàn|phần\s+trăm|lần|năm|tháng|tuần|ngày|giờ|phút|giây|điểm|mức|per\s+cent|out\s+of|of\s+(?:the|all|total)|more|less|higher|lower|greater|fewer|respondents?|participants?|students?|firms?|companies|cases?|samples?|observations?|units?|items?|dollars?|euros?)\b/i;
 
 function parseMarkdownTableCells(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -746,7 +961,7 @@ export async function buildFormattedDocxFromSession(
   const embeddedImages: Array<{
     rId: string;
     fileName: string;
-    ext: 'png' | 'jpeg';
+    ext: 'png' | 'jpeg' | 'webp';
     bytes: Uint8Array;
   }> = [];
   let figureCounter = 0;
@@ -818,13 +1033,29 @@ export async function buildFormattedDocxFromSession(
   const pushBlockParagraphs = (rawContent: string, isRefSection = false) => {
     const lines = rawContent.split(/\r?\n/);
     let pendingTableLines: string[] = [];
+    let activeRefSection = isRefSection;
 
     const flushPendingTable = () => {
       if (pendingTableLines.length === 0) return;
-      const tblXml = buildWordTableXml(pendingTableLines, format);
+      const tblXml =
+        pendingTableLines.length >= 2
+          ? buildWordTableXml(pendingTableLines, format)
+          : '';
       if (tblXml) {
         bodyParagraphsXml.push(tblXml);
-        cumulativeWords += pendingTableLines.reduce((s, l) => s + countWords(l), 0) + 40;
+        cumulativeWords +=
+          pendingTableLines.reduce((s, l) => s + countWords(l), 0) + 40;
+      } else {
+        for (const rawPipeLine of pendingTableLines) {
+          bodyParagraphsXml.push(
+            buildParagraphXml({
+              text: rawPipeLine,
+              format,
+              role: activeRefSection ? 'reference' : 'body',
+            })
+          );
+          cumulativeWords += countWords(rawPipeLine);
+        }
       }
       pendingTableLines = [];
     };
@@ -836,7 +1067,7 @@ export async function buildFormattedDocxFromSession(
         continue;
       }
 
-      if (!isRefSection && isMarkdownTableLine(trimmed)) {
+      if (!activeRefSection && isMarkdownTableLine(trimmed)) {
         pendingTableLines.push(trimmed);
         continue;
       }
@@ -906,6 +1137,34 @@ export async function buildFormattedDocxFromSession(
             cumulativeWords += 120; // approximate vertical space for TOC page offset
             continue;
           }
+
+          // Graceful italic caption fallback when image format is unsupported (e.g. SVG) or decode fails
+          figureCounter += 1;
+          const figPrefix =
+            session.writingLanguage === 'Vietnamese'
+              ? `Hình ${figureCounter}.`
+              : `Figure ${figureCounter}.`;
+          const captionText = `${figPrefix} ${matchedImg.caption || matchedImg.name}`;
+          const escapedCaption = escapeXml(captionText);
+          const captionFont = escapeXml(format.fontFamily);
+          const captionHalfPt = Math.max(18, Math.round((format.fontSizePt - 1) * 2));
+          bodyParagraphsXml.push(`<w:p>
+  <w:pPr>
+    <w:jc w:val="center"/>
+    <w:spacing w:before="80" w:after="160" w:line="240" w:lineRule="auto"/>
+  </w:pPr>
+  <w:r>
+    <w:rPr>
+      <w:rFonts w:ascii="${captionFont}" w:hAnsi="${captionFont}" w:cs="${captionFont}"/>
+      <w:i/>
+      <w:sz w:val="${captionHalfPt}"/>
+      <w:szCs w:val="${captionHalfPt}"/>
+    </w:rPr>
+    <w:t xml:space="preserve">${escapedCaption}</w:t>
+  </w:r>
+</w:p>`);
+          cumulativeWords += 12;
+          continue;
         }
       }
 
@@ -913,13 +1172,41 @@ export async function buildFormattedDocxFromSession(
         startPageOffset + Math.floor(cumulativeWords / wordsPerPage);
 
       const cleanLine = trimmed.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim();
+      const hasMarkdownH3 = /^#{3,6}[ \t]+/.test(trimmed);
+      const hasMarkdownH2 = /^##[ \t]+/.test(trimmed);
+      const hasMarkdownH1 = /^#[ \t]+/.test(trimmed);
+      const isImplicitHeadingCandidate =
+        !activeRefSection &&
+        cleanLine.length <= 110 &&
+        countWords(cleanLine) <= 14 &&
+        !/[.,;?!]["'”’)\]]*$/.test(cleanLine) &&
+        !DECIMAL_STAT_PHRASE_RE.test(cleanLine);
       const isExplicitH3 =
-        trimmed.startsWith('### ') ||
-        /^\d+\.\d+\.\d+(\.\d+)*\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine);
+        hasMarkdownH3 ||
+        (isImplicitHeadingCandidate &&
+          /^\d+\.\d+\.\d+(?:\.\d+)*\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine));
       const isExplicitH2 =
-        trimmed.startsWith('## ') ||
-        /^\d+\.\d+\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine);
-      const isExplicitH1 = trimmed.startsWith('# ');
+        hasMarkdownH2 ||
+        (isImplicitHeadingCandidate &&
+          /^\d+\.\d+\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine));
+      const isExplicitH1 =
+        hasMarkdownH1 ||
+        (!isRefSection &&
+          cleanLine.length <= 65 &&
+          countWords(cleanLine) <= 6 &&
+          !/[.,;?!]$/.test(cleanLine) &&
+          isReferencesSectionTitle(cleanLine));
+
+      if (!isRefSection) {
+        if (
+          (isExplicitH1 || isExplicitH2 || isExplicitH3) &&
+          isReferencesSectionTitle(cleanLine)
+        ) {
+          activeRefSection = true;
+        } else if (isExplicitH1) {
+          activeRefSection = false;
+        }
+      }
 
       if (isExplicitH3) {
         collectedHeadings.push({
@@ -948,6 +1235,10 @@ export async function buildFormattedDocxFromSession(
           })
         );
       } else if (isExplicitH1) {
+        const needsRefBreak =
+          activeRefSection &&
+          format.preset === 'APA7' &&
+          bodyParagraphsXml.length > 0;
         collectedHeadings.push({
           title: cleanLine,
           level: 'h1',
@@ -958,6 +1249,7 @@ export async function buildFormattedDocxFromSession(
             text: cleanLine,
             format,
             role: 'h1',
+            pageBreakBefore: needsRefBreak,
           })
         );
       } else if (/^[-*•]\s+/.test(cleanLine)) {
@@ -969,7 +1261,7 @@ export async function buildFormattedDocxFromSession(
             role: 'bullet',
           })
         );
-      } else if (/^\d+\.\s+/.test(cleanLine) && !isRefSection) {
+      } else if (/^\d+\.\s+/.test(cleanLine) && !activeRefSection) {
         bodyParagraphsXml.push(
           buildParagraphXml({
             text: cleanLine,
@@ -982,7 +1274,7 @@ export async function buildFormattedDocxFromSession(
           buildParagraphXml({
             text: cleanLine,
             format,
-            role: isRefSection ? 'reference' : 'body',
+            role: activeRefSection ? 'reference' : 'body',
           })
         );
       }
@@ -995,10 +1287,7 @@ export async function buildFormattedDocxFromSession(
     pushBlockParagraphs(session.fullPaperOverride);
   } else {
     for (const sec of session.outline) {
-      const isRefSection =
-        /^(references|bibliography|works cited|tài liệu tham khảo)/i.test(
-          sec.title.replace(/^\d+(\.\d+)*\s*/, '').trim()
-        );
+      const isRefSection = isReferencesSectionTitle(sec.title);
       if (sec.title.trim()) {
         const headingLevel = sec.headingLevel || 'h1';
         const needsPageBreakBefore =
@@ -1048,7 +1337,7 @@ export async function buildFormattedDocxFromSession(
   const allParagraphsXml = [
     ...(coverPageXml ? [coverPageXml] : []),
     ...(tocXml ? [tocXml] : []),
-    ...(!coverPageXml && !tocXml ? titleParagraphsXml : []),
+    ...(!coverPageXml ? titleParagraphsXml : []),
     ...bodyParagraphsXml,
   ];
 
@@ -1311,6 +1600,7 @@ export async function buildFormattedDocxFromSession(
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="webp" ContentType="image/webp"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>

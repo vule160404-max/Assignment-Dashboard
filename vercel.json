@@ -5,7 +5,7 @@
   "functions": {
     "api/**/*.ts": {
       "maxDuration": 60,
-      "includeFiles": "{extension/hix-bridge/**,firebase-applet-config.json}"
+      "includeFiles": "{extension/hix-bridge/**,server/samples-vault/**,firebase-applet-config.json}"
     }
   },
   "rewrites": [
@@ -23,6 +23,14 @@
     },
     {
       "source": "/api/payments/(.*)",
+      "destination": "/api/server"
+    },
+    {
+      "source": "/api/extension/(.*)",
+      "destination": "/api/server"
+    },
+    {
+      "source": "/api/samples/(.*)",
       "destination": "/api/server"
     },
     {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -202,9 +202,13 @@ export function WriterCohortCloneModal({
     )
   );
 
-  // Sync baseSession defaults when modal opens
+  const wasOpenRef = useRef(false);
+
+  // Sync baseSession defaults ONLY when modal transitions closed -> open
   useEffect(() => {
-    if (!isOpen) return;
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) return;
     setSlots(
       Array.from({ length: 8 }, (_, idx) => {
         const slot = buildDefaultSlotFromBase(idx, baseSession, true);

@@ -22,8 +22,10 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  DemographicQuestion,
   LikertConstruct,
   SurveyProject,
+  SurveyResponseRow,
 } from '../../types/dataLab';
 import {
   buildApaStatsReportText,
@@ -47,6 +49,10 @@ import { GoogleFormSimulatorPanel } from './GoogleFormSimulatorPanel';
 const DATA_LAB_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
 const DATA_LAB_GUIDE_KEY = 'assigntrack_data_lab_guide_open_v1';
 
+export type DataLabProject = SurveyProject & {
+  likertMax?: 5 | 7;
+};
+
 type DataLabSubTab = 'design' | 'sheet' | 'stats' | 'charts' | 'gform';
 
 export interface DataLabAiWriterPayload {
@@ -60,23 +66,29 @@ interface DataLabViewProps {
   onToast: (msg: string) => void;
 }
 
-function loadSavedProject(): SurveyProject {
+function loadSavedProject(): DataLabProject {
   try {
     const raw = localStorage.getItem(DATA_LAB_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as SurveyProject;
+      const parsed = JSON.parse(raw) as DataLabProject;
       if (parsed && Array.isArray(parsed.constructs) && Array.isArray(parsed.rows)) {
-        return parsed;
+        const scale = parsed.likertMax ?? parsed.likertScale ?? 5;
+        return {
+          ...parsed,
+          likertScale: scale,
+          likertMax: scale,
+        };
       }
     }
   } catch {
     // ignore storage errors
   }
-  return createDefaultSurveyProject();
+  const def = createDefaultSurveyProject();
+  return { ...def, likertMax: def.likertScale };
 }
 
 export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
-  const [project, setProject] = useState<SurveyProject>(loadSavedProject);
+  const [project, setProject] = useState<DataLabProject>(loadSavedProject);
   const [subTab, setSubTab] = useState<DataLabSubTab>('stats');
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
@@ -110,11 +122,14 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
   const [newItemCount, setNewItemCount] = useState(3);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(DATA_LAB_STORAGE_KEY, JSON.stringify(project));
-    } catch {
-      // ignore quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DATA_LAB_STORAGE_KEY, JSON.stringify(project));
+      } catch {
+        // ignore quota errors
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [project]);
 
   const analysis = useMemo(() => runFullSurveyAnalysis(project), [project]);
@@ -244,19 +259,40 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
       })),
     };
     setProject((prev) => {
-      const updated = {
+      const updated: DataLabProject = {
         ...prev,
         constructs: [...prev.constructs, newConstruct],
         updatedAt: new Date().toISOString(),
       };
+      if (prev.rows.length > 0) {
+        // Append synthetic columns ONLY for the newly added construct's items without wiping existing CSV/survey rows
+        const donorRows = generateSyntheticDataset(updated, prev.rows.length);
+        const mergedRows = prev.rows.map((row, idx) => {
+          const addedValues: Record<string, number | null> = {};
+          for (const it of newConstruct.items) {
+            addedValues[it.code] = donorRows[idx]?.values?.[it.code] ?? 4;
+          }
+          return {
+            ...row,
+            values: {
+              ...row.values,
+              ...addedValues,
+            },
+          };
+        });
+        return {
+          ...updated,
+          rows: mergedRows,
+        };
+      }
       return {
         ...updated,
-        rows: generateSyntheticDataset(updated, Math.max(120, prev.rows.length || 180)),
+        rows: generateSyntheticDataset(updated, Math.max(120, synthSize || 180)),
       };
     });
     setNewCode('');
     setNewName('');
-    onToast(`Đã thêm nhân tố ${cleanCode} (${count} biến quan sát) & cập nhật dữ liệu.`);
+    onToast(`Đã thêm nhân tố ${cleanCode} (${count} biến quan sát) vào mô hình mà vẫn giữ nguyên dữ liệu hiện có.`);
   };
 
   const handleCopyApaReport = async () => {
@@ -351,11 +387,29 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
 
           <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
             <div className="text-[11px] text-zinc-500">Cronbach&apos;s Alpha đạt</div>
-            <div className="text-xl font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
-              {analysis.cronbachResults.filter((c) => c.passed).length}/
-              {analysis.cronbachResults.length}
-              <span className="text-xs font-normal text-zinc-400 ml-1">nhân tố</span>
-            </div>
+            {(() => {
+              const testable = analysis.cronbachResults.filter(
+                (c) => c.itemCount >= 2
+              );
+              if (testable.length === 0) {
+                return (
+                  <div className="text-xl font-bold font-mono text-slate-600 tabular-nums mt-0.5">
+                    N/A
+                    <span className="text-xs font-normal text-zinc-400 ml-1">
+                      (biến đơn)
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <div className="text-xl font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
+                  {testable.filter((c) => c.passed).length}/{testable.length}
+                  <span className="text-xs font-normal text-zinc-400 ml-1">
+                    nhân tố
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="rounded-xl bg-[#F4F7FB] border border-zinc-200/80 px-3.5 py-2.5">
@@ -568,26 +622,30 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               </h2>
               <div className="flex items-center gap-2 text-xs">
                 <span className="text-zinc-500">Thang Likert:</span>
-                {([5, 7] as const).map((sc) => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() =>
-                      setProject((p) => ({
-                        ...p,
-                        likertScale: sc,
-                        updatedAt: new Date().toISOString(),
-                      }))
-                    }
-                    className={`px-2.5 py-1 rounded-lg font-mono font-bold ${
-                      project.likertScale === sc
-                        ? 'bg-[#12489B] text-white'
-                        : 'bg-zinc-100 text-slate-600'
-                    }`}
-                  >
-                    1–{sc}
-                  </button>
-                ))}
+                {([5, 7] as const).map((sc) => {
+                  const activeLikert = project.likertMax ?? project.likertScale;
+                  return (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() =>
+                        setProject((p) => ({
+                          ...p,
+                          likertScale: sc,
+                          likertMax: sc,
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-mono font-bold ${
+                        activeLikert === sc
+                          ? 'bg-[#12489B] text-white'
+                          : 'bg-zinc-100 text-slate-600'
+                      }`}
+                    >
+                      1-{sc}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -609,18 +667,30 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               {project.constructs.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-xl border border-zinc-200/90 bg-[#F4F7FB]/60 p-3.5 space-y-2"
+                  className="rounded-xl border border-zinc-200/90 bg-[#F4F7FB]/60 p-3.5 space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="px-2 py-0.5 rounded bg-[#0B2559] text-white font-mono text-[11px] font-bold">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="px-2 py-0.5 rounded bg-[#0B2559] text-white font-mono text-[11px] font-bold shrink-0">
                         {c.code}
                       </span>
-                      <span className="text-xs font-bold text-slate-900 truncate">
-                        {c.name}
-                      </span>
+                      <input
+                        type="text"
+                        aria-label={`Tên nhân tố ${c.code}`}
+                        value={c.name}
+                        onChange={(e) =>
+                          setProject((p) => ({
+                            ...p,
+                            constructs: p.constructs.map((item) =>
+                              item.id === c.id ? { ...item, name: e.target.value } : item
+                            ),
+                            updatedAt: new Date().toISOString(),
+                          }))
+                        }
+                        className="min-w-0 flex-1 px-2 py-0.5 text-xs font-bold text-slate-900 bg-white/80 hover:bg-white border border-transparent hover:border-zinc-200 focus:border-[#12489B] focus:bg-white rounded-md focus:outline-none"
+                      />
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                           c.role === 'dependent'
                             ? 'bg-amber-100 text-amber-800'
                             : 'bg-blue-100 text-[#12489B]'
@@ -636,24 +706,95 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                           setProject((p) => ({
                             ...p,
                             constructs: p.constructs.filter((x) => x.id !== c.id),
+                            updatedAt: new Date().toISOString(),
                           }))
                         }
-                        className="p-1 text-zinc-400 hover:text-rose-600"
+                        className="p-1 text-zinc-400 hover:text-rose-600 shrink-0"
                         title="Xóa nhân tố"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {c.items.map((it) => (
-                      <span
-                        key={it.code}
-                        className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-[11px] font-mono text-slate-700"
-                        title={it.label}
+                  <div className="space-y-1.5">
+                    {c.items.map((it, itemIdx) => (
+                      <div
+                        key={`${c.id}_item_${itemIdx}`}
+                        className="flex items-center gap-1.5"
                       >
-                        {it.code}
-                      </span>
+                        <input
+                          type="text"
+                          aria-label={`Mã biến ${it.code}`}
+                          defaultValue={it.code}
+                          onBlur={(e) => {
+                            const clean = e.target.value
+                              .trim()
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9_]/g, '')
+                              .slice(0, 12);
+                            if (!clean || clean === it.code) {
+                              e.target.value = it.code;
+                              return;
+                            }
+                            const allCodes = project.constructs.flatMap((con) =>
+                              con.items.map((x) => x.code)
+                            );
+                            if (allCodes.includes(clean)) {
+                              e.target.value = it.code;
+                              onToast(`Mã biến "${clean}" đã tồn tại.`);
+                              return;
+                            }
+                            const oldCode = it.code;
+                            setProject((p) => ({
+                              ...p,
+                              constructs: p.constructs.map((con) =>
+                                con.id !== c.id
+                                  ? con
+                                  : {
+                                      ...con,
+                                      items: con.items.map((x, idx) =>
+                                        idx === itemIdx ? { ...x, code: clean } : x
+                                      ),
+                                    }
+                              ),
+                              rows: p.rows.map((row) => {
+                                if (!(oldCode in row.values)) return row;
+                                const nextVals = { ...row.values };
+                                nextVals[clean] = nextVals[oldCode];
+                                delete nextVals[oldCode];
+                                return { ...row, values: nextVals };
+                              }),
+                              updatedAt: new Date().toISOString(),
+                            }));
+                          }}
+                          className="w-20 shrink-0 px-2 py-1 rounded-md bg-white border border-zinc-200 text-[11px] font-mono font-bold text-[#0B2559] focus:outline-none focus:border-[#12489B]"
+                        />
+                        <input
+                          type="text"
+                          aria-label={`Nhãn biến ${it.code}`}
+                          value={it.label}
+                          onChange={(e) =>
+                            setProject((p) => ({
+                              ...p,
+                              constructs: p.constructs.map((con) =>
+                                con.id !== c.id
+                                  ? con
+                                  : {
+                                      ...con,
+                                      items: con.items.map((x, idx) =>
+                                        idx === itemIdx
+                                          ? { ...x, label: e.target.value }
+                                          : x
+                                      ),
+                                    }
+                              ),
+                              updatedAt: new Date().toISOString(),
+                            }))
+                          }
+                          placeholder="Nội dung câu hỏi biến quan sát..."
+                          className="min-w-0 flex-1 px-2.5 py-1 rounded-md bg-white border border-zinc-200 text-[11.5px] text-slate-700 focus:outline-none focus:border-[#12489B]"
+                        />
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -1153,33 +1294,43 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                           </td>
                           <td className="px-3 py-2.5 font-mono text-right text-zinc-400">
                             Alpha ={' '}
-                            <span
-                              className={
-                                cr.alpha >= 0.6 ? 'text-emerald-700' : 'text-rose-600'
-                              }
-                            >
-                              {fmtNum(cr.alpha)}
-                            </span>
+                            {cr.itemCount < 2 ? (
+                              <span className="text-slate-500">N/A (1 biến)</span>
+                            ) : (
+                              <span
+                                className={
+                                  cr.alpha >= 0.6 ? 'text-emerald-700' : 'text-rose-600'
+                                }
+                              >
+                                {fmtNum(cr.alpha)}
+                              </span>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 font-mono text-right text-zinc-400">
                             —
                           </td>
                           <td className="px-4 py-2.5 text-right">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                                cr.passed
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-rose-100 text-rose-700'
-                              }`}
-                            >
-                              {cr.passed ? (
-                                <>
-                                  <CheckCircle2 className="w-3 h-3" /> Đạt chuẩn
-                                </>
-                              ) : (
-                                'Cần kiểm tra'
-                              )}
-                            </span>
+                            {cr.itemCount < 2 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-600">
+                                Biến đơn (1 biến)
+                              </span>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                                  cr.passed
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-700'
+                                }`}
+                              >
+                                {cr.passed ? (
+                                  <>
+                                    <CheckCircle2 className="w-3 h-3" /> Đạt chuẩn
+                                  </>
+                                ) : (
+                                  'Cần kiểm tra'
+                                )}
+                              </span>
+                            )}
                           </td>
                         </tr>
                         {cr.items.map((it) => (
@@ -1198,16 +1349,22 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                             </td>
                             <td
                               className={`px-3 py-2 font-mono text-right tabular-nums font-semibold ${
-                                it.flagged ? 'text-rose-600' : 'text-slate-800'
+                                cr.itemCount < 2
+                                  ? 'text-zinc-400'
+                                  : it.flagged
+                                    ? 'text-rose-600'
+                                    : 'text-slate-800'
                               }`}
                             >
-                              {fmtNum(it.correctedItemTotal)}
+                              {cr.itemCount < 2 ? '—' : fmtNum(it.correctedItemTotal)}
                             </td>
                             <td className="px-3 py-2 font-mono text-right tabular-nums text-zinc-600">
-                              {fmtNum(it.alphaIfDeleted)}
+                              {cr.itemCount < 2 ? '—' : fmtNum(it.alphaIfDeleted)}
                             </td>
                             <td className="px-4 py-2 text-right text-[11px]">
-                              {it.flagged ? (
+                              {cr.itemCount < 2 ? (
+                                <span className="text-slate-500">Biến đơn</span>
+                              ) : it.flagged ? (
                                 <span className="text-rose-600 font-semibold">
                                   &lt; 0.30 (Nên loại)
                                 </span>
@@ -1382,13 +1539,26 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <span
+                            title={
+                              c.supported
+                                ? c.beta < 0
+                                  ? 'Tác động ngược chiều có ý nghĩa thống kê (p < 0.05)'
+                                  : 'Tác động cùng chiều có ý nghĩa thống kê (p < 0.05)'
+                                : 'Không có ý nghĩa thống kê (p >= 0.05)'
+                            }
                             className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
                               c.supported
-                                ? 'bg-emerald-100 text-emerald-800'
+                                ? c.beta < 0
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-emerald-100 text-emerald-800'
                                 : 'bg-zinc-100 text-zinc-600'
                             }`}
                           >
-                            {c.supported ? 'Chấp nhận' : 'Bác bỏ'}
+                            {c.supported
+                              ? c.beta < 0
+                                ? 'Chấp nhận (-)'
+                                : 'Chấp nhận (+)'
+                              : 'Bác bỏ'}
                           </span>
                         </td>
                       </tr>
@@ -1500,7 +1670,55 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
       {/* ================================================================= */}
       {/* SUB-TAB 5: GOOGLE FORM SIMULATOR (AI RESPONDENT)                  */}
       {/* ================================================================= */}
-      {subTab === 'gform' && <GoogleFormSimulatorPanel onToast={onToast} />}
+      {subTab === 'gform' && (
+        <GoogleFormSimulatorPanel
+          onToast={onToast}
+          likertMax={project.likertMax ?? project.likertScale}
+          onImportToDataLab={(payload) => {
+            const mappedRows: SurveyResponseRow[] = payload.rows.map((r, idx) => ({
+              id: typeof r.id === 'string' ? r.id : `gform_${Date.now()}_${idx + 1}`,
+              createdAt:
+                typeof r.createdAt === 'string'
+                  ? r.createdAt
+                  : new Date().toISOString(),
+              demographics:
+                r.demographics && typeof r.demographics === 'object'
+                  ? (r.demographics as Record<string, string>)
+                  : {},
+              values:
+                r.values && typeof r.values === 'object'
+                  ? (r.values as Record<string, number | null>)
+                  : (r as Record<string, number | null>),
+            }));
+            const importedDemographics: DemographicQuestion[] =
+              Array.isArray(payload.demographics) && payload.demographics.length > 0
+                ? payload.demographics.map((d, idx) => ({
+                    id: `gf_demo_${idx + 1}_${d.key}`,
+                    code: d.key,
+                    label: d.label || d.key,
+                    options: Array.isArray(d.options) ? d.options : [],
+                  }))
+                : [];
+            setProject((prev) => ({
+              ...prev,
+              title: payload.title || prev.title,
+              likertScale: payload.likertMax,
+              likertMax: payload.likertMax,
+              demographics:
+                importedDemographics.length > 0
+                  ? importedDemographics
+                  : prev.demographics,
+              constructs: payload.constructs as LikertConstruct[],
+              rows: mappedRows,
+              updatedAt: new Date().toISOString(),
+            }));
+            setSubTab('stats');
+            onToast(
+              `Đã đẩy ${mappedRows.length} phiếu (${payload.constructs.length} nhân tố, thang Likert 1-${payload.likertMax}) sang Data Lab SPSS!`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }
