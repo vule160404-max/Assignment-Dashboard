@@ -3,7 +3,7 @@ import {
   HumanizeChunk,
   MIN_HIX_CHUNK_WORDS,
   ParsedWordDocument,
-  countWords,
+  countHixWords,
 } from '../../../lib/wordHumanizer';
 import { ChunkResult, PlaybackStatus } from './types';
 
@@ -93,7 +93,7 @@ export function WordPaperCanvas({
             !isRunning &&
             playbackStatus !== 'review_glitch' &&
             completedCount === 0 &&
-            countWords(para.text) >= MIN_HIX_CHUNK_WORDS;
+            countHixWords(para.text) >= MIN_HIX_CHUNK_WORDS;
 
           const paraChunks = chunks.filter((c) => c.paragraphIndex === para.index);
           if (paraChunks.length === 0) {

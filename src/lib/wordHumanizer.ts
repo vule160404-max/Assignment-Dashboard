@@ -33,6 +33,21 @@ export interface GlitchCheckResult {
   suspectTokens: string[];
 }
 
+export interface HixWordProximityCheck {
+  origWords: number;
+  outWords: number;
+  deltaWords: number;
+  deltaPercent: number;
+  minAllowedWords: number;
+  tightMaxWords: number;
+  hardMaxWords: number;
+  hasDuplicateSentenceBloat: boolean;
+  withinTightTarget: boolean;
+  withinHardCap: boolean;
+  tooLong: boolean;
+  tooShort: boolean;
+}
+
 export interface DiffPart {
   type: 'equal' | 'removed' | 'added';
   value: string;
@@ -1100,13 +1115,374 @@ const UI_LEAK_PATTERNS = [
   'try for free',
 ];
 
-function normalizeNumericValue(raw: string): string {
-  // Normalize decimal comma vs dot (e.g. "77,2%" and "77.2%" -> "77.2%") and strip thousand separators
-  return raw
+const SMALL_NUMBER_WORDS: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+  seventh: 7,
+  eighth: 8,
+  ninth: 9,
+  tenth: 10,
+};
+
+const TENS_NUMBER_WORDS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+
+function foldDiacriticsForMatch(str: string): string {
+  return (str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .replace(/[łŁ]/g, 'l')
+    .replace(/[øØ]/g, 'o')
+    .replace(/[ß]/g, 'ss')
+    .replace(/[æÆ]/g, 'ae')
+    .replace(/[œŒ]/g, 'oe')
+    .toLowerCase();
+}
+
+function normalizeProtectedTermForMatch(str: string): string {
+  return foldDiacriticsForMatch(str)
+    .replace(/['’`‘]/g, "'")
+    .replace(/[-–—_/]+/g, ' ')
+    .replace(/\borganis(ation|ational|e|ed|ing|es)\b/g, 'organiz$1')
+    .replace(/\b(behavi|col|fav|hon|lab|neighb|rum)our/g, '$1or')
+    .replace(/\b(cent|fib|lit|met|theat)re\b/g, '$1er')
+    .replace(/\banalys(e|ed|ing)\b/g, 'analyz$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeDecimalDigits(raw: string): string {
+  const cleaned = raw
     .trim()
     .replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2')
     .replace(/,/g, '')
     .replace(/\s+/g, '');
+  if (cleaned.startsWith('.')) return `0${cleaned}`;
+  // Strip insignificant trailing ".0" / ".00" so "10%" and "10.0 percent" match
+  if (/^\d+\.\d+$/.test(cleaned)) {
+    return String(Number(cleaned));
+  }
+  return cleaned;
+}
+
+function parseSpokenEnglishNumberPhrase(phrase: string): number | null {
+  const tokens = phrase
+    .toLowerCase()
+    .replace(/[-–]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t && t !== 'and');
+  if (tokens.length === 0) return null;
+
+  if (tokens.length === 1) {
+    const t = tokens[0];
+    if (t in SMALL_NUMBER_WORDS) return SMALL_NUMBER_WORDS[t];
+    if (t in TENS_NUMBER_WORDS) return TENS_NUMBER_WORDS[t];
+    if (t === 'hundred') return 100;
+    if (t === 'thousand') return 1000;
+    return null;
+  }
+
+  if (tokens.length === 2) {
+    const [a, b] = tokens;
+    if (a in TENS_NUMBER_WORDS && b in SMALL_NUMBER_WORDS && SMALL_NUMBER_WORDS[b] < 10) {
+      return TENS_NUMBER_WORDS[a] + SMALL_NUMBER_WORDS[b];
+    }
+    const multA = a === 'a' || a === 'one' ? 1 : SMALL_NUMBER_WORDS[a] ?? TENS_NUMBER_WORDS[a];
+    if (multA !== undefined) {
+      if (b === 'hundred') return multA * 100;
+      if (b === 'thousand') return multA * 1000;
+      if (b === 'million') return multA * 1_000_000;
+      if (b === 'billion') return multA * 1_000_000_000;
+    }
+  }
+
+  if (tokens.length === 3) {
+    const [a, b, c] = tokens;
+    if (a in TENS_NUMBER_WORDS && b in SMALL_NUMBER_WORDS && SMALL_NUMBER_WORDS[b] < 10) {
+      const base = TENS_NUMBER_WORDS[a] + SMALL_NUMBER_WORDS[b];
+      if (c === 'hundred') return base * 100;
+      if (c === 'thousand') return base * 1000;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts canonical semantic numeric & percentage keys from text so equivalent HIX paraphrases
+ * such as "20%" <-> "20 percent" <-> "20 per cent" <-> "twenty percent" <-> "20-percent",
+ * "1,000" <-> "1000" <-> "one thousand", "4" <-> "four", and "2021a" <-> "2021" match cleanly.
+ */
+function extractCanonicalNumericSemantics(text: string): Set<string> {
+  const set = new Set<string>();
+  if (!text) return set;
+
+  const registerNum = (numStr: string, isPercent: boolean) => {
+    const norm = normalizeDecimalDigits(numStr);
+    if (!norm) return;
+    set.add(norm);
+    if (isPercent) {
+      set.add(`${norm}%`);
+    }
+  };
+
+  // 1. Digit numbers optionally followed by %, percent, per cent, percentage, phần trăm, or thousand/million/billion
+  const digitUnitRe =
+    /(?:^|[^\w.])((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)\s*(%|[-–]?\s*(?:per\s*cent(?:age)?|phần\s+trăm|thousand|million|billion))?/gi;
+  let m: RegExpExecArray | null;
+  while ((m = digitUnitRe.exec(text)) !== null) {
+    const rawNum = m[1];
+    const rawUnit = (m[2] || '').toLowerCase().replace(/^[-–]\s*/, '').trim();
+    const isPct =
+      rawUnit === '%' ||
+      rawUnit.startsWith('percent') ||
+      rawUnit.startsWith('per cent') ||
+      rawUnit.startsWith('phần trăm');
+    if (rawUnit === 'thousand' || rawUnit === 'million' || rawUnit === 'billion') {
+      const baseVal = Number(normalizeDecimalDigits(rawNum));
+      if (Number.isFinite(baseVal)) {
+        const mult =
+          rawUnit === 'thousand' ? 1_000 : rawUnit === 'million' ? 1_000_000 : 1_000_000_000;
+        registerNum(String(baseVal * mult), false);
+      }
+    }
+    registerNum(rawNum, isPct);
+  }
+
+  // 2. 4-digit years with optional letter suffix (e.g. 2021a -> registers both "2021a" and "2021")
+  const yearRe = /\b((?:19|20)\d{2})([a-z])?\b/gi;
+  while ((m = yearRe.exec(text)) !== null) {
+    set.add(m[1]);
+    if (m[2]) {
+      set.add(`${m[1]}${m[2].toLowerCase()}`);
+    }
+  }
+
+  // 3. Bracketed citation numbers: [12], [1, 2], [1–3] -> registers "[12]" and individual "[1]", "[2]", "[3]"
+  const bracketRe = /\[(\d+(?:[,\s–-]+\d+)*)\]/g;
+  while ((m = bracketRe.exec(text)) !== null) {
+    const inner = m[1].trim();
+    set.add(`[${inner.replace(/\s+/g, '')}]`);
+    const rangeMatch = inner.match(/^(\d+)\s*[–-]\s*(\d+)$/);
+    if (rangeMatch) {
+      const lo = Number(rangeMatch[1]);
+      const hi = Number(rangeMatch[2]);
+      if (hi >= lo && hi - lo <= 20) {
+        for (let k = lo; k <= hi; k += 1) {
+          set.add(`[${k}]`);
+          set.add(String(k));
+        }
+      }
+    }
+    for (const numPart of inner.split(/[,\s–-]+/).filter(Boolean)) {
+      set.add(`[${numPart}]`);
+      set.add(numPart);
+    }
+  }
+
+  // 4. Written-out English number words (e.g. "twenty percent", "four stores", "twenty-two", "ninety-day", "one thousand")
+  const wordNumPattern =
+    '\\b((?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?:[\\s\\-–]+(?:one|two|three|four|five|six|seven|eight|nine|hundred|thousand|million|billion)){0,2})([\\s\\-–]+(?:per\\s*cent(?:age)?))?\\b';
+  const wordNumRe = new RegExp(wordNumPattern, 'gi');
+  while ((m = wordNumRe.exec(text)) !== null) {
+    const phrase = m[1];
+    if (/^(?:a|one)$/i.test(phrase.trim()) && !m[2]) {
+      // still register "1" when "one" is used explicitly; ignore bare indefinite article "a"
+      if (/^one$/i.test(phrase.trim())) registerNum('1', false);
+      continue;
+    }
+    const parsedVal = parseSpokenEnglishNumberPhrase(phrase);
+    if (parsedVal !== null) {
+      const isPct = Boolean(m[2]);
+      registerNum(String(parsedVal), isPct);
+    }
+  }
+
+  return set;
+}
+
+function isBenignAlphanumericToken(cleanTok: string, originalLower: string): boolean {
+  const low = cleanTok.toLowerCase();
+  if (originalLower.includes(low)) return true;
+  if (ALPHANUM_WHITELIST.test(cleanTok)) return true;
+  if (/^\d+(?:[.,]\d+)?(?:[a-z]{1,2}|%)?$/i.test(cleanTok)) return true;
+  if (/^(?:19|20)\d{2}s$/i.test(cleanTok)) return true; // decades like 1990s, 2020s
+  if (/^[A-Z0-9._/-]+$/.test(cleanTok)) return true; // uppercase codes: ISO-9001, COVID-19, B2B, CLO1
+  if (/^[a-z]{1,4}\d{1,4}[a-z]?$/i.test(cleanTok)) return true; // short identifiers: clo1, h1a, x5, g20, sdg8, mp4
+
+  // Hyphenated, slashed, or dotted compounds such as "90-day", "45-minute", "420-person",
+  // "20-percent", "pre-2020", "tier-1", "phase-2", "sars-cov-2", "industry-4.0", "pm2.5", "1-to-1"
+  if (/[-–/.]/.test(cleanTok)) {
+    const parts = cleanTok.split(/[-–/]+/).filter(Boolean);
+    if (
+      parts.length >= 2 &&
+      parts.every(
+        (seg) =>
+          /^\d+(?:\.\d+)?(?:st|nd|rd|th|s|h|d|g|k|m|b|%)?$/i.test(seg) ||
+          /^[A-Za-zÀ-ỹ]+(?:'[A-Za-z]+)?$/.test(seg) ||
+          ALPHANUM_WHITELIST.test(seg) ||
+          /^[a-z]{1,3}\d{1,3}$/i.test(seg)
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function detectAdjacentDuplicateSentenceBloat(text: string): boolean {
+  const sents = splitParagraphIntoTerminalPeriodSentences(text)
+    .map((s) => s.text.trim())
+    .filter((s) => countWords(s) >= 10);
+  if (sents.length < 2) return false;
+
+  const stop = new Set([
+    'the',
+    'and',
+    'for',
+    'that',
+    'this',
+    'with',
+    'from',
+    'are',
+    'was',
+    'were',
+    'have',
+    'has',
+    'had',
+    'not',
+    'but',
+    'they',
+    'their',
+    'them',
+    'into',
+    'more',
+    'than',
+    'when',
+    'where',
+    'which',
+    'while',
+    'also',
+    'can',
+    'will',
+    'would',
+    'should',
+    'could',
+  ]);
+  const contentSet = (s: string): Set<string> => {
+    const toks = foldDiacriticsForMatch(s)
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !stop.has(w))
+      .map((w) => (w.length >= 7 ? w.slice(0, 6) : w));
+    return new Set(toks);
+  };
+  const extractCitKey = (s: string): string => {
+    const m = s.match(/\(([^()]*\b(?:19|20)\d{2}[a-z]?)\)/);
+    return m ? foldDiacriticsForMatch(m[1]).replace(/\s+/g, '') : '';
+  };
+
+  for (let i = 0; i < sents.length - 1; i += 1) {
+    const setA = contentSet(sents[i]);
+    const setB = contentSet(sents[i + 1]);
+    if (setA.size < 5 || setB.size < 5) continue;
+    let inter = 0;
+    for (const w of setA) {
+      if (setB.has(w)) inter += 1;
+    }
+    const minSize = Math.min(setA.size, setB.size);
+    const citA = extractCitKey(sents[i]);
+    const citB = extractCitKey(sents[i + 1]);
+    const sameCitation = Boolean(citA && citA === citB);
+    const threshold = sameCitation ? 0.48 : 0.62;
+    if (inter / minSize >= threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Evaluates whether HIX Bypass's output word count is close enough to the original chunk.
+ * - `withinTightTarget` (<= +12% / min +7w, and >= -22%): ideal concise match -> accept immediately.
+ * - `tooLong` (> +12% or duplicate-sentence bloat): triggers automatic Re-Humanize on HIX Bypass.
+ * - `withinHardCap` (<= +16% / min +9w): acceptable fallback after all automatic Re-Humanize retries.
+ */
+export function evaluateHixWordCountProximity(
+  originalText: string,
+  outputText: string
+): HixWordProximityCheck {
+  const origWords = countWords(originalText);
+  const outWords = countWords(outputText);
+  const deltaWords = outWords - origWords;
+  const deltaPercent =
+    origWords > 0 ? Math.round((deltaWords / origWords) * 100) : 0;
+
+  const minAllowedWords = Math.max(
+    15,
+    origWords - Math.max(10, Math.round(origWords * 0.22))
+  );
+  const tightMaxWords = origWords + Math.max(8, Math.round(origWords * 0.12));
+  const hardMaxWords = origWords + Math.max(11, Math.round(origWords * 0.18));
+  const hasDuplicateSentenceBloat = detectAdjacentDuplicateSentenceBloat(outputText);
+
+  const tooShort = origWords >= 20 && outWords < minAllowedWords;
+  const tooLong =
+    (origWords >= 20 && outWords > tightMaxWords) || hasDuplicateSentenceBloat;
+  const withinTightTarget = !tooShort && !tooLong;
+  const withinHardCap =
+    !tooShort &&
+    !hasDuplicateSentenceBloat &&
+    (origWords < 20 || outWords <= hardMaxWords);
+
+  return {
+    origWords,
+    outWords,
+    deltaWords,
+    deltaPercent,
+    minAllowedWords,
+    tightMaxWords,
+    hardMaxWords,
+    hasDuplicateSentenceBloat,
+    withinTightTarget,
+    withinHardCap,
+    tooLong,
+    tooShort,
+  };
 }
 
 /**
@@ -1134,14 +1510,23 @@ export function detectHixGlitch(
     };
   }
 
-  // 1. Check severe truncation or missing terminal period
-  if (origWords >= 12 && outWords < Math.max(4, Math.floor(origWords * 0.35))) {
+  // 1. Check severe truncation, excessive word inflation (> +16%), duplicate-sentence bloat, or missing terminal period
+  const proximity = evaluateHixWordCountProximity(originalText, trimmedOut);
+  if (origWords >= 12 && outWords < Math.max(4, Math.floor(origWords * 0.55))) {
     reasons.push(
-      `Văn bản trả về bị cụt bất thường (${outWords} từ so với ${origWords} từ gốc).`
+      `Văn bản trả về bị rút ngắn quá mức (${outWords} từ so với ${origWords} từ gốc).`
     );
-  } else if (origWords >= 8 && outWords > origWords * 2.4) {
+  } else if (origWords >= 20 && outWords > proximity.hardMaxWords) {
     reasons.push(
-      `Văn bản trả về bị phình lặp bất thường (${outWords} từ so với ${origWords} từ gốc).`
+      `Số từ đoạn mới lớn hơn quá nhiều so với đoạn gốc (${outWords} từ so với ${origWords} từ gốc, +${proximity.deltaPercent}% > +18%).`
+    );
+  }
+  if (
+    proximity.hasDuplicateSentenceBloat &&
+    !detectAdjacentDuplicateSentenceBloat(originalText)
+  ) {
+    reasons.push(
+      'HIX Bypass viết lặp 2 câu liên tiếp có cùng nội dung khiến đoạn văn bị phình từ.'
     );
   }
 
@@ -1151,26 +1536,32 @@ export function detectHixGlitch(
     reasons.push('Đoạn văn mới bị mất dấu kết thúc câu (.) ở cuối đoạn.');
   }
 
-  // 2. Mojibake / Unicode replacement / HTML tags / stray symbol garbage
-  if (/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(trimmedOut) || /Ã©|Ã¨|â€™|â€œ|â€/.test(trimmedOut)) {
+  // 2. Mojibake / Unicode replacement / HTML tags / stray symbol garbage (ignore symbols already present in original)
+  if (
+    /[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(trimmedOut) ||
+    /Ã©|Ã¨|â€™|â€œ|â€/.test(trimmedOut)
+  ) {
     reasons.push('Phát hiện lỗi mã hóa ký tự (mojibake / ký tự không hợp lệ).');
   }
 
-  const strayHtmlOrSymbols = trimmedOut.match(/<\/?[a-z]+[^>]*>|[@#$%^*~`|\\]{2,}/gi);
-  if (strayHtmlOrSymbols && strayHtmlOrSymbols.length > 0) {
+  const strayHtmlOrSymbols = (
+    trimmedOut.match(/<\/?[a-z]+[^>]*>|[@#$%^*~`|\\]{2,}/gi) || []
+  ).filter((sym) => !originalText.includes(sym));
+  if (strayHtmlOrSymbols.length > 0) {
     reasons.push(`Phát hiện chuỗi ký tự đặc biệt bất thường: "${strayHtmlOrSymbols[0]}".`);
     suspectTokens.push(...strayHtmlOrSymbols.slice(0, 3));
   }
 
   // 3. Accidental HIX Bypass UI text leakage
+  const lowerOrig = originalText.toLowerCase();
   const lowerOut = trimmedOut.toLowerCase();
   const leakedUi = UI_LEAK_PATTERNS.find((pat) => lowerOut.includes(pat));
-  if (leakedUi && !originalText.toLowerCase().includes(leakedUi)) {
+  if (leakedUi && !lowerOrig.includes(leakedUi)) {
     reasons.push(`Đoạn trả về lẫn chữ giao diện web ("${leakedUi}").`);
     suspectTokens.push(leakedUi);
   }
 
-  // 4. Token-level scan: impossible alphanumeric mashups, triple-letter spam, or unpronounceable consonant smash
+  // 4. Token-level scan: impossible mid-word alphanumeric mashups, triple-letter spam, or unpronounceable consonant smash
   const rawTokens = trimmedOut.split(/\s+/);
   for (const rawTok of rawTokens) {
     const cleanTok = rawTok.replace(/^[("'“‘[\]]+|[.,;:!?)"'”’\]\-]+$/g, '');
@@ -1178,19 +1569,22 @@ export function detectHixGlitch(
     if (/^https?:\/\//i.test(cleanTok)) continue;
 
     // Mixed letters + numbers inside a regular prose word (e.g. "resea4ch", "examp1e")
+    // Excludes valid compounds like "90-day", "45-minute", "420-person", "20-percent", "pre-2020", "clo1", "x5", "1990s"
     if (
       /[a-z]/i.test(cleanTok) &&
       /\d/.test(cleanTok) &&
-      !ALPHANUM_WHITELIST.test(cleanTok) &&
-      !/^\d+(?:[a-z]{1,2})?$/i.test(cleanTok) &&
-      !/^[A-Z0-9-]+$/.test(cleanTok) // allow uppercase codes like ISO-9001 or IDs
+      !isBenignAlphanumericToken(cleanTok, lowerOrig)
     ) {
       reasons.push(`Từ bị dính chữ và số bất thường: "${cleanTok}".`);
       suspectTokens.push(cleanTok);
     }
 
     // 3+ identical consecutive letters inside a normal word (e.g. "thhhhe", "soooo")
-    if (/([a-zA-Z])\1\1/.test(cleanTok) && !/^(xii+|viii+|iii+)$/i.test(cleanTok)) {
+    if (
+      /([a-zA-Z])\1\1/.test(cleanTok) &&
+      !/^(?:x{0,3}i{3}|v?i{3})$/i.test(cleanTok) &&
+      !lowerOrig.includes(cleanTok.toLowerCase())
+    ) {
       reasons.push(`Từ có ký tự lặp lỗi: "${cleanTok}".`);
       suspectTokens.push(cleanTok);
     }
@@ -1198,7 +1592,8 @@ export function detectHixGlitch(
     // 7+ consecutive consonants (treating y/Y as a vowel) inside a lowercase word (keyboard smash / corrupted generation)
     if (
       cleanTok === cleanTok.toLowerCase() &&
-      /[bcdfghjklmnpqrstvwxz]{7,}/.test(cleanTok)
+      /[bcdfghjklmnpqrstvwxz]{7,}/.test(cleanTok) &&
+      !lowerOrig.includes(cleanTok)
     ) {
       reasons.push(`Chuỗi phụ âm vô nghĩa nghi sinh lỗi: "${cleanTok}".`);
       suspectTokens.push(cleanTok);
@@ -1206,77 +1601,136 @@ export function detectHixGlitch(
   }
 
   // 5. Stuck-loop word / phrase repetition (e.g. "the the", "in order to in order to")
+  // Note: "that that" and "had had" are valid English grammar ("indicates that that assumption...") and are NOT flagged
   const immediateDupMatch = trimmedOut.match(
-    /\b(the|and|is|are|was|were|to|of|in|on|for|with|that|this|a|an)\s+\1\b/i
+    /\b(the|and|is|are|was|were|to|of|in|on|for|with|this|a|an)\s+\1\b/i
   );
-  if (immediateDupMatch) {
+  if (immediateDupMatch && !lowerOrig.includes(immediateDupMatch[0].toLowerCase())) {
     reasons.push(`Phát hiện từ bị lặp kẹt liền kề: "${immediateDupMatch[0]}".`);
     suspectTokens.push(immediateDupMatch[0]);
   }
 
-  const wordsLower = rawTokens.map((w) => w.toLowerCase().replace(/[.,;:!?]/g, ''));
+  const wordsLower = rawTokens.map((w) => w.toLowerCase().replace(/[.,;:!?()"'”’[\]]/g, ''));
   for (let i = 0; i <= wordsLower.length - 6; i++) {
+    // Do not flag trigrams separated by sentence/clause-ending punctuation
+    const hasInternalClauseStop = rawTokens
+      .slice(i, i + 5)
+      .some((tok) => /[.!?;:]["'”’)\]]*$/.test(tok));
+    if (hasInternalClauseStop) continue;
     const trigramA = `${wordsLower[i]} ${wordsLower[i + 1]} ${wordsLower[i + 2]}`;
     const trigramB = `${wordsLower[i + 3]} ${wordsLower[i + 4]} ${wordsLower[i + 5]}`;
-    if (trigramA === trigramB && trigramA.trim().length > 6) {
+    if (
+      trigramA === trigramB &&
+      trigramA.trim().length > 6 &&
+      !lowerOrig.includes(`${trigramA} ${trigramB}`)
+    ) {
       reasons.push(`Phát hiện cụm từ bị lặp kẹt: "${trigramA}".`);
       suspectTokens.push(trigramA);
       break;
     }
   }
 
-  // 6. Citation, Statistic/Number & Custom Protected Term Guard
-  // 6a. Percentages, decimals, 4-digit years, and bracketed numbers (e.g. 77.2%, 2023, [12])
-  const origMetricMatches = originalText.match(
-    /(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?%|\b(?:19|20)\d{2}[a-z]?\b|\[\d+(?:[,\s–-]+\d+)*\]/g
-  );
-  if (origMetricMatches && origMetricMatches.length > 0) {
-    const outMetricMatches =
-      trimmedOut.match(
-        /(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?%|\b(?:19|20)\d{2}[a-z]?\b|\[\d+(?:[,\s–-]+\d+)*\]/g
-      ) || [];
-    const normalizedOutSet = new Set(outMetricMatches.map(normalizeNumericValue));
-    const droppedMetrics: string[] = [];
+  // 6. Citation, Statistic/Number & Custom Protected Term Guard (Equivalence-Aware)
+  // 6a. Percentages ("20%" === "20 percent" === "20 per cent" === "twenty percent"),
+  //     spoken/formatted numbers ("1,000" === "1000" === "one thousand"), 4-digit years ("2021a" === "2021"),
+  //     and bracketed citations ("[1, 2]" === "[1], [2]" === "[1–2]")
+  const outSemantics = extractCanonicalNumericSemantics(trimmedOut);
+  const droppedMetrics: string[] = [];
 
-    for (const metric of origMetricMatches) {
-      const norm = normalizeNumericValue(metric);
-      if (!normalizedOutSet.has(norm) && !trimmedOut.includes(metric)) {
-        droppedMetrics.push(metric);
+  // Check percentages in original (both "20%" and "20 percent" / "20 per cent")
+  const origPctRe =
+    /(?:^|[^\w.])((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)\s*(%|[-–]?\s*per\s*cent(?:age)?|[-–]?\s*phần\s+trăm)(?=$|[^\w])/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = origPctRe.exec(originalText)) !== null) {
+    const normNum = normalizeDecimalDigits(pm[1]);
+    const displayTok = `${pm[1]}${pm[2].trim() === '%' ? '%' : ` ${pm[2].trim()}`}`;
+    // Accept either canonical "X%" ("20%", "20 percent", "twenty percent") OR exact numeric value when context keeps "percentage/rate/share"
+    const hasPctForm = outSemantics.has(`${normNum}%`);
+    const hasNumWithPctContext =
+      outSemantics.has(normNum) &&
+      /\b(?:per\s*cent(?:age)?|phần\s+trăm|rate|share|proportion|discount|margin|variance)\b|%/i.test(
+        trimmedOut
+      );
+    if (!hasPctForm && !hasNumWithPctContext) {
+      droppedMetrics.push(displayTok);
+    }
+  }
+
+  // Check 4-digit years (accept base 4-digit year even if letter suffix 2021a -> 2021 changes)
+  const origYearRe = /\b((?:19|20)\d{2})[a-z]?\b/g;
+  while ((pm = origYearRe.exec(originalText)) !== null) {
+    const baseYear = pm[1];
+    if (!outSemantics.has(baseYear) && !trimmedOut.includes(baseYear)) {
+      droppedMetrics.push(pm[0]);
+    }
+  }
+
+  // Check bracketed reference numbers like [12] or [1, 2]
+  const origBracketRe = /\[(\d+(?:[,\s–-]+\d+)*)\]/g;
+  while ((pm = origBracketRe.exec(originalText)) !== null) {
+    const fullBr = pm[0];
+    const innerNums = pm[1].split(/[,\s–-]+/).filter((n) => /^\d+$/.test(n));
+    const allPresent =
+      outSemantics.has(`[${pm[1].replace(/\s+/g, '')}]`) ||
+      (innerNums.length > 0 && innerNums.every((n) => outSemantics.has(`[${n}]`)));
+    if (!allPresent && !trimmedOut.includes(fullBr)) {
+      droppedMetrics.push(fullBr);
+    }
+  }
+
+  if (droppedMetrics.length > 0) {
+    const uniqueDropped = Array.from(new Set(droppedMetrics)).slice(0, 4);
+    reasons.push(
+      `Số liệu, năm trích dẫn hoặc ký hiệu bị mất/thay đổi so với bản gốc: ${uniqueDropped.join(', ')}.`
+    );
+    suspectTokens.push(...uniqueDropped);
+  }
+
+  // 6b. In-text parenthetical citations: supports multi-citations "(Kinicki & Soignet, 2021; Robbins & Coulter, 2016)",
+  //     prefixes "(e.g., Smith, 2023)", "&" <-> "and", narrative conversion "Kinicki and Soignet (2021)",
+  //     and diacritic folding ("Ładysz" <-> "Ladysz", "Müller" <-> "Muller", "Nguyễn" <-> "Nguyen")
+  const foldedOut = foldDiacriticsForMatch(trimmedOut);
+  const parenGroupRe = /\(([^()]{4,180})\)/g;
+  let grpMatch: RegExpExecArray | null;
+  while ((grpMatch = parenGroupRe.exec(originalText)) !== null) {
+    const clauses = grpMatch[1].split(';').map((c) => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      const strippedClause = clause
+        .replace(/^(?:e\.g\.|i\.e\.|see(?:\s+also)?|cf\.|cited\s+in|as\s+cited\s+in)\s*,?\s*/i, '')
+        .trim();
+      const singleCiteMatch = strippedClause.match(
+        /^([\p{Lu}][\p{L}'’`\-]+(?:\s+(?:&|and|và|et\s+al\.?|\p{Lu}[\p{L}'’`\-]+))*)\s*,\s*((?:19|20)\d{2})[a-z]?(?:\s*,\s*pp?\.\s*\d+(?:[–-]\d+)?)?$/u
+      );
+      if (!singleCiteMatch) continue;
+      const authorBlock = singleCiteMatch[1].trim();
+      const baseYear = singleCiteMatch[2];
+      const leadSurnameMatch = authorBlock.match(/^([\p{Lu}][\p{L}'’`\-]+)/u);
+      const leadSurname = leadSurnameMatch ? leadSurnameMatch[1] : '';
+      if (!leadSurname || leadSurname.length < 2) continue;
+
+      const foldedSurname = foldDiacriticsForMatch(leadSurname).replace(/['’`]/g, '');
+      const foldedOutNoApos = foldedOut.replace(/['’`]/g, '');
+      const hasAuthor =
+        trimmedOut.includes(leadSurname) || foldedOutNoApos.includes(foldedSurname);
+      const hasYear = outSemantics.has(baseYear) || trimmedOut.includes(baseYear);
+      if (!hasAuthor || !hasYear) {
+        reasons.push(
+          `Trích dẫn học thuật bị sai lệch hoặc biến mất: "(${strippedClause})".`
+        );
+        suspectTokens.push(leadSurname);
       }
     }
-
-    if (droppedMetrics.length > 0) {
-      const uniqueDropped = Array.from(new Set(droppedMetrics)).slice(0, 4);
-      reasons.push(
-        `Số liệu, năm trích dẫn hoặc ký hiệu bị mất/thay đổi so với bản gốc: ${uniqueDropped.join(', ')}.`
-      );
-      suspectTokens.push(...uniqueDropped);
-    }
   }
 
-  // 6b. In-text parenthetical citations like (Smith, 2023) or (Nguyen & Tran, 2021)
-  const parentheticalCitationRe = /\(([A-Z][A-Za-zÀ-ỹ'\-]+(?:\s+(?:&|and|et al\.?)\s+[A-Z][A-Za-zÀ-ỹ'\-]+)*,?\s*(?:19|20)\d{2}[a-z]?)\)/g;
-  let citMatch: RegExpExecArray | null;
-  while ((citMatch = parentheticalCitationRe.exec(originalText)) !== null) {
-    const fullCit = citMatch[0];
-    const leadAuthorMatch = citMatch[1].match(/^([A-Z][A-Za-zÀ-ỹ'\-]+)/);
-    const yearMatch = citMatch[1].match(/(?:19|20)\d{2}[a-z]?/);
-    const hasAuthor = leadAuthorMatch ? trimmedOut.includes(leadAuthorMatch[1]) : true;
-    const hasYear = yearMatch ? trimmedOut.includes(yearMatch[0]) : true;
-    if (!hasAuthor || !hasYear) {
-      reasons.push(`Trích dẫn học thuật bị sai lệch hoặc biến mất: "${fullCit}".`);
-      suspectTokens.push(leadAuthorMatch?.[1] || fullCit);
-    }
-  }
-
-  // 6c. User-configured protected terms
+  // 6c. User-configured protected terms (tolerant to hyphen/space, straight/curly apostrophe, and UK/US spelling)
+  const normOrigForTerms = normalizeProtectedTermForMatch(originalText);
+  const normOutForTerms = normalizeProtectedTermForMatch(trimmedOut);
   for (const rawTerm of protectedTerms) {
     const term = rawTerm.trim();
     if (term.length < 2) continue;
-    if (
-      originalText.toLowerCase().includes(term.toLowerCase()) &&
-      !lowerOut.includes(term.toLowerCase())
-    ) {
+    const normTerm = normalizeProtectedTermForMatch(term);
+    if (!normTerm) continue;
+    if (normOrigForTerms.includes(normTerm) && !normOutForTerms.includes(normTerm)) {
       reasons.push(`Thuật ngữ cần giữ nguyên đã bị đổi/mất: "${term}".`);
       suspectTokens.push(term);
     }
