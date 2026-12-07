@@ -997,6 +997,20 @@ export function AdminPortalView({
 
   const existingOrderCodes = useMemo(() => orders.map((o) => o.orderCode), [orders]);
 
+  const assignedOrderCodeSet = useMemo(
+    () => new Set(orders.map((o) => o.orderCode)),
+    [orders]
+  );
+  const openRevisions = useMemo(
+    () =>
+      revisions.filter(
+        (r) =>
+          r.status !== 'resolved' &&
+          (isAdmin || assignedOrderCodeSet.has(r.orderCode))
+      ),
+    [revisions, isAdmin, assignedOrderCodeSet]
+  );
+
   // --- Auth / Verification / Role Gate ---
   if (
     !authReady ||
@@ -1053,20 +1067,6 @@ export function AdminPortalView({
     { key: 'team', label: 'Nhân sự & Phân quyền', icon: ShieldCheck, adminOnly: true },
     { key: 'settings', label: 'Thanh toán & Cảnh báo', icon: CreditCard, adminOnly: true },
   ];
-
-  const assignedOrderCodeSet = useMemo(
-    () => new Set(orders.map((o) => o.orderCode)),
-    [orders]
-  );
-  const openRevisions = useMemo(
-    () =>
-      revisions.filter(
-        (r) =>
-          r.status !== 'resolved' &&
-          (isAdmin || assignedOrderCodeSet.has(r.orderCode))
-      ),
-    [revisions, isAdmin, assignedOrderCodeSet]
-  );
 
   const navItems = allNavItems.filter((item) => !item.adminOnly || isAdmin);
 
