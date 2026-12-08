@@ -31,6 +31,13 @@ import { countWords } from '../../../lib/wordHumanizer';
 import { HumanTypewriterText } from '../../shared/HumanTypewriterText';
 import { CoverPageSheetPreview } from './CoverPageSheetPreview';
 import {
+  StaticWordGridTable,
+  WordSectionBlockEditor,
+  WordSectionLiveTypingBlocks,
+  hasMarkdownTableBlocks,
+  parseSectionContentBlocks,
+} from './WordSectionBlocks';
+import {
   compressImageToContextItem,
   findSessionImageByTag,
   getNextImageTag,
@@ -204,6 +211,46 @@ export function WriterPaperCanvas({
       pendingHistoryRef.current = null;
       onUpdateSection(pending.sectionId, { content: pending.content }, true);
     }
+  };
+
+  const handleSectionContentEdit = (
+    sec: WriterOutlineSection,
+    rawNextContent: string
+  ) => {
+    const nextContent = stripMatchingLeadingTitleHash(
+      rawNextContent,
+      sec.title
+    );
+    if (
+      pendingHistoryRef.current &&
+      pendingHistoryRef.current.sectionId !== sec.id
+    ) {
+      flushPendingHistory();
+    }
+    if (!pendingHistoryRef.current) {
+      // Capture untouched pre-edit baseline before applying first keystroke
+      onUpdateSection(sec.id, { content: sec.content }, true);
+    }
+    onUpdateSection(sec.id, { content: nextContent }, false);
+    pendingHistoryRef.current = {
+      sectionId: sec.id,
+      content: nextContent,
+    };
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+    }
+    historyTimerRef.current = window.setTimeout(() => {
+      historyTimerRef.current = null;
+      const pending = pendingHistoryRef.current;
+      if (pending && pending.sectionId === sec.id) {
+        pendingHistoryRef.current = null;
+        onUpdateSection(
+          pending.sectionId,
+          { content: pending.content },
+          true
+        );
+      }
+    }, 700);
   };
 
   useEffect(() => {
@@ -606,6 +653,114 @@ export function WriterPaperCanvas({
       nodes.push(<span key="plain_tail">{text.slice(cursor)}</span>);
     }
     return nodes;
+  };
+
+  /**
+   * Renders QA Audit inline highlights while preserving in-place Word Grid tables
+   * so raw Markdown `| ... | --- |` syntax never appears even in audit review mode.
+   */
+  const renderHighlightedSectionContent = (
+    sec: WriterOutlineSection,
+    secIssues: PaperAuditIssue[]
+  ): ReactNode => {
+    if (!hasMarkdownTableBlocks(sec.content)) {
+      return buildHighlightedContentNodes(sec, secIssues);
+    }
+    const blocks = parseSectionContentBlocks(sec.content);
+    const proseIndices = blocks
+      .map((b, idx) => (b.kind === 'prose' ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const firstProseIdx = proseIndices[0] ?? -1;
+    const lastProseIdx = proseIndices[proseIndices.length - 1] ?? -1;
+
+    const issuesByBlock = new Map<number, PaperAuditIssue[]>();
+    const assignIssue = (bIdx: number, issue: PaperAuditIssue) => {
+      if (bIdx < 0) return;
+      const list = issuesByBlock.get(bIdx) || [];
+      list.push(issue);
+      issuesByBlock.set(bIdx, list);
+    };
+
+    for (const issue of secIssues) {
+      const candidates: string[] = [];
+      if (issue.matchSnippet?.trim()) candidates.push(issue.matchSnippet.trim());
+      if (issue.badDoi?.trim()) candidates.push(issue.badDoi.trim());
+      const quotedInDetail = issue.detail.match(/"([^"]{8,120})"/);
+      if (quotedInDetail?.[1]) {
+        candidates.push(quotedInDetail[1].replace(/^\.\.\.|\.\.\.$/g, '').trim());
+      }
+
+      let matchedBlockIdx = -1;
+      for (const pIdx of proseIndices) {
+        const block = blocks[pIdx];
+        if (block.kind !== 'prose') continue;
+        const lower = block.text.toLowerCase();
+        if (
+          candidates.some((cand) => {
+            if (!cand || cand.length < 4) return false;
+            return (
+              lower.includes(cand.toLowerCase()) ||
+              (cand.length > 42 && lower.includes(cand.slice(0, 42).toLowerCase()))
+            );
+          })
+        ) {
+          matchedBlockIdx = pIdx;
+          break;
+        }
+      }
+
+      if (matchedBlockIdx >= 0) {
+        assignIssue(matchedBlockIdx, issue);
+      } else {
+        assignIssue(
+          issue.category === 'completeness' ? lastProseIdx : firstProseIdx,
+          issue
+        );
+      }
+    }
+
+    return (
+      <div className="space-y-3">
+        {blocks.map((block, bIdx) => {
+          if (block.kind === 'table') {
+            return (
+              <StaticWordGridTable
+                key={`hl_tbl_${bIdx}`}
+                headers={block.headers}
+                rows={block.rows}
+                fontFamily={format.fontFamily}
+                fontSizePt={format.fontSizePt}
+                zoomPercent={zoomPercent}
+              />
+            );
+          }
+          const isCaption =
+            bIdx + 1 < blocks.length &&
+            blocks[bIdx + 1].kind === 'table' &&
+            block.text.split(/\r?\n/).filter((l) => l.trim()).length === 1 &&
+            /^(?:Table|Bảng)\b/i.test(block.text.trim());
+          const blockIssues = issuesByBlock.get(bIdx) || [];
+          return (
+            <div
+              key={`hl_prose_${bIdx}`}
+              className="whitespace-pre-wrap break-words"
+              style={{
+                textAlign: isCaption ? 'left' : format.textAlign,
+                textIndent:
+                  format.firstLineIndent && !isCaption ? '0.5in' : '0',
+              }}
+            >
+              {blockIssues.length > 0
+                ? buildHighlightedContentNodes(
+                    { ...sec, content: block.text },
+                    blockIssues
+                  )
+                : block.text}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
   const hasCoverPage = Boolean(format.coverPage?.enabled);
   const includeToc = format.includeTableOfContents ?? true;
@@ -1414,7 +1569,13 @@ export function WriterPaperCanvas({
                       )}pt`,
                       lineHeight: format.lineSpacing,
                       textAlign: format.textAlign,
-                      textIndent: format.firstLineIndent ? '0.5in' : '0',
+                      textIndent:
+                        hasMarkdownTableBlocks(sec.content) ||
+                        (sec.status === 'generating' && /^\s*\|/m.test(sec.content))
+                          ? '0'
+                          : format.firstLineIndent
+                          ? '0.5in'
+                          : '0',
                     }}
                   >
                     <div
@@ -1436,16 +1597,34 @@ export function WriterPaperCanvas({
                         Hiện hết ngay
                       </button>
                     </div>
-                    <HumanTypewriterText
-                      text={sec.content}
-                      active
-                      speed={typingSpeed}
-                      startFrom={typingAnim.startFrom}
-                      caretTone="sapphire"
-                      autoScroll={isCurrent || sec.status === 'generating'}
-                      isStreaming={sec.status === 'generating'}
-                      onComplete={() => onFinishSectionTyping?.(sec.id)}
-                    />
+                    {hasMarkdownTableBlocks(sec.content) ||
+                    (sec.status === 'generating' && /^\s*\|/m.test(sec.content)) ? (
+                      <WordSectionLiveTypingBlocks
+                        key={`${sec.id}_${typingAnim.nonce}`}
+                        content={sec.content}
+                        speed={typingSpeed}
+                        autoScroll={isCurrent || sec.status === 'generating'}
+                        isStreaming={sec.status === 'generating'}
+                        fontFamily={format.fontFamily}
+                        fontSizePt={format.fontSizePt}
+                        zoomPercent={zoomPercent}
+                        lineSpacing={format.lineSpacing}
+                        textAlign={format.textAlign}
+                        firstLineIndent={format.firstLineIndent}
+                        onComplete={() => onFinishSectionTyping?.(sec.id)}
+                      />
+                    ) : (
+                      <HumanTypewriterText
+                        text={sec.content}
+                        active
+                        speed={typingSpeed}
+                        startFrom={typingAnim.startFrom}
+                        caretTone="sapphire"
+                        autoScroll={isCurrent || sec.status === 'generating'}
+                        isStreaming={sec.status === 'generating'}
+                        onComplete={() => onFinishSectionTyping?.(sec.id)}
+                      />
+                    )}
                   </div>
                 ) : showInlineHighlightMode ? (
                   <div
@@ -1458,11 +1637,46 @@ export function WriterPaperCanvas({
                       )}pt`,
                       lineHeight: format.lineSpacing,
                       textAlign: format.textAlign,
-                      textIndent: format.firstLineIndent ? '0.5in' : '0',
+                      textIndent: hasMarkdownTableBlocks(sec.content)
+                        ? '0'
+                        : format.firstLineIndent
+                        ? '0.5in'
+                        : '0',
                     }}
                   >
-                    {buildHighlightedContentNodes(sec, secAuditIssues)}
+                    {renderHighlightedSectionContent(sec, secAuditIssues)}
                   </div>
+                ) : hasMarkdownTableBlocks(sec.content) ? (
+                  <WordSectionBlockEditor
+                    content={sec.content}
+                    fontFamily={format.fontFamily}
+                    fontSizePt={format.fontSizePt}
+                    zoomPercent={zoomPercent}
+                    lineSpacing={format.lineSpacing}
+                    textAlign={format.textAlign}
+                    firstLineIndent={format.firstLineIndent}
+                    onContentChange={(nextVal) =>
+                      handleSectionContentEdit(sec, nextVal)
+                    }
+                    onBlur={() => {
+                      flushPendingHistory();
+                      if (editingSectionId === sec.id) {
+                        setEditingSectionId(null);
+                      }
+                    }}
+                    onPasteImage={(e) => {
+                      if (!onUpdateContextImages) return;
+                      const items = Array.from(e.clipboardData?.items || []);
+                      const pastedImages = items
+                        .filter((it) => it.type.startsWith('image/'))
+                        .map((it) => it.getAsFile())
+                        .filter((f): f is File => Boolean(f));
+                      if (pastedImages.length > 0) {
+                        e.preventDefault();
+                        void handleManualImageFiles(sec, pastedImages, null);
+                      }
+                    }}
+                  />
                 ) : (
                   <textarea
                     ref={isCurrent ? activeTextareaRef : undefined}
@@ -1490,42 +1704,7 @@ export function WriterPaperCanvas({
                         setEditingSectionId(null);
                       }
                     }}
-                    onChange={(e) => {
-                      const nextContent = stripMatchingLeadingTitleHash(
-                        e.target.value,
-                        sec.title
-                      );
-                      if (
-                        pendingHistoryRef.current &&
-                        pendingHistoryRef.current.sectionId !== sec.id
-                      ) {
-                        flushPendingHistory();
-                      }
-                      if (!pendingHistoryRef.current) {
-                        // Capture untouched pre-edit baseline before applying first keystroke
-                        onUpdateSection(sec.id, { content: sec.content }, true);
-                      }
-                      onUpdateSection(sec.id, { content: nextContent }, false);
-                      pendingHistoryRef.current = {
-                        sectionId: sec.id,
-                        content: nextContent,
-                      };
-                      if (historyTimerRef.current !== null) {
-                        window.clearTimeout(historyTimerRef.current);
-                      }
-                      historyTimerRef.current = window.setTimeout(() => {
-                        historyTimerRef.current = null;
-                        const pending = pendingHistoryRef.current;
-                        if (pending && pending.sectionId === sec.id) {
-                          pendingHistoryRef.current = null;
-                          onUpdateSection(
-                            pending.sectionId,
-                            { content: pending.content },
-                            true
-                          );
-                        }
-                      }, 700);
-                    }}
+                    onChange={(e) => handleSectionContentEdit(sec, e.target.value)}
                     placeholder={`Bấm "Viết" ở mục "${sec.title}" hoặc gõ nội dung trực tiếp tại đây...`}
                     className="w-full bg-transparent text-slate-900 focus:outline-none resize-y border border-transparent focus:border-blue-200/80 rounded p-1"
                     style={{
@@ -1539,79 +1718,6 @@ export function WriterPaperCanvas({
                     }}
                   />
                 )}
-
-                {/* Live Rendered Table Preview for Markdown Tables (SWOT / SMART / PESTEL / Matrix) */}
-                {(() => {
-                  const lines = (sec.content || '').split(/\r?\n/);
-                  const tables: string[][][] = [];
-                  let buf: string[] = [];
-                  const flushBuf = () => {
-                    if (buf.length >= 2) {
-                      const rows = buf
-                        .filter((l) => {
-                          const inner = l.trim().replace(/^\|/, '').replace(/\|$/, '');
-                          return !inner.split('|').every((c) => /^:?-{2,}:?$/.test(c.trim()));
-                        })
-                        .map((l) =>
-                          l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
-                        );
-                      if (rows.length > 0) tables.push(rows);
-                    }
-                    buf = [];
-                  };
-                  for (const ln of lines) {
-                    const tr = ln.trim();
-                    if (tr.startsWith('|') && (tr.match(/\|/g) || []).length >= 2) {
-                      buf.push(tr);
-                    } else {
-                      flushBuf();
-                    }
-                  }
-                  flushBuf();
-                  if (tables.length === 0) return null;
-                  return (
-                    <div className="mt-3 space-y-3">
-                      {tables.map((rows, tIdx) => (
-                        <div
-                          key={tIdx}
-                          className="overflow-x-auto rounded-lg border border-slate-300 bg-white"
-                        >
-                          <table className="w-full border-collapse text-left text-[12px] text-slate-800">
-                            <thead>
-                              <tr className="bg-slate-100 border-b border-slate-300">
-                                {rows[0].map((cell, cIdx) => (
-                                  <th
-                                    key={cIdx}
-                                    className="px-3 py-2 font-bold text-slate-900 border-r last:border-r-0 border-slate-200 align-top"
-                                  >
-                                    {cell.replace(/\*\*/g, '')}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {rows.slice(1).map((row, rIdx) => (
-                                <tr
-                                  key={rIdx}
-                                  className="border-b last:border-b-0 border-slate-200"
-                                >
-                                  {rows[0].map((_, cIdx) => (
-                                    <td
-                                      key={cIdx}
-                                      className="px-3 py-2 border-r last:border-r-0 border-slate-200 align-top leading-relaxed"
-                                    >
-                                      {(row[cIdx] || '').replace(/\*\*/g, '')}
-                                    </td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
 
                 {/* Visual Figure Preview for any [FIGURE: IMG_X] markers embedded in this section */}
                 {(() => {

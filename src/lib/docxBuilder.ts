@@ -504,7 +504,8 @@ function parseMarkdownTableCells(line: string): string[] {
 
 /**
  * Converts consecutive Markdown table lines (SWOT, SMART, PESTEL, Comparison Tables)
- * into an authentic Word <w:tbl> with clean borders, shaded bold header, and cantSplit rows.
+ * into a classic Microsoft Word "Table Grid" <w:tbl> (uniform crisp black gridlines,
+ * clean white cells, bold header row, and cantSplit rows).
  */
 function buildWordTableXml(
   tableLines: string[],
@@ -540,7 +541,6 @@ function buildWordTableXml(
           return `<w:tc>
           <w:tcPr>
             <w:tcW w:w="${colWidthTwips}" w:type="dxa"/>
-            ${isHeader ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : ''}
             <w:vAlign w:val="top"/>
           </w:tcPr>
           <w:p>
@@ -569,18 +569,18 @@ function buildWordTableXml(
         <w:tblW w:w="${contentWidthTwips}" w:type="dxa"/>
         <w:jc w:val="center"/>
         <w:tblBorders>
-          <w:top w:val="single" w:sz="6" w:space="0" w:color="94A3B8"/>
-          <w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="94A3B8"/>
-          <w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+          <w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+          <w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+          <w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+          <w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/>
         </w:tblBorders>
         <w:tblCellMar>
-          <w:top w:w="90" w:type="dxa"/>
-          <w:left w:w="120" w:type="dxa"/>
-          <w:bottom w:w="90" w:type="dxa"/>
-          <w:right w:w="120" w:type="dxa"/>
+          <w:top w:w="80" w:type="dxa"/>
+          <w:left w:w="115" w:type="dxa"/>
+          <w:bottom w:w="80" w:type="dxa"/>
+          <w:right w:w="115" w:type="dxa"/>
         </w:tblCellMar>
       </w:tblPr>
       <w:tblGrid>${gridColsXml}</w:tblGrid>

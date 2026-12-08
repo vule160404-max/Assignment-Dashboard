@@ -1647,6 +1647,80 @@ function stripFictionalEntitiesFromSearchQuery(
   return out;
 }
 
+const OFF_DOMAIN_CLUSTERS: Array<{
+  name: string;
+  workRx: RegExp;
+  allowIfPaperMatchesRx: RegExp;
+}> = [
+  {
+    name: 'sports',
+    workRx:
+      /\b(?:sport(?:s|ing)?|football|soccer|basketball|olympic|athletic|stadium|tournament|championship|esport|cycling|marathon)\b/i,
+    allowIfPaperMatchesRx:
+      /\b(?:sport(?:s|ing)?|football|soccer|basketball|olympic|athletic|stadium|tournament|fitness|gym|esport)\b/i,
+  },
+  {
+    name: 'waste_environment',
+    workRx:
+      /\b(?:waste\s+management|wastewater|solid\s+waste|landfill|sewage|sludge|compost|environmental\s+(?:planning|management|impact|policy|conservation)|watershed|hydrolog|forestry|fisheries|wildlife|biodiversity|wetland|ecosystems?|pollut(?:ion|ant)|remediation|deforestation|geolog|aquifer|marine\s+conservation)\b/i,
+    allowIfPaperMatchesRx:
+      /\b(?:waste|wastewater|landfill|environment(?:al)?\s+(?:management|planning|policy|science|protection)|ecology|forestry|fisheries|biodiversity|climate\s+change|sustainability|carbon|emissions|renewable|recycling|circular\s+economy)\b/i,
+  },
+  {
+    name: 'clinical_medical',
+    workRx:
+      /\b(?:clinical\s+trial|patient(?:s)?\s+(?:care|outcomes?|safety)|oncolog|cancer|tumor|tumour|surg(?:ery|ical)|pediatric|paediatric|nursing|midwifery|dental|dentistry|veterinar|cardiology|neurology|psychiatr|pharmacolog|anesthesia|anaesthesia|radiology|pathology|hospital\s+ward)\b/i,
+    allowIfPaperMatchesRx:
+      /\b(?:health(?:care)?|hospital|clinic(?:al)?|medical|medicine|nursing|patient|pharma|biotech|public\s+health|mental\s+health|therapy|doctor|physician|veterinar)\b/i,
+  },
+  {
+    name: 'heavy_civil_mining',
+    workRx:
+      /\b(?:mining\s+engineering|mineral\s+processing|seismic|earthquake|geotechnical|concrete\s+structures?|pavement|bridge\s+engineering|metallurg|pesticide|agronomy|livestock|aquaculture|shipbuilding)\b/i,
+    allowIfPaperMatchesRx:
+      /\b(?:mining|mineral|seismic|civil\s+engineering|construction|concrete|metallurg|agricultur|farming|livestock|aquaculture|maritime|shipping)\b/i,
+  },
+];
+
+/**
+ * Rejects Crossref journal articles belonging to an unrelated specialist discipline
+ * (e.g., sports events, waste/environmental engineering, clinical medicine) when the
+ * assignment's own subject/topic/instructions do NOT involve that discipline.
+ */
+export function isOffDomainCrossrefWork(
+  work: { title?: string; containerTitle?: string },
+  paperContextText: string
+): boolean {
+  const workText = `${work.title || ''} ${work.containerTitle || ''}`;
+  const ctx = paperContextText || '';
+  for (const cluster of OFF_DOMAIN_CLUSTERS) {
+    if (cluster.workRx.test(workText) && !cluster.allowIfPaperMatchesRx.test(ctx)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function scoreCrossrefWorkTopicalFit(
+  work: { title?: string; containerTitle?: string },
+  queryTokens: string[]
+): number {
+  if (queryTokens.length === 0) return 0;
+  const hay = `${work.title || ''} ${work.containerTitle || ''}`.toLowerCase();
+  let score = 0;
+  for (const tok of queryTokens) {
+    if (hay.includes(tok)) score += 2;
+  }
+  if (
+    /\b(?:management|business|organization|organisation|retail|leadership|human\s+resource|strategy|strategic|operations|decision|marketing|finance|supply\s+chain|accounting|economics)\b/i.test(
+      work.containerTitle || ''
+    )
+  ) {
+    score += 3;
+  }
+  return score;
+}
+
 /**
  * Queries Crossref REST API in parallel with Perplexity to build a 100% real,
  * complete scholarly bibliography pack ([S1]..[S12]) containing ONLY peer-reviewed
@@ -1676,6 +1750,22 @@ async function fetchVerifiedCrossrefDossier(
     .trim()
     .slice(0, 220);
   if (!query) return '';
+
+  const paperDomainContext = [
+    coreSubject,
+    rawTopic,
+    (session.instructions || '').slice(0, 1500),
+    briefReqs.tasks.map((t) => t.title).join(' '),
+  ].join(' ');
+  const domainQueryTokens = Array.from(
+    new Set(
+      query
+        .toLowerCase()
+        .replace(/[^a-zà-ỹ0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !/^(?:with|from|that|this|into|about|their|explain|analyse|analyze|evaluate|design|improve|problems?)$/.test(w))
+    )
+  );
 
   const rotation = Math.max(0, session.sourceRotationCount || 0);
   const params = new URLSearchParams({
@@ -1752,7 +1842,8 @@ async function fetchVerifiedCrossrefDossier(
         !year ||
         year < 1990 ||
         !doi ||
-        seenDois.has(doi.toLowerCase())
+        seenDois.has(doi.toLowerCase()) ||
+        isOffDomainCrossrefWork({ title, containerTitle }, paperDomainContext)
       ) {
         continue;
       }
@@ -1772,6 +1863,13 @@ async function fetchVerifiedCrossrefDossier(
       });
       if (poolMeta.length >= 24) break;
     }
+
+    // Re-rank pool by genuine topical/discipline relevance before slicing top 12
+    poolMeta.sort(
+      (a, b) =>
+        scoreCrossrefWorkTopicalFit(b, domainQueryTokens) -
+        scoreCrossrefWorkTopicalFit(a, domainQueryTokens)
+    );
 
     // Keep core relevant sources while rotating additional works on re-runs
     let selectedMeta = poolMeta.slice(0, 12);
@@ -5768,6 +5866,19 @@ function ensureCompleteTrailingSentence(text: string): string {
       return lines.join('\n').trim();
     }
   }
+  // If the last paragraph was cut mid-sentence with no substantial complete sentence (>=40 chars),
+  // drop that broken trailing paragraph cleanly when earlier complete paragraphs exist
+  // (prevents leaving broken unpunctuated fragments like "Two limitations apply. ... must confirm").
+  const nonEmptyLinesBefore = lines
+    .slice(0, -1)
+    .filter((l) => l.trim().length > 0);
+  if (nonEmptyLinesBefore.length > 0) {
+    lines.pop();
+    while (lines.length > 0 && !lines[lines.length - 1].trim()) {
+      lines.pop();
+    }
+    return lines.join('\n').trim();
+  }
   return trimmed;
 }
 
@@ -6282,7 +6393,7 @@ ${
 MANDATORY RULES:
 1. NEVER output or repeat "${targetSection.title}" on line 1 (start immediately with the opening paragraph or first numbered sub-heading like "1.1 ..."); NEVER use markdown '#'/'##'/'###' or code fences.
 2. Structure & Sub-headings: Follow the document genre, assignment guidelines, and section guidance naturally — DO NOT force rigid numbered sub-headings if the genre (e.g., short essay, memo, reflection, narrative critique) reads better as cohesive paragraphs. When sub-headings ARE appropriate for a longer analytical section, keep them well-balanced (avoid orphan X.1 without X.2) and ensure every paragraph matches its heading.
-3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER attach "as cited in [PrimaryAuthor, Year]" to any source published AFTER that PrimaryAuthor's publication year (e.g., a 2014 or 2024 source can NEVER be "as cited in Male, 2011"!). NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–5 natural citations per major subsection.
+3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). TOPICAL RELEVANCE GUARD: Prioritize course textbooks/recommended resources ([C1]..[CN]) when provided in the brief, and ONLY cite an [S1]..[S12] journal article if its title and journal genuinely belong to this assignment's discipline (NEVER force-cite off-topic sports, waste/environmental engineering, or unrelated niche papers just to pad citation count!). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER attach "as cited in [PrimaryAuthor, Year]" to any source published AFTER that PrimaryAuthor's publication year (e.g., a 2014 or 2024 source can NEVER be "as cited in Male, 2011"!). NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–4 natural, domain-relevant citations per major subsection.
 4. Cross-Section Consistency, Honest Assumptions & High-Distinction Analytical Rigor:
    - Keep EVERY fact (company size, headcount, stores, departments, thesis degree, sample size N) AND EVERY proposed numerical target/KPI/deadline 100% consistent with Context Files & Prior Sections (e.g., if an earlier Goal Cascade sets turnover target at 12% and stock-outs under 5%, later KPI/Action tables MUST use those EXACT same figures — NEVER contradict them!).
    - Whenever you propose a starting baseline or target figure not stated in the case study, explicitly label BOTH the baseline and target (e.g. "(assumed baseline; proposed target)") so assumptions are never mistaken for real case evidence.
@@ -6476,7 +6587,7 @@ Rules:
 
       const calDirective = needExpand
         ? `EXPAND this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${sectionTargetWords} words; add ~${gap} words of substantive analysis). Deepen case application, integrate relevant loaded course frameworks, add concrete alternatives/implementation risks + mitigations, and sharpen outcome-oriented explanations without filler or fluff.`
-        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${sectionTargetWords} words; trim ~${Math.abs(gap)} words). Remove repetition and wordiness while preserving EVERY rubric point, course concept, Markdown pipe table, [FIGURE: ...] marker, and verified citation.`;
+        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${sectionTargetWords} words; trim ~${Math.abs(gap)} words). Tighten wording evenly across EVERY paragraph — NEVER drop or truncate the concluding justification, suitability, risks, or limitations paragraph! Preserve EVERY rubric point, course concept, Markdown pipe table, [FIGURE: ...] marker, and verified citation.`;
 
       const calPrompt = `Section: "${targetSection.title}"
 STRICT PER-SECTION WORD COUNT CALIBRATION (PASS ${calPass}/2):
@@ -6497,7 +6608,7 @@ MANDATORY PRESERVATION RULES:
 2. NEVER invent new authors, years, DOIs, interviews, or unlabelled company records. Keep all numerical targets 100% consistent with prior sections and label any unstated baseline/target as "(assumed baseline; proposed target)".
 3. Preserve ALL Markdown pipe tables (keeping table captions starting at "${tableLabelWord} ${nextTableNumber}: ...") and [FIGURE: ...] tags intact.
 4. NEVER output markdown '#'/'##' headings or repeat "${targetSection.title}" on line 1.
-5. End cleanly with full punctuation. Output ONLY the calibrated section text.
+5. Finish EVERY paragraph completely (especially concluding justification/risks/limitations paragraphs) with clean punctuation. Output ONLY the calibrated section text.
 
 === CURRENT DRAFT (${currentWords} words) ===
 ${cleanedSection}`;
@@ -6509,18 +6620,54 @@ ${cleanedSection}`;
           userPrompt: calPrompt,
           enableWebSearch: false,
           maxOutputTokens: Math.min(
-            6144,
-            Math.max(1800, Math.round(sectionTargetWords * 4))
+            8192,
+            Math.max(3600, Math.round(sectionTargetWords * 6))
           ),
           reasoningEffort: 'low',
           signal,
         });
-        const candidate = ensureCompleteTrailingSentence(
-          stripDuplicateLeadingHeading(
-            stripMarkdownHashesFromText(rawCal.text),
-            targetSection.title
-          )
+        let rawCandidate = stripDuplicateLeadingHeading(
+          stripMarkdownHashesFromText(rawCal.text),
+          targetSection.title
         );
+        let calTruncCheck = detectTruncatedSectionOutput(
+          rawCandidate,
+          sectionTargetWords,
+          hadTableBefore,
+          rawCal.truncated
+        );
+        if (calTruncCheck.truncated && !signal?.aborted) {
+          try {
+            const calContRes = await callAiChatbotDetailed({
+              profile,
+              systemPrompt,
+              userPrompt: `Continue SEAMLESSLY from the exact end below without repeating earlier text. Complete the unfinished sentence/paragraph cleanly with full punctuation (no markdown '#' hashes).\n\n=== END OF DRAFT ===\n${calTruncCheck.cleanPrefix.slice(-1800)}`,
+              enableWebSearch: false,
+              maxOutputTokens: 1600,
+              reasoningEffort: 'low',
+              signal,
+            });
+            rawCandidate = stitchContinuedSectionText(
+              calTruncCheck.cleanPrefix,
+              calContRes.text,
+              calTruncCheck.reason,
+              targetSection.title
+            );
+            calTruncCheck = detectTruncatedSectionOutput(
+              rawCandidate,
+              sectionTargetWords,
+              hadTableBefore,
+              calContRes.truncated
+            );
+          } catch {
+            // Keep check state so truncated draft is rejected cleanly below
+          }
+        }
+        if (calTruncCheck.truncated) {
+          // NEVER overwrite a complete section with a truncated calibration draft!
+          break;
+        }
+        const candidate = ensureCompleteTrailingSentence(rawCandidate);
         const candWords = countSectionEffectiveWords(candidate);
         const preservesTable = !hadTableBefore || /^\s*\|.+\|.+\|/m.test(candidate);
         const strictlyCloser =
@@ -7026,7 +7173,7 @@ export async function calibratePaperWordCount(
 
       const directive = needExpand
         ? `EXPAND this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${item.desiredWords} words, max ±${item.tol} words; add ~${gap} words). Deepen critical analysis, link explicitly to case evidence and loaded course frameworks, add alternatives/implementation risks + mitigations, and use ONLY verified citations.`
-        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${item.desiredWords} words, max ±${item.tol} words; trim ~${Math.abs(gap)} words). Remove repetition and filler while preserving EVERY core rubric criterion, statistic, Markdown pipe table (| ... |), [FIGURE: ...] tag, and verified citation.`;
+        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${item.desiredWords} words, max ±${item.tol} words; trim ~${Math.abs(gap)} words). Tighten wording evenly across EVERY paragraph — NEVER delete or truncate the concluding justification, suitability, risks, or limitations paragraph! Preserve EVERY core rubric criterion, statistic, Markdown pipe table (| ... |), [FIGURE: ...] tag, and verified citation.`;
 
       const userPrompt = `Section: "${item.sec.title}"
 STRICT PER-SECTION WORD COUNT CALIBRATION:
@@ -7048,30 +7195,65 @@ STRICT PRESERVATION RULES:
 2. NEVER invent new authors, years, DOIs, or unlabelled company records. Keep all numerical targets 100% consistent with prior sections.
 3. Preserve ALL Markdown pipe tables (| Col 1 | Col 2 |) and [FIGURE: ...] tags intact.
 4. NEVER output markdown '#'/'##' headings or repeat the section title on line 1.
-5. End cleanly with full punctuation. Output ONLY the calibrated section text.
+5. Finish EVERY paragraph completely (especially concluding suitability/risks/benefits/limitations paragraphs) with clean punctuation. Output ONLY the calibrated section text.
 
 === CURRENT SECTION TEXT (${currentWords} words) ===
 ${currentText}`;
 
       try {
-        const raw = await callAiChatbot({
+        const rawRes = await callAiChatbotDetailed({
           profile,
           systemPrompt,
           userPrompt,
           enableWebSearch: false,
           maxOutputTokens: Math.min(
-            6144,
-            Math.max(1800, Math.round(item.desiredWords * 4))
+            8192,
+            Math.max(3600, Math.round(item.desiredWords * 6))
           ),
           reasoningEffort: 'low',
           signal,
         });
-        const cleaned = ensureCompleteTrailingSentence(
-          stripDuplicateLeadingHeading(
-            stripMarkdownHashesFromText(raw),
-            item.sec.title
-          )
+        let rawCalText = stripDuplicateLeadingHeading(
+          stripMarkdownHashesFromText(rawRes.text),
+          item.sec.title
         );
+        let calTrunc = detectTruncatedSectionOutput(
+          rawCalText,
+          item.desiredWords,
+          hadTableBefore,
+          rawRes.truncated
+        );
+        if (calTrunc.truncated && !signal?.aborted) {
+          try {
+            const contRes = await callAiChatbotDetailed({
+              profile,
+              systemPrompt,
+              userPrompt: `Continue SEAMLESSLY from the exact end below without repeating earlier text. Complete the unfinished sentence/paragraph cleanly with full punctuation.\n\n=== END OF DRAFT ===\n${calTrunc.cleanPrefix.slice(-1800)}`,
+              enableWebSearch: false,
+              maxOutputTokens: 1600,
+              reasoningEffort: 'low',
+              signal,
+            });
+            rawCalText = stitchContinuedSectionText(
+              calTrunc.cleanPrefix,
+              contRes.text,
+              calTrunc.reason,
+              item.sec.title
+            );
+            calTrunc = detectTruncatedSectionOutput(
+              rawCalText,
+              item.desiredWords,
+              hadTableBefore,
+              contRes.truncated
+            );
+          } catch {
+            // Keep calTrunc so truncated candidate is rejected cleanly
+          }
+        }
+        if (calTrunc.truncated) {
+          break;
+        }
+        const cleaned = ensureCompleteTrailingSentence(rawCalText);
         const newWords = countSectionEffectiveWords(cleaned);
         const preservesTable = !hadTableBefore || /^\s*\|.+\|.+\|/m.test(cleaned);
         const strictlyCloser =

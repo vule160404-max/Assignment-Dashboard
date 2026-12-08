@@ -207,19 +207,18 @@ export function convertMarkdownTablesToHtml(markdown: string): string {
     const thCells = parsed.headers
       .map((cell, idx) => {
         const align = parsed.alignments[idx] || 'left';
-        return `<th style="padding:8px 10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;color:#0f172a;text-align:${align};vertical-align:top;">${formatInlineHtmlCell(
+        return `<th style="padding:6px 10px;border:1px solid #111827;background:#ffffff;font-weight:700;color:#000000;text-align:${align};vertical-align:top;">${formatInlineHtmlCell(
           stripMarkdown(cell)
         )}</th>`;
       })
       .join('');
 
     const bodyRowsHtml = parsed.rows
-      .map((row, rIdx) => {
-        const bg = rIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
+      .map((row) => {
         const tdCells = row
           .map((cell, idx) => {
             const align = parsed.alignments[idx] || 'left';
-            return `<td style="padding:7px 10px;border:1px solid #cbd5e1;background:${bg};color:#0f172a;text-align:${align};vertical-align:top;line-height:1.45;">${formatInlineHtmlCell(
+            return `<td style="padding:6px 10px;border:1px solid #111827;background:#ffffff;color:#000000;text-align:${align};vertical-align:top;line-height:1.45;">${formatInlineHtmlCell(
               cell
             )}</td>`;
           })
@@ -229,7 +228,7 @@ export function convertMarkdownTablesToHtml(markdown: string): string {
       .join('');
 
     out.push(
-      `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:0.92em;"><thead><tr>${thCells}</tr></thead><tbody>${bodyRowsHtml}</tbody></table>`
+      `<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:0.92em;background:#ffffff;"><thead><tr>${thCells}</tr></thead><tbody>${bodyRowsHtml}</tbody></table>`
     );
     tableBuf = [];
   };
@@ -713,33 +712,28 @@ export async function exportWriterSessionToPdf(
     const { colCount, tableFontPx, cellLineH, cellPadX, cellPadY, colWidths, layoutRow } =
       computePdfTableLayout(table);
 
-    const drawRow = (cells: string[], isHeader: boolean, rowIdx: number) => {
+    const drawRow = (cells: string[], isHeader: boolean) => {
       const { wrappedCells, height } = layoutRow(cells, isHeader);
       if (cursorY + height > bottomLimitY && cursorY > topY) {
         commitBodyPage();
         if (!isHeader) {
           // Repeat table header on continued page
-          drawRow(table.headers, true, -1);
+          drawRow(table.headers, true);
         }
       }
 
-      const bg = isHeader
-        ? '#F1F5F9'
-        : rowIdx % 2 === 1
-        ? '#F8FAFC'
-        : '#FFFFFF';
-
+      // Classic Microsoft Word "Table Grid": pure white cells with crisp black 1px gridlines
       let cellX = marginPx;
       for (let cIdx = 0; cIdx < colCount; cIdx++) {
         const cw = colWidths[cIdx];
-        current.ctx.fillStyle = bg;
+        current.ctx.fillStyle = '#FFFFFF';
         current.ctx.fillRect(cellX, cursorY, cw, height);
 
-        current.ctx.strokeStyle = isHeader ? '#94A3B8' : '#CBD5E1';
+        current.ctx.strokeStyle = '#111827';
         current.ctx.lineWidth = 1;
         current.ctx.strokeRect(cellX, cursorY, cw, height);
 
-        current.ctx.fillStyle = '#0F172A';
+        current.ctx.fillStyle = '#000000';
         current.ctx.font = `${isHeader ? '700' : '400'} ${tableFontPx}px ${fontStack}`;
         const align = table.alignments[cIdx] || 'left';
         current.ctx.textAlign = align;
@@ -763,9 +757,9 @@ export async function exportWriterSessionToPdf(
     };
 
     cursorY += Math.round(4 * SCALE);
-    drawRow(table.headers, true, -1);
+    drawRow(table.headers, true);
     for (let rIdx = 0; rIdx < table.rows.length; rIdx++) {
-      drawRow(table.rows[rIdx], false, rIdx);
+      drawRow(table.rows[rIdx], false);
     }
     cursorY += paraGapPx;
   };
