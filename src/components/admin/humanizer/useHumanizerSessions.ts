@@ -24,7 +24,6 @@ import {
   createWordDocumentFromText,
   detectHixGlitch,
   detectReferenceSectionStartIndex,
-  evaluateHixWordCountProximity,
   exportPatchedDocx,
   parseDocxFile,
 } from '../../../lib/wordHumanizer';
@@ -853,15 +852,8 @@ export function useHumanizerSessions(params: {
         }));
         claimingTabsRef.current.delete(sessionId);
 
-        const MAX_WORD_PROXIMITY_AUTO_RETRIES = 3;
         let idx = startIdx;
         let autoRetryCountForIdx = 0;
-        let wordProximityRetryCountForIdx = 0;
-        let bestProximityCandidateForIdx: {
-          text: string;
-          outWords: number;
-          absDelta: number;
-        } | null = null;
 
         while (true) {
           const liveSession = sessionsRef.current.find((s) => s.sessionId === sessionId);
@@ -883,8 +875,6 @@ export function useHumanizerSessions(params: {
           if (liveSession.chunkResults[chunk.id]?.accepted) {
             idx += 1;
             autoRetryCountForIdx = 0;
-            wordProximityRetryCountForIdx = 0;
-            bestProximityCandidateForIdx = null;
             continue;
           }
 
@@ -892,8 +882,6 @@ export function useHumanizerSessions(params: {
           if (countHixWords(chunk.text) < MIN_HIX_CHUNK_WORDS) {
             idx += 1;
             autoRetryCountForIdx = 0;
-            wordProximityRetryCountForIdx = 0;
-            bestProximityCandidateForIdx = null;
             continue;
           }
 
@@ -955,14 +943,12 @@ export function useHumanizerSessions(params: {
             mutateSession(sessionId, (s) => ({ ...s, assignedTabId: chunkTargetTabId }));
           }
 
-          if (wordProximityRetryCountForIdx === 0) {
-            mutateSession(sessionId, (s) => ({
-              ...s,
-              currentChunkIdx: idx,
-              playbackStatus: 'highlighting',
-            }));
-            await sleep(480);
-          }
+          mutateSession(sessionId, (s) => ({
+            ...s,
+            currentChunkIdx: idx,
+            playbackStatus: 'highlighting',
+          }));
+          await sleep(480);
 
           if (ctrl.runId !== myRunId || ctrl.aborted || ctrl.paused) {
             return;
@@ -970,22 +956,12 @@ export function useHumanizerSessions(params: {
 
           const beforeHix =
             sessionsRef.current.find((s) => s.sessionId === sessionId) || liveSession;
-          // On 2nd+ automatic re-humanize retry after bloated outputs, fall back to 'Fast' mode
-          // (more concise paraphrasing + busts any mode-level cache on hixbypass.com)
-          const effectiveModeForAttempt: HixBypassMode =
-            wordProximityRetryCountForIdx >= 2 && beforeHix.hixMode !== 'Fast'
-              ? 'Fast'
-              : beforeHix.hixMode;
-          const initialStepLabel =
-            wordProximityRetryCountForIdx > 0
-              ? `Humanize lại lần ${wordProximityRetryCountForIdx}/${MAX_WORD_PROXIMITY_AUTO_RETRIES} (chọn bản sát số từ gốc)...`
-              : 'Humanizing...';
 
           mutateSession(sessionId, (s) => ({
             ...s,
             currentChunkIdx: idx,
             playbackStatus: 'processing_hix',
-            hixStepText: initialStepLabel,
+            hixStepText: 'Humanizing...',
           }));
 
           ctrl.abortController?.abort();
@@ -994,17 +970,14 @@ export function useHumanizerSessions(params: {
 
           const res = await humanizeChunkViaExtension(
             chunk.text,
-            effectiveModeForAttempt,
+            beforeHix.hixMode,
             {
               preferredTabId: chunkTargetTabId,
               signal: chunkAbort.signal,
               onStepUpdate: (step) =>
                 mutateSession(sessionId, (s) => ({
                   ...s,
-                  hixStepText:
-                    wordProximityRetryCountForIdx > 0
-                      ? `[Thử lại ${wordProximityRetryCountForIdx}/${MAX_WORD_PROXIMITY_AUTO_RETRIES}] ${step}`
-                      : step,
+                  hixStepText: step,
                 })),
               onTabAssigned: (tid) =>
                 mutateSession(sessionId, (s) => ({
@@ -1022,15 +995,7 @@ export function useHumanizerSessions(params: {
           }
 
           if (!res.ok || !res.outputText) {
-            // If a re-humanize retry timed out (e.g. HIX returned identical cached output) and we already have a clean hard-cap candidate, use it
             if (
-              wordProximityRetryCountForIdx > 0 &&
-              bestProximityCandidateForIdx &&
-              (res.errorCode === 'TIMEOUT' || res.errorCode === 'BRIDGE_TIMEOUT')
-            ) {
-              res.ok = true;
-              res.outputText = bestProximityCandidateForIdx.text;
-            } else if (
               (res.retryable || res.errorCode === 'TIMEOUT') &&
               autoRetryCountForIdx < 1
             ) {
@@ -1062,84 +1027,12 @@ export function useHumanizerSessions(params: {
             .map((t) => t.trim())
             .filter((t) => t.length >= 2);
 
-          let candidateOutputText: string = res.outputText || '';
-          let proximity = evaluateHixWordCountProximity(chunk.text, candidateOutputText);
-          let glitchCheck = detectHixGlitch(chunk.text, candidateOutputText, protectedTerms);
-
-          // Check if the ONLY reason glitchCheck triggered is word-count bloat (no corruption/citation loss)
-          const nonLengthReasons = glitchCheck.reasons.filter(
-            (r) =>
-              !r.startsWith('Số từ đoạn mới lớn hơn quá nhiều') &&
-              !r.startsWith('HIX Bypass viết lặp 2 câu liên tiếp')
+          const candidateOutputText: string = res.outputText || '';
+          const glitchCheck = detectHixGlitch(
+            chunk.text,
+            candidateOutputText,
+            protectedTerms
           );
-          const isCleanExceptLength =
-            nonLengthReasons.length === 0 && !proximity.tooShort;
-
-          if (isCleanExceptLength && !proximity.hasDuplicateSentenceBloat) {
-            const absDelta = Math.abs(proximity.outWords - proximity.origWords);
-            if (
-              !bestProximityCandidateForIdx ||
-              absDelta < bestProximityCandidateForIdx.absDelta
-            ) {
-              bestProximityCandidateForIdx = {
-                text: candidateOutputText,
-                outWords: proximity.outWords,
-                absDelta,
-              };
-            }
-          }
-
-          // Auto Re-Humanize when output word count is too large compared to original chunk (or duplicate-sentence bloat)
-          if (
-            (proximity.tooLong || proximity.tooShort) &&
-            wordProximityRetryCountForIdx < MAX_WORD_PROXIMITY_AUTO_RETRIES
-          ) {
-            wordProximityRetryCountForIdx += 1;
-            const whyMsg = proximity.hasDuplicateSentenceBloat
-              ? `bị lặp ý phình từ (${proximity.outWords}w vs ${proximity.origWords}w gốc)`
-              : proximity.tooLong
-                ? `dài hơn đoạn gốc (${proximity.outWords}w vs ${proximity.origWords}w gốc, +${proximity.deltaPercent}%)`
-                : `ngắn hơn đoạn gốc (${proximity.outWords}w vs ${proximity.origWords}w gốc)`;
-            mutateSession(sessionId, (s) => ({
-              ...s,
-              playbackStatus: 'processing_hix',
-              hixStepText: `Bản HIX ${whyMsg} → Đang tự động bấm Humanize lại (${wordProximityRetryCountForIdx}/${MAX_WORD_PROXIMITY_AUTO_RETRIES})...`,
-            }));
-            await sleep(500);
-            if (ctrl.runId !== myRunId || ctrl.aborted || ctrl.paused) {
-              return;
-            }
-            continue;
-          }
-
-          // After exhausting auto-retries for length, pick the closest clean candidate within hard cap (<= +16%) if current attempt is worse
-          if (
-            (proximity.tooLong || glitchCheck.hasGlitch) &&
-            bestProximityCandidateForIdx &&
-            bestProximityCandidateForIdx.text !== candidateOutputText
-          ) {
-            const bestProx = evaluateHixWordCountProximity(
-              chunk.text,
-              bestProximityCandidateForIdx.text
-            );
-            const bestGlitch = detectHixGlitch(
-              chunk.text,
-              bestProximityCandidateForIdx.text,
-              protectedTerms
-            );
-            if (!bestGlitch.hasGlitch && bestProx.withinHardCap) {
-              candidateOutputText = bestProximityCandidateForIdx.text;
-              proximity = bestProx;
-              glitchCheck = bestGlitch;
-            } else if (
-              bestProx.outWords < proximity.outWords &&
-              bestGlitch.reasons.length <= glitchCheck.reasons.length
-            ) {
-              candidateOutputText = bestProximityCandidateForIdx.text;
-              proximity = bestProx;
-              glitchCheck = bestGlitch;
-            }
-          }
 
           let finalOutputText = candidateOutputText;
 
@@ -1159,8 +1052,6 @@ export function useHumanizerSessions(params: {
             }
 
             if (decision.action === 'retry') {
-              wordProximityRetryCountForIdx = 0;
-              bestProximityCandidateForIdx = null;
               onToast(
                 `[${beforeHix.wordDoc.fileName}] Đang chạy lại đoạn ${idx + 1}/${liveChunks.length}...`
               );
@@ -1169,9 +1060,6 @@ export function useHumanizerSessions(params: {
 
             finalOutputText = decision.text.trim();
           }
-
-          wordProximityRetryCountForIdx = 0;
-          bestProximityCandidateForIdx = null;
 
           const latestForTyping =
             sessionsRef.current.find((s) => s.sessionId === sessionId) || beforeHix;

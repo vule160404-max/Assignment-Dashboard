@@ -1437,10 +1437,8 @@ function detectAdjacentDuplicateSentenceBloat(text: string): boolean {
 }
 
 /**
- * Evaluates whether HIX Bypass's output word count is close enough to the original chunk.
- * - `withinTightTarget` (<= +12% / min +7w, and >= -22%): ideal concise match -> accept immediately.
- * - `tooLong` (> +12% or duplicate-sentence bloat): triggers automatic Re-Humanize on HIX Bypass.
- * - `withinHardCap` (<= +16% / min +9w): acceptable fallback after all automatic Re-Humanize retries.
+ * Reports word-count statistics comparing original chunk and HIX Bypass output.
+ * No word-count restriction is enforced on HIX Bypass output so humanization runs freely.
  */
 export function evaluateHixWordCountProximity(
   originalText: string,
@@ -1451,45 +1449,29 @@ export function evaluateHixWordCountProximity(
   const deltaWords = outWords - origWords;
   const deltaPercent =
     origWords > 0 ? Math.round((deltaWords / origWords) * 100) : 0;
-
-  const minAllowedWords = Math.max(
-    15,
-    origWords - Math.max(10, Math.round(origWords * 0.22))
-  );
-  const tightMaxWords = origWords + Math.max(8, Math.round(origWords * 0.12));
-  const hardMaxWords = origWords + Math.max(11, Math.round(origWords * 0.18));
   const hasDuplicateSentenceBloat = detectAdjacentDuplicateSentenceBloat(outputText);
-
-  const tooShort = origWords >= 20 && outWords < minAllowedWords;
-  const tooLong =
-    (origWords >= 20 && outWords > tightMaxWords) || hasDuplicateSentenceBloat;
-  const withinTightTarget = !tooShort && !tooLong;
-  const withinHardCap =
-    !tooShort &&
-    !hasDuplicateSentenceBloat &&
-    (origWords < 20 || outWords <= hardMaxWords);
 
   return {
     origWords,
     outWords,
     deltaWords,
     deltaPercent,
-    minAllowedWords,
-    tightMaxWords,
-    hardMaxWords,
+    minAllowedWords: 0,
+    tightMaxWords: Number.POSITIVE_INFINITY,
+    hardMaxWords: Number.POSITIVE_INFINITY,
     hasDuplicateSentenceBloat,
-    withinTightTarget,
-    withinHardCap,
-    tooLong,
-    tooShort,
+    withinTightTarget: true,
+    withinHardCap: true,
+    tooLong: false,
+    tooShort: false,
   };
 }
 
 /**
  * Careful corrupted-output, gibberish & citation/number guard for HIX Bypass responses.
- * Designed to avoid false positives on intentional humanizer grammar tweaks,
- * while catching actual garbled character strings, encoding glitches, stuck loops,
- * accidental UI text leakage, abrupt truncation, and dropped citations/statistics/protected terms.
+ * Does NOT impose word-count limits on HIX Bypass output; only catches empty responses,
+ * missing terminal period, garbled character strings/encoding glitches, stuck loops,
+ * accidental UI text leakage, and dropped citations/statistics/protected terms.
  */
 export function detectHixGlitch(
   originalText: string,
@@ -1499,8 +1481,6 @@ export function detectHixGlitch(
   const reasons: string[] = [];
   const suspectTokens: string[] = [];
   const trimmedOut = outputText.trim();
-  const origWords = countWords(originalText);
-  const outWords = countWords(trimmedOut);
 
   if (!trimmedOut) {
     return {
@@ -1510,26 +1490,7 @@ export function detectHixGlitch(
     };
   }
 
-  // 1. Check severe truncation, excessive word inflation (> +16%), duplicate-sentence bloat, or missing terminal period
-  const proximity = evaluateHixWordCountProximity(originalText, trimmedOut);
-  if (origWords >= 12 && outWords < Math.max(4, Math.floor(origWords * 0.55))) {
-    reasons.push(
-      `Văn bản trả về bị rút ngắn quá mức (${outWords} từ so với ${origWords} từ gốc).`
-    );
-  } else if (origWords >= 20 && outWords > proximity.hardMaxWords) {
-    reasons.push(
-      `Số từ đoạn mới lớn hơn quá nhiều so với đoạn gốc (${outWords} từ so với ${origWords} từ gốc, +${proximity.deltaPercent}% > +18%).`
-    );
-  }
-  if (
-    proximity.hasDuplicateSentenceBloat &&
-    !detectAdjacentDuplicateSentenceBloat(originalText)
-  ) {
-    reasons.push(
-      'HIX Bypass viết lặp 2 câu liên tiếp có cùng nội dung khiến đoạn văn bị phình từ.'
-    );
-  }
-
+  // 1. Ensure paragraph retains a terminal sentence mark if the original ended with one
   const origEndedWithPeriod = /\.(?:["'”’)\]]*)$/.test(originalText.trim());
   const outEndedProperly = /[.!?](?:["'”’)\]]*)$/.test(trimmedOut);
   if (origEndedWithPeriod && !outEndedProperly) {
