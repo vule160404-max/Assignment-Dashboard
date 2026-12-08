@@ -812,6 +812,8 @@ export interface BriefStructuralRequirements {
   recommendedResources: BriefRecommendedResource[];
   fictionalEntityNames: string[];
   assignmentTitle?: string;
+  introRequirement?: string;
+  preferShortHeadings?: boolean;
 }
 
 const MULTI_CHAPTER_HEADING_LINE_RX =
@@ -949,10 +951,11 @@ function parseRecommendedResourceLine(
     inText = `(${surnames[0]} et al., ${year})`;
   }
 
-  const fullRef =
+  const rawFullRef =
     /[.!?)\]]$/.test(cleaned) || /https?:\/\/\S+$/.test(cleaned)
       ? cleaned
       : `${cleaned}.`;
+  const fullRef = italicizeBookOrVenueInReference(rawFullRef);
   const authorYearKey = `${normName(firstSurname)}_${year.toLowerCase()}`;
 
   return {
@@ -960,6 +963,42 @@ function parseRecommendedResourceLine(
     fullRef,
     authorYearKey,
   };
+}
+
+/**
+ * Wraps an unquoted textbook/monograph title in Markdown italics (`*Title.*`)
+ * when a bibliographic entry follows `Author (Year). Book Title. 10th ed. Publisher.`
+ * or `Author (Year). Book Title. City: Publisher.` without existing `*...*` italics.
+ */
+export function italicizeBookOrVenueInReference(entry: string): string {
+  const trimmed = (entry || '').trim();
+  if (!trimmed || /\*[^*]{4,}\*/.test(trimmed)) return trimmed;
+
+  // Textbook / monograph with explicit edition marker: `Author (2021). Management, a practical introduction. 10th ed. McGraw-Hill.`
+  const editionBookRx =
+    /^([A-ZÀ-Ỹ][^()\n]{2,180}?\((?:19|20)\d{2}[a-z]?\)\.?\s+)([^'*“”\n.!?]{3,160}?)(\.\s+(?:\d+(?:st|nd|rd|th)(?:,\s*[A-Za-z]+)?\s+ed\.?|Rev\.?\s+ed\.?|Global\s+ed\.?))/i;
+  if (editionBookRx.test(trimmed)) {
+    return trimmed.replace(
+      editionBookRx,
+      (_all, pre: string, bookTitle: string, edTail: string) =>
+        `${pre}*${bookTitle.trim()}*${edTail}`
+    );
+  }
+
+  // Monograph without edition: `Author (2020). Book title. Boston: Pearson.` (no volume/issue digits or quoted article title)
+  if (!/['‘][^'’]{6,}['’]/.test(trimmed) && !/\b\d+\(\d+\)/.test(trimmed)) {
+    const cityPublisherBookRx =
+      /^([A-ZÀ-Ỹ][^()\n]{2,180}?\((?:19|20)\d{2}[a-z]?\)\.?\s+)([^'*“”\n.!?]{3,160}?)(\.\s+[A-Z][A-Za-z\s]{2,32}:\s+[A-Z][A-Za-z0-9\s&.,-]{2,60}\.?)$/;
+    if (cityPublisherBookRx.test(trimmed)) {
+      return trimmed.replace(
+        cityPublisherBookRx,
+        (_all, pre: string, bookTitle: string, pubTail: string) =>
+          `${pre}*${bookTitle.trim()}*${pubTail}`
+      );
+    }
+  }
+
+  return trimmed;
 }
 
 function splitConcatenatedReferences(rawLine: string): string[] {
@@ -1538,6 +1577,21 @@ export function extractBriefStructuralRequirements(
     }
   }
 
+  // 8. Explicit Opening Introduction Requirement & Short-Heading Preference
+  let introRequirement: string | undefined;
+  const introReqRx =
+    /\b(?:(?:begin|start|open)\s+with\s+(?:a|an)\s+(?:two|three|brief|short|concise|\d+)[^\n.]{0,140}\b(?:introduction|overview|summary)\b|(?:include|write)\s+(?:a|an)\s+(?:two|three|brief|short|concise|\d+)[\s-]*(?:or[\s-]+three[\s-]*)?(?:sentence|paragraph)\s+introduction\b|(?:mở\s+đầu|bắt\s+đầu)\s+bằng\s+(?:đoạn\s+)?(?:2|3|một\s+đoạn)[^\n.]{0,100}\b(?:giới\s+thiệu|mở\s+đầu)\b)/i;
+  for (const sent of candidateSentences) {
+    if (introReqRx.test(sent)) {
+      introRequirement = sent;
+      break;
+    }
+  }
+  const preferShortHeadings =
+    /\b(?:short|concise|brief)\s+headings?\b|\btiêu\s+đề\s+ngắn\b/i.test(
+      combinedPrimary
+    );
+
   return {
     tasks,
     requiredTables,
@@ -1546,6 +1600,8 @@ export function extractBriefStructuralRequirements(
     recommendedResources,
     fictionalEntityNames,
     ...(assignmentTitle ? { assignmentTitle } : {}),
+    ...(introRequirement ? { introRequirement } : {}),
+    ...(preferShortHeadings ? { preferShortHeadings } : {}),
   };
 }
 
@@ -2480,11 +2536,17 @@ function formatTasksPromptDigest(briefReqs: BriefStructuralRequirements): string
       t.details.length > 0 ? `\n   Details: ${t.details.slice(0, 3).join('; ')}` : '';
     return `- Task ${t.number}: ${t.title}${shareNote}${detailNote}`;
   });
+  const introLine = briefReqs.introRequirement
+    ? `\nMANDATORY OPENING INTRODUCTION REQUIREMENT (DO NOT OMIT!): ${briefReqs.introRequirement} -> Include a concise opening "Introduction" section (~80–100 words for a 2–3 sentence intro, or ~110–140 words otherwise) BEFORE Task 1 covering every required case-background fact.`
+    : '';
+  const headingLine = briefReqs.preferShortHeadings
+    ? `\nSHORT HEADING RULE: Convert raw imperative exam prompts into clean, concise noun-phrase headings following the numbered tasks (e.g., "1. Management and Its Importance to LotusFresh" instead of copying "1. Explain management and why it is important...").`
+    : '';
   const tableLine =
     briefReqs.requiredTables.length > 0
       ? `\nREQUIRED TABLES TO ASSIGN INTO MATCHING SECTIONS: ${briefReqs.requiredTables.join(', ')}`
       : '';
-  return `\n\n=== EXTRACTED BRIEF TASKS (YOU MUST COVER EVERY TASK 1-FOR-1) ===\n${lines.join('\n')}${tableLine}`;
+  return `\n\n=== EXTRACTED BRIEF TASKS (YOU MUST COVER EVERY TASK 1-FOR-1) ===\n${lines.join('\n')}${introLine}${headingLine}${tableLine}`;
 }
 
 function validateOutlineTaskCoverage(
@@ -2574,6 +2636,108 @@ function attachRequiredTablesToOutline(
   return cloned;
 }
 
+function isOpeningIntroTitle(title: string): boolean {
+  const norm = (title || '')
+    .replace(/^[ \t]*#+[ \t]*/, '')
+    .replace(/^\d+(?:\.\d+)*\.?\s*/, '')
+    .trim();
+  return /^(?:introduction|case\s+(?:overview|introduction|background)|overview|mở\s+đầu|giới\s+thiệu|đặt\s+vấn\s+đề)\b/i.test(
+    norm
+  );
+}
+
+/**
+ * Ensures an outline strictly honors:
+ * 1. Any explicit brief-mandated opening Introduction (prepended before Task 1 if omitted)
+ * 2. All required brief tables attached to matching sections
+ * 3. Exact body `targetWords` sum matching `sessionTargetWords` (never drifting hundreds of words short!)
+ */
+export function ensureBriefOutlineCompliance(
+  outline: WriterOutlineSection[],
+  briefReqs: BriefStructuralRequirements,
+  sessionTargetWords: number,
+  writingLanguage: string
+): WriterOutlineSection[] {
+  const withTables = attachRequiredTablesToOutline(outline, briefReqs).map(
+    (sec) => ({ ...sec })
+  );
+
+  // 1. Prepend brief-mandated opening Introduction if missing
+  if (briefReqs.introRequirement && withTables.length > 0) {
+    const firstBody = withTables.find((s) => !isReferencesSectionTitle(s.title));
+    if (firstBody && !isOpeningIntroTitle(firstBody.title)) {
+      const isTwoThreeSentence =
+        /\b(?:two[\s-]*(?:or|to|\/)[\s-]*three|2[\s–-]*3)\s*[-]?\s*(?:sentences?|câu)\b/i.test(
+          briefReqs.introRequirement
+        );
+      const introWords = isTwoThreeSentence ? 80 : 120;
+      const introSec: WriterOutlineSection = {
+        id: `sec_intro_${Date.now()}`,
+        order: 1,
+        title: writingLanguage === 'Vietnamese' ? 'Mở đầu' : 'Introduction',
+        headingLevel: 'h1',
+        targetWords: introWords,
+        guidanceNotes: `MANDATORY BRIEF OPENING: ${briefReqs.introRequirement} Cover every concrete background fact from the case (industry, location, headcount/employees, number of stores/scale, management levels, departmental structure, and business lines) concisely and accurately without inventing evidence.`,
+        content: '',
+        status: 'idle',
+      };
+      withTables.unshift(introSec);
+    }
+  }
+
+  // 2. Re-index order cleanly
+  withTables.forEach((sec, idx) => {
+    sec.order = idx + 1;
+  });
+
+  // 3. Normalize body targetWords so their sum matches `sessionTargetWords` exactly
+  const safeTotal =
+    Number.isFinite(sessionTargetWords) && sessionTargetWords >= 300
+      ? Math.round(sessionTargetWords)
+      : 0;
+  if (safeTotal > 0) {
+    const bodySecs = withTables.filter(
+      (s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0
+    );
+    const currentSum = bodySecs.reduce((sum, s) => sum + s.targetWords, 0);
+    if (bodySecs.length > 0 && currentSum > 0 && Math.abs(currentSum - safeTotal) > 15) {
+      // Keep an explicit short 2-3 sentence Introduction pinned near its brief length
+      const pinnedIntro =
+        briefReqs.introRequirement &&
+        isOpeningIntroTitle(bodySecs[0].title) &&
+        bodySecs[0].targetWords <= 130 &&
+        bodySecs.length >= 2
+          ? bodySecs[0]
+          : null;
+      const scalable = pinnedIntro ? bodySecs.slice(1) : bodySecs;
+      const remainingTotal = Math.max(
+        scalable.length * 80,
+        safeTotal - (pinnedIntro ? pinnedIntro.targetWords : 0)
+      );
+      const scalableSum = Math.max(
+        1,
+        scalable.reduce((sum, s) => sum + s.targetWords, 0)
+      );
+
+      let allocated = 0;
+      for (let i = 0; i < scalable.length; i++) {
+        if (i === scalable.length - 1) {
+          scalable[i].targetWords = Math.max(60, remainingTotal - allocated);
+        } else {
+          const share = Math.max(
+            60,
+            Math.round((scalable[i].targetWords / scalableSum) * remainingTotal)
+          );
+          scalable[i].targetWords = share;
+          allocated += share;
+        }
+      }
+    }
+  }
+
+  return withTables;
+}
+
 function buildDeterministicOutlineFromBrief(
   briefReqs: BriefStructuralRequirements,
   totalWords: number,
@@ -2636,7 +2800,12 @@ function buildDeterministicOutlineFromBrief(
     };
   });
 
-  const withTables = attachRequiredTablesToOutline(sections, briefReqs);
+  const withTables = ensureBriefOutlineCompliance(
+    sections,
+    briefReqs,
+    safeTotal,
+    writingLanguage
+  );
   withTables.push({
     id: `sec_${baseTs}_${withTables.length}`,
     order: withTables.length + 1,
@@ -2725,7 +2894,12 @@ REQUIREMENTS:
     firstCoverage.ok;
 
   if (firstOk && firstParsed) {
-    return attachRequiredTablesToOutline(firstParsed, briefReqs);
+    return ensureBriefOutlineCompliance(
+      firstParsed,
+      briefReqs,
+      session.targetWordCount,
+      session.writingLanguage
+    );
   }
 
   if (!signal?.aborted) {
@@ -2764,7 +2938,12 @@ MANDATORY OUTLINE STRUCTURE:${tasksDigest || `\nCover the topic "${session.topic
       if (retryParsed && !isGenericFallbackOutline(retryParsed)) {
         const retryCoverage = validateOutlineTaskCoverage(retryParsed, briefReqs);
         if (retryCoverage.ok || briefReqs.tasks.length < 2) {
-          return attachRequiredTablesToOutline(retryParsed, briefReqs);
+          return ensureBriefOutlineCompliance(
+            retryParsed,
+            briefReqs,
+            session.targetWordCount,
+            session.writingLanguage
+          );
         }
       }
     } catch (retryErr) {
@@ -2788,7 +2967,12 @@ MANDATORY OUTLINE STRUCTURE:${tasksDigest || `\nCover the topic "${session.topic
   }
 
   if (firstParsed && !isGenericFallbackOutline(firstParsed)) {
-    return attachRequiredTablesToOutline(firstParsed, briefReqs);
+    return ensureBriefOutlineCompliance(
+      firstParsed,
+      briefReqs,
+      session.targetWordCount,
+      session.writingLanguage
+    );
   }
 
   return parseAiOutlineJson(
@@ -3339,6 +3523,261 @@ export function extractInTextCitations(text: string): string[] {
  * Cuts ~45-55% redundant input tokens across multi-section papers while preserving
  * 100% narrative continuity, thesis coherence, and 1-to-1 citation accuracy.
  */
+export const SECTION_WORD_TOLERANCE = 50;
+
+/**
+ * Returns the maximum allowed word deviation (±words) for a section target.
+ * Strictly capped at ±50 words for every section (and proportionally tighter for short
+ * 60–120 word opening introductions so a 2–3 sentence intro never balloons to 130 words).
+ */
+export function getSectionWordTolerance(targetWords: number): number {
+  const safeTarget = Math.max(0, Math.round(targetWords || 0));
+  if (safeTarget === 0) return SECTION_WORD_TOLERANCE;
+  return Math.min(SECTION_WORD_TOLERANCE, Math.max(25, Math.round(safeTarget * 0.35)));
+}
+
+/**
+ * Counts real readable words in a section (prose + table cell text), excluding Markdown
+ * pipe separator rows (`| --- | --- |`) and bare pipe tokens `|` so word counts match
+ * Microsoft Word accurately.
+ */
+export function countSectionEffectiveWords(text: string): number {
+  if (!text || !text.trim()) return 0;
+  const cleanedLines = text
+    .split(/\r?\n/)
+    .filter((line) => {
+      const t = line.trim();
+      if (!t) return false;
+      if (t.startsWith('|') && t.includes('|')) {
+        const inner = t.replace(/^\|/, '').replace(/\|$/, '');
+        const cells = inner.split('|').map((c) => c.trim());
+        if (cells.length >= 2 && cells.every((c) => /^:?-{1,}:?$/.test(c))) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((line) =>
+      line
+        .replace(/\|/g, ' ')
+        .replace(/\[FIGURE:\s*[^\]]+\]/gi, ' ')
+        .replace(/\*\*|__/g, '')
+    );
+  return cleanedLines
+    .join(' ')
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !/^[-–—=*_#]+$/.test(tok)).length;
+}
+
+function isPipeRowForTableScan(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && (t.match(/\|/g) || []).length >= 2;
+}
+
+function isSeparatorRowForTableScan(line: string): boolean {
+  const t = line.trim();
+  if (!t.startsWith('|')) return false;
+  const inner = t.replace(/^\|/, '').replace(/\|$/, '');
+  const cells = inner.split('|').map((c) => c.trim());
+  return cells.length >= 2 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+}
+
+export function countMarkdownTablesInText(text: string): number {
+  const lines = (text || '').split(/\r?\n/);
+  let count = 0;
+  let i = 0;
+  while (i < lines.length) {
+    if (!isPipeRowForTableScan(lines[i])) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < lines.length && isPipeRowForTableScan(lines[i])) {
+      i += 1;
+    }
+    const block = lines.slice(start, i);
+    const dataRows = block.filter((l) => !isSeparatorRowForTableScan(l));
+    if (dataRows.length >= 2) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+const TABLE_CAPTION_LINE_RX =
+  /^(\*{0,2})(Table|Bảng)(?:\s+(\d{1,2}))?(\s*[:.\-–—]\s*.+)$/i;
+
+/**
+ * Deterministically renumbers ALL table captions (`Table 1:`, `Table 2:`, `Table 3:` / `Bảng 1:`)
+ * sequentially across the entire outline so sections written independently NEVER produce
+ * duplicate "Table 1" numbers. Also updates local inline mentions (e.g., "Table 1 shows...")
+ * within a shifted section simultaneously without colliding or altering references to earlier sections.
+ */
+export function renumberMarkdownTablesAcrossOutline(
+  outline: WriterOutlineSection[]
+): {
+  outline: WriterOutlineSection[];
+  changedSectionIds: string[];
+  totalTables: number;
+} {
+  let globalTableSeq = 0;
+  const changedSectionIds: string[] = [];
+
+  const nextOutline = outline.map((sec) => {
+    if (isReferencesSectionTitle(sec.title) || !sec.content?.trim()) {
+      return sec;
+    }
+
+    const lines = sec.content.split(/\r?\n/);
+    const localOldToNew = new Map<number, number>();
+    const captionLineIndices = new Set<number>();
+    let modified = false;
+
+    for (let i = 0; i < lines.length; i++) {
+      if (!isPipeRowForTableScan(lines[i])) continue;
+      const startTbl = i;
+      while (i < lines.length && isPipeRowForTableScan(lines[i])) {
+        i += 1;
+      }
+      const block = lines.slice(startTbl, i);
+      const dataRows = block.filter((l) => !isSeparatorRowForTableScan(l));
+      if (dataRows.length < 2) continue;
+
+      globalTableSeq += 1;
+
+      // Look back up to 2 non-table lines immediately above this table for its caption
+      let capIdx = startTbl - 1;
+      while (capIdx >= 0 && !lines[capIdx].trim()) {
+        capIdx -= 1;
+      }
+      if (capIdx >= 0 && startTbl - capIdx <= 3) {
+        const capTrim = lines[capIdx].trim();
+        const m = capTrim.match(TABLE_CAPTION_LINE_RX);
+        if (m) {
+          captionLineIndices.add(capIdx);
+          const leadingStars = m[1] || '';
+          const labelWord = m[2];
+          const oldNum = m[3] ? Number(m[3]) : null;
+          const rest = m[4];
+          const replacement = `${leadingStars}${labelWord} ${globalTableSeq}${rest}`;
+          if (replacement !== capTrim) {
+            lines[capIdx] = lines[capIdx].replace(capTrim, replacement);
+            modified = true;
+          }
+          if (oldNum !== null && oldNum !== globalTableSeq && !localOldToNew.has(oldNum)) {
+            localOldToNew.set(oldNum, globalTableSeq);
+          }
+        }
+      }
+    }
+
+    // Simultaneously shift local inline mentions (e.g. "in Table 1 below" -> "in Table 2 below")
+    // ONLY when the section had a local numbering collision, skipping explicit cross-section refs like "Table 1 in Section 2".
+    if (localOldToNew.size > 0) {
+      const inlineTableRefRx = /\b(Table|Bảng)\s+(\d{1,2})\b(?!\s+(?:in|from|of)\s+(?:Section|Task|Part|Chapter)\s+\d)/gi;
+      for (let li = 0; li < lines.length; li++) {
+        if (captionLineIndices.has(li) || isPipeRowForTableScan(lines[li])) continue;
+        const origLine = lines[li];
+        const updatedLine = origLine.replace(
+          inlineTableRefRx,
+          (full, word: string, numStr: string) => {
+            const mapped = localOldToNew.get(Number(numStr));
+            return mapped !== undefined ? `${word} ${mapped}` : full;
+          }
+        );
+        if (updatedLine !== origLine) {
+          lines[li] = updatedLine;
+          modified = true;
+        }
+      }
+    }
+
+    if (!modified) return sec;
+    changedSectionIds.push(sec.id);
+    return {
+      ...sec,
+      content: lines.join('\n'),
+    };
+  });
+
+  return {
+    outline: nextOutline,
+    changedSectionIds,
+    totalTables: globalTableSeq,
+  };
+}
+
+/**
+ * Extracts all Markdown pipe tables, table captions, and key numerical targets/assumptions
+ * from earlier sections so later sections (e.g., Control/KPIs & 90-day Plan) stay 100%
+ * numerically consistent with earlier SMART goals and proposed targets.
+ */
+export function extractPriorTablesAndTargetsDigest(
+  priorSections: WriterOutlineSection[]
+): string {
+  const chunks: string[] = [];
+  const metricCueRx =
+    /\b(?:\d+(?:\.\d+)?%|\d+\s*(?:minutes?|days?|hours?|weeks?|months?|years?|stores?|employees?|VND|USD)|proposed\s+target|assumed\s+baseline|target\s+(?:below|under|of|within)|\bKPI\b|by\s+\d{1,2}\s+[A-Z][a-z]+\s+\d{4})\b/i;
+
+  for (const sec of priorSections) {
+    if (!sec.content?.trim() || isReferencesSectionTitle(sec.title)) continue;
+    const lines = sec.content.split(/\r?\n/);
+    const secExcerpts: string[] = [];
+
+    let i = 0;
+    while (i < lines.length) {
+      if (isPipeRowForTableScan(lines[i])) {
+        // Grab preceding caption if present
+        let capIdx = i - 1;
+        while (capIdx >= 0 && !lines[capIdx].trim()) capIdx -= 1;
+        if (capIdx >= 0 && i - capIdx <= 2 && TABLE_CAPTION_LINE_RX.test(lines[capIdx].trim())) {
+          secExcerpts.push(lines[capIdx].trim());
+        }
+        const tblLines: string[] = [];
+        while (i < lines.length && isPipeRowForTableScan(lines[i])) {
+          if (!isSeparatorRowForTableScan(lines[i])) {
+            tblLines.push(lines[i].trim());
+          }
+          i += 1;
+        }
+        if (tblLines.length >= 2) {
+          secExcerpts.push(tblLines.slice(0, 8).join('\n'));
+        }
+        continue;
+      }
+      i += 1;
+    }
+
+    // Also pull up to 3 concise non-table sentences stating explicit numerical targets/assumptions
+    const plainProse = lines
+      .filter((l) => !isPipeRowForTableScan(l))
+      .join(' ');
+    const targetSentences = plainProse
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 24 && s.length <= 240 && metricCueRx.test(s))
+      .slice(0, 3);
+    for (const ts of targetSentences) {
+      if (!secExcerpts.some((e) => e.includes(ts.slice(0, 35)))) {
+        secExcerpts.push(`- ${ts}`);
+      }
+    }
+
+    if (secExcerpts.length > 0) {
+      chunks.push(`[${sec.title}]\n${secExcerpts.join('\n')}`);
+    }
+  }
+
+  if (chunks.length === 0) return '';
+  return clipText(chunks.join('\n\n'), 2600);
+}
+
+/**
+ * Smart Prior Context Builder:
+ * Prevents token overflow and prompt bloat while preserving
+ * 100% narrative continuity, thesis coherence, and 1-to-1 citation accuracy.
+ */
 function buildSmartPriorContext(
   priorSections: WriterOutlineSection[],
   mode: 'body' | 'conclusion' | 'references'
@@ -3436,7 +3875,12 @@ function buildSmartPriorContext(
         )}${secondaryNote}`
       : secondaryNote;
 
-  return `${blocks.join('\n\n')}${citationFooter}`.trim();
+  const priorTargetsDigest = extractPriorTablesAndTargetsDigest(written);
+  const priorTargetsFooter = priorTargetsDigest
+    ? `\n\n--- PRIOR TABLES, TARGETS & ASSUMED FIGURES (KEEP 100% NUMERICALLY CONSISTENT — DO NOT CONTRADICT!) ---\n${priorTargetsDigest}`
+    : '';
+
+  return `${blocks.join('\n\n')}${priorTargetsFooter}${citationFooter}`.trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -4103,13 +4547,15 @@ export function normalizeReferenceEntryFormatting(
     );
     out = out.replace(/(https?:\/\/\S+?)\.+$/, '$1');
   }
-  return out
-    .replace(/\s*,\s*\./g, '.')
-    .replace(/\?\./g, '?')
-    .replace(/!\./g, '!')
-    .replace(/\.{2,}/g, '.')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return italicizeBookOrVenueInReference(
+    out
+      .replace(/\s*,\s*\./g, '.')
+      .replace(/\?\./g, '?')
+      .replace(/!\./g, '!')
+      .replace(/\.{2,}/g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
 }
 
 function formatCrossrefReference(
@@ -5332,7 +5778,8 @@ export async function generateSectionWithAi(
   profile: AiProviderProfile,
   enableWebSearch?: boolean,
   signal?: AbortSignal,
-  onPartialText?: (partialText: string, progressLabel: string) => void
+  onPartialText?: (partialText: string, progressLabel: string) => void,
+  options?: { enforceWordBudget?: boolean }
 ): Promise<string> {
   const sectionIdx = session.outline.findIndex((s) => s.id === targetSectionId);
   if (sectionIdx === -1) {
@@ -5771,10 +6218,24 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
     )
     .join('\n');
 
+  const priorSectionsSlice = session.outline.slice(0, sectionIdx);
   const priorWrittenSections = buildSmartPriorContext(
-    session.outline.slice(0, sectionIdx),
+    priorSectionsSlice,
     isConclusionSection ? 'conclusion' : 'body'
   );
+  const priorTableCount = priorSectionsSlice.reduce(
+    (sum, s) => sum + countMarkdownTablesInText(s.content || ''),
+    0
+  );
+  const nextTableNumber = priorTableCount + 1;
+  const sectionTargetWords = Math.max(0, Number(targetSection.targetWords) || 0);
+  const sectionWordTol = getSectionWordTolerance(sectionTargetWords);
+  const minAllowedWords =
+    sectionTargetWords > 0 ? Math.max(40, sectionTargetWords - sectionWordTol) : 0;
+  const maxAllowedWords =
+    sectionTargetWords > 0 ? sectionTargetWords + sectionWordTol : 0;
+  const isViLang = session.writingLanguage === 'Vietnamese';
+  const tableLabelWord = isViLang ? 'Bảng' : 'Table';
 
   const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(session);
   const citationGrammarRule = getCitationStyleGrammarRule(session.citationStyle);
@@ -5789,13 +6250,21 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
   const mandatoryTablePromptBlock = requiresStructuredTable
     ? `\n=== MANDATORY MARKDOWN TABLE REQUIREMENT FOR THIS SECTION ===
 This section REQUIRES at least one structured Markdown pipe table (e.g., SWOT, SMART, PESTEL, Persona, Action Plan, KPI, or Comparison Matrix matching "${targetSection.title}" / Guidance).
+SEQUENTIAL TABLE NUMBERING (CRITICAL): Earlier sections already contain ${priorTableCount} table(s). You MUST number the FIRST table in this section as "${tableLabelWord} ${nextTableNumber}: ..." (and any second table as "${tableLabelWord} ${nextTableNumber + 1}: ..."). NEVER reuse "${tableLabelWord} 1" if prior sections already have a table!
 You MUST format the table using exact standard pipe syntax (NO code fences around the table!):
-Table: [Concise Academic Table Title]
+${tableLabelWord} ${nextTableNumber}: [Concise Academic Table Title]
 | Column 1 | Column 2 | Column 3 |
 | --- | --- | --- |
 | Concrete point & data... | Concrete point & data... | Concrete point & data... |
 Follow the table immediately with critical analytical paragraphs interpreting its contents.\n`
     : '';
+
+  const wordBudgetDirective =
+    sectionTargetWords > 0
+      ? `\n=== HARD WORD COUNT BUDGET (NON-NEGOTIABLE) ===
+- Target: ${sectionTargetWords} words | STRICT ALLOWED WINDOW: ${minAllowedWords} to ${maxAllowedWords} words (maximum ±${sectionWordTol} words deviation — prose AND table cells combined!).
+- DO NOT stop short below ${minAllowedWords} words and DO NOT exceed ${maxAllowedWords} words. Plan your paragraph lengths and analytical depth so the finished section lands right around ${sectionTargetWords} words.`
+      : '';
 
   const userPrompt = `Write ONLY Section ${sectionIdx + 1}: "${targetSection.title}".
 
@@ -5805,17 +6274,22 @@ ${
   priorWrittenSections
     ? `\n=== PRIOR SECTIONS (CONTINUITY) ===\n${priorWrittenSections}\n`
     : ''
-}${verifiedWhitelistBlock}${mandatoryTablePromptBlock}
+}${verifiedWhitelistBlock}${mandatoryTablePromptBlock}${wordBudgetDirective}
 === CURRENT SECTION ===
-- Title: ${targetSection.title} | Target: ~${targetSection.targetWords} words | Style: ${session.citationStyle === 'Other' ? 'Follow Assignment Brief (or APA 7th default)' : session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
+- Title: ${targetSection.title} | Target: ${sectionTargetWords > 0 ? `${sectionTargetWords} words (strictly ${minAllowedWords}–${maxAllowedWords} words)` : 'as appropriate'} | Style: ${session.citationStyle === 'Other' ? 'Follow Assignment Brief (or APA 7th default)' : session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
 - Guidance: ${targetSection.guidanceNotes || 'Develop scholarly arguments with peer-reviewed citations.'}
 
 MANDATORY RULES:
 1. NEVER output or repeat "${targetSection.title}" on line 1 (start immediately with the opening paragraph or first numbered sub-heading like "1.1 ..."); NEVER use markdown '#'/'##'/'###' or code fences.
 2. Structure & Sub-headings: Follow the document genre, assignment guidelines, and section guidance naturally — DO NOT force rigid numbered sub-headings if the genre (e.g., short essay, memo, reflection, narrative critique) reads better as cohesive paragraphs. When sub-headings ARE appropriate for a longer analytical section, keep them well-balanced (avoid orphan X.1 without X.2) and ensure every paragraph matches its heading.
 3. Citations & Data: ONLY cite verified sources from the Whitelist/Context Files, copying author surname spelling and year character-for-character (NEVER misspell surnames like "Tomlison" for "Tomlinson", NEVER cite single-letter surnames like "R (2018)" or journal acronyms like "JELS (2024)", NEVER cite unverified sources from memory, and NEVER use job-title/affiliation strings like "Lecturer at the Department of..." as authors). For indirect scholars cited inside a reviewed target article (e.g. Ellis, Krashen, Palacios, Wang, Takahashi, Norris & Ortega, Creswell, Horwitz), ALWAYS include ", as cited in [PrimaryAuthor, Year]" on EVERY SINGLE mention across all sections — NEVER drop "as cited in" on 2nd/3rd mention! NEVER attach "as cited in [PrimaryAuthor, Year]" to any source published AFTER that PrimaryAuthor's publication year (e.g., a 2014 or 2024 source can NEVER be "as cited in Male, 2011"!). NEVER combine multiple years in one narrative parenthesis like "Author (1981, 1985)" — write "(Author, 1981; Author, 1985)" or cite the single verified year. NEVER cite article titles in parentheses, NEVER copy unattributed numbers/scores from anonymous web snippets, and aim for 2–5 natural citations per major subsection.
-4. Keep facts (thesis degree, sample size N, instruments) 100% consistent with Context Files & Prior Sections. End cleanly with full punctuation. ${requiresStructuredTable ? 'Output ONLY the section prose AND the required Markdown pipe table(s) (| Col 1 | Col 2 |).' : 'Output ONLY the section prose.'}
-5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Persona, KPI, Action Plan, Comparison Matrix), you MUST output a real Markdown pipe table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a brief table caption (e.g., "Table 1: ...") and followed by concise analytical commentary.`;
+4. Cross-Section Consistency, Honest Assumptions & High-Distinction Analytical Rigor:
+   - Keep EVERY fact (company size, headcount, stores, departments, thesis degree, sample size N) AND EVERY proposed numerical target/KPI/deadline 100% consistent with Context Files & Prior Sections (e.g., if an earlier Goal Cascade sets turnover target at 12% and stock-outs under 5%, later KPI/Action tables MUST use those EXACT same figures — NEVER contradict them!).
+   - Whenever you propose a starting baseline or target figure not stated in the case study, explicitly label BOTH the baseline and target (e.g. "(assumed baseline; proposed target)") so assumptions are never mistaken for real case evidence.
+   - For SMART goals (at company, department, AND team levels), ensure every goal is genuinely Results-Oriented (measurable outcome, NOT just an activity like "hold meetings" or "complete a plan").
+   - Whenever recommending methods, leadership actions, or an improvement plan, go beyond listing: explicitly integrate relevant course frameworks loaded in your context (e.g., task vs. general environment, communication channels/feedback/noise, Herzberg hygiene vs. motivators, equity/expectancy, strategic/tactical/operational & feedforward/concurrent/feedback control) AND evaluate suitability, alternatives/trade-offs, and concrete implementation risks with mitigations.
+   - End cleanly with full punctuation. ${requiresStructuredTable ? 'Output ONLY the section prose AND the required Markdown pipe table(s) (| Col 1 | Col 2 |).' : 'Output ONLY the section prose.'}
+5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Persona, KPI, Action Plan, Comparison Matrix), you MUST output a real Markdown pipe table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a sequentially numbered table caption starting at "${tableLabelWord} ${nextTableNumber}: ..." and followed by concise analytical commentary.`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
     dataUrl: img.dataUrl,
@@ -5972,6 +6446,110 @@ Rules:
       }
     } catch {
       // Keep original section prose if table synthesis call fails
+    }
+  }
+
+  // Strict Per-Section Word Budget Guard (±50 words max deviation!) when enabled by the writer studio
+  if (
+    options?.enforceWordBudget &&
+    sectionTargetWords > 0 &&
+    cleanedSection.trim().length > 40 &&
+    !signal?.aborted
+  ) {
+    const tightBand = Math.max(15, Math.round(sectionWordTol * 0.65));
+    const hadTableBefore = /^\s*\|.+\|.+\|/m.test(cleanedSection);
+
+    for (let calPass = 1; calPass <= 2 && !signal?.aborted; calPass++) {
+      const currentWords = countSectionEffectiveWords(cleanedSection);
+      const gap = sectionTargetWords - currentWords;
+      if (Math.abs(gap) <= sectionWordTol) {
+        break;
+      }
+
+      const needExpand = gap > 0;
+      const aimMin = Math.max(40, sectionTargetWords - tightBand);
+      const aimMax = sectionTargetWords + tightBand;
+      onPartialText?.(
+        cleanedSection,
+        `Căn chỉnh số từ "${targetSection.title}" (${currentWords}w → ${sectionTargetWords}w ±${sectionWordTol}w, lần ${calPass}/2)...`
+      );
+
+      const calDirective = needExpand
+        ? `EXPAND this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${sectionTargetWords} words; add ~${gap} words of substantive analysis). Deepen case application, integrate relevant loaded course frameworks, add concrete alternatives/implementation risks + mitigations, and sharpen outcome-oriented explanations without filler or fluff.`
+        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${sectionTargetWords} words; trim ~${Math.abs(gap)} words). Remove repetition and wordiness while preserving EVERY rubric point, course concept, Markdown pipe table, [FIGURE: ...] marker, and verified citation.`;
+
+      const calPrompt = `Section: "${targetSection.title}"
+STRICT PER-SECTION WORD COUNT CALIBRATION (PASS ${calPass}/2):
+${calDirective}
+
+Guidance: ${targetSection.guidanceNotes || 'Maintain high-distinction academic quality.'}
+Citation Style: ${session.citationStyle} (${citationGrammarRule}) | Language: ${session.writingLanguage}
+${
+  priorWrittenSections
+    ? `\n=== PRIOR SECTIONS & LOCKED NUMERICAL TARGETS (DO NOT CONTRADICT) ===\n${clipText(
+        priorWrittenSections,
+        1800
+      )}\n`
+    : ''
+}${verifiedWhitelistBlock}
+MANDATORY PRESERVATION RULES:
+1. Final word count (prose + table cell words combined) MUST be between ${minAllowedWords} and ${maxAllowedWords} words (ideal: ${aimMin}–${aimMax} words).
+2. NEVER invent new authors, years, DOIs, interviews, or unlabelled company records. Keep all numerical targets 100% consistent with prior sections and label any unstated baseline/target as "(assumed baseline; proposed target)".
+3. Preserve ALL Markdown pipe tables (keeping table captions starting at "${tableLabelWord} ${nextTableNumber}: ...") and [FIGURE: ...] tags intact.
+4. NEVER output markdown '#'/'##' headings or repeat "${targetSection.title}" on line 1.
+5. End cleanly with full punctuation. Output ONLY the calibrated section text.
+
+=== CURRENT DRAFT (${currentWords} words) ===
+${cleanedSection}`;
+
+      try {
+        const rawCal = await callAiChatbotDetailed({
+          profile,
+          systemPrompt,
+          userPrompt: calPrompt,
+          enableWebSearch: false,
+          maxOutputTokens: Math.min(
+            6144,
+            Math.max(1800, Math.round(sectionTargetWords * 4))
+          ),
+          reasoningEffort: 'low',
+          signal,
+        });
+        const candidate = ensureCompleteTrailingSentence(
+          stripDuplicateLeadingHeading(
+            stripMarkdownHashesFromText(rawCal.text),
+            targetSection.title
+          )
+        );
+        const candWords = countSectionEffectiveWords(candidate);
+        const preservesTable = !hadTableBefore || /^\s*\|.+\|.+\|/m.test(candidate);
+        const strictlyCloser =
+          Math.abs(candWords - sectionTargetWords) < Math.abs(currentWords - sectionTargetWords);
+
+        if (
+          candidate.trim().length > 40 &&
+          candWords >= 30 &&
+          preservesTable &&
+          strictlyCloser
+        ) {
+          cleanedSection = candidate;
+          onPartialText?.(
+            cleanedSection,
+            `Đã căn chỉnh "${targetSection.title}": ${currentWords}w → ${candWords}w (mục tiêu ${sectionTargetWords}w ±${sectionWordTol}w).`
+          );
+        } else {
+          break;
+        }
+      } catch (calErr) {
+        if (
+          calErr &&
+          typeof calErr === 'object' &&
+          (calErr as { name?: string }).name === 'AbortError'
+        ) {
+          throw calErr;
+        }
+        break;
+      }
     }
   }
 
@@ -6321,9 +6899,11 @@ export function resolveEffectiveSessionForAnalysis(
 }
 
 /**
- * Exact Word Count Guard (±8% trigger -> targets ±5% of session.targetWordCount):
- * Checks total body word count (excluding References) and expands or condenses
- * up to 3 most-deviating body sections while preserving verified citations, tables, and [FIGURE:] tags.
+ * Strict Per-Section Word Count Guard (±50 words max per section + brief max-word compliance):
+ * Inspects EVERY body section (excluding References) using Word-accurate effective word counting
+ * (ignoring Markdown pipe separators) and calibrates every section whose deviation exceeds
+ * `getSectionWordTolerance(sec.targetWords)` (<= 50 words), preserving tables, citations,
+ * cross-section numerical targets, and [FIGURE:] tags.
  */
 export async function calibratePaperWordCount(
   session: WriterSession,
@@ -6334,23 +6914,20 @@ export async function calibratePaperWordCount(
   onProgress?: (label: string) => void
 ): Promise<WordCountCalibrationResult> {
   const effectiveSession = resolveEffectiveSessionForAnalysis(session);
-  const countBodyWordsLocal = (txt: string): number =>
-    txt
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean).length;
+  const briefReqs = extractBriefStructuralRequirements(effectiveSession);
 
-  const bodySections = effectiveSession.outline.filter(
+  const workingOutline = effectiveSession.outline.map((s) => ({ ...s }));
+  const bodySections = workingOutline.filter(
     (s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0
   );
   const targetWords = Math.max(0, Number(effectiveSession.targetWordCount) || 0);
   const beforeBodyWords = bodySections.reduce(
-    (sum, s) => sum + countBodyWordsLocal(s.content),
+    (sum, s) => sum + countSectionEffectiveWords(s.content),
     0
   );
 
   if (
-    targetWords < 400 ||
+    targetWords < 300 ||
     bodySections.length === 0 ||
     beforeBodyWords === 0 ||
     signal?.aborted
@@ -6364,141 +6941,167 @@ export async function calibratePaperWordCount(
     };
   }
 
-  const diffRatio = Math.abs(beforeBodyWords - targetWords) / targetWords;
-  if (diffRatio <= 0.08) {
-    return {
-      adjusted: false,
-      beforeBodyWords,
-      afterBodyWords: beforeBodyWords,
-      targetWords,
-      adjustedSectionIds: [],
-    };
-  }
-
-  const needExpand = beforeBodyWords < targetWords;
-  const totalDelta = targetWords - beforeBodyWords;
-
-  // Rank body sections by how far they are from their proportional share of targetWords
-  const totalOutlineTarget = Math.max(
-    1,
-    bodySections.reduce((sum, s) => sum + s.targetWords, 0)
-  );
-
-  const candidates = bodySections
+  // Evaluate EVERY body section against its exact allocated targetWords (<= ±50 words tolerance)
+  const deviatingCandidates = bodySections
     .map((sec) => {
-      const actual = countBodyWordsLocal(sec.content);
-      const fairTarget = Math.max(
-        100,
-        Math.round((sec.targetWords / totalOutlineTarget) * targetWords)
-      );
-      const secDelta = fairTarget - actual;
-      const alignsDirection = needExpand ? secDelta > 30 : secDelta < -30;
+      const actual = countSectionEffectiveWords(sec.content);
+      const tol = getSectionWordTolerance(sec.targetWords);
+      const absGap = Math.abs(actual - sec.targetWords);
+      return { sec, actual, desiredWords: sec.targetWords, tol, absGap };
+    })
+    .filter((c) => c.absGap > c.tol)
+    .sort((a, b) => b.absGap - a.absGap);
+
+  if (deviatingCandidates.length === 0) {
+    // Also guard against exceeding an explicit hard brief ceiling (e.g., "no more than 2,500 words")
+    const hardMax = briefReqs.wordRange.max;
+    if (!hardMax || beforeBodyWords <= hardMax) {
       return {
-        sec,
-        actual,
-        fairTarget,
-        absGap: Math.abs(secDelta),
-        alignsDirection,
+        adjusted: false,
+        beforeBodyWords,
+        afterBodyWords: beforeBodyWords,
+        targetWords,
+        adjustedSectionIds: [],
       };
-    })
-    .filter((c) => (c.alignsDirection ? true : c.sec.targetWords >= 150))
-    .sort((a, b) => {
-      if (a.alignsDirection !== b.alignsDirection) return a.alignsDirection ? -1 : 1;
-      return b.absGap - a.absGap;
-    })
-    .slice(0, 3);
-
-  const systemPrompt = buildSkillsAndContextSystemPrompt(
-    effectiveSession,
-    skills,
-    'body',
-    candidates.map((c) => `${c.sec.title} ${c.sec.guidanceNotes || ''}`).join('\n')
-  );
-  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(effectiveSession);
-  const citationGrammarRule = getCitationStyleGrammarRule(effectiveSession.citationStyle);
-  const adjustedSectionIds: string[] = [];
-  let runningDeltaRemaining = totalDelta;
-
-  for (let i = 0; i < candidates.length; i++) {
-    if (signal?.aborted) break;
-    const item = candidates[i];
-    const remainingSlots = candidates.length - i;
-    const share = Math.round(runningDeltaRemaining / remainingSlots);
-    const desiredWords = Math.max(
-      120,
-      Math.min(
-        Math.round(item.actual * 1.65),
-        Math.max(Math.round(item.actual * 0.55), item.actual + share)
-      )
-    );
-
-    if (Math.abs(desiredWords - item.actual) < 40) continue;
-
-    onProgress?.(
-      `Khóa số từ (${i + 1}/${candidates.length}): ${
-        needExpand ? 'Mở rộng' : 'Cô đọng'
-      } "${item.sec.title}" (${item.actual}w → ~${desiredWords}w)...`
-    );
-
-    const directive = needExpand
-      ? `EXPAND this section from ~${item.actual} words to approximately ${desiredWords} words (±5%). Add deeper critical analysis, concrete empirical nuance, counter-arguments, and scholarly synthesis using ONLY existing citations or the verified whitelist below.`
-      : `CONDENSE this section from ~${item.actual} words to approximately ${desiredWords} words (±5%). Remove repetition, filler, and wordiness while preserving EVERY core argument, statistic, Markdown pipe table (| ... |), [FIGURE: ...] tag, and verified citation.`;
-
-    const userPrompt = `Section: "${item.sec.title}"
-WORD COUNT CALIBRATION TASK:
-${directive}
-
-Citation Style: ${effectiveSession.citationStyle} (${citationGrammarRule})
-Language: ${effectiveSession.writingLanguage}
-${verifiedWhitelistBlock}
-STRICT PRESERVATION RULES:
-1. NEVER invent new authors, years, DOIs, or statistics.
-2. Preserve ALL Markdown pipe tables (| Col 1 | Col 2 |) and [FIGURE: ...] tags intact.
-3. NEVER output markdown '#'/'##' headings or repeat the section title on line 1.
-4. End cleanly with full punctuation. Output ONLY the calibrated section text.
-
-=== CURRENT SECTION TEXT (${item.actual} words) ===
-${item.sec.content}`;
-
-    try {
-      const raw = await callAiChatbot({
-        profile,
-        systemPrompt,
-        userPrompt,
-        enableWebSearch: false,
-        signal,
+    }
+    const overBy = beforeBodyWords - hardMax;
+    const mostOver = bodySections
+      .map((sec) => ({
+        sec,
+        actual: countSectionEffectiveWords(sec.content),
+        overTarget: countSectionEffectiveWords(sec.content) - sec.targetWords,
+      }))
+      .sort((a, b) => b.overTarget - a.overTarget)
+      .slice(0, 2);
+    let leftToTrim = overBy;
+    for (const item of mostOver) {
+      if (leftToTrim <= 0) break;
+      const trimShare = Math.min(leftToTrim, Math.max(30, item.actual - Math.max(80, item.sec.targetWords - 45)));
+      deviatingCandidates.push({
+        sec: item.sec,
+        actual: item.actual,
+        desiredWords: Math.max(80, item.actual - trimShare),
+        tol: getSectionWordTolerance(item.sec.targetWords),
+        absGap: trimShare,
       });
-      const cleaned = ensureCompleteTrailingSentence(
-        stripDuplicateLeadingHeading(
-          stripMarkdownHashesFromText(raw),
-          item.sec.title
-        )
-      );
-      const newWords = countBodyWordsLocal(cleaned);
-      const currentTotalWords = beforeBodyWords + (totalDelta - runningDeltaRemaining);
-      const currentGap = Math.abs(currentTotalWords - targetWords);
-      const nextTotalWords = currentTotalWords + (newWords - item.actual);
-      const nextGap = Math.abs(nextTotalWords - targetWords);
-      const movedRightDirection = needExpand
-        ? newWords > item.actual
-        : newWords < item.actual;
-      const improvedGap = nextGap < currentGap;
-      if (
-        cleaned.trim().length > 80 &&
-        newWords > 50 &&
-        movedRightDirection &&
-        improvedGap
-      ) {
-        onSectionAdjusted?.(item.sec.id, cleaned);
-        adjustedSectionIds.push(item.sec.id);
-        runningDeltaRemaining -= newWords - item.actual;
-      }
-    } catch {
-      // Non-fatal: skip this section if calibration call fails
+      leftToTrim -= trimShare;
     }
   }
 
-  const afterBodyWords = beforeBodyWords + (totalDelta - runningDeltaRemaining);
+  const verifiedWhitelistBlock = buildVerifiedCitationWhitelistBlock(effectiveSession);
+  const citationGrammarRule = getCitationStyleGrammarRule(effectiveSession.citationStyle);
+  const adjustedSectionIds: string[] = [];
+
+  for (let i = 0; i < deviatingCandidates.length; i++) {
+    if (signal?.aborted) break;
+    const item = deviatingCandidates[i];
+    const secIdx = workingOutline.findIndex((s) => s.id === item.sec.id);
+    if (secIdx === -1) continue;
+
+    let currentText = workingOutline[secIdx].content;
+    const hadTableBefore = /^\s*\|.+\|.+\|/m.test(currentText);
+    const systemPrompt = buildSkillsAndContextSystemPrompt(
+      effectiveSession,
+      skills,
+      'body',
+      `${item.sec.title}\n${item.sec.guidanceNotes || ''}`
+    );
+    const priorContext = buildSmartPriorContext(workingOutline.slice(0, secIdx), 'body');
+
+    for (let pass = 1; pass <= 2 && !signal?.aborted; pass++) {
+      const currentWords = countSectionEffectiveWords(currentText);
+      const gap = item.desiredWords - currentWords;
+      if (Math.abs(gap) <= item.tol) break;
+
+      const needExpand = gap > 0;
+      const tightBand = Math.max(15, Math.round(item.tol * 0.65));
+      const aimMin = Math.max(40, item.desiredWords - tightBand);
+      const aimMax = item.desiredWords + tightBand;
+
+      onProgress?.(
+        `Khóa chuẩn số từ ±${item.tol}w (${i + 1}/${deviatingCandidates.length}${pass > 1 ? ` · lần ${pass}` : ''}): ${
+          needExpand ? 'Mở rộng' : 'Cô đọng'
+        } "${item.sec.title}" (${currentWords}w → ${item.desiredWords}w)...`
+      );
+
+      const directive = needExpand
+        ? `EXPAND this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${item.desiredWords} words, max ±${item.tol} words; add ~${gap} words). Deepen critical analysis, link explicitly to case evidence and loaded course frameworks, add alternatives/implementation risks + mitigations, and use ONLY verified citations.`
+        : `CONDENSE this section from ${currentWords} words to strictly ${aimMin}–${aimMax} words (target ${item.desiredWords} words, max ±${item.tol} words; trim ~${Math.abs(gap)} words). Remove repetition and filler while preserving EVERY core rubric criterion, statistic, Markdown pipe table (| ... |), [FIGURE: ...] tag, and verified citation.`;
+
+      const userPrompt = `Section: "${item.sec.title}"
+STRICT PER-SECTION WORD COUNT CALIBRATION:
+${directive}
+
+Guidance: ${item.sec.guidanceNotes || ''}
+Citation Style: ${effectiveSession.citationStyle} (${citationGrammarRule})
+Language: ${effectiveSession.writingLanguage}
+${
+  priorContext
+    ? `\n=== PRIOR SECTIONS & LOCKED NUMERICAL TARGETS (KEEP 100% CONSISTENT) ===\n${clipText(
+        priorContext,
+        1800
+      )}\n`
+    : ''
+}${verifiedWhitelistBlock}
+STRICT PRESERVATION RULES:
+1. Final word count (prose + table cell words) MUST land within [${Math.max(40, item.desiredWords - item.tol)}..${item.desiredWords + item.tol}] words (ideal ${aimMin}–${aimMax} words).
+2. NEVER invent new authors, years, DOIs, or unlabelled company records. Keep all numerical targets 100% consistent with prior sections.
+3. Preserve ALL Markdown pipe tables (| Col 1 | Col 2 |) and [FIGURE: ...] tags intact.
+4. NEVER output markdown '#'/'##' headings or repeat the section title on line 1.
+5. End cleanly with full punctuation. Output ONLY the calibrated section text.
+
+=== CURRENT SECTION TEXT (${currentWords} words) ===
+${currentText}`;
+
+      try {
+        const raw = await callAiChatbot({
+          profile,
+          systemPrompt,
+          userPrompt,
+          enableWebSearch: false,
+          maxOutputTokens: Math.min(
+            6144,
+            Math.max(1800, Math.round(item.desiredWords * 4))
+          ),
+          reasoningEffort: 'low',
+          signal,
+        });
+        const cleaned = ensureCompleteTrailingSentence(
+          stripDuplicateLeadingHeading(
+            stripMarkdownHashesFromText(raw),
+            item.sec.title
+          )
+        );
+        const newWords = countSectionEffectiveWords(cleaned);
+        const preservesTable = !hadTableBefore || /^\s*\|.+\|.+\|/m.test(cleaned);
+        const strictlyCloser =
+          Math.abs(newWords - item.desiredWords) < Math.abs(currentWords - item.desiredWords);
+
+        if (
+          cleaned.trim().length > 40 &&
+          newWords >= 30 &&
+          preservesTable &&
+          strictlyCloser
+        ) {
+          currentText = cleaned;
+          workingOutline[secIdx] = { ...workingOutline[secIdx], content: cleaned };
+          onSectionAdjusted?.(item.sec.id, cleaned);
+          if (!adjustedSectionIds.includes(item.sec.id)) {
+            adjustedSectionIds.push(item.sec.id);
+          }
+        } else {
+          break;
+        }
+      } catch {
+        break;
+      }
+    }
+  }
+
+  const afterBodyWords = workingOutline
+    .filter((s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0)
+    .reduce((sum, s) => sum + countSectionEffectiveWords(s.content), 0);
+
   return {
     adjusted: adjustedSectionIds.length > 0,
     beforeBodyWords,
@@ -7210,7 +7813,7 @@ export async function runDeterministicPaperAudit(
       });
     }
 
-    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    const words = countSectionEffectiveWords(trimmed);
     if (sec.id !== refSection?.id && words < 45) {
       pushIssue({
         severity: 'warning',
@@ -7220,8 +7823,26 @@ export async function runDeterministicPaperAudit(
         sectionId: sec.id,
         sectionTitle: sec.title,
         autoFixable: true,
-        fixHint: `Mở rộng mục "${sec.title}" đạt chuẩn học thuật và tiệm cận ~${sec.targetWords} từ.`,
+        fixHint: `Mở rộng mục "${sec.title}" đạt chuẩn học thuật trong khoảng ${Math.max(40, sec.targetWords - getSectionWordTolerance(sec.targetWords))}–${sec.targetWords + getSectionWordTolerance(sec.targetWords)} từ.`,
       });
+    } else if (sec.id !== refSection?.id && sec.targetWords > 0) {
+      const tol = getSectionWordTolerance(sec.targetWords);
+      const delta = words - sec.targetWords;
+      if (Math.abs(delta) > tol) {
+        pushIssue({
+          severity: 'warning',
+          category: 'completeness',
+          title: `Mục "${sec.title}" lệch số từ quy định (${words}/${sec.targetWords} từ, lệch ${delta > 0 ? `+${delta}` : delta}w > ±${tol}w)`,
+          detail: `Yêu cầu số từ mục này là ${sec.targetWords} ±${tol} từ (${Math.max(40, sec.targetWords - tol)}–${sec.targetWords + tol} từ), nhưng thực tế đang là ${words} từ.`,
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          autoFixable: true,
+          fixHint:
+            delta < 0
+              ? `Mở rộng sâu thêm khoảng +${Math.abs(delta)} từ phân tích học thuật (đạt ${sec.targetWords} ±${tol} từ), giữ nguyên trích dẫn và bảng biểu.`
+              : `Cô đọng bớt khoảng -${delta} từ lặp ý (đạt ${sec.targetWords} ±${tol} từ), giữ đủ mọi tiêu chí rubric, bảng biểu và trích dẫn.`,
+        });
+      }
     }
 
     // Check for article titles mistakenly placed inside parenthetical citations instead of author surnames
@@ -7483,6 +8104,60 @@ export async function runDeterministicPaperAudit(
         autoFixable: Boolean(targetSec),
         matchSnippet: subs[0],
         fixHint: `Kiểm tra tiêu đề "${subs[0]}" có khớp nội dung bên dưới không; tách phần còn lại thành tiểu mục ${parentNum}.2 với tiêu đề đúng nội dung (ví dụ phân biệt Personal vs Social facilitators).`,
+      });
+    }
+  }
+
+  // 2b. Detect duplicate table numbers (e.g., Table 1 repeated in Section 2 & Section 5)
+  const seenTableNumOwner = new Map<string, { sectionTitle: string; caption: string }>();
+  for (const sec of bodySections) {
+    const secLines = (sec.content || '').split(/\r?\n/);
+    for (let li = 0; li < secLines.length; li++) {
+      const trimmedLine = secLines[li].trim();
+      const capMatch = trimmedLine.match(TABLE_CAPTION_LINE_RX);
+      if (!capMatch || !capMatch[3]) continue;
+      // Verify a Markdown pipe table follows within 2 lines
+      let nextIdx = li + 1;
+      while (nextIdx < secLines.length && !secLines[nextIdx].trim()) nextIdx += 1;
+      if (nextIdx >= secLines.length || !isPipeRowForTableScan(secLines[nextIdx])) continue;
+
+      const normKey = `${capMatch[2].toLowerCase()}_${capMatch[3]}`;
+      const existingOwner = seenTableNumOwner.get(normKey);
+      if (existingOwner) {
+        pushIssue({
+          severity: 'warning',
+          category: 'structure_and_content',
+          title: `Trùng số thứ tự bảng "${capMatch[2]} ${capMatch[3]}" trong mục "${sec.title}"`,
+          detail: `"${trimmedLine}" bị trùng số thứ tự với "${existingOwner.caption}" ở mục "${existingOwner.sectionTitle}". Toàn bài cần đánh số liên tục Table 1, Table 2, Table 3...`,
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          autoFixable: true,
+          matchSnippet: trimmedLine,
+          fixHint: `Đánh số lại tiêu đề bảng này liên tục theo thứ tự toàn bài (không lặp lại ${capMatch[2]} ${capMatch[3]}).`,
+        });
+      } else {
+        seenTableNumOwner.set(normKey, {
+          sectionTitle: sec.title,
+          caption: trimmedLine,
+        });
+      }
+    }
+  }
+
+  // 2c. Check missing brief-mandated opening Introduction
+  const briefReqsForAudit = extractBriefStructuralRequirements(effectiveSession);
+  if (briefReqsForAudit.introRequirement && bodySections.length > 0) {
+    const firstBody = bodySections[0];
+    if (!isOpeningIntroTitle(firstBody.title) && /^\s*1[.)]\s+/.test(firstBody.title)) {
+      pushIssue({
+        severity: 'warning',
+        category: 'structure_and_content',
+        title: 'Thiếu đoạn Mở đầu (Introduction) theo yêu cầu bắt buộc của đề bài',
+        detail: `Đề bài yêu cầu: "${briefReqsForAudit.introRequirement}", nhưng bài đang đi thẳng vào "${firstBody.title}".`,
+        sectionId: firstBody.id,
+        sectionTitle: firstBody.title,
+        autoFixable: true,
+        fixHint: `Bổ sung đoạn mở đầu ngắn đúng yêu cầu đề bài ("${briefReqsForAudit.introRequirement}") ở đầu bài trước khi vào phân tích Task 1.`,
       });
     }
   }

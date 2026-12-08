@@ -5,6 +5,8 @@ import {
 } from '../components/admin/writer/types';
 import {
   isReferencesSectionTitle,
+  italicizeBookOrVenueInReference,
+  renumberMarkdownTablesAcrossOutline,
   stripDuplicateLeadingHeading,
 } from './aiWriterClient';
 import {
@@ -247,7 +249,7 @@ export function convertMarkdownTablesToHtml(markdown: string): string {
 
 type PdfContentBlock =
   | { kind: 'table'; table: ParsedMarkdownTable }
-  | { kind: 'line'; text: string; headingLevel?: 1 | 2 | 3 };
+  | { kind: 'line'; text: string; rawText?: string; headingLevel?: 1 | 2 | 3 };
 
 function parseBodyBlocksForPdf(cleanBody: string): PdfContentBlock[] {
   const lines = (cleanBody || '').split(/\r?\n/);
@@ -262,7 +264,7 @@ function parseBodyBlocksForPdf(cleanBody: string): PdfContentBlock[] {
     } else {
       for (const tl of tableBuf) {
         const clean = stripMarkdown(tl);
-        if (clean) blocks.push({ kind: 'line', text: clean });
+        if (clean) blocks.push({ kind: 'line', text: clean, rawText: tl.trim() });
       }
     }
     tableBuf = [];
@@ -283,13 +285,88 @@ function parseBodyBlocksForPdf(cleanBody: string): PdfContentBlock[] {
         }
       } else {
         const clean = stripMarkdown(line);
-        if (clean) blocks.push({ kind: 'line', text: clean });
+        if (clean) blocks.push({ kind: 'line', text: clean, rawText: trimmed });
       }
     }
   }
   flushTable();
 
   return blocks;
+}
+
+interface PdfStyledWord {
+  text: string;
+  italic: boolean;
+  bold: boolean;
+}
+
+function tokenizeInlineStyledWords(rawText: string): PdfStyledWord[] {
+  const cleaned = (rawText || '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+  if (!cleaned) return [];
+  const tokenRx = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*)/g;
+  const words: PdfStyledWord[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  const pushSegment = (seg: string, bold: boolean, italic: boolean) => {
+    for (const w of seg.split(/\s+/).filter(Boolean)) {
+      words.push({ text: w, bold, italic });
+    }
+  };
+  while ((m = tokenRx.exec(cleaned)) !== null) {
+    if (m.index > lastIdx) {
+      pushSegment(cleaned.slice(lastIdx, m.index), false, false);
+    }
+    const tok = m[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      pushSegment(tok.slice(2, -2), true, false);
+    } else if (tok.startsWith('__') && tok.endsWith('__')) {
+      pushSegment(tok.slice(2, -2), false, false);
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      pushSegment(tok.slice(1, -1), false, true);
+    }
+    lastIdx = m.index + tok.length;
+  }
+  if (lastIdx < cleaned.length) {
+    pushSegment(cleaned.slice(lastIdx), false, false);
+  }
+  return words;
+}
+
+function wrapStyledWords(
+  ctx: CanvasRenderingContext2D,
+  words: PdfStyledWord[],
+  maxWidth: number,
+  baseFontPx: number,
+  fontStack: string,
+  firstLineIndentPx = 0
+): PdfStyledWord[][] {
+  if (words.length === 0) return [];
+  const lines: PdfStyledWord[][] = [];
+  let currentLine: PdfStyledWord[] = [];
+  let currentW = 0;
+
+  const measureWord = (w: PdfStyledWord, withLeadingSpace: boolean) => {
+    ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
+    return ctx.measureText(withLeadingSpace ? ` ${w.text}` : w.text).width;
+  };
+
+  for (const w of words) {
+    const limit = lines.length === 0 ? maxWidth - firstLineIndentPx : maxWidth;
+    const addW = measureWord(w, currentLine.length > 0);
+    if (currentLine.length === 0 || currentW + addW <= limit) {
+      currentLine.push(w);
+      currentW += addW;
+    } else {
+      lines.push(currentLine);
+      currentLine = [w];
+      currentW = measureWord(w, false);
+    }
+  }
+  if (currentLine.length > 0) lines.push(currentLine);
+  return lines;
 }
 
 function wrapTextLines(
@@ -575,14 +652,13 @@ export async function exportWriterSessionToPdf(
 
   let pdfFigureCounter = 0;
 
-  const drawPdfTable = (table: ParsedMarkdownTable) => {
+  const computePdfTableLayout = (table: ParsedMarkdownTable) => {
     const colCount = Math.max(1, table.headers.length);
     const tableFontPx = Math.max(18, Math.round(baseFontPx * 0.88));
     const cellLineH = Math.round(tableFontPx * 1.35);
     const cellPadX = Math.round(8 * SCALE);
     const cellPadY = Math.round(6 * SCALE);
 
-    // Compute balanced column widths based on max natural word/string lengths
     current.ctx.font = `700 ${tableFontPx}px ${fontStack}`;
     const colWeights = Array.from({ length: colCount }, (_, cIdx) => {
       const allCells = [
@@ -621,6 +697,21 @@ export async function exportWriterSessionToPdf(
       const height = maxLines * cellLineH + cellPadY * 2;
       return { wrappedCells, height };
     };
+
+    return { colCount, tableFontPx, cellLineH, cellPadX, cellPadY, colWidths, layoutRow };
+  };
+
+  const estimatePdfTableLeadHeight = (table: ParsedMarkdownTable): number => {
+    const { layoutRow } = computePdfTableLayout(table);
+    const headerH = layoutRow(table.headers, true).height;
+    const firstRowH =
+      table.rows.length > 0 ? layoutRow(table.rows[0], false).height : 0;
+    return Math.round(4 * SCALE) + headerH + firstRowH;
+  };
+
+  const drawPdfTable = (table: ParsedMarkdownTable) => {
+    const { colCount, tableFontPx, cellLineH, cellPadX, cellPadY, colWidths, layoutRow } =
+      computePdfTableLayout(table);
 
     const drawRow = (cells: string[], isHeader: boolean, rowIdx: number) => {
       const { wrappedCells, height } = layoutRow(cells, isHeader);
@@ -723,11 +814,15 @@ export async function exportWriterSessionToPdf(
   ) => {
     let activeRefSec = initialIsRefSec;
 
-    for (const block of bodyBlocks) {
+    for (let bi = 0; bi < bodyBlocks.length; bi++) {
+      const block = bodyBlocks[bi];
       if (block.kind === 'table') {
         drawPdfTable(block.table);
         continue;
       }
+
+      const nextBlock = bi + 1 < bodyBlocks.length ? bodyBlocks[bi + 1] : null;
+      const followedByTable = nextBlock?.kind === 'table' ? nextBlock.table : null;
 
       const para = block.text;
       const figTag = parseFigureMarkerTag(para);
@@ -815,12 +910,53 @@ export async function exportWriterSessionToPdf(
 
       const hangIndent = activeRefSec ? Math.round(32 * SCALE) : 0;
       const indent0 = activeRefSec ? 0 : firstLineIndentPx;
+
+      // Render References with authentic *italic* book/journal titles (no raw * stripped)
+      if (activeRefSec) {
+        const styledSource = italicizeBookOrVenueInReference(
+          block.rawText || para
+        );
+        const styledWords = tokenizeInlineStyledWords(styledSource);
+        const styledLines = wrapStyledWords(
+          current.ctx,
+          styledWords,
+          contentW - hangIndent,
+          baseFontPx,
+          fontStack,
+          0
+        );
+        for (let li = 0; li < styledLines.length; li++) {
+          ensureSpace(lineHeightPx);
+          current.ctx.fillStyle = '#0F172A';
+          current.ctx.textAlign = 'left';
+          let drawX = marginPx + (li === 0 ? 0 : hangIndent);
+          const lineWords = styledLines[li];
+          for (let wi = 0; wi < lineWords.length; wi++) {
+            const w = lineWords[wi];
+            const piece = wi === 0 ? w.text : ` ${w.text}`;
+            current.ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
+            current.ctx.fillText(piece, drawX, cursorY);
+            drawX += current.ctx.measureText(piece).width;
+          }
+          cursorY += lineHeightPx;
+        }
+        cursorY += paraGapPx;
+        continue;
+      }
+
       const pLines = wrapTextLines(
         current.ctx,
         para,
-        activeRefSec ? contentW - hangIndent : contentW,
+        contentW,
         indent0
       );
+
+      // Keep table captions ("Table 2: ...") glued to the table header + row 1 on the SAME page!
+      if (followedByTable) {
+        const captionTotalH = pLines.length * lineHeightPx + paraGapPx;
+        const tableLeadH = estimatePdfTableLeadHeight(followedByTable);
+        ensureSpace(captionTotalH + tableLeadH);
+      }
 
       for (let li = 0; li < pLines.length; li++) {
         ensureSpace(lineHeightPx);
@@ -829,12 +965,10 @@ export async function exportWriterSessionToPdf(
         current.ctx.fillStyle = '#0F172A';
         current.ctx.textAlign = 'left';
         const line = pLines[li];
-        const x =
-          marginPx + (li === 0 ? indent0 : activeRefSec ? hangIndent : 0);
-        const availW =
-          contentW - (li === 0 ? indent0 : activeRefSec ? hangIndent : 0);
+        const x = marginPx + (li === 0 ? indent0 : 0);
+        const availW = contentW - (li === 0 ? indent0 : 0);
 
-        if (!activeRefSec && fmt.textAlign === 'justify') {
+        if (fmt.textAlign === 'justify' && !followedByTable) {
           drawJustifiedLine(
             current.ctx,
             line,
@@ -853,10 +987,27 @@ export async function exportWriterSessionToPdf(
   };
 
   if (isFullPaperMode) {
-    const fullBlocks = parseBodyBlocksForPdf(session.fullPaperOverride || '');
+    const { outline: renumSingle } = renumberMarkdownTablesAcrossOutline([
+      {
+        id: 'full_pdf_override',
+        order: 1,
+        title: session.topic || 'Full Paper',
+        headingLevel: 'h1',
+        targetWords: session.targetWordCount,
+        guidanceNotes: '',
+        content: session.fullPaperOverride || '',
+        status: 'completed',
+      },
+    ]);
+    const fullBlocks = parseBodyBlocksForPdf(
+      renumSingle[0]?.content || session.fullPaperOverride || ''
+    );
     await renderBodyBlocks(fullBlocks, false, true);
   } else {
-    for (const sec of session.outline) {
+    const { outline: normalizedOutline } = renumberMarkdownTablesAcrossOutline(
+      session.outline
+    );
+    for (const sec of normalizedOutline) {
       const cleanSecTitle = stripMarkdown(sec.title);
       const isRefSec = isReferencesSectionTitle(cleanSecTitle);
       const secLevel: 1 | 2 | 3 =

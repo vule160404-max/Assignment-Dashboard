@@ -8,6 +8,14 @@ import {
   humanizeChunkViaExtension,
 } from '../../../lib/hixBridgeClient';
 import {
+  TypingSpeedPreset,
+  estimateHumanTypingDurationMs,
+  isValidTypingSpeed,
+  loadSavedTypingSpeed,
+  prefersReducedMotion,
+  saveTypingSpeed,
+} from '../../../lib/humanTypewriter';
+import {
   MIN_HIX_CHUNK_WORDS,
   ParsedWordDocument,
   computeDocFingerprint,
@@ -59,6 +67,7 @@ interface PersistedHumanizerIdbRecord {
   preferredTabId?: number;
   currentChunkIdx: number;
   showOverwriteTint: boolean;
+  typingSpeed?: TypingSpeedPreset;
   updatedAt: string;
 }
 
@@ -165,6 +174,9 @@ interface SessionControl {
   aborted: boolean;
   abortController: AbortController | null;
   glitchResolver: ((decision: GlitchDecision) => void) | null;
+  typingChunkId: string | null;
+  typingResolver: (() => void) | null;
+  typingFallbackTimer: number | null;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -189,7 +201,7 @@ function computeIdbSyncDigest(sess: HumanizerSession): string {
       return `${k}=${r?.accepted ? 1 : 0}:${computeTextChecksum(out)}`;
     })
     .join(',');
-  return `${chunkDigest}|${sess.currentChunkIdx}|${sess.excludedParaIndices.join(',')}|${sess.maxWordsPerChunk}|${sess.hixMode}|${sess.selectedOrderCode}|${sess.protectedTermsInput}|${sess.preferredTabId ?? ''}|${sess.showOverwriteTint}|${sess.refSectionIdx}`;
+  return `${chunkDigest}|${sess.currentChunkIdx}|${sess.excludedParaIndices.join(',')}|${sess.maxWordsPerChunk}|${sess.hixMode}|${sess.selectedOrderCode}|${sess.protectedTermsInput}|${sess.preferredTabId ?? ''}|${sess.showOverwriteTint}|${sess.typingSpeed}|${sess.refSectionIdx}`;
 }
 
 export function useHumanizerSessions(params: {
@@ -218,6 +230,7 @@ export function useHumanizerSessions(params: {
   const [checkpointVersion, setCheckpointVersion] = useState(0);
 
   const sessionsRef = useRef<HumanizerSessionWithTab[]>([]);
+  const activeSessionIdRef = useRef<string>('');
   const controlsRef = useRef<Map<string, SessionControl>>(new Map());
   /** Synchronously reserves tabIds during async bridge startup so rapid multi-clicks cannot collide */
   const claimingTabsRef = useRef<Map<string, number>>(new Map());
@@ -240,15 +253,39 @@ export function useHumanizerSessions(params: {
     });
   }, [initialOrderCode, activeSessionId]);
 
+  const settleTypingWaiter = useCallback((ctrl?: SessionControl | null) => {
+    if (!ctrl) return;
+    if (ctrl.typingFallbackTimer !== null) {
+      window.clearTimeout(ctrl.typingFallbackTimer);
+      ctrl.typingFallbackTimer = null;
+    }
+    const resolver = ctrl.typingResolver;
+    ctrl.typingResolver = null;
+    ctrl.typingChunkId = null;
+    resolver?.();
+  }, []);
+
   const mutateSession = useCallback(
     (sessionId: string, updater: (cur: HumanizerSession) => HumanizerSession) => {
-      const next = sessionsRef.current.map((s) =>
-        s.sessionId === sessionId ? updater(s) : s
-      );
+      let nextTypingSpeed: TypingSpeedPreset | null = null;
+      const next = sessionsRef.current.map((s) => {
+        if (s.sessionId !== sessionId) return s;
+        const updated = updater(s);
+        if (updated.typingSpeed !== s.typingSpeed) {
+          nextTypingSpeed = updated.typingSpeed;
+        }
+        return updated;
+      });
+      if (nextTypingSpeed) {
+        saveTypingSpeed(nextTypingSpeed);
+        if (nextTypingSpeed === 'instant') {
+          settleTypingWaiter(controlsRef.current.get(sessionId));
+        }
+      }
       sessionsRef.current = next;
       setSessions(next);
     },
-    []
+    [settleTypingWaiter]
   );
 
   const getOrCreateControl = useCallback((sessionId: string): SessionControl => {
@@ -260,6 +297,9 @@ export function useHumanizerSessions(params: {
       aborted: false,
       abortController: null,
       glitchResolver: null,
+      typingChunkId: null,
+      typingResolver: null,
+      typingFallbackTimer: null,
     };
     controlsRef.current.set(sessionId, created);
     return created;
@@ -287,6 +327,7 @@ export function useHumanizerSessions(params: {
         ctrl.aborted = true;
         ctrl.abortController?.abort();
         ctrl.glitchResolver?.({ action: 'abort' });
+        settleTypingWaiter(ctrl);
       }
       if (anyRunning) {
         void abortHixCurrentRun(undefined, undefined, true);
@@ -341,6 +382,9 @@ export function useHumanizerSessions(params: {
                 glitchReview: null,
                 inspectChunkId: null,
                 showOverwriteTint: rec.showOverwriteTint !== false,
+                typingSpeed: isValidTypingSpeed(rec.typingSpeed)
+                  ? rec.typingSpeed
+                  : loadSavedTypingSpeed('natural'),
               };
               const chks = computeSessionChunks(restored);
               const firstPending = chks.findIndex(
@@ -395,15 +439,21 @@ export function useHumanizerSessions(params: {
     };
   }, []);
 
-  // Persist activeSessionId
+  // Persist activeSessionId & release any backgrounded typing waiter so parallel tabs never stall
   useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+    controlsRef.current.forEach((ctrl, sid) => {
+      if (sid !== activeSessionId && ctrl.typingResolver) {
+        settleTypingWaiter(ctrl);
+      }
+    });
     if (!activeSessionId) return;
     try {
       window.localStorage.setItem(HUMANIZER_ACTIVE_ID_KEY, activeSessionId);
     } catch {
       // Ignore
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, settleTypingWaiter]);
 
   // Persist checkpoints & IndexedDB rawBuffer/chunks when sessions update
   useEffect(() => {
@@ -448,6 +498,7 @@ export function useHumanizerSessions(params: {
           preferredTabId: sess.preferredTabId,
           currentChunkIdx: sess.currentChunkIdx,
           showOverwriteTint: sess.showOverwriteTint,
+          typingSpeed: sess.typingSpeed,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -545,6 +596,7 @@ export function useHumanizerSessions(params: {
           glitchReview: null,
           inspectChunkId: null,
           showOverwriteTint: true,
+          typingSpeed: loadSavedTypingSpeed('natural'),
         };
         const chks = computeSessionChunks(provisional);
         const firstPending = chks.findIndex((c) => !existingCp.chunkResults[c.id]?.accepted);
@@ -576,6 +628,7 @@ export function useHumanizerSessions(params: {
           glitchReview: null,
           inspectChunkId: null,
           showOverwriteTint: true,
+          typingSpeed: loadSavedTypingSpeed('natural'),
         };
         const nonEmptyWords = countWords(
           parsed.paragraphs
@@ -1120,6 +1173,11 @@ export function useHumanizerSessions(params: {
           wordProximityRetryCountForIdx = 0;
           bestProximityCandidateForIdx = null;
 
+          const latestForTyping =
+            sessionsRef.current.find((s) => s.sessionId === sessionId) || beforeHix;
+          const activeSpeed: TypingSpeedPreset =
+            latestForTyping.typingSpeed || 'natural';
+
           mutateSession(sessionId, (s) => ({
             ...s,
             playbackStatus: 'pasting',
@@ -1131,7 +1189,35 @@ export function useHumanizerSessions(params: {
               },
             },
           }));
-          await sleep(450);
+
+          const isVisibleTab = activeSessionIdRef.current === sessionId;
+          if (
+            !isVisibleTab ||
+            activeSpeed === 'instant' ||
+            prefersReducedMotion()
+          ) {
+            await sleep(activeSpeed === 'instant' ? 280 : 380);
+          } else {
+            const estimatedMs = estimateHumanTypingDurationMs(
+              finalOutputText,
+              activeSpeed,
+              { hasErasePhase: true }
+            );
+            const safetyTimeoutMs = Math.max(2500, estimatedMs + 3500);
+            await new Promise<void>((resolve) => {
+              settleTypingWaiter(ctrl);
+              ctrl.typingChunkId = chunk.id;
+              ctrl.typingResolver = resolve;
+              ctrl.typingFallbackTimer = window.setTimeout(() => {
+                settleTypingWaiter(ctrl);
+              }, safetyTimeoutMs);
+            });
+            if (ctrl.runId !== myRunId || ctrl.aborted || ctrl.paused) {
+              return;
+            }
+            // Brief natural eye-settle beat after the last typed period lands
+            await sleep(activeSpeed === 'cinematic' ? 380 : 220);
+          }
 
           idx += 1;
         }
@@ -1147,7 +1233,24 @@ export function useHumanizerSessions(params: {
         claimingTabsRef.current.delete(sessionId);
       }
     },
-    [getOrCreateControl, mutateSession, onToast, refreshBridge, waitForGlitchDecision]
+    [
+      getOrCreateControl,
+      mutateSession,
+      onToast,
+      refreshBridge,
+      settleTypingWaiter,
+      waitForGlitchDecision,
+    ]
+  );
+
+  const handleTypingChunkComplete = useCallback(
+    (sessionId: string, chunkId: string) => {
+      const ctrl = controlsRef.current.get(sessionId);
+      if (!ctrl || !ctrl.typingResolver) return;
+      if (ctrl.typingChunkId && ctrl.typingChunkId !== chunkId) return;
+      settleTypingWaiter(ctrl);
+    },
+    [settleTypingWaiter]
   );
 
   const handleStartOrResume = useCallback(
@@ -1173,6 +1276,7 @@ export function useHumanizerSessions(params: {
       ctrl.abortController?.abort();
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
+      settleTypingWaiter(ctrl);
       const targetTabId = getSessionHixTabId(sess);
       if (typeof targetTabId === 'number') {
         void abortHixCurrentRun(targetTabId);
@@ -1199,6 +1303,7 @@ export function useHumanizerSessions(params: {
       ctrl.abortController?.abort();
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
+      settleTypingWaiter(ctrl);
       const targetTabId = getSessionHixTabId(sess);
       if (typeof targetTabId === 'number') {
         void abortHixCurrentRun(targetTabId);
@@ -1320,6 +1425,7 @@ export function useHumanizerSessions(params: {
         ctrl.aborted = true;
         ctrl.abortController?.abort();
         ctrl.glitchResolver?.({ action: 'abort' });
+        settleTypingWaiter(ctrl);
         controlsRef.current.delete(sessionId);
       }
       const targetTabId = getSessionHixTabId(target);
@@ -1498,6 +1604,7 @@ export function useHumanizerSessions(params: {
     handleCloseSession,
     handleRetrySingleChunk,
     handleResolveGlitch,
+    handleTypingChunkComplete,
     handleDownloadDocx,
     handleAttachToOrder,
     handleDownloadExtensionZip,

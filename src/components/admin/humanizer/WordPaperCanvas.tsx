@@ -1,10 +1,12 @@
-import { type ReactElement, useEffect, useRef } from 'react';
+import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { TypingSpeedPreset } from '../../../lib/humanTypewriter';
 import {
   HumanizeChunk,
   MIN_HIX_CHUNK_WORDS,
   ParsedWordDocument,
   countHixWords,
 } from '../../../lib/wordHumanizer';
+import { HumanTypewriterText } from '../../shared/HumanTypewriterText';
 import { ChunkResult, PlaybackStatus } from './types';
 
 interface WordPaperCanvasProps {
@@ -17,8 +19,10 @@ interface WordPaperCanvasProps {
   excludedParaIndices: number[];
   cleanPresentationMode: boolean;
   showOverwriteTint: boolean;
+  typingSpeed: TypingSpeedPreset;
   isRunning: boolean;
   completedCount: number;
+  onTypingChunkComplete?: (chunkId: string) => void;
   onToggleParagraphInclusion: (paraIdx: number) => void;
   onInspectChunk: (chunkId: string) => void;
 }
@@ -33,14 +37,28 @@ export function WordPaperCanvas({
   excludedParaIndices,
   cleanPresentationMode,
   showOverwriteTint,
+  typingSpeed,
   isRunning,
   completedCount,
+  onTypingChunkComplete,
   onToggleParagraphInclusion,
   onInspectChunk,
 }: WordPaperCanvasProps) {
   const activeSpanRef = useRef<HTMLSpanElement | null>(null);
+  const [skipTypingChunk, setSkipTypingChunk] = useState<{
+    chunkId: string;
+    nonce: number;
+  }>({ chunkId: '', nonce: 0 });
   const excludedParaSet = new Set(excludedParaIndices);
   const activeChunk = chunks[currentChunkIdx] || null;
+
+  useEffect(() => {
+    if (playbackStatus !== 'pasting') {
+      setSkipTypingChunk((prev) =>
+        prev.nonce === 0 ? prev : { chunkId: '', nonce: 0 }
+      );
+    }
+  }, [playbackStatus, currentChunkIdx]);
 
   useEffect(() => {
     if (
@@ -152,16 +170,52 @@ export function WordPaperCanvas({
             const doneResult = chunkResults[chk.id];
 
             if (isCurrentActive && playbackStatus === 'pasting' && doneResult?.accepted) {
+              const isTypingAnimated = typingSpeed !== 'instant';
+              const chunkSkipNonce =
+                skipTypingChunk.chunkId === chk.id ? skipTypingChunk.nonce : 0;
+
               nodes.push(
                 <span
                   key={chk.id}
                   ref={activeSpanRef}
-                  className="relative inline bg-emerald-100 text-slate-900 px-1 py-0.5 rounded ring-1 ring-[#16A34A]/40 transition-colors"
+                  onClick={() => {
+                    if (isTypingAnimated) {
+                      setSkipTypingChunk((prev) => ({
+                        chunkId: chk.id,
+                        nonce: prev.chunkId === chk.id ? prev.nonce + 1 : 1,
+                      }));
+                    }
+                  }}
+                  title={
+                    isTypingAnimated
+                      ? 'Đang gõ văn bản mới (bấm để hiển thị ngay toàn bộ đoạn này)'
+                      : undefined
+                  }
+                  className={
+                    cleanPresentationMode
+                      ? `relative inline rounded px-0.5 text-slate-900 transition-colors ${
+                          showOverwriteTint ? 'bg-emerald-50/55' : ''
+                        } ${isTypingAnimated ? 'cursor-pointer' : ''}`
+                      : `relative inline bg-emerald-50/95 text-slate-900 px-1 py-0.5 rounded ring-1 ring-[#16A34A]/40 transition-colors ${
+                          isTypingAnimated ? 'cursor-pointer' : ''
+                        }`
+                  }
                 >
-                  <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#16A34A] text-white rounded align-middle">
-                    Đang dán đè
-                  </span>
-                  {doneResult.outputText}
+                  {!cleanPresentationMode && (
+                    <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#16A34A] text-white rounded align-middle select-none">
+                      {isTypingAnimated ? 'Đang gõ lại...' : 'Đang dán đè'}
+                    </span>
+                  )}
+                  <HumanTypewriterText
+                    text={doneResult.outputText}
+                    eraseFromText={isTypingAnimated ? chk.text : undefined}
+                    active={isTypingAnimated}
+                    speed={typingSpeed}
+                    caretTone={cleanPresentationMode ? 'ink' : 'emerald'}
+                    autoScroll
+                    skipNonce={chunkSkipNonce}
+                    onComplete={() => onTypingChunkComplete?.(chk.id)}
+                  />
                 </span>
               );
             } else if (
@@ -180,16 +234,33 @@ export function WordPaperCanvas({
                 actionBadge = 'Chờ kiểm duyệt';
               }
 
+              const isProcessingHix = playbackStatus === 'processing_hix';
+              const isHighlighting = playbackStatus === 'highlighting';
+
               nodes.push(
                 <span
                   key={chk.id}
                   ref={activeSpanRef}
-                  className="relative inline bg-blue-100/95 text-slate-900 px-1 py-0.5 rounded ring-1 ring-[#12489B]/45"
+                  className={`relative inline text-slate-900 px-1 py-0.5 rounded ${
+                    cleanPresentationMode
+                      ? 'bg-[#D6E6FF]/85'
+                      : 'bg-blue-100/95 ring-1 ring-[#12489B]/45'
+                  } ${isHighlighting ? 'human-select-active' : ''} ${
+                    isProcessingHix ? 'human-processing-pulse' : ''
+                  }`}
                 >
-                  <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#12489B] text-white rounded align-middle">
-                    {actionBadge}
-                  </span>
+                  {!cleanPresentationMode && (
+                    <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#12489B] text-white rounded align-middle select-none">
+                      {actionBadge}
+                    </span>
+                  )}
                   {doneResult?.accepted ? doneResult.outputText : chk.text}
+                  {(isHighlighting || isProcessingHix) && (
+                    <span
+                      aria-hidden="true"
+                      className="human-caret human-caret-sapphire human-caret-idle"
+                    />
+                  )}
                 </span>
               );
             } else if (doneResult?.accepted) {

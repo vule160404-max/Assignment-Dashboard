@@ -19,9 +19,16 @@ import {
 } from 'lucide-react';
 import {
   PaperAuditIssue,
+  countSectionEffectiveWords,
+  getSectionWordTolerance,
   isReferencesSectionTitle,
 } from '../../../lib/aiWriterClient';
+import {
+  TYPING_SPEED_OPTIONS,
+  TypingSpeedPreset,
+} from '../../../lib/humanTypewriter';
 import { countWords } from '../../../lib/wordHumanizer';
+import { HumanTypewriterText } from '../../shared/HumanTypewriterText';
 import { CoverPageSheetPreview } from './CoverPageSheetPreview';
 import {
   compressImageToContextItem,
@@ -52,6 +59,12 @@ export interface SectionAuditVisualState {
   label?: string;
 }
 
+export interface SectionTypingAnimState {
+  targetText: string;
+  startFrom: number;
+  nonce: number;
+}
+
 export interface PaperQaBannerState {
   score: number;
   remainingErrorCount: number;
@@ -74,6 +87,10 @@ interface WriterPaperCanvasProps {
   sectionAuditStates?: Record<string, SectionAuditVisualState>;
   auditIssues?: PaperAuditIssue[];
   focusedAuditIssueId?: string | null;
+  typingSpeed?: TypingSpeedPreset;
+  onChangeTypingSpeed?: (speed: TypingSpeedPreset) => void;
+  sectionTypingAnims?: Record<string, SectionTypingAnimState>;
+  onFinishSectionTyping?: (sectionId: string) => void;
   onFixSingleIssue?: (issue: PaperAuditIssue) => void;
   qaBanner?: PaperQaBannerState | null;
   onSelectSection: (sectionId: string) => void;
@@ -143,6 +160,10 @@ export function WriterPaperCanvas({
   sectionAuditStates,
   auditIssues = [],
   focusedAuditIssueId = null,
+  typingSpeed = 'natural',
+  onChangeTypingSpeed,
+  sectionTypingAnims,
+  onFinishSectionTyping,
   onFixSingleIssue,
   qaBanner,
   onSelectSection,
@@ -314,6 +335,19 @@ export function WriterPaperCanvas({
       hideBubbleTimerRef.current = null;
     }, 220);
   };
+
+  const prevGeneratingSecIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const activeGen = session.outline.find((s) => s.status === 'generating');
+    const nextGenId = activeGen?.id || null;
+    if (nextGenId && nextGenId !== prevGeneratingSecIdRef.current) {
+      const secEl = document.querySelector<HTMLElement>(
+        `[data-writer-section-id="${nextGenId}"]`
+      );
+      secEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    prevGeneratingSecIdRef.current = nextGenId;
+  }, [session.outline]);
 
   // When user clicks "Mở mục" / "Đến câu lỗi" on a specific audit issue, exit textarea mode and scroll directly to that exact red sentence!
   useEffect(() => {
@@ -712,7 +746,26 @@ export function WriterPaperCanvas({
           )}
         </div>
 
-        <div className="inline-flex rounded-xl bg-white border border-zinc-200 p-0.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          {onChangeTypingSpeed && (
+            <select
+              value={typingSpeed}
+              onChange={(e) =>
+                onChangeTypingSpeed(e.target.value as TypingSpeedPreset)
+              }
+              aria-label="Hiệu ứng chạy chữ khi AI viết bài"
+              title="Chọn nhịp chạy chữ như người đánh máy khi AI viết từng mục"
+              className="px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-blue-200 rounded-xl text-[#0B2559] shadow-sm focus:outline-none focus:border-[#12489B]"
+            >
+              {TYPING_SPEED_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Chạy chữ: {opt.shortLabel}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="inline-flex rounded-xl bg-white border border-zinc-200 p-0.5 shadow-sm">
           <button
             type="button"
             onClick={() => onUpdateViewMode('sections')}
@@ -735,6 +788,7 @@ export function WriterPaperCanvas({
           >
             Full A4
           </button>
+        </div>
         </div>
       </div>
 
@@ -995,7 +1049,18 @@ export function WriterPaperCanvas({
               }
               return false;
             });
+            const typingAnim = sectionTypingAnims?.[sec.id];
+            const isLiveTyping =
+              Boolean(typingAnim) &&
+              typingSpeed !== 'instant' &&
+              editingSectionId !== sec.id &&
+              Boolean(sec.content.trim());
+            const isWaitingFirstToken =
+              sec.status === 'generating' &&
+              !sec.content.trim() &&
+              editingSectionId !== sec.id;
             const showInlineHighlightMode =
+              !isLiveTyping &&
               secAuditIssues.length > 0 &&
               Boolean(sec.content.trim()) &&
               editingSectionId !== sec.id;
@@ -1006,6 +1071,8 @@ export function WriterPaperCanvas({
                 ? 'ring-2 ring-rose-500/80 bg-rose-50/70 p-3 -mx-3'
                 : auditVisual?.status === 'fixed'
                 ? 'ring-2 ring-emerald-500/80 bg-emerald-50/65 p-3 -mx-3'
+                : isLiveTyping || isWaitingFirstToken
+                ? 'ring-1 ring-[#12489B]/40 bg-blue-50/20 p-3 -mx-3'
                 : session.viewMode === 'sections'
                 ? isCurrent
                   ? 'ring-1 ring-[#12489B]/35 bg-blue-50/15 p-3 -mx-3'
@@ -1017,7 +1084,7 @@ export function WriterPaperCanvas({
                 key={sec.id}
                 data-writer-section-id={sec.id}
                 onClick={() => onSelectSection(sec.id)}
-                className={`rounded-lg transition-all duration-300 ${sectionHighlightClass}`}
+                className={`rounded-lg transition-[box-shadow,background-color,border-color] duration-300 ${sectionHighlightClass}`}
               >
                 {/* Live Audit Highlight Status Pill (Red Warning / Fixing / Green Fixed) */}
                 {auditVisual && (
@@ -1117,13 +1184,40 @@ export function WriterPaperCanvas({
                       </button>
                     )}
 
-                    {session.viewMode === 'sections' && (
-                      <span className="text-[11px] font-sans font-mono text-zinc-400 tabular-nums">
-                        {isReferencesSectionTitle(sec.title) || sec.targetWords === 0
-                          ? `${countWords(sec.content)}w · Không giới hạn`
-                          : `${countWords(sec.content)}/${sec.targetWords}w`}
-                      </span>
-                    )}
+                    {session.viewMode === 'sections' && (() => {
+                      const effWords = countSectionEffectiveWords(sec.content);
+                      const isRefOrUnbounded =
+                        isReferencesSectionTitle(sec.title) || sec.targetWords === 0;
+                      const tol = getSectionWordTolerance(sec.targetWords);
+                      const inRange =
+                        !isRefOrUnbounded &&
+                        effWords > 0 &&
+                        Math.abs(effWords - sec.targetWords) <= tol;
+                      const outOfRange =
+                        !isRefOrUnbounded &&
+                        effWords > 0 &&
+                        Math.abs(effWords - sec.targetWords) > tol;
+                      return (
+                        <span
+                          className={`text-[11px] font-sans font-mono tabular-nums ${
+                            inRange
+                              ? 'text-emerald-600 font-semibold'
+                              : outOfRange
+                              ? 'text-amber-600 font-semibold'
+                              : 'text-zinc-400'
+                          }`}
+                          title={
+                            isRefOrUnbounded
+                              ? 'Mục Tài liệu tham khảo không giới hạn số từ'
+                              : `Chuẩn số từ mục này: ${sec.targetWords} ±${tol} từ`
+                          }
+                        >
+                          {isRefOrUnbounded
+                            ? `${effWords}w · Không giới hạn`
+                            : `${effWords}/${sec.targetWords}w`}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1276,8 +1370,84 @@ export function WriterPaperCanvas({
                   </div>
                 )}
 
-                {/* Editable Section Prose OR Interactive Inline Red-Highlighted Sentences */}
-                {showInlineHighlightMode ? (
+                {/* Live Human-Typing Preview, Waiting Caret, Inline Red-Highlighted Sentences, OR Editable Textarea */}
+                {isWaitingFirstToken ? (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectSection(sec.id);
+                      setEditingSectionId(sec.id);
+                    }}
+                    className="w-full min-h-[5.5em] text-slate-600 rounded p-1.5 cursor-text"
+                    style={{
+                      fontFamily: `"${format.fontFamily}", serif`,
+                      fontSize: `${Math.round(
+                        (format.fontSizePt * zoomPercent) / 100
+                      )}pt`,
+                      lineHeight: format.lineSpacing,
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-sans text-[11px] font-semibold text-[#12489B] select-none">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>AI đang soạn thảo mục này...</span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="human-caret human-caret-sapphire human-caret-idle ml-1"
+                    />
+                  </div>
+                ) : isLiveTyping && typingAnim ? (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectSection(sec.id);
+                      onFinishSectionTyping?.(sec.id);
+                      setEditingSectionId(sec.id);
+                    }}
+                    title="Bấm vào văn bản để hiện toàn bộ ngay và chỉnh sửa trực tiếp"
+                    className="relative w-full text-slate-900 rounded p-1 whitespace-pre-wrap break-words cursor-text"
+                    style={{
+                      fontFamily: `"${format.fontFamily}", serif`,
+                      fontSize: `${Math.round(
+                        (format.fontSizePt * zoomPercent) / 100
+                      )}pt`,
+                      lineHeight: format.lineSpacing,
+                      textAlign: format.textAlign,
+                      textIndent: format.firstLineIndent ? '0.5in' : '0',
+                    }}
+                  >
+                    <div
+                      style={{ textIndent: 0 }}
+                      className="mb-1.5 flex items-center justify-between gap-2 font-sans text-[10.5px] select-none"
+                    >
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200/80 text-[#12489B] font-semibold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#12489B] animate-pulse" />
+                        <span>Đang gõ trực tiếp lên trang A4...</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onFinishSectionTyping?.(sec.id);
+                        }}
+                        className="btn-press px-2 py-0.5 rounded-md bg-white border border-zinc-200 hover:border-[#12489B] text-zinc-600 hover:text-[#12489B] font-semibold"
+                      >
+                        Hiện hết ngay
+                      </button>
+                    </div>
+                    <HumanTypewriterText
+                      text={sec.content}
+                      active
+                      speed={typingSpeed}
+                      startFrom={typingAnim.startFrom}
+                      caretTone="sapphire"
+                      autoScroll={isCurrent || sec.status === 'generating'}
+                      isStreaming={sec.status === 'generating'}
+                      onComplete={() => onFinishSectionTyping?.(sec.id)}
+                    />
+                  </div>
+                ) : showInlineHighlightMode ? (
                   <div
                     onDoubleClick={() => setEditingSectionId(sec.id)}
                     className="w-full text-slate-900 rounded p-1 whitespace-pre-wrap break-words"

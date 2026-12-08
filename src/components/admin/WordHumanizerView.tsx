@@ -78,6 +78,7 @@ export function WordHumanizerView({
     handleCloseSession,
     handleRetrySingleChunk,
     handleResolveGlitch,
+    handleTypingChunkComplete,
     handleDownloadDocx,
     handleAttachToOrder,
     handleDownloadExtensionZip,
@@ -162,7 +163,10 @@ export function WordHumanizerView({
     } else if (activeSession.playbackStatus === 'review_glitch') {
       statusHeadline = `Tạm dừng kiểm duyệt lỗi văn bản (Đoạn ${idx + 1}/${chunks.length})`;
     } else if (activeSession.playbackStatus === 'pasting') {
-      statusHeadline = `Đang dán đè văn bản mới lên đoạn ${idx + 1}/${chunks.length}...`;
+      statusHeadline =
+        activeSession.typingSpeed === 'instant'
+          ? `Đang dán đè văn bản mới lên đoạn ${idx + 1}/${chunks.length}...`
+          : `Đang gõ lại văn bản mới lên đoạn ${idx + 1}/${chunks.length}...`;
     } else if (activeSession.playbackStatus === 'paused') {
       statusHeadline = `Đã tạm dừng tại đoạn ${idx + 1}/${chunks.length}`;
     } else if (activeSession.playbackStatus === 'completed') {
@@ -632,8 +636,12 @@ export function WordHumanizerView({
             excludedParaIndices={activeSession.excludedParaIndices}
             cleanPresentationMode={cleanPresentationMode}
             showOverwriteTint={activeSession.showOverwriteTint}
+            typingSpeed={activeSession.typingSpeed}
             isRunning={isRunning}
             completedCount={completedCount}
+            onTypingChunkComplete={(chunkId) =>
+              handleTypingChunkComplete(activeSession.sessionId, chunkId)
+            }
             onToggleParagraphInclusion={(paraIdx) => {
               if (
                 isRunning ||

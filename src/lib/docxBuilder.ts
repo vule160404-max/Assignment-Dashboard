@@ -7,6 +7,8 @@ import {
 } from '../components/admin/writer/types';
 import {
   isReferencesSectionTitle,
+  italicizeBookOrVenueInReference,
+  renumberMarkdownTablesAcrossOutline,
   stripDuplicateLeadingHeading,
 } from './aiWriterClient';
 import { countWords, parseDocxFile } from './wordHumanizer';
@@ -397,8 +399,11 @@ function buildParagraphXml(opts: {
   format: DocumentFormatConfig;
   role: 'title' | 'h1' | 'h2' | 'h3' | 'body' | 'bullet' | 'numbered' | 'reference';
   pageBreakBefore?: boolean;
+  keepNext?: boolean;
 }): string {
-  const { text, format, role, pageBreakBefore } = opts;
+  const { text, format, role, pageBreakBefore, keepNext } = opts;
+  const shouldKeepNext =
+    Boolean(keepNext) || role === 'h1' || role === 'h2' || role === 'h3';
   const font = format.fontFamily;
   const baseHalfPt = Math.round(format.fontSizePt * 2);
   const lineTwips = Math.round(format.lineSpacing * 240);
@@ -461,6 +466,7 @@ function buildParagraphXml(opts: {
     <w:pPr>
       ${pStyle}
       ${outlineLvlXml}
+      ${shouldKeepNext ? '<w:keepNext/>' : ''}
       ${pageBreakBefore ? '<w:pageBreakBefore/>' : ''}
       <w:spacing w:before="${beforeTwips}" w:after="${afterTwips}" w:line="${lineTwips}" w:lineRule="auto"/>
       ${indentXml}
@@ -1060,7 +1066,8 @@ export async function buildFormattedDocxFromSession(
       pendingTableLines = [];
     };
 
-    for (const rawLine of lines) {
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      const rawLine = lines[lineIdx];
       const trimmed = rawLine.trim();
       if (!trimmed) {
         flushPendingTable();
@@ -1072,6 +1079,19 @@ export async function buildFormattedDocxFromSession(
         continue;
       }
       flushPendingTable();
+
+      // Look ahead to the next non-empty line: if it starts a Markdown pipe table,
+      // set <w:keepNext/> so table captions ("Table 2: ...") NEVER orphan at page bottom!
+      let nextNonEmptyLine = '';
+      for (let lookIdx = lineIdx + 1; lookIdx < lines.length; lookIdx++) {
+        const cand = lines[lookIdx].trim();
+        if (cand) {
+          nextNonEmptyLine = cand;
+          break;
+        }
+      }
+      const followedByTable =
+        !activeRefSection && Boolean(nextNonEmptyLine) && isMarkdownTableLine(nextNonEmptyLine);
 
       // Embed real image + academic caption when AI or author inserts [FIGURE: IMG_X]
       const figTag = parseFigureMarkerTag(trimmed);
@@ -1270,11 +1290,15 @@ export async function buildFormattedDocxFromSession(
           })
         );
       } else {
+        const displayLine = activeRefSection
+          ? italicizeBookOrVenueInReference(cleanLine)
+          : cleanLine;
         bodyParagraphsXml.push(
           buildParagraphXml({
-            text: cleanLine,
+            text: displayLine,
             format,
             role: activeRefSection ? 'reference' : 'body',
+            keepNext: followedByTable,
           })
         );
       }
@@ -1284,9 +1308,24 @@ export async function buildFormattedDocxFromSession(
   };
 
   if (session.viewMode === 'full_paper' && session.fullPaperOverride?.trim()) {
-    pushBlockParagraphs(session.fullPaperOverride);
+    const { outline: renumSingle } = renumberMarkdownTablesAcrossOutline([
+      {
+        id: 'full_override',
+        order: 1,
+        title: session.topic || 'Full Paper',
+        headingLevel: 'h1',
+        targetWords: session.targetWordCount,
+        guidanceNotes: '',
+        content: session.fullPaperOverride,
+        status: 'completed',
+      },
+    ]);
+    pushBlockParagraphs(renumSingle[0]?.content || session.fullPaperOverride);
   } else {
-    for (const sec of session.outline) {
+    const { outline: normalizedOutline } = renumberMarkdownTablesAcrossOutline(
+      session.outline
+    );
+    for (const sec of normalizedOutline) {
       const isRefSection = isReferencesSectionTitle(sec.title);
       if (sec.title.trim()) {
         const headingLevel = sec.headingLevel || 'h1';

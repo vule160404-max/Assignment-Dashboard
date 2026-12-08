@@ -1,4 +1,5 @@
 import { HixBypassMode } from '../../../lib/hixBridgeClient';
+import { TypingSpeedPreset } from '../../../lib/humanTypewriter';
 import {
   GlitchCheckResult,
   HumanizeChunk,
@@ -54,6 +55,7 @@ export interface HumanizerSession {
   glitchReview: GlitchReviewPayload | null;
   inspectChunkId: string | null;
   showOverwriteTint: boolean;
+  typingSpeed: TypingSpeedPreset;
 }
 
 export interface SavedHumanizeCheckpoint {

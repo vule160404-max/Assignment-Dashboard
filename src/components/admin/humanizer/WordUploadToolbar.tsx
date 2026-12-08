@@ -1,6 +1,10 @@
 import { useRef, useState } from 'react';
 import { FileText, ShieldCheck, Upload } from 'lucide-react';
 import { HixBypassMode, HixTabInfo } from '../../../lib/hixBridgeClient';
+import {
+  TYPING_SPEED_OPTIONS,
+  TypingSpeedPreset,
+} from '../../../lib/humanTypewriter';
 import { MIN_HIX_CHUNK_WORDS } from '../../../lib/wordHumanizer';
 import { OrderRecord } from '../../../types/domain';
 import { HumanizerSession, isSessionRunning } from './types';
@@ -22,6 +26,7 @@ interface WordUploadToolbarProps {
         | 'hixMode'
         | 'protectedTermsInput'
         | 'preferredTabId'
+        | 'typingSpeed'
       >
     >
   ) => void;
@@ -171,6 +176,24 @@ export function WordUploadToolbar({
               <option value="Balanced">Chế độ: Balanced</option>
               <option value="Fast">Chế độ: Fast</option>
               <option value="Aggressive">Chế độ: Aggressive</option>
+            </select>
+
+            <select
+              value={activeSession.typingSpeed}
+              onChange={(e) =>
+                onUpdateSessionConfig(activeSession.sessionId, {
+                  typingSpeed: e.target.value as TypingSpeedPreset,
+                })
+              }
+              aria-label="Hiệu ứng chạy chữ khi thay thế đoạn"
+              title="Chọn nhịp chạy chữ như người đánh máy khi Humanize"
+              className="px-2.5 py-1.5 bg-blue-50/70 border border-blue-200 rounded-lg text-xs font-medium text-[#0B2559]"
+            >
+              {TYPING_SPEED_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Hiệu ứng gõ: {opt.label}
+                </option>
+              ))}
             </select>
           </div>
         )}

@@ -27,6 +27,7 @@ import {
   clearCachedBriefAssets,
   parseAiOutlineJson,
   refineTextWithAi,
+  renumberMarkdownTablesAcrossOutline,
   researchSourcesWithPerplexity,
   resolveEffectiveSessionForAnalysis,
   resolveEffectiveWriterConfig,
@@ -66,6 +67,13 @@ import {
 } from '../../lib/docxBuilder';
 import { exportWriterSessionToPdf } from '../../lib/pdfExporter';
 import { countWords } from '../../lib/wordHumanizer';
+import {
+  TypingSpeedPreset,
+  computeCommonPrefixLength,
+  loadSavedTypingSpeed,
+  prefersReducedMotion,
+  saveTypingSpeed,
+} from '../../lib/humanTypewriter';
 import { CitationStyle, OrderRecord } from '../../types/domain';
 import {
   ACADEMIC_FORMAT_PRESETS,
@@ -110,6 +118,7 @@ import { WriterAuditModal } from './writer/WriterAuditModal';
 import { WriterOutlinePanel } from './writer/WriterOutlinePanel';
 import {
   SectionAuditVisualState,
+  SectionTypingAnimState,
   WriterPaperCanvas,
 } from './writer/WriterPaperCanvas';
 import { WriterSkillLibraryModal } from './writer/WriterSkillLibraryModal';
@@ -387,6 +396,67 @@ export function AiWriterStudioView({
   const [fullAutoPhase, setFullAutoPhase] = useState<
     'outlining' | 'writing' | 'pushing_hix' | null
   >(null);
+  const [typingSpeed, setTypingSpeed] = useState<TypingSpeedPreset>(() =>
+    loadSavedTypingSpeed('natural')
+  );
+  const typingSpeedRef = useRef<TypingSpeedPreset>(typingSpeed);
+  typingSpeedRef.current = typingSpeed;
+  const [sectionTypingAnimsBySession, setSectionTypingAnimsBySession] =
+    useState<Record<string, Record<string, SectionTypingAnimState>>>({});
+
+  const handleChangeTypingSpeed = (nextSpeed: TypingSpeedPreset) => {
+    typingSpeedRef.current = nextSpeed;
+    setTypingSpeed(nextSpeed);
+    saveTypingSpeed(nextSpeed);
+    if (nextSpeed === 'instant') {
+      setSectionTypingAnimsBySession({});
+    }
+  };
+
+  const triggerSectionTypingReveal = (
+    sessionId: string,
+    sectionId: string,
+    prevContent: string,
+    nextContent: string
+  ) => {
+    if (
+      typingSpeedRef.current === 'instant' ||
+      prefersReducedMotion() ||
+      !nextContent.trim() ||
+      nextContent === prevContent
+    ) {
+      return;
+    }
+    const startFrom = computeCommonPrefixLength(prevContent || '', nextContent);
+    setSectionTypingAnimsBySession((prev) => {
+      const existingMap = prev[sessionId] || {};
+      const existingAnim = existingMap[sectionId];
+      return {
+        ...prev,
+        [sessionId]: {
+          ...existingMap,
+          [sectionId]: {
+            targetText: nextContent,
+            startFrom,
+            nonce: (existingAnim?.nonce || 0) + 1,
+          },
+        },
+      };
+    });
+  };
+
+  const clearSectionTypingReveal = (sessionId: string, sectionId: string) => {
+    setSectionTypingAnimsBySession((prev) => {
+      const sessMap = prev[sessionId];
+      if (!sessMap || !sessMap[sectionId]) return prev;
+      const nextSessMap = { ...sessMap };
+      delete nextSessMap[sectionId];
+      return {
+        ...prev,
+        [sessionId]: nextSessMap,
+      };
+    });
+  };
 
   useEffect(() => {
     setFocusedAuditIssueId(null);
@@ -1891,6 +1961,9 @@ export function AiWriterStudioView({
     patch: Partial<WriterOutlineSection>,
     pushHistory = false
   ) => {
+    if (activeSession && typeof patch.content === 'string') {
+      clearSectionTypingReveal(activeSession.id, sectionId);
+    }
     mutateActiveSession(
       (s) => ({
         ...s,
@@ -1994,6 +2067,10 @@ export function AiWriterStudioView({
             setCurrentStepLabel(progressLabel);
           }
           if (partialText) {
+            const prevSecText =
+              sessionsRef.current
+                .find((s) => s.id === targetSessionId)
+                ?.outline.find((sec) => sec.id === sectionId)?.content || '';
             mutateSessionById(targetSessionId, (s) => ({
               ...s,
               outline: s.outline.map((sec) =>
@@ -2002,28 +2079,54 @@ export function AiWriterStudioView({
                   : sec
               ),
             }));
+            triggerSectionTypingReveal(
+              targetSessionId,
+              sectionId,
+              prevSecText,
+              partialText
+            );
           }
-        }
+        },
+        { enforceWordBudget: true }
       );
       if (isStale()) return;
       const writtenWords = countWords(generatedText);
+      const prevFinalSecText =
+        sessionsRef.current
+          .find((s) => s.id === targetSessionId)
+          ?.outline.find((sec) => sec.id === sectionId)?.content || '';
 
       mutateSessionById(
         targetSessionId,
-        (s) => ({
-          ...s,
-          outline: s.outline.map((sec) =>
+        (s) => {
+          const updatedOutline = s.outline.map((sec) =>
             sec.id === sectionId
               ? {
                   ...sec,
                   content: generatedText,
-                  status: 'completed',
+                  status: 'completed' as const,
                   errorMsg: undefined,
                 }
               : sec
-          ),
-        }),
+          );
+          const { outline: numberedOutline } =
+            renumberMarkdownTablesAcrossOutline(updatedOutline);
+          return {
+            ...s,
+            outline: numberedOutline,
+          };
+        },
         true
+      );
+      const finalNumberedText =
+        sessionsRef.current
+          .find((s) => s.id === targetSessionId)
+          ?.outline.find((sec) => sec.id === sectionId)?.content || generatedText;
+      triggerSectionTypingReveal(
+        targetSessionId,
+        sectionId,
+        prevFinalSecText,
+        finalNumberedText
       );
       updateActivityLog(secLogId, {
         status: 'success',
@@ -2251,6 +2354,10 @@ export function AiWriterStudioView({
             if (isStale()) return;
             setCurrentStepLabel(progressLabel);
             if (partialText) {
+              const prevSecText =
+                sessionsRef.current
+                  .find((s) => s.id === targetSessionId)
+                  ?.outline.find((sec) => sec.id === secId)?.content || '';
               mutateSessionById(targetSessionId, (s) => ({
                 ...s,
                 outline: s.outline.map((sec) =>
@@ -2259,8 +2366,15 @@ export function AiWriterStudioView({
                     : sec
                 ),
               }));
+              triggerSectionTypingReveal(
+                targetSessionId,
+                secId,
+                prevSecText,
+                partialText
+              );
             }
-          }
+          },
+          { enforceWordBudget: true }
         );
         if (isStale()) return;
 
@@ -2288,26 +2402,46 @@ export function AiWriterStudioView({
           durationSec: (Date.now() - secStart) / 1000,
         });
 
+        const prevBatchSecText =
+          sessionsRef.current
+            .find((s) => s.id === targetSessionId)
+            ?.outline.find((sec) => sec.id === secId)?.content || '';
+
         mutateSessionById(
           targetSessionId,
-          (s) => ({
-            ...s,
-            outline: s.outline.map((sec) =>
+          (s) => {
+            const updatedOutline = s.outline.map((sec) =>
               sec.id === secId
                 ? {
                     ...sec,
                     content: generatedText,
-                    status: 'completed',
+                    status: 'completed' as const,
                     errorMsg: undefined,
                   }
                 : sec
-            ),
-          }),
+            );
+            const { outline: numberedOutline } =
+              renumberMarkdownTablesAcrossOutline(updatedOutline);
+            return {
+              ...s,
+              outline: numberedOutline,
+            };
+          },
           true
+        );
+        const finalBatchNumbered =
+          sessionsRef.current
+            .find((s) => s.id === targetSessionId)
+            ?.outline.find((sec) => sec.id === secId)?.content || generatedText;
+        triggerSectionTypingReveal(
+          targetSessionId,
+          secId,
+          prevBatchSecText,
+          finalBatchNumbered
         );
       }
 
-      // Exact Word Count Guard (±8% trigger -> targets ±5% of targetWordCount)
+      // Strict Per-Section Word Count Guard (±50 words per section + brief max ceiling)
       const snapBeforeGuard =
         sessionsRef.current.find((s) => s.id === targetSessionId);
       if (snapBeforeGuard && !pausedSessionIdsRef.current.has(targetSessionId) && !isStale()) {
@@ -2318,17 +2452,36 @@ export function AiWriterStudioView({
           signal,
           (adjSecId, adjText) => {
             if (isStale()) return;
+            const prevCalText =
+              sessionsRef.current
+                .find((s) => s.id === targetSessionId)
+                ?.outline.find((sec) => sec.id === adjSecId)?.content || '';
             mutateSessionById(
               targetSessionId,
-              (s) => ({
-                ...s,
-                outline: s.outline.map((sec) =>
+              (s) => {
+                const updatedOutline = s.outline.map((sec) =>
                   sec.id === adjSecId
-                    ? { ...sec, content: adjText, status: 'completed' }
+                    ? { ...sec, content: adjText, status: 'completed' as const }
                     : sec
-                ),
-              }),
+                );
+                const { outline: numberedOutline } =
+                  renumberMarkdownTablesAcrossOutline(updatedOutline);
+                return {
+                  ...s,
+                  outline: numberedOutline,
+                };
+              },
               true
+            );
+            const finalCalNumbered =
+              sessionsRef.current
+                .find((s) => s.id === targetSessionId)
+                ?.outline.find((sec) => sec.id === adjSecId)?.content || adjText;
+            triggerSectionTypingReveal(
+              targetSessionId,
+              adjSecId,
+              prevCalText,
+              finalCalNumbered
             );
           },
           (progressMsg) => {
@@ -2338,7 +2491,7 @@ export function AiWriterStudioView({
         if (!isStale() && calRes.adjusted) {
           pushActivityLog(
             'success',
-            'Khóa chuẩn số từ (±5%)',
+            'Khóa chuẩn số từ (±50 từ/mục)',
             `Đã tự cân chỉnh ${calRes.adjustedSectionIds.length} mục (${calRes.beforeBodyWords.toLocaleString('vi-VN')}w → ~${calRes.afterBodyWords.toLocaleString('vi-VN')}w / mục tiêu ${calRes.targetWords.toLocaleString('vi-VN')}w).`,
             activeProfile.model.replace(/^perplexity\//, ''),
             undefined,
@@ -2949,6 +3102,7 @@ export function AiWriterStudioView({
       );
 
       if (res.content.trim()) {
+        const prevScrubText = secObj.content || '';
         mutateSessionById(
           pair.sessionIdB,
           (s) => ({
@@ -2958,6 +3112,12 @@ export function AiWriterStudioView({
             ),
           }),
           true
+        );
+        triggerSectionTypingReveal(
+          pair.sessionIdB,
+          secIdB,
+          prevScrubText,
+          res.content
         );
       }
     }
@@ -3497,15 +3657,30 @@ export function AiWriterStudioView({
       const deltaStr = `${beforeWords}w → ${afterWords}w (${delta >= 0 ? `+${delta}` : delta}w)`;
       mutateSessionById(
         targetSessionId,
-        (s) => ({
-          ...s,
-          outline: s.outline.map((sec) =>
+        (s) => {
+          const updatedOutline = s.outline.map((sec) =>
             sec.id === targetSectionId
-              ? { ...sec, content: revised, status: 'completed' }
+              ? { ...sec, content: revised, status: 'completed' as const }
               : sec
-          ),
-        }),
+          );
+          const { outline: numberedOutline } =
+            renumberMarkdownTablesAcrossOutline(updatedOutline);
+          return {
+            ...s,
+            outline: numberedOutline,
+          };
+        },
         true
+      );
+      const finalRevisedNumbered =
+        sessionsRef.current
+          .find((s) => s.id === targetSessionId)
+          ?.outline.find((sec) => sec.id === targetSectionId)?.content || revised;
+      triggerSectionTypingReveal(
+        targetSessionId,
+        targetSectionId,
+        targetSectionContent,
+        finalRevisedNumbered
       );
       updateActivityLog(refineLogId, {
         status: 'success',
@@ -3965,7 +4140,9 @@ export function AiWriterStudioView({
             skills,
             effectiveWriter.profile,
             effectiveWriter.enableWebSearch,
-            signal
+            signal,
+            undefined,
+            { enforceWordBudget: true }
           );
           if (isStale()) return;
           changeSummary = 'Đã viết đầy đủ nội dung cho mục bị trống.';
@@ -4009,22 +4186,42 @@ export function AiWriterStudioView({
         const nextWords = countWords(newContent);
         const delta = nextWords - prevWords;
 
+        const prevAuditSecText =
+          sessionsRef.current
+            .find((s) => s.id === targetSessionId)
+            ?.outline.find((sec) => sec.id === targetSec.id)?.content || '';
+
         mutateSessionById(
           targetSessionId,
-          (s) => ({
-            ...s,
-            outline: s.outline.map((sec) =>
+          (s) => {
+            const updatedOutline = s.outline.map((sec) =>
               sec.id === targetSec.id
                 ? {
                     ...sec,
                     content: newContent,
-                    status: 'completed',
+                    status: 'completed' as const,
                     errorMsg: undefined,
                   }
                 : sec
-            ),
-          }),
+            );
+            const { outline: numberedOutline } =
+              renumberMarkdownTablesAcrossOutline(updatedOutline);
+            return {
+              ...s,
+              outline: numberedOutline,
+            };
+          },
           true
+        );
+        const finalAuditNumbered =
+          sessionsRef.current
+            .find((s) => s.id === targetSessionId)
+            ?.outline.find((sec) => sec.id === targetSec.id)?.content || newContent;
+        triggerSectionTypingReveal(
+          targetSessionId,
+          targetSec.id,
+          prevAuditSecText,
+          finalAuditNumbered
         );
 
         updateActivityLog(logId, {
@@ -4935,6 +5132,12 @@ export function AiWriterStudioView({
           sectionAuditStates={sectionAuditStates}
           auditIssues={auditReport?.issues || []}
           focusedAuditIssueId={focusedAuditIssueId}
+          typingSpeed={typingSpeed}
+          onChangeTypingSpeed={handleChangeTypingSpeed}
+          sectionTypingAnims={sectionTypingAnimsBySession[activeSession.id] || {}}
+          onFinishSectionTyping={(secId) =>
+            clearSectionTypingReveal(activeSession.id, secId)
+          }
           onFixSingleIssue={(issue) => {
             if (!auditReport) return;
             void handleAutoFixAuditIssues(auditReport, [issue.id]);

@@ -303,6 +303,61 @@
   animation: silkyCaret 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* Unified Realistic Human-Typing Hairline Caret (GPU opacity-only, 0px layout shift) */
+.human-caret {
+  display: inline-block;
+  width: 0;
+  height: 1.08em;
+  margin-left: 1px;
+  vertical-align: -0.16em;
+  border-left: 1.75px solid #12489b;
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.human-caret-sapphire {
+  border-left-color: #12489b;
+}
+
+.human-caret-emerald {
+  border-left-color: #0d8a52;
+}
+
+.human-caret-ink {
+  border-left-color: #0f172a;
+}
+
+.human-caret-idle {
+  animation: silkyCaret 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Soft Word-style highlight sweep & gentle thinking pulse during Humanizing */
+@keyframes humanHighlightFadeIn {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes humanProcessingBreath {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.76;
+  }
+}
+
+.human-select-active {
+  animation: humanHighlightFadeIn 220ms var(--ease-out) both;
+}
+
+.human-processing-pulse {
+  animation: humanProcessingBreath 1.6s var(--ease-in-out) infinite;
+}
+
 /* Harvard Hanging Indent Reference Entry (13b - zero clunky boxes) */
 .ref-harvard {
   font-family: var(--font-serif);
@@ -1222,9 +1277,15 @@
   .hero-particle,
   .logo-marquee-track,
   .jenni-caret,
-  .ink-caret-idle {
+  .ink-caret-idle,
+  .human-caret-idle,
+  .human-processing-pulse {
     animation-play-state: paused !important;
     transform: none !important;
+  }
+
+  .human-select-active {
+    animation: none !important;
   }
 
   .animate-spin {
