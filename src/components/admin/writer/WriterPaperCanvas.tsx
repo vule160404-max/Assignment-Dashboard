@@ -766,17 +766,33 @@ export function WriterPaperCanvas({
   const includeToc = format.includeTableOfContents ?? true;
   const tocHeadingTitle =
     session.writingLanguage === 'Vietnamese' ? 'MỤC LỤC' : 'TABLE OF CONTENTS';
+  const tocPageNumber = hasCoverPage ? 2 : 1;
+  const bodyStartPage = 1 + (hasCoverPage ? 1 : 0) + (includeToc ? 1 : 0);
 
   const tocEntries = useMemo<TocPreviewEntry[]>(() => {
     if (!includeToc) return [];
     const entries: TocPreviewEntry[] = [];
-    // When Cover Page or TOC is enabled, main content starts after their page breaks
-    const bodyStartPage = 1 + (hasCoverPage ? 1 : 0) + (includeToc ? 1 : 0);
     let cumulativeWords = 0;
-    const wordsPerPage = format.lineSpacing >= 2.0 ? 275 : 350;
+    const wordsPerPage = format.lineSpacing >= 2.0 ? 275 : 380;
+    const decimalStatRe =
+      /^\d+\.\d+(?:\.\d+)*\s+(?:percent(?:age)?|points?|million|billion|trillion|thousand|hundred|times|fold|level|levels|years?|months?|weeks?|days?|hours?|minutes?|seconds?|kg|mg|km|cm|mm|usd|eur|gbp|vnd|triệu|tỷ|nghìn|ngàn|phần\s+trăm|lần|năm|tháng|tuần|ngày|giờ|phút|giây|điểm|mức|per\s+cent|out\s+of|of\s+(?:the|all|total)|more|less|higher|lower|greater|fewer|respondents?|participants?|students?|firms?|companies|cases?|samples?|observations?|units?|items?|dollars?|euros?)\b/i;
 
-    for (const sec of session.outline) {
-      const currentPage = bodyStartPage + Math.floor(cumulativeWords / wordsPerPage);
+    for (let sIdx = 0; sIdx < session.outline.length; sIdx++) {
+      const sec = session.outline[sIdx];
+      const isRefSec = isReferencesSectionTitle(sec.title);
+      // APA 7 References starts on a fresh page
+      if (
+        isRefSec &&
+        format.preset === 'APA7' &&
+        sIdx > 0 &&
+        cumulativeWords % wordsPerPage > 0
+      ) {
+        cumulativeWords =
+          (Math.floor(cumulativeWords / wordsPerPage) + 1) * wordsPerPage;
+      }
+
+      const currentPage =
+        bodyStartPage + Math.floor(cumulativeWords / wordsPerPage);
       if (sec.title.trim()) {
         entries.push({
           key: `sec_${sec.id}`,
@@ -792,15 +808,29 @@ export function WriterPaperCanvas({
         for (let idx = 0; idx < lines.length; idx++) {
           const trimmed = lines[idx].trim();
           if (!trimmed) continue;
-          const pageAtLine = bodyStartPage + Math.floor(cumulativeWords / wordsPerPage);
-          const cleanLine = trimmed.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim();
+          const pageAtLine =
+            bodyStartPage + Math.floor(cumulativeWords / wordsPerPage);
+          const cleanLine = trimmed
+            .replace(/^[ \t]*#{1,6}[ \t]*/, '')
+            .replace(/\*\*(.+?)\*\*/g, '$1')
+            .trim();
+          const isImplicitHeading =
+            !isRefSec &&
+            !trimmed.startsWith('|') &&
+            cleanLine.length <= 110 &&
+            countWords(cleanLine) <= 14 &&
+            !/[.,;?!]["'”’)\]]*$/.test(cleanLine) &&
+            !decimalStatRe.test(cleanLine);
+
           const isExplicitH3 =
-            trimmed.startsWith('### ') ||
-            /^\d+\.\d+\.\d+(\.\d+)*\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine);
+            /^#{3,6}[ \t]+/.test(trimmed) ||
+            (isImplicitHeading &&
+              /^\d+\.\d+\.\d+(?:\.\d+)*\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine));
           const isExplicitH2 =
-            trimmed.startsWith('## ') ||
-            /^\d+\.\d+\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine);
-          const isExplicitH1 = trimmed.startsWith('# ');
+            /^##[ \t]+/.test(trimmed) ||
+            (isImplicitHeading &&
+              /^\d+\.\d+\s+[A-Za-zÀ-ỹ0-9]/.test(cleanLine));
+          const isExplicitH1 = /^#[ \t]+/.test(trimmed);
 
           if (isExplicitH3) {
             entries.push({
@@ -827,14 +857,40 @@ export function WriterPaperCanvas({
               pageNumber: pageAtLine,
             });
           }
-          cumulativeWords += countWords(trimmed);
+          // Pipe table rows consume slightly more vertical space per word than plain prose
+          cumulativeWords += trimmed.startsWith('|')
+            ? Math.max(12, countWords(trimmed))
+            : countWords(trimmed);
         }
       } else {
         cumulativeWords += sec.targetWords || 250;
       }
     }
     return entries;
-  }, [includeToc, hasCoverPage, session.outline, format.lineSpacing]);
+  }, [
+    includeToc,
+    bodyStartPage,
+    session.outline,
+    format.lineSpacing,
+    format.preset,
+  ]);
+
+  const jumpToSectionFromToc = (sectionId: string) => {
+    onSelectSection(sectionId);
+    window.requestAnimationFrame(() => {
+      const secEl = document.querySelector<HTMLElement>(
+        `[data-writer-section-id="${sectionId}"]`
+      );
+      secEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const paperWidthPx = Math.round((794 * zoomPercent) / 100);
+  const paperMinHeightPx = Math.round((1123 * zoomPercent) / 100);
+  const scaledPaperPaddingPx = Math.round((pagePaddingPx * zoomPercent) / 100);
+  const scaledBodyFontPt = Number(
+    ((format.fontSizePt * zoomPercent) / 100).toFixed(2)
+  );
 
   return (
     <div
@@ -1031,31 +1087,23 @@ export function WriterPaperCanvas({
         </div>
       )}
 
-      {/* A4 Paper Sheet */}
-      <div
-        className="mx-auto bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm"
-        style={{
-          width: `${Math.round((794 * zoomPercent) / 100)}px`,
-          minHeight: `${Math.round((1123 * zoomPercent) / 100)}px`,
-          padding: `${Math.round((pagePaddingPx * zoomPercent) / 100)}px`,
-          fontFamily: `"${format.fontFamily}", serif`,
-          fontSize: `${Number(((format.fontSizePt * zoomPercent) / 100).toFixed(2))}pt`,
-          lineHeight: format.lineSpacing,
-          textAlign: format.textAlign,
-        }}
-      >
-        {/* Cover Page (Trang bìa) Preview when enabled */}
+      {/* Physical Multi-Page Word Print Layout Stack */}
+      <div className="space-y-6">
+        {/* ───── PAGE 1 (Optional): Standalone Cover Page A4 Sheet ───── */}
         {format.coverPage?.enabled && (
-          <div className="mb-8 pb-6 border-b-2 border-dashed border-zinc-300">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 select-none">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-sans text-[10px] font-semibold">
-                <BookMarked className="w-3 h-3" />
-                Trang bìa (Cover Page) ·{' '}
-                {COVER_PAGE_TEMPLATES.find(
-                  (t) => t.id === format.coverPage?.templateId
-                )?.name || 'Chuẩn luận văn'}
+          <div className="mx-auto" style={{ width: `${paperWidthPx}px` }}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 px-1 select-none font-sans text-[11px]">
+              <span className="inline-flex items-center gap-1.5 text-slate-600 font-semibold">
+                <BookMarked className="w-3.5 h-3.5 text-amber-600" />
+                <span>
+                  Trang 1 · Trang bìa (
+                  {COVER_PAGE_TEMPLATES.find(
+                    (t) => t.id === format.coverPage?.templateId
+                  )?.name || 'Chuẩn luận văn'}
+                  )
+                </span>
               </span>
-              <div className="inline-flex items-center gap-2 font-sans text-[10px]">
+              <div className="inline-flex items-center gap-3">
                 {onOpenCoverPage && (
                   <button
                     type="button"
@@ -1075,107 +1123,244 @@ export function WriterPaperCanvas({
                       },
                     })
                   }
-                  className="font-medium text-zinc-400 hover:text-slate-700"
+                  className="font-medium text-zinc-500 hover:text-slate-800"
                 >
                   Ẩn trang bìa
                 </button>
               </div>
             </div>
 
-            <CoverPageSheetPreview
-              cover={format.coverPage}
-              topic={session.topic}
-              subject={session.subject}
-              targetWordCount={session.targetWordCount}
-              writingLanguage={session.writingLanguage}
-              fontFamily={format.fontFamily}
-            />
-
-            <div className="mt-4 text-center font-sans text-[10px] text-zinc-400 uppercase tracking-widest">
-              --- Ngắt trang (Page Break) ---
+            <div
+              data-writer-sheet="cover"
+              className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm flex flex-col justify-center"
+              style={{
+                width: `${paperWidthPx}px`,
+                minHeight: `${paperMinHeightPx}px`,
+                padding: `${scaledPaperPaddingPx}px`,
+              }}
+            >
+              <CoverPageSheetPreview
+                cover={format.coverPage}
+                topic={session.topic}
+                subject={session.subject}
+                targetWordCount={session.targetWordCount}
+                writingLanguage={session.writingLanguage}
+                fontFamily={format.fontFamily}
+              />
             </div>
           </div>
         )}
 
-        {/* Running Header & Page Number Simulation */}
-        <div className="flex items-center justify-between text-[10pt] text-zinc-400 pb-4 mb-6 border-b border-zinc-100 select-none">
-          <input
-            type="text"
-            value={format.runningHeader}
-            onChange={(e) => onUpdateFormat({ runningHeader: e.target.value })}
-            placeholder="TIÊU ĐỀ ĐẦU TRANG (RUNNING HEAD)..."
-            className="bg-transparent border-none focus:outline-none text-zinc-500 uppercase tracking-wider flex-1 mr-4 min-w-0"
-            style={{ fontFamily: `"${format.fontFamily}", serif` }}
-          />
-          {format.includePageNumbers && <span className="shrink-0 font-mono">Page 1</span>}
-        </div>
-
-        {/* Automatic Academic Table of Contents (Mục lục chuẩn luận văn) */}
+        {/* ───── DEDICATED STANDALONE A4 PAGE: Table of Contents (Mục lục trang riêng chuẩn Word) ───── */}
         {includeToc && tocEntries.length > 0 && (
-          <div className="mb-8 pb-6 border-b-2 border-dashed border-zinc-200 select-none">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 text-[#12489B] border border-blue-200/80 font-sans text-[10px] font-semibold">
-                <ListTree className="w-3 h-3" />
-                Mục lục tự động (Chuẩn Word TOC · Bấm vào mục để chuyển nhanh)
+          <div className="mx-auto" style={{ width: `${paperWidthPx}px` }}>
+            {/* Discreet page control bar OUTSIDE the printable A4 sheet */}
+            <div className="flex items-center justify-between gap-2 mb-1.5 px-1 select-none font-sans text-[11px]">
+              <span className="inline-flex items-center gap-1.5 text-slate-600 font-semibold">
+                <ListTree className="w-3.5 h-3.5 text-[#12489B]" />
+                <span>
+                  Trang {tocPageNumber} · Mục lục tự động (Trang riêng chuẩn Word · Bấm vào mục để đi tới)
+                </span>
               </span>
               <button
                 type="button"
                 onClick={() => onUpdateFormat({ includeTableOfContents: false })}
-                className="font-sans text-[10px] font-medium text-zinc-400 hover:text-slate-700"
+                className="font-medium text-zinc-500 hover:text-slate-800"
               >
                 Ẩn mục lục
               </button>
             </div>
 
             <div
-              className="text-center font-bold text-slate-900 mb-3 tracking-wide"
+              data-writer-sheet="toc"
+              className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm flex flex-col justify-between select-none"
               style={{
+                width: `${paperWidthPx}px`,
+                minHeight: `${paperMinHeightPx}px`,
+                padding: `${scaledPaperPaddingPx}px`,
                 fontFamily: `"${format.fontFamily}", serif`,
-                fontSize: `${Math.round(
-                  ((format.fontSizePt + 2) * zoomPercent) / 100
-                )}pt`,
+                fontSize: `${scaledBodyFontPt}pt`,
               }}
             >
-              {tocHeadingTitle}
-            </div>
-
-            <div className="space-y-1.5">
-              {tocEntries.map((item) => {
-                const indentCls =
-                  item.level === 'h3'
-                    ? 'pl-8 text-zinc-700 italic'
-                    : item.level === 'h2'
-                    ? 'pl-4 text-slate-800'
-                    : 'font-bold text-slate-900';
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => onSelectSection(item.sectionId)}
-                    className={`w-full flex items-baseline gap-2 text-left hover:text-[#12489B] group ${indentCls}`}
+              <div>
+                {/* Subtle Running Header matching Word document header when set */}
+                {format.runningHeader.trim() && (
+                  <div
+                    className="text-neutral-500 uppercase tracking-wider pb-3 mb-7 border-b border-neutral-100"
                     style={{
                       fontFamily: `"${format.fontFamily}", serif`,
-                      fontSize: `${Math.round(
-                        (format.fontSizePt * zoomPercent) / 100
-                      )}pt`,
-                      lineHeight: 1.45,
+                      fontSize: `${Number(((10 * zoomPercent) / 100).toFixed(2))}pt`,
                     }}
                   >
-                    <span className="shrink-0 max-w-[82%] truncate group-hover:underline">
-                      {item.title}
-                    </span>
-                    <span className="flex-1 border-b border-dotted border-zinc-300 mx-1" />
-                    <span className="shrink-0 font-mono text-[0.92em] tabular-nums text-zinc-600">
-                      {item.pageNumber}
-                    </span>
-                  </button>
-                );
-              })}
+                    {format.runningHeader}
+                  </div>
+                )}
+
+                {/* Authentic Centered Word TOC Heading */}
+                <h2
+                  className="text-center font-bold text-black tracking-wide uppercase"
+                  style={{
+                    fontFamily: `"${format.fontFamily}", serif`,
+                    fontSize: `${Number(
+                      (((format.fontSizePt + 2) * zoomPercent) / 100).toFixed(2)
+                    )}pt`,
+                    marginTop: format.runningHeader.trim() ? '0' : '4px',
+                    marginBottom: `${Math.round((28 * zoomPercent) / 100)}px`,
+                    lineHeight: 1.35,
+                  }}
+                >
+                  {tocHeadingTitle}
+                </h2>
+
+                {/* Clean Hierarchical Word TOC Entries with True Baseline Dot Leaders & Matching Font Page Numbers */}
+                <nav
+                  aria-label={tocHeadingTitle}
+                  className="w-full"
+                  data-word-toc-list="true"
+                >
+                  {tocEntries.map((item, idx) => {
+                    const isH1 = item.level === 'h1';
+                    const isH2 = item.level === 'h2';
+                    const isH3 = item.level === 'h3';
+                    const indentPx = Math.round(
+                      ((isH3 ? 48 : isH2 ? 24 : 0) * zoomPercent) / 100
+                    );
+                    const topGapPx =
+                      idx === 0
+                        ? 0
+                        : Math.round(
+                            ((isH1 ? 11 : isH2 ? 5 : 4) * zoomPercent) / 100
+                          );
+                    const entryFontPt = Number(
+                      (
+                        ((isH3
+                          ? Math.max(10.5, format.fontSizePt - 0.5)
+                          : format.fontSizePt) *
+                          zoomPercent) /
+                        100
+                      ).toFixed(2)
+                    );
+
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => jumpToSectionFromToc(item.sectionId)}
+                        className="w-full flex items-end gap-2 text-left text-black hover:text-[#12489B] group transition-colors cursor-pointer"
+                        style={{
+                          paddingLeft: `${indentPx}px`,
+                          marginTop: `${topGapPx}px`,
+                          fontFamily: `"${format.fontFamily}", serif`,
+                          fontSize: `${entryFontPt}pt`,
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <span
+                          className={`max-w-[86%] group-hover:underline ${
+                            isH1
+                              ? 'font-bold text-black'
+                              : isH3
+                              ? 'font-normal italic text-neutral-800'
+                              : 'font-normal text-neutral-950'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="flex-1 min-w-[20px] mb-[0.32em] text-neutral-600"
+                          style={{
+                            backgroundImage:
+                              'radial-gradient(circle, currentColor 0.8px, transparent 0.95px)',
+                            backgroundPosition: 'bottom',
+                            backgroundSize: '5.5px 2px',
+                            backgroundRepeat: 'repeat-x',
+                            height: '2px',
+                          }}
+                        />
+                        <span
+                          className="shrink-0 font-normal text-black text-right tabular-nums pl-0.5"
+                          style={{
+                            fontFamily: `"${format.fontFamily}", serif`,
+                          }}
+                        >
+                          {item.pageNumber}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              {/* Word-style Centered Page Footer on the dedicated TOC sheet */}
+              {format.includePageNumbers && (
+                <div
+                  className="pt-8 text-center text-neutral-500"
+                  style={{
+                    fontFamily: `"${format.fontFamily}", serif`,
+                    fontSize: `${Number(((10.5 * zoomPercent) / 100).toFixed(2))}pt`,
+                  }}
+                >
+                  {tocPageNumber}
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* Paper Sections */}
+        {/* ───── BODY CONTENT A4 SHEET (Always begins on a fresh page after Cover & TOC) ───── */}
+        <div className="mx-auto" style={{ width: `${paperWidthPx}px` }}>
+          {(hasCoverPage || (includeToc && tocEntries.length > 0)) && (
+            <div className="flex items-center justify-between gap-2 mb-1.5 px-1 select-none font-sans text-[11px] text-slate-500">
+              <span className="font-semibold">
+                Trang {bodyStartPage}+ · Nội dung chính của bài viết
+              </span>
+              {!includeToc && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateFormat({ includeTableOfContents: true })}
+                  className="font-semibold text-[#12489B] hover:underline"
+                >
+                  + Hiện mục lục (Trang riêng)
+                </button>
+              )}
+            </div>
+          )}
+
+          <div
+            data-writer-sheet="body"
+            className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm"
+            style={{
+              width: `${paperWidthPx}px`,
+              minHeight: `${paperMinHeightPx}px`,
+              padding: `${scaledPaperPaddingPx}px`,
+              fontFamily: `"${format.fontFamily}", serif`,
+              fontSize: `${scaledBodyFontPt}pt`,
+              lineHeight: format.lineSpacing,
+              textAlign: format.textAlign,
+            }}
+          >
+            {/* Running Header & Accurate Starting Page Number */}
+            <div className="flex items-center justify-between text-[10pt] text-zinc-400 pb-4 mb-6 border-b border-zinc-100 select-none">
+              <input
+                type="text"
+                value={format.runningHeader}
+                onChange={(e) => onUpdateFormat({ runningHeader: e.target.value })}
+                placeholder="TIÊU ĐỀ ĐẦU TRANG (RUNNING HEAD)..."
+                className="bg-transparent border-none focus:outline-none text-zinc-500 uppercase tracking-wider flex-1 mr-4 min-w-0"
+                style={{ fontFamily: `"${format.fontFamily}", serif` }}
+              />
+              {format.includePageNumbers && (
+                <span
+                  className="shrink-0 text-zinc-500"
+                  style={{ fontFamily: `"${format.fontFamily}", serif` }}
+                >
+                  Page {bodyStartPage}
+                </span>
+              )}
+            </div>
+
+            {/* Paper Sections */}
         <div className="space-y-5">
           {session.outline.map((sec) => {
             const isCurrent = currentSectionId === sec.id;
@@ -1797,6 +1982,8 @@ export function WriterPaperCanvas({
               </div>
             );
           })}
+            </div>
+          </div>
         </div>
       </div>
     </div>

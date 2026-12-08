@@ -632,7 +632,11 @@ export async function exportWriterSessionToPdf(
 
   // --- 2. RENDER BODY PAGES FIRST SO WE KNOW EXACT PAGE NUMBERS FOR TABLE OF CONTENTS ---
   const bodyCanvases: HTMLCanvasElement[] = [];
-  const tocEntries: Array<{ title: string; level: 1 | 2; bodyPageIndex: number }> = [];
+  const tocEntries: Array<{
+    title: string;
+    level: 1 | 2 | 3;
+    bodyPageIndex: number;
+  }> = [];
 
   let current = createBlankPageCanvas();
   let cursorY = topY;
@@ -787,7 +791,7 @@ export async function exportWriterSessionToPdf(
 
     tocEntries.push({
       title,
-      level: level === 1 ? 1 : 2,
+      level,
       bodyPageIndex: bodyCanvases.length,
     });
 
@@ -1022,77 +1026,141 @@ export async function exportWriterSessionToPdf(
     bodyCanvases.push(current.canvas);
   }
 
-  // --- 3. BUILD TABLE OF CONTENTS PAGE(S) WITH REAL PAGE NUMBERS ---
+  // --- 3. BUILD STANDALONE TABLE OF CONTENTS PAGE(S) WITH EXACT REAL PAGE NUMBERS ---
   const tocCanvases: HTMLCanvasElement[] = [];
   if (includeToc && tocEntries.length > 0) {
-    const tocPageCountEst = Math.max(1, Math.ceil(tocEntries.length / 26));
-    const bodyPageOffset = (cover ? 1 : 0) + tocPageCountEst + 1;
+    const tocHeadingFontPx = Math.round((fmt.fontSizePt + 2) * SCALE);
+    const tocFontPx = Math.round(fmt.fontSizePt * SCALE);
+    const tocH3FontPx = Math.round(Math.max(10.5, fmt.fontSizePt - 0.5) * SCALE);
+    const tocLineH = Math.round(tocFontPx * 1.45);
+    const headingBottomGap = Math.round(36 * SCALE);
+    const pageNumReservePx = Math.round(56 * SCALE);
 
+    // Pass 1: Measure wrapped lines & exact standalone TOC page count so bodyPageOffset is 100% exact
+    const measurePage = createBlankPageCanvas();
+    interface MeasuredTocRow {
+      item: { title: string; level: 1 | 2 | 3; bodyPageIndex: number };
+      indent: number;
+      fontSpec: string;
+      fontPx: number;
+      lines: string[];
+      topGap: number;
+      blockH: number;
+    }
+
+    const measuredRows: MeasuredTocRow[] = tocEntries.map((item, idx) => {
+      const indent =
+        item.level === 3
+          ? Math.round(48 * SCALE)
+          : item.level === 2
+          ? Math.round(24 * SCALE)
+          : 0;
+      const fontPx = item.level === 3 ? tocH3FontPx : tocFontPx;
+      const fontSpec =
+        item.level === 1
+          ? `700 ${fontPx}px ${fontStack}`
+          : item.level === 3
+          ? `italic 400 ${fontPx}px ${fontStack}`
+          : `400 ${fontPx}px ${fontStack}`;
+      measurePage.ctx.font = fontSpec;
+      const maxTitleW = Math.max(120, contentW - indent - pageNumReservePx);
+      const lines = wrapTextLines(measurePage.ctx, item.title, maxTitleW);
+      const topGap =
+        idx === 0
+          ? 0
+          : Math.round((item.level === 1 ? 10 : item.level === 2 ? 4 : 3) * SCALE);
+      const blockH = topGap + lines.length * tocLineH;
+      return { item, indent, fontSpec, fontPx, lines, topGap, blockH };
+    });
+
+    let simulatedTocPages = 1;
+    let simY = topY + headingBottomGap;
+    for (let rIdx = 0; rIdx < measuredRows.length; rIdx++) {
+      const row = measuredRows[rIdx];
+      const isPageStart =
+        (simulatedTocPages === 1 && rIdx === 0) ||
+        (simulatedTocPages > 1 && simY === topY);
+      const effTopGap = isPageStart ? 0 : row.topGap;
+      const neededH = effTopGap + row.lines.length * tocLineH;
+      if (simY + neededH > bottomLimitY && !isPageStart) {
+        simulatedTocPages += 1;
+        simY = topY + row.lines.length * tocLineH;
+      } else {
+        simY += neededH;
+      }
+    }
+
+    const bodyPageOffset = (cover ? 1 : 0) + simulatedTocPages + 1;
+
+    // Pass 2: Draw authentic Word standalone TOC page(s)
     let tocPage = createBlankPageCanvas();
     let ty = topY;
 
     tocPage.ctx.textAlign = 'center';
-    tocPage.ctx.fillStyle = '#0F172A';
-    tocPage.ctx.font = `700 ${Math.round(14.5 * SCALE)}px ${fontStack}`;
+    tocPage.ctx.fillStyle = '#000000';
+    tocPage.ctx.font = `700 ${tocHeadingFontPx}px ${fontStack}`;
     tocPage.ctx.fillText(
       isVi ? 'MỤC LỤC' : 'TABLE OF CONTENTS',
       CANVAS_W / 2,
       ty
     );
-    ty += Math.round(30 * SCALE);
+    ty += headingBottomGap;
 
-    const tocFontPx = Math.round(11.5 * SCALE);
-    const tocLineH = Math.round(22 * SCALE);
-
-    for (const item of tocEntries) {
-      if (ty + tocLineH > bottomLimitY) {
+    for (let rIdx = 0; rIdx < measuredRows.length; rIdx++) {
+      const row = measuredRows[rIdx];
+      const isPageStart =
+        (tocCanvases.length === 0 && rIdx === 0) ||
+        (tocCanvases.length > 0 && ty === topY);
+      const effTopGap = isPageStart ? 0 : row.topGap;
+      const neededH = effTopGap + row.lines.length * tocLineH;
+      if (ty + neededH > bottomLimitY && !isPageStart) {
         tocCanvases.push(tocPage.canvas);
         tocPage = createBlankPageCanvas();
         ty = topY;
+      } else {
+        ty += effTopGap;
       }
 
-      const indent = item.level === 2 ? Math.round(22 * SCALE) : 0;
-      if (item.level === 1 && ty > topY + Math.round(34 * SCALE)) {
-        ty += Math.round(4 * SCALE);
-      }
-
-      const pageNumStr = String(bodyPageOffset + item.bodyPageIndex);
-      tocPage.ctx.font = `${item.level === 1 ? '700' : '400'} ${tocFontPx}px ${fontStack}`;
-      tocPage.ctx.fillStyle = '#0F172A';
+      const titleX = marginPx + row.indent;
+      tocPage.ctx.font = row.fontSpec;
+      tocPage.ctx.fillStyle = '#000000';
       tocPage.ctx.textAlign = 'left';
 
-      const maxTitleW = contentW - indent - 70;
-      let displayTitle = item.title;
-      while (
-        tocPage.ctx.measureText(displayTitle).width > maxTitleW &&
-        displayTitle.length > 12
-      ) {
-        displayTitle = `${displayTitle.slice(0, -4)}...`;
+      for (let li = 0; li < row.lines.length; li++) {
+        tocPage.ctx.fillText(row.lines[li], titleX, ty + li * tocLineH);
       }
 
-      const titleX = marginPx + indent;
-      tocPage.ctx.fillText(displayTitle, titleX, ty);
+      const lastLineIdx = row.lines.length - 1;
+      const lastLineY = ty + lastLineIdx * tocLineH;
+      const lastLineTextW = tocPage.ctx.measureText(
+        row.lines[lastLineIdx] || ''
+      ).width;
 
+      // Crisp regular-weight right-aligned page number in the exact same document font
+      const pageNumStr = String(bodyPageOffset + row.item.bodyPageIndex);
+      const regularFontSpec = `400 ${row.fontPx}px ${fontStack}`;
+      tocPage.ctx.font = regularFontSpec;
+      tocPage.ctx.fillStyle = '#000000';
       const pageNumW = tocPage.ctx.measureText(pageNumStr).width;
       const pageNumX = CANVAS_W - marginPx - pageNumW;
-      tocPage.ctx.fillText(pageNumStr, pageNumX, ty);
+      tocPage.ctx.fillText(pageNumStr, pageNumX, lastLineY);
 
-      // Dotted leader
-      const dotsStartX = titleX + tocPage.ctx.measureText(displayTitle).width + 12;
-      const dotsEndX = pageNumX - 12;
-      if (dotsEndX > dotsStartX + 12) {
-        tocPage.ctx.save();
-        tocPage.ctx.strokeStyle = '#94A3B8';
-        tocPage.ctx.lineWidth = 1.5;
-        tocPage.ctx.setLineDash([2, 6]);
-        tocPage.ctx.beginPath();
-        tocPage.ctx.moveTo(dotsStartX, ty + tocFontPx - 4);
-        tocPage.ctx.lineTo(dotsEndX, ty + tocFontPx - 4);
-        tocPage.ctx.stroke();
-        tocPage.ctx.restore();
+      // Authentic baseline Word dot leaders spanning from end of final title line to page number
+      const dotsStartX = titleX + lastLineTextW + Math.round(8 * SCALE);
+      const dotsEndX = pageNumX - Math.round(8 * SCALE);
+      if (dotsEndX > dotsStartX + Math.round(8 * SCALE)) {
+        const dotStep = Math.round(6 * SCALE);
+        const dotRadius = Math.max(1, Math.round(0.95 * SCALE));
+        const dotBaselineY = lastLineY + Math.round(row.fontPx * 0.78);
+        tocPage.ctx.fillStyle = '#404040';
+        for (let dx = dotsStartX; dx <= dotsEndX; dx += dotStep) {
+          tocPage.ctx.beginPath();
+          tocPage.ctx.arc(dx, dotBaselineY, dotRadius, 0, Math.PI * 2);
+          tocPage.ctx.fill();
+        }
       }
 
-      ty += tocLineH;
+      ty += row.lines.length * tocLineH;
     }
 
     tocCanvases.push(tocPage.canvas);

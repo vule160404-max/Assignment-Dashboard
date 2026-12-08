@@ -590,8 +590,12 @@ function buildWordTableXml(
 }
 
 /**
- * Builds an authentic Word Table of Contents (<w:sdt> + TOC field + pre-populated dot-leader entries)
- * followed by a page break so thesis chapters begin on the next page.
+ * Builds an authentic Microsoft Word Table of Contents (<w:sdt> + TOC field + pre-populated dot-leader entries)
+ * designed to occupy its own standalone page with classic Word typography:
+ * - Centered bold black heading with generous bottom breathing room
+ * - Clean H1 (bold) / H2 (indented 0.25") / H3 (indented 0.5", italic) hierarchy
+ * - Crisp non-bold dot leaders and regular right-aligned page numbers in the document font
+ * - Right margin hanging guard (540 twips) so wrapped long headings never collide with page numbers
  */
 function buildTableOfContentsXml(opts: {
   tocTitle: string;
@@ -603,6 +607,7 @@ function buildTableOfContentsXml(opts: {
 
   const escapedFont = escapeXml(format.fontFamily);
   const baseHalfPt = Math.round(format.fontSizePt * 2);
+  const h3HalfPt = Math.max(20, baseHalfPt - 1);
   const headingHalfPt = baseHalfPt + 4;
   const marginTwips = Math.round((format.marginInch || 1.0) * 1440);
   const rightTabPosTwips = Math.max(6000, 11906 - marginTwips * 2);
@@ -610,13 +615,14 @@ function buildTableOfContentsXml(opts: {
   const tocHeadingParagraph = `<w:p>
         <w:pPr>
           <w:pStyle w:val="TOCHeading"/>
-          <w:spacing w:before="120" w:after="200" w:line="276" w:lineRule="auto"/>
+          <w:spacing w:before="0" w:after="320" w:line="276" w:lineRule="auto"/>
           <w:jc w:val="center"/>
         </w:pPr>
         <w:r>
           <w:rPr>
             <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
             <w:b/><w:bCs/>
+            <w:color w:val="000000"/>
             <w:sz w:val="${headingHalfPt}"/>
             <w:szCs w:val="${headingHalfPt}"/>
           </w:rPr>
@@ -630,17 +636,30 @@ function buildTableOfContentsXml(opts: {
     const styleId =
       entry.level === 'h3' ? 'TOC3' : entry.level === 'h2' ? 'TOC2' : 'TOC1';
     const leftIndentTwips =
-      entry.level === 'h3' ? 480 : entry.level === 'h2' ? 240 : 0;
+      entry.level === 'h3' ? 720 : entry.level === 'h2' ? 360 : 0;
     const isBold = entry.level === 'h1';
     const isItalic = entry.level === 'h3';
+    const entryHalfPt = entry.level === 'h3' ? h3HalfPt : baseHalfPt;
+    const beforeTwips =
+      idx === 0 ? 0 : entry.level === 'h1' ? 140 : entry.level === 'h2' ? 50 : 30;
+    const afterTwips = entry.level === 'h1' ? 60 : 40;
     const cleanTitle = stripInlineMarkdown(entry.title);
 
-    const rPrXml = `<w:rPr>
+    const titleRPrXml = `<w:rPr>
             <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
             ${isBold ? '<w:b/><w:bCs/>' : ''}
             ${isItalic ? '<w:i/><w:iCs/>' : ''}
-            <w:sz w:val="${baseHalfPt}"/>
-            <w:szCs w:val="${baseHalfPt}"/>
+            <w:color w:val="000000"/>
+            <w:sz w:val="${entryHalfPt}"/>
+            <w:szCs w:val="${entryHalfPt}"/>
+          </w:rPr>`;
+
+    // Keep dot leader and page number crisp regular weight (never clunky bold dots)
+    const leaderAndPageRPrXml = `<w:rPr>
+            <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
+            <w:color w:val="000000"/>
+            <w:sz w:val="${entryHalfPt}"/>
+            <w:szCs w:val="${entryHalfPt}"/>
           </w:rPr>`;
 
     const fieldBeginXml = isFirst
@@ -659,35 +678,26 @@ function buildTableOfContentsXml(opts: {
           <w:tabs>
             <w:tab w:val="right" w:leader="dot" w:pos="${rightTabPosTwips}"/>
           </w:tabs>
-          ${leftIndentTwips > 0 ? `<w:ind w:left="${leftIndentTwips}" w:right="480"/>` : '<w:ind w:right="480"/>'}
-          <w:spacing w:before="60" w:after="60" w:line="276" w:lineRule="auto"/>
+          ${leftIndentTwips > 0 ? `<w:ind w:left="${leftIndentTwips}" w:right="540"/>` : '<w:ind w:right="540"/>'}
+          <w:spacing w:before="${beforeTwips}" w:after="${afterTwips}" w:line="276" w:lineRule="auto"/>
           <w:jc w:val="left"/>
         </w:pPr>
         ${fieldBeginXml}
         <w:r>
-          ${rPrXml}
+          ${titleRPrXml}
           <w:t xml:space="preserve">${escapeXml(cleanTitle)}</w:t>
         </w:r>
         <w:r>
-          ${rPrXml}
+          ${leaderAndPageRPrXml}
           <w:tab/>
         </w:r>
         <w:r>
-          ${rPrXml}
+          ${leaderAndPageRPrXml}
           <w:t>${entry.pageNumber}</w:t>
         </w:r>
         ${fieldEndXml}
       </w:p>`;
   });
-
-  const pageBreakParagraph = `<w:p>
-      <w:pPr>
-        <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>
-      </w:pPr>
-      <w:r>
-        <w:br w:type="page"/>
-      </w:r>
-    </w:p>`;
 
   return `<w:sdt>
       <w:sdtPr>
@@ -700,8 +710,29 @@ function buildTableOfContentsXml(opts: {
         ${tocHeadingParagraph}
         ${entryParagraphs.join('\n        ')}
       </w:sdtContent>
-    </w:sdt>
-    ${pageBreakParagraph}`;
+    </w:sdt>`;
+}
+
+/**
+ * Guarantees the first block immediately after a standalone TOC begins at the exact top
+ * of the next page (using <w:pageBreakBefore/> on the first <w:p> to avoid accidental
+ * blank lines or blank pages even when the TOC fills a full page or is updated in Word).
+ */
+function ensureStandalonePageBreakBeforeBody(postTocBlocks: string[]): string[] {
+  if (postTocBlocks.length === 0) return postTocBlocks;
+  const first = postTocBlocks[0];
+  if (first.includes('<w:pageBreakBefore/>')) return postTocBlocks;
+  if (first.includes('<w:pPr>')) {
+    return [
+      first.replace('<w:pPr>', '<w:pPr>\n      <w:pageBreakBefore/>'),
+      ...postTocBlocks.slice(1),
+    ];
+  }
+  const fallbackBreak = `<w:p>
+      <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+      <w:r><w:br w:type="page"/></w:r>
+    </w:p>`;
+  return [fallbackBreak, ...postTocBlocks];
 }
 
 /**
@@ -1022,7 +1053,7 @@ export async function buildFormattedDocxFromSession(
   };
 
   let cumulativeWords = 0;
-  const wordsPerPage = format.lineSpacing >= 2.0 ? 275 : 350;
+  const wordsPerPage = format.lineSpacing >= 2.0 ? 275 : 380;
   const startPageOffset = 1 + (hasCoverPage ? 1 : 0) + (includeToc ? 1 : 0);
 
   // Paper Title at top if topic is present
@@ -1373,11 +1404,18 @@ export async function buildFormattedDocxFromSession(
         })
       : '';
 
+  const postTocBodyBlocks = [
+    ...(!coverPageXml ? titleParagraphsXml : []),
+    ...bodyParagraphsXml,
+  ];
+  const finalPostTocBlocks = tocXml
+    ? ensureStandalonePageBreakBeforeBody(postTocBodyBlocks)
+    : postTocBodyBlocks;
+
   const allParagraphsXml = [
     ...(coverPageXml ? [coverPageXml] : []),
     ...(tocXml ? [tocXml] : []),
-    ...(!coverPageXml ? titleParagraphsXml : []),
-    ...bodyParagraphsXml,
+    ...finalPostTocBlocks,
   ];
 
   if (allParagraphsXml.length === 0) {
@@ -1486,8 +1524,8 @@ export async function buildFormattedDocxFromSession(
       <w:tabs>
         <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
       </w:tabs>
-      <w:ind w:right="480"/>
-      <w:spacing w:before="60" w:after="60" w:line="276" w:lineRule="auto"/>
+      <w:ind w:right="540"/>
+      <w:spacing w:before="140" w:after="60" w:line="276" w:lineRule="auto"/>
     </w:pPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="TOC2">
@@ -1498,8 +1536,8 @@ export async function buildFormattedDocxFromSession(
       <w:tabs>
         <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
       </w:tabs>
-      <w:ind w:left="240" w:right="480"/>
-      <w:spacing w:before="40" w:after="40" w:line="276" w:lineRule="auto"/>
+      <w:ind w:left="360" w:right="540"/>
+      <w:spacing w:before="50" w:after="40" w:line="276" w:lineRule="auto"/>
     </w:pPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="TOC3">
@@ -1510,14 +1548,15 @@ export async function buildFormattedDocxFromSession(
       <w:tabs>
         <w:tab w:val="right" w:leader="dot" w:pos="${tocRightTabTwips}"/>
       </w:tabs>
-      <w:ind w:left="480" w:right="480"/>
-      <w:spacing w:before="40" w:after="40" w:line="276" w:lineRule="auto"/>
+      <w:ind w:left="720" w:right="540"/>
+      <w:spacing w:before="30" w:after="40" w:line="276" w:lineRule="auto"/>
     </w:pPr>
   </w:style>
 </w:styles>`;
 
   const settingsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  ${tocXml ? '<w:updateFields w:val="true"/>' : ''}
 </w:settings>`;
 
   const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
