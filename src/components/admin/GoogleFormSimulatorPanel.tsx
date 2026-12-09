@@ -46,6 +46,7 @@ import {
 } from './googleFormHelpers';
 
 const GFORM_SIMULATOR_STORAGE_KEY = 'assigntrack_gform_simulator_v1';
+const GFORM_SCHEMA_STORAGE_KEY = 'assigntrack_gform_schema_v1';
 
 const DEFAULT_GFORM_TITLE =
   'Khảo sát trải nghiệm sử dụng AI hỗ trợ viết bài học thuật của sinh viên';
@@ -64,16 +65,26 @@ interface PersistedGFormSimulatorState {
   intervieweeProfile?: string;
   respondentCount?: number;
   appendMode?: 'replace' | 'append';
+  mainMode?: 'form' | 'responses';
+  gFormTab?: 'summary' | 'question' | 'individual';
   responses?: GoogleFormResponseRow[];
 }
 
 function loadSavedGFormState(): PersistedGFormSimulatorState {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(GFORM_SIMULATOR_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as PersistedGFormSimulatorState;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const schemaRaw = window.localStorage.getItem(GFORM_SCHEMA_STORAGE_KEY);
+    const legacyRaw = window.localStorage.getItem(GFORM_SIMULATOR_STORAGE_KEY);
+    const schemaParsed = schemaRaw
+      ? (JSON.parse(schemaRaw) as PersistedGFormSimulatorState)
+      : null;
+    const legacyParsed = legacyRaw
+      ? (JSON.parse(legacyRaw) as PersistedGFormSimulatorState)
+      : null;
+    return {
+      ...(legacyParsed && typeof legacyParsed === 'object' ? legacyParsed : {}),
+      ...(schemaParsed && typeof schemaParsed === 'object' ? schemaParsed : {}),
+    };
   } catch {
     return {};
   }
@@ -241,8 +252,14 @@ export function GoogleFormSimulatorPanel({
   const [responses, setResponses] = useState<GoogleFormResponseRow[]>(
     Array.isArray(initialSaved.responses) ? initialSaved.responses : []
   );
-  const [mainMode, setMainMode] = useState<'form' | 'responses'>('form');
-  const [gFormTab, setGFormTab] = useState<'summary' | 'question' | 'individual'>('summary');
+  const [mainMode, setMainMode] = useState<'form' | 'responses'>(
+    initialSaved.mainMode === 'responses' ? 'responses' : 'form'
+  );
+  const [gFormTab, setGFormTab] = useState<'summary' | 'question' | 'individual'>(
+    initialSaved.gFormTab === 'question' || initialSaved.gFormTab === 'individual'
+      ? initialSaved.gFormTab
+      : 'summary'
+  );
   const [selectedQuestionIdx, setSelectedQuestionIdx] = useState(0);
   const [individualIdx, setIndividualIdx] = useState(0);
   const [showSheetsModal, setShowSheetsModal] = useState(false);
@@ -253,31 +270,29 @@ export function GoogleFormSimulatorPanel({
   const [draftOtherText, setDraftOtherText] = useState<Record<string, string>>({});
   const [submittedConfirmation, setSubmittedConfirmation] = useState(false);
 
-  // Persist Google Form state to localStorage (debounced 400ms)
+  // Persist lightweight Form Schema & Questions IMMEDIATELY so page reload NEVER loses questions
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const snapshot: PersistedGFormSimulatorState = {
-          formTitle,
-          formDescription,
-          themeId,
-          collectEmail,
-          acceptingResponses,
-          questions,
-          intervieweeProfile,
-          respondentCount,
-          appendMode,
-          responses,
-        };
-        window.localStorage.setItem(
-          GFORM_SIMULATOR_STORAGE_KEY,
-          JSON.stringify(snapshot)
-        );
-      } catch {
-        // Ignore quota errors
-      }
-    }, 400);
-    return () => window.clearTimeout(timer);
+    try {
+      const schemaSnapshot: PersistedGFormSimulatorState = {
+        formTitle,
+        formDescription,
+        themeId,
+        collectEmail,
+        acceptingResponses,
+        questions,
+        intervieweeProfile,
+        respondentCount,
+        appendMode,
+        mainMode,
+        gFormTab,
+      };
+      window.localStorage.setItem(
+        GFORM_SCHEMA_STORAGE_KEY,
+        JSON.stringify(schemaSnapshot)
+      );
+    } catch {
+      // Ignore quota errors
+    }
   }, [
     formTitle,
     formDescription,
@@ -288,8 +303,24 @@ export function GoogleFormSimulatorPanel({
     intervieweeProfile,
     respondentCount,
     appendMode,
-    responses,
+    mainMode,
+    gFormTab,
   ]);
+
+  // Persist responses separately so large 100+ response sets can never block saving questions
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          GFORM_SIMULATOR_STORAGE_KEY,
+          JSON.stringify({ responses })
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [responses]);
 
   const handleResetForm = () => {
     setFormTitle(DEFAULT_GFORM_TITLE);
@@ -311,6 +342,7 @@ export function GoogleFormSimulatorPanel({
     setErrorMsg('');
     try {
       window.localStorage.removeItem(GFORM_SIMULATOR_STORAGE_KEY);
+      window.localStorage.removeItem(GFORM_SCHEMA_STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -2176,19 +2208,40 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                       <p className="text-xs text-[#5F6368] mt-1">{formTitle}</p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <label className="inline-flex items-center gap-2 text-xs text-[#5F6368] cursor-pointer select-none mr-1">
                         <span>Chấp nhận phản hồi</span>
-                        <input
-                          type="checkbox"
-                          checked={acceptingResponses}
-                          onChange={(e) => setAcceptingResponses(e.target.checked)}
-                          className="w-4 h-4 accent-[#673AB7]"
-                        />
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={acceptingResponses}
+                          onClick={() => setAcceptingResponses((v) => !v)}
+                          className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none"
+                          style={{
+                            backgroundColor: acceptingResponses
+                              ? activeTheme.primary
+                              : '#BDC1C6',
+                          }}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                              acceptingResponses ? 'translate-x-[18px]' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
                       </label>
 
                       {responses.length > 0 && (
                         <>
+                          <button
+                            type="button"
+                            onClick={() => setShowSheetsModal(true)}
+                            className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#DADCE0] hover:bg-[#F8F9FA] text-xs font-medium text-[#202124]"
+                            title="Xem trong Trang tính (Google Sheets)"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F9D58]" />
+                            <span>Xem trong Trang tính</span>
+                          </button>
                           <button
                             type="button"
                             onClick={handleCopyTsvForSheets}
@@ -2196,7 +2249,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                             title="Copy dán thẳng vào Google Sheets"
                           >
                             <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Sheets</span>
+                            <span>Copy</span>
                           </button>
                           <button
                             type="button"
@@ -2260,37 +2313,47 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 /* GOOGLE FORMS SUMMARY VIEW */
                 <div className="space-y-3">
                   {questionSummaries.map((sum) => {
-                    const { question, entries, textAnswers, scaleStats, gridMatrix } = sum;
-                    const total = entries.reduce((a, b) => a + b.count, 0);
+                    const { question, entries, textAnswers, gridMatrix } = sum;
                     const maxBarCount = Math.max(1, ...entries.map((e) => e.count));
 
                     return (
                       <div
                         key={question.id}
-                        className="bg-white rounded-lg border border-[#DADCE0] p-5 sm:p-6 space-y-4"
+                        className="bg-white rounded-lg border border-[#DADCE0] p-5 sm:p-6 space-y-4 overflow-hidden"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-[15px] font-normal text-[#202124]">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[15px] font-normal text-[#202124] break-words leading-snug">
                               {question.title}
                             </div>
-                            <div className="text-xs text-[#5F6368] mt-0.5">
+                            <div className="text-xs text-[#5F6368] mt-1">
                               {responses.length} câu trả lời
                             </div>
                           </div>
-                          {scaleStats && (
-                            <div className="text-[11px] font-mono bg-[#F8F9FA] border border-[#DADCE0] rounded px-2 py-1 text-[#202124] shrink-0">
-                              Mean: <strong>{scaleStats.mean}</strong> · SD: {scaleStats.sd}
-                            </div>
+                          {(question.type === 'multiple_choice' ||
+                            question.type === 'dropdown' ||
+                            question.type === 'checkboxes' ||
+                            question.type === 'linear_scale' ||
+                            question.type === 'multiple_choice_grid' ||
+                            question.type === 'checkbox_grid') && (
+                            <button
+                              type="button"
+                              onClick={handleCopyTsvForSheets}
+                              title="Sao chép biểu đồ / số liệu"
+                              className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[#F1F3F4] text-xs font-medium text-[#5F6368] transition-colors"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Sao chép</span>
+                            </button>
                           )}
                         </div>
 
                         {(question.type === 'multiple_choice' ||
                           question.type === 'dropdown') && (
-                          <div className="flex flex-col sm:flex-row items-center gap-6 pt-1">
+                          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 pt-1">
                             <svg
                               viewBox="0 0 168 168"
-                              className="w-[168px] h-[168px] shrink-0"
+                              className="w-[172px] h-[172px] shrink-0"
                             >
                               {buildPieSlices(entries).map((slice) => (
                                 <g key={slice.label}>
@@ -2304,7 +2367,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                       {slice.label}: {slice.count} ({slice.pct}%)
                                     </title>
                                   </path>
-                                  {slice.pct >= 8 && (
+                                  {slice.pct >= 6 && (
                                     <text
                                       x={slice.lx}
                                       y={slice.ly}
@@ -2320,34 +2383,30 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 </g>
                               ))}
                             </svg>
-                            <div className="flex-1 space-y-1.5 w-full">
-                              {entries.map((e) => {
-                                const pct =
-                                  total > 0 ? Math.round((e.count / total) * 1000) / 10 : 0;
-                                return (
-                                  <div
-                                    key={e.label}
-                                    className="flex items-center justify-between gap-2 text-xs text-[#202124]"
-                                  >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <span
-                                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                                        style={{ backgroundColor: e.color }}
-                                      />
-                                      <span className="truncate">{e.label}</span>
-                                    </div>
-                                    <span className="font-mono text-[11px] text-[#5F6368] shrink-0">
-                                      {e.count} ({pct}%)
-                                    </span>
-                                  </div>
-                                );
-                              })}
+                            {/* Authentic Google Forms Legend: wrapped full labels, never overflowing the card */}
+                            <div className="flex-1 min-w-0 w-full space-y-2.5 pt-1">
+                              {entries.map((e) => (
+                                <div
+                                  key={e.label}
+                                  className="flex items-start gap-2.5 text-[12.5px] text-[#202124] leading-snug"
+                                  title={`${e.label}: ${e.count} câu trả lời`}
+                                >
+                                  <span
+                                    className="w-3 h-3 rounded-full shrink-0 mt-0.5"
+                                    style={{ backgroundColor: e.color }}
+                                  />
+                                  <span className="min-w-0 flex-1 break-words">
+                                    {e.label}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           </div>
                         )}
 
                         {question.type === 'checkboxes' && (
-                          <div className="space-y-2.5 pt-1">
+                          /* Authentic Google Forms Horizontal Bar Chart: wrapped label left, bar + single-line count right */
+                          <div className="space-y-3 pt-1">
                             {entries.map((e) => {
                               const pct =
                                 responses.length > 0
@@ -2355,21 +2414,26 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   : 0;
                               const widthPct = Math.round((e.count / maxBarCount) * 100);
                               return (
-                                <div key={e.label} className="space-y-1">
-                                  <div className="flex items-center justify-between text-xs text-[#202124]">
-                                    <span>{e.label}</span>
-                                    <span className="font-mono text-[11px] text-[#5F6368]">
+                                <div
+                                  key={e.label}
+                                  className="grid grid-cols-1 sm:grid-cols-[minmax(0,44%)_minmax(0,1fr)] items-center gap-1.5 sm:gap-3"
+                                >
+                                  <div className="text-[12px] text-[#202124] leading-snug break-words sm:text-right">
+                                    {e.label}
+                                  </div>
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="flex-1 min-w-0 h-5 bg-[#F1F3F4] rounded-xs overflow-hidden">
+                                      <div
+                                        className="h-full transition-[width] duration-300"
+                                        style={{
+                                          width: `${Math.max(e.count > 0 ? 3 : 0, widthPct)}%`,
+                                          backgroundColor: activeTheme.primary,
+                                        }}
+                                      />
+                                    </div>
+                                    <span className="shrink-0 whitespace-nowrap text-[11.5px] text-[#202124] tabular-nums min-w-[68px] text-right">
                                       {e.count} ({pct}%)
                                     </span>
-                                  </div>
-                                  <div className="h-5 w-full bg-[#F1F3F4] rounded-xs overflow-hidden">
-                                    <div
-                                      className="h-full transition-all"
-                                      style={{
-                                        width: `${widthPct}%`,
-                                        backgroundColor: activeTheme.primary,
-                                      }}
-                                    />
                                   </div>
                                 </div>
                               );
@@ -2390,13 +2454,13 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 return (
                                   <div
                                     key={e.label}
-                                    className="flex-1 flex flex-col items-center justify-end h-full gap-1"
+                                    className="flex-1 min-w-0 flex flex-col items-center justify-end h-full gap-1"
                                   >
-                                    <span className="text-[10px] font-mono text-[#5F6368]">
+                                    <span className="text-[10.5px] text-[#5F6368] whitespace-nowrap tabular-nums">
                                       {e.count > 0 ? `${e.count} (${pct}%)` : '0'}
                                     </span>
                                     <div
-                                      className="w-full max-w-[44px] rounded-t-xs transition-all"
+                                      className="w-full max-w-[44px] rounded-t-xs transition-[height] duration-300"
                                       style={{
                                         height: `${Math.max(e.count > 0 ? 8 : 2, heightPct)}%`,
                                         backgroundColor: activeTheme.primary,
@@ -2417,61 +2481,109 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                         )}
 
                         {(question.type === 'multiple_choice_grid' ||
-                          question.type === 'checkbox_grid') && (
-                          <div className="space-y-3 pt-1">
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#5F6368]">
-                              {(question.gridColumns || []).map((col, cIdx) => (
-                                <span key={col} className="inline-flex items-center gap-1.5">
+                          question.type === 'checkbox_grid') && (() => {
+                          const gRows = question.gridRows || [];
+                          const gCols = question.gridColumns || [];
+                          const maxGridCount = Math.max(
+                            1,
+                            ...gRows.flatMap((r) =>
+                              gCols.map((c) => gridMatrix[r]?.[c] || 0)
+                            )
+                          );
+                          return (
+                            /* Authentic Google Forms Grouped Vertical Column Chart for Grids */
+                            <div className="space-y-3 pt-1">
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] text-[#5F6368]">
+                                {gCols.map((col, cIdx) => (
                                   <span
-                                    className="w-2.5 h-2.5 rounded-xs"
-                                    style={{
-                                      backgroundColor:
-                                        GOOGLE_CHART_COLORS[cIdx % GOOGLE_CHART_COLORS.length],
-                                    }}
-                                  />
-                                  <span>{col}</span>
-                                </span>
-                              ))}
-                            </div>
-                            <div className="space-y-2.5">
-                              {(question.gridRows || []).map((row) => {
-                                const rowCounts = gridMatrix[row] || {};
-                                const rowTot = Math.max(
-                                  1,
-                                  Object.values(rowCounts).reduce((a, b) => a + b, 0)
-                                );
-                                return (
-                                  <div key={row} className="space-y-1">
-                                    <div className="text-xs font-medium text-[#202124]">{row}</div>
-                                    <div className="h-5 w-full bg-[#F1F3F4] rounded-xs overflow-hidden flex">
-                                      {(question.gridColumns || []).map((col, cIdx) => {
-                                        const cCount = rowCounts[col] || 0;
-                                        if (cCount === 0) return null;
-                                        const w = (cCount / rowTot) * 100;
-                                        return (
-                                          <div
-                                            key={col}
-                                            title={`${row} · ${col}: ${cCount}`}
-                                            className="h-full flex items-center justify-center text-[9.5px] font-bold text-white"
-                                            style={{
-                                              width: `${w}%`,
-                                              backgroundColor:
-                                                GOOGLE_CHART_COLORS[
-                                                  cIdx % GOOGLE_CHART_COLORS.length
-                                                ],
-                                            }}
-                                          >
-                                            {w >= 12 ? cCount : ''}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
+                                    key={col}
+                                    className="inline-flex items-center gap-1.5 min-w-0"
+                                  >
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-xs shrink-0"
+                                      style={{
+                                        backgroundColor:
+                                          GOOGLE_CHART_COLORS[
+                                            cIdx % GOOGLE_CHART_COLORS.length
+                                          ],
+                                      }}
+                                    />
+                                    <span className="break-words">{col}</span>
+                                  </span>
+                                ))}
+                              </div>
+
+                              <div className="overflow-x-auto pb-1">
+                                <div
+                                  className="min-w-full"
+                                  style={{
+                                    minWidth: gRows.length > 4 ? `${gRows.length * 108}px` : '100%',
+                                  }}
+                                >
+                                  <div className="flex items-end justify-around gap-3 h-[160px] border-b border-[#DADCE0] px-2 pt-4">
+                                    {gRows.map((row) => {
+                                      const rowCounts = gridMatrix[row] || {};
+                                      return (
+                                        <div
+                                          key={row}
+                                          className="flex-1 min-w-0 flex items-end justify-center gap-1 h-full"
+                                        >
+                                          {gCols.map((col, cIdx) => {
+                                            const cCount = rowCounts[col] || 0;
+                                            const hPct = Math.round(
+                                              (cCount / maxGridCount) * 100
+                                            );
+                                            const pct =
+                                              responses.length > 0
+                                                ? Math.round(
+                                                    (cCount / responses.length) * 1000
+                                                  ) / 10
+                                                : 0;
+                                            return (
+                                              <div
+                                                key={col}
+                                                className="flex-1 max-w-[20px] min-w-[6px] h-full flex flex-col justify-end items-center"
+                                                title={`${row} · ${col}: ${cCount} (${pct}%)`}
+                                              >
+                                                {cCount > 0 && (
+                                                  <span className="text-[9.5px] text-[#5F6368] tabular-nums mb-0.5 leading-none">
+                                                    {cCount}
+                                                  </span>
+                                                )}
+                                                <div
+                                                  className="w-full rounded-t-[2px] transition-[height] duration-300"
+                                                  style={{
+                                                    height: `${
+                                                      cCount > 0 ? Math.max(6, hPct) : 0
+                                                    }%`,
+                                                    backgroundColor:
+                                                      GOOGLE_CHART_COLORS[
+                                                        cIdx % GOOGLE_CHART_COLORS.length
+                                                      ],
+                                                  }}
+                                                />
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      );
+                                    })}
                                   </div>
-                                );
-                              })}
+                                  <div className="flex items-start justify-around gap-3 pt-2 px-2">
+                                    {gRows.map((row) => (
+                                      <div
+                                        key={row}
+                                        className="flex-1 min-w-0 text-center text-[11px] text-[#202124] leading-snug break-words"
+                                      >
+                                        {row}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {(question.type === 'short_answer' ||
                           question.type === 'paragraph' ||

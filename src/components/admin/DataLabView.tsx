@@ -48,6 +48,7 @@ import { GoogleFormSimulatorPanel } from './GoogleFormSimulatorPanel';
 
 const DATA_LAB_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
 const DATA_LAB_GUIDE_KEY = 'assigntrack_data_lab_guide_open_v1';
+const DATA_LAB_SUBTAB_KEY = 'assigntrack_data_lab_subtab_v1';
 
 export type DataLabProject = SurveyProject & {
   likertMax?: 5 | 7;
@@ -89,7 +90,31 @@ function loadSavedProject(): DataLabProject {
 
 export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
   const [project, setProject] = useState<DataLabProject>(loadSavedProject);
-  const [subTab, setSubTab] = useState<DataLabSubTab>('stats');
+  const [subTab, setSubTab] = useState<DataLabSubTab>(() => {
+    try {
+      const saved = localStorage.getItem(DATA_LAB_SUBTAB_KEY) as DataLabSubTab | null;
+      if (
+        saved === 'design' ||
+        saved === 'sheet' ||
+        saved === 'stats' ||
+        saved === 'charts' ||
+        saved === 'gform'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'stats';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DATA_LAB_SUBTAB_KEY, subTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [subTab]);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(DATA_LAB_GUIDE_KEY);
