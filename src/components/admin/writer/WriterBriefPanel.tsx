@@ -189,8 +189,8 @@ export function WriterBriefPanel({
     }));
   };
 
-  const inputCls = 'w-full px-2.5 py-2 text-[12px] bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-[#12489B] focus:ring-1 focus:ring-blue-500/10 transition-colors';
-  const labelCls = 'block text-[11px] font-semibold text-zinc-500 uppercase tracking-wide mb-1.5';
+  const inputCls = 'w-full px-2.5 py-1.5 text-[11.5px] bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] focus:ring-1 focus:ring-blue-500/10 transition-colors';
+  const labelCls = 'block text-[10.5px] font-semibold text-zinc-500 uppercase tracking-wide mb-1';
 
   const handleUnifiedUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -215,10 +215,10 @@ export function WriterBriefPanel({
   };
 
   return (
-    <div className="tab-panel-enter p-4 space-y-4">
+    <div className="tab-panel-enter p-3 space-y-2.5">
       {/* Cohort badge */}
       {session.cohortMeta && (
-        <div className="rounded-xl bg-slate-900 text-white p-3 space-y-1">
+        <div className="rounded-xl bg-slate-900 text-white p-2.5 space-y-1">
           <div className="flex items-center justify-between gap-2 text-[10.5px]">
             <span className="font-mono font-bold text-amber-300 uppercase tracking-wider">
               Nhóm #{session.cohortMeta.cloneIndex}/{session.cohortMeta.cohortSize}
@@ -248,7 +248,7 @@ export function WriterBriefPanel({
       {/* ── Document type selector ── */}
       <div>
         <label className={labelCls}>Loại bài</label>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           {QUICK_DOC_PRESETS.map((p) => {
             const selected = activeDocType === p.id;
             return (
@@ -256,9 +256,9 @@ export function WriterBriefPanel({
                 key={p.id}
                 type="button"
                 onClick={() => applyDocPreset(p.id)}
-                className={`btn-press px-3 py-2 rounded-xl text-[11.5px] font-semibold border text-left transition-all ${
+                className={`btn-press px-2 py-1.5 rounded-lg text-[11px] font-semibold border text-center truncate transition-all ${
                   selected
-                    ? 'bg-[#12489B] text-white border-[#12489B] shadow-sm'
+                    ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
                     : 'bg-white text-zinc-600 border-zinc-200 hover:border-[#12489B]/40 hover:bg-blue-50/30'
                 }`}
               >
@@ -269,9 +269,9 @@ export function WriterBriefPanel({
         </div>
       </div>
 
-      {/* ── Core fields (Spacious, Zero-Clip Layout) ── */}
-      <div className="space-y-3.5">
-        <div className="grid grid-cols-12 gap-2.5">
+      {/* ── Core fields (Compact, All-Visible Layout) ── */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-12 gap-2">
           <div className="col-span-8">
             <label className={labelCls}>Môn học</label>
             <input
@@ -283,7 +283,7 @@ export function WriterBriefPanel({
             />
           </div>
           <div className="col-span-4">
-            <label className={labelCls}>Số từ</label>
+            <label className={labelCls}>Số từ (Trần)</label>
             <input
               type="number"
               min={200} max={30000} step={100}
@@ -294,8 +294,8 @@ export function WriterBriefPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
+        <div className="grid grid-cols-12 gap-2">
+          <div className="col-span-6">
             <label className={labelCls}>Ngôn ngữ</label>
             <select
               value={session.writingLanguage}
@@ -307,7 +307,7 @@ export function WriterBriefPanel({
               <option value="Bilingual">Song ngữ</option>
             </select>
           </div>
-          <div>
+          <div className="col-span-6">
             <label className={labelCls}>Chuẩn trích dẫn</label>
             <select
               value={session.citationStyle}
@@ -337,7 +337,7 @@ export function WriterBriefPanel({
         <div>
           <label className={labelCls}>Chủ đề / Research question</label>
           <textarea
-            rows={4}
+            rows={2}
             value={session.topic}
             onChange={(e) =>
               onUpdateSession((s) => ({
@@ -349,29 +349,29 @@ export function WriterBriefPanel({
               }))
             }
             placeholder="Nhập tên đề tài hoặc câu hỏi nghiên cứu..."
-            className={`${inputCls} resize-y min-h-[100px] leading-relaxed`}
+            className={`${inputCls} resize-y min-h-[58px] leading-snug`}
           />
         </div>
 
         <div>
           <label className={labelCls}>Yêu cầu chi tiết (Instructions)</label>
           <textarea
-            rows={5}
+            rows={3}
             value={session.instructions}
             onChange={(e) => onUpdateSession((s) => ({ ...s, instructions: e.target.value }))}
             placeholder="Yêu cầu chi tiết từ giảng viên, cấu trúc bắt buộc, chuẩn trích dẫn riêng (nếu chọn Other), yêu cầu lập bảng SWOT/PESTEL/SMART..."
-            className={`${inputCls} resize-y min-h-[120px] leading-relaxed`}
+            className={`${inputCls} resize-y min-h-[74px] leading-snug`}
           />
         </div>
 
         <div>
           <label className={labelCls}>Rubric (Thang điểm)</label>
           <textarea
-            rows={3}
+            rows={2}
             value={session.rubricNotes}
             onChange={(e) => onUpdateSession((s) => ({ ...s, rubricNotes: e.target.value }))}
             placeholder="Critical Analysis 40%, Literature 30%, Structure & Citation 30%..."
-            className={`${inputCls} resize-y min-h-[84px] leading-relaxed`}
+            className={`${inputCls} resize-y min-h-[54px] leading-snug`}
           />
         </div>
       </div>

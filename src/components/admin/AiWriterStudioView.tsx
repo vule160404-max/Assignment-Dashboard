@@ -4822,8 +4822,8 @@ export function AiWriterStudioView({
             }
             className={`w-full ${
               wideLeftPanel
-                ? 'lg:w-[510px] xl:w-[570px]'
-                : 'lg:w-[395px] xl:w-[435px] 2xl:w-[465px]'
+                ? 'lg:w-[490px] xl:w-[540px]'
+                : 'lg:w-[360px] xl:w-[395px] 2xl:w-[425px]'
             } shrink-0 ${
               pinScrollLeftPanel
                 ? 'lg:sticky lg:z-20 lg:flex lg:flex-col'

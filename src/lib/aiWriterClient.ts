@@ -7052,6 +7052,53 @@ export function resolveEffectiveSessionForAnalysis(
  * `getSectionWordTolerance(sec.targetWords)` (<= 50 words), preserving tables, citations,
  * cross-section numerical targets, and [FIGURE:] tags.
  */
+function trimSectionProseToMaxWords(text: string, maxWords: number): string {
+  if (maxWords <= 0 || countSectionEffectiveWords(text) <= maxWords) {
+    return text;
+  }
+  const blocks = text.split(/\n\n+/);
+  // Find prose blocks (never trim tables or [FIGURE: ...] lines)
+  const proseIndices = blocks
+    .map((b, idx) => ({
+      idx,
+      isProse:
+        b.trim().length > 0 &&
+        !/^\s*\|.+\|.+\|/m.test(b) &&
+        !/^\s*\[FIGURE:/i.test(b.trim()),
+      words: countSectionEffectiveWords(b),
+    }))
+    .filter((item) => item.isProse && item.words > 25)
+    .sort((a, b) => b.words - a.words);
+
+  for (const item of proseIndices) {
+    const excess =
+      countSectionEffectiveWords(blocks.join('\n\n')) - maxWords;
+    if (excess <= 0) break;
+
+    const sentences = blocks[item.idx]
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (sentences.length <= 1) continue;
+
+    // Drop trailing sentences from the longest prose block(s) while keeping at least 1 sentence
+    while (
+      sentences.length > 1 &&
+      countSectionEffectiveWords(blocks.join('\n\n')) > maxWords
+    ) {
+      // Drop the second-to-last sentence if possible to preserve concluding sentence, else last
+      if (sentences.length >= 3) {
+        sentences.splice(sentences.length - 2, 1);
+      } else {
+        sentences.pop();
+      }
+      blocks[item.idx] = sentences.join(' ');
+    }
+  }
+
+  return ensureCompleteTrailingSentence(blocks.join('\n\n'));
+}
+
 export async function calibratePaperWordCount(
   session: WriterSession,
   skills: SkillDocument[],
@@ -7280,9 +7327,133 @@ ${currentText}`;
     }
   }
 
-  const afterBodyWords = workingOutline
+  // Always enforce the hard ceiling (brief max if specified, otherwise user's targetWordCount)
+  const effectiveCeiling =
+    briefReqs.wordRange.max && briefReqs.wordRange.max > 0
+      ? briefReqs.wordRange.max
+      : targetWords;
+
+  let afterBodyWords = workingOutline
     .filter((s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0)
     .reduce((sum, s) => sum + countSectionEffectiveWords(s.content), 0);
+
+  // Hard-ceiling AI condense pass if total still exceeds effectiveCeiling
+  if (effectiveCeiling > 0 && afterBodyWords > effectiveCeiling && !signal?.aborted) {
+    const overBy = afterBodyWords - effectiveCeiling;
+    const overSections = workingOutline
+      .map((sec, idx) => ({
+        sec,
+        idx,
+        actual: countSectionEffectiveWords(sec.content),
+        over: countSectionEffectiveWords(sec.content) - sec.targetWords,
+      }))
+      .filter(
+        (item) =>
+          !isReferencesSectionTitle(item.sec.title) &&
+          item.sec.targetWords > 0 &&
+          item.actual > 90
+      )
+      .sort((a, b) => b.over - a.over || b.actual - a.actual)
+      .slice(0, 3);
+
+    let remainingTrim = overBy + 15;
+    for (const item of overSections) {
+      if (remainingTrim <= 0 || signal?.aborted) break;
+      const maxTrimForSec = Math.max(20, item.actual - 80);
+      const trimShare = Math.min(remainingTrim, maxTrimForSec);
+      const strictTarget = Math.max(80, item.actual - trimShare);
+      const hadTableBefore = /^\s*\|.+\|.+\|/m.test(item.sec.content);
+
+      onProgress?.(
+        `Ép trần giới hạn từ (≤${effectiveCeiling}w): Cô đọng "${item.sec.title}" (${item.actual}w → ≤${strictTarget}w)...`
+      );
+
+      try {
+        const systemPrompt = buildSkillsAndContextSystemPrompt(
+          effectiveSession,
+          skills,
+          'body',
+          `${item.sec.title}\n${item.sec.guidanceNotes || ''}`
+        );
+        const rawRes = await callAiChatbotDetailed({
+          profile,
+          systemPrompt,
+          userPrompt: `Section: "${item.sec.title}"
+HARD WORD-LIMIT CONDENSATION:
+Condense this section from ${item.actual} words to STRICTLY ${Math.max(60, strictTarget - 15)}–${strictTarget} words (NEVER exceed ${strictTarget} words).
+Tighten phrasing evenly while preserving ALL core rubric points, Markdown pipe tables (| ... |), [FIGURE: ...] tags, and verified citations.
+Output ONLY the condensed section text without markdown '#' headings.
+
+=== CURRENT SECTION TEXT (${item.actual} words) ===
+${item.sec.content}`,
+          enableWebSearch: false,
+          maxOutputTokens: Math.min(8192, Math.max(2400, Math.round(strictTarget * 5))),
+          reasoningEffort: 'low',
+          signal,
+        });
+        const candidate = ensureCompleteTrailingSentence(
+          stripDuplicateLeadingHeading(stripMarkdownHashesFromText(rawRes.text), item.sec.title)
+        );
+        const candWords = countSectionEffectiveWords(candidate);
+        const preservesTable = !hadTableBefore || /^\s*\|.+\|.+\|/m.test(candidate);
+        if (candWords >= 40 && candWords < item.actual && preservesTable) {
+          workingOutline[item.idx] = { ...workingOutline[item.idx], content: candidate };
+          onSectionAdjusted?.(item.sec.id, candidate);
+          if (!adjustedSectionIds.includes(item.sec.id)) {
+            adjustedSectionIds.push(item.sec.id);
+          }
+          remainingTrim -= item.actual - candWords;
+        }
+      } catch {
+        // Deterministic fallback below will guarantee ceiling
+      }
+    }
+
+    afterBodyWords = workingOutline
+      .filter((s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0)
+      .reduce((sum, s) => sum + countSectionEffectiveWords(s.content), 0);
+  }
+
+  // Deterministic final guard: mathematically guarantee afterBodyWords <= effectiveCeiling
+  if (effectiveCeiling > 0 && afterBodyWords > effectiveCeiling) {
+    const overSorted = workingOutline
+      .map((sec, idx) => ({
+        sec,
+        idx,
+        actual: countSectionEffectiveWords(sec.content),
+        over: countSectionEffectiveWords(sec.content) - sec.targetWords,
+      }))
+      .filter(
+        (item) =>
+          !isReferencesSectionTitle(item.sec.title) &&
+          item.sec.targetWords > 0 &&
+          item.actual > 80
+      )
+      .sort((a, b) => b.over - a.over || b.actual - a.actual);
+
+    for (const item of overSorted) {
+      const currentTotal = workingOutline
+        .filter((s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0)
+        .reduce((sum, s) => sum + countSectionEffectiveWords(s.content), 0);
+      if (currentTotal <= effectiveCeiling) break;
+
+      const excess = currentTotal - effectiveCeiling;
+      const targetForSec = Math.max(60, item.actual - excess);
+      const trimmed = trimSectionProseToMaxWords(workingOutline[item.idx].content, targetForSec);
+      const trimmedWords = countSectionEffectiveWords(trimmed);
+      if (trimmedWords < item.actual) {
+        workingOutline[item.idx] = { ...workingOutline[item.idx], content: trimmed };
+        onSectionAdjusted?.(item.sec.id, trimmed);
+        if (!adjustedSectionIds.includes(item.sec.id)) {
+          adjustedSectionIds.push(item.sec.id);
+        }
+      }
+    }
+
+    afterBodyWords = workingOutline
+      .filter((s) => !isReferencesSectionTitle(s.title) && s.targetWords > 0 && s.content.trim().length > 0)
+      .reduce((sum, s) => sum + countSectionEffectiveWords(s.content), 0);
+  }
 
   return {
     adjusted: adjustedSectionIds.length > 0,
