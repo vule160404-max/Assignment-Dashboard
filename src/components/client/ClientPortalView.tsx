@@ -1155,6 +1155,10 @@ export function ClientPortalView({
                                     : att.mimeType.startsWith('image/') ||
                                       /\.(png|jpe?g|webp|gif)$/i.test(att.name)
                                     ? ' · Khóa tải (xem trước Poster có dấu mờ)'
+                                    : /\.(xlsx?|csv)$/i.test(att.name) ||
+                                      att.mimeType.includes('spreadsheetml') ||
+                                      att.mimeType.includes('ms-excel')
+                                    ? ' · Khóa tải (tệp bảng tính Excel)'
                                     : att.category === 'turnitin'
                                     ? ' · Khóa tải'
                                     : ` · Khóa tải (xem trước ${att.previewMaxPages || 2} trang)`)}

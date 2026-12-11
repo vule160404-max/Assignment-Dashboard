@@ -109,6 +109,14 @@ export function PdfPreviewModal({
     (attachment.mimeType.startsWith('image/') ||
       /\.(png|jpe?g|webp|gif)$/i.test(attachment.name));
 
+  const isSpreadsheet =
+    Boolean(attachment) &&
+    attachment?.sourceType === 'upload' &&
+    (attachment.mimeType.includes('spreadsheetml') ||
+      attachment.mimeType.includes('ms-excel') ||
+      attachment.mimeType === 'text/csv' ||
+      /\.(xlsx?|csv)$/i.test(attachment.name));
+
   useEffect(() => {
     if (!attachment) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -465,6 +473,9 @@ export function PdfPreviewModal({
     if (isImage) {
       headerSubtitle =
         'Bản xem trước Poster / Hình ảnh (có dấu mờ bảo vệ · khóa tải xuống)';
+    } else if (isSpreadsheet) {
+      headerSubtitle =
+        'Tệp bảng tính Excel / CSV (khóa tải xuống cho tới khi thanh toán đủ)';
     } else {
       const clearPages = isDocx
         ? Math.max(3, attachment.previewMaxPages || 3)
@@ -990,9 +1001,32 @@ export function PdfPreviewModal({
                   Tệp tài liệu này đang ở chế độ khóa tải xuống cho tới khi hoàn tất thanh toán.
                 </p>
               ) : (
-                <p className="text-xs text-zinc-600">
-                  Nhấn nút ở góc trên để {attachment.sourceType === 'url' ? 'mở liên kết ngoài' : 'tải tệp xuống'}.
-                </p>
+                <div className="space-y-3">
+                  <p className="text-xs text-zinc-600">
+                    {isSpreadsheet
+                      ? 'Tệp bảng tính Excel/CSV sẵn sàng tải xuống để mở bằng Microsoft Excel hoặc Google Sheets.'
+                      : `Nhấn nút bên dưới để ${attachment.sourceType === 'url' ? 'mở liên kết ngoài' : 'tải tệp xuống'}.`}
+                  </p>
+                  {canDownload && (
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg"
+                    >
+                      {attachment.sourceType === 'url' ? (
+                        <>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Mở link ngoài
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" />
+                          Tải tệp xuống
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

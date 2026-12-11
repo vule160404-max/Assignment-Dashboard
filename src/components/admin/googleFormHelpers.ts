@@ -527,3 +527,296 @@ export function formatAnswerDisplay(
   }
   return String(ans);
 }
+
+const SECTION_HEADER_RE =
+  /^(?:phần|phan|section|chương|chuong|part)\s+[0-9ivxlcdm]+\b/i;
+
+const EXPLICIT_QUESTION_PREFIX_RE =
+  /^(?:câu(?:\s+hỏi)?|cau(?:\s+hoi)?|question|q)\s*\d+\s*[.:)\-–]?\s*/i;
+
+const NUMBERED_QUESTION_PREFIX_RE = /^\d+\s*[.)]\s+/;
+
+const OPTION_BULLET_RE =
+  /^(?:[-*•◦▪]+|\[\s?\]|\(\s?\)|[A-Ha-h][.)])\s+/;
+
+const GRID_ROWS_HEADER_RE =
+  /^(?:các\s+hàng|hàng|rows?)(?:\s*\([^)]*\))?\s*:?\s*$/i;
+
+const GRID_COLS_HEADER_RE =
+  /^(?:các\s+cột|cột|columns?|cols?)(?:\s*\([^)]*\))?\s*:?\s*$/i;
+
+function stripOptionBullet(line: string): string {
+  return line.replace(OPTION_BULLET_RE, '').trim();
+}
+
+function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
+  title: string;
+  type: GoogleFormQuestionType | null;
+  required: boolean;
+} {
+  let title = rawTitleLine.trim();
+  title = title.replace(EXPLICIT_QUESTION_PREFIX_RE, '').trim();
+  title = title.replace(NUMBERED_QUESTION_PREFIX_RE, '').trim();
+
+  let required = true;
+  if (/\((?:không\s+bắt\s+buộc|optional)\)/i.test(title)) {
+    required = false;
+    title = title.replace(/\((?:không\s+bắt\s+buộc|optional)\)\s*/gi, '').trim();
+  }
+
+  let detectedType: GoogleFormQuestionType | null = null;
+  const lower = title.toLowerCase();
+
+  if (
+    lower.includes('lưới hộp kiểm') ||
+    lower.includes('checkbox grid')
+  ) {
+    detectedType = 'checkbox_grid';
+  } else if (
+    lower.includes('lưới trắc nghiệm') ||
+    lower.includes('multiple choice grid')
+  ) {
+    detectedType = 'multiple_choice_grid';
+  } else if (
+    lower.includes('hộp kiểm') ||
+    lower.includes('checkbox') ||
+    lower.includes('chọn nhiều') ||
+    lower.includes('chọn tối đa')
+  ) {
+    detectedType = 'checkboxes';
+  } else if (
+    lower.includes('menu thả xuống') ||
+    lower.includes('dropdown')
+  ) {
+    detectedType = 'dropdown';
+  } else if (
+    lower.includes('thang đo') ||
+    lower.includes('linear scale') ||
+    lower.includes('likert')
+  ) {
+    detectedType = 'linear_scale';
+  } else if (
+    lower.includes('đoạn văn') ||
+    lower.includes('paragraph') ||
+    lower.includes('tự luận')
+  ) {
+    detectedType = 'paragraph';
+  } else if (
+    lower.includes('trả lời ngắn') ||
+    lower.includes('short answer')
+  ) {
+    detectedType = 'short_answer';
+  } else if (/\((?:ngày|date|thời gian)\)/i.test(lower)) {
+    detectedType = 'date';
+  } else if (
+    lower.includes('trắc nghiệm') ||
+    lower.includes('multiple choice') ||
+    lower.includes('1 lựa chọn') ||
+    lower.includes('một lựa chọn')
+  ) {
+    detectedType = 'multiple_choice';
+  }
+
+  // Strip pure type-hint parentheticals at the end while keeping useful instructions like "(Chọn tối đa 3 phương án)"
+  title = title
+    .replace(
+      /\s*\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|đoạn\s+văn|paragraph|trả\s+lời\s+ngắn|short\s+answer|menu\s+thả\s+xuống|dropdown|thang\s+đo(?:\s+tuyến\s+tính)?|ngày(?:\s*\/\s*thời\s+gian)?|chọn\s+loại\s+câu\s+hỏi:[^)]+)\)\s*$/i,
+      ''
+    )
+    .replace(/\s*\(Hộp\s+kiểm\s*[-–]\s*(Chọn\s+[^)]+)\)/i, ' ($1)')
+    .replace(/\s*\(Hộp\s+kiểm\)\s*$/i, '')
+    .trim();
+
+  return { title, type: detectedType, required };
+}
+
+function buildQuestionFromLines(
+  lines: string[],
+  idxSeed: number
+): GoogleFormQuestion | null {
+  if (lines.length === 0) return null;
+  const { title, type: hintedType, required } = detectQuestionTypeAndCleanTitle(
+    lines[0]
+  );
+  if (!title) return null;
+
+  const bodyLines = lines.slice(1);
+  const gridRows: string[] = [];
+  const gridCols: string[] = [];
+  const options: string[] = [];
+  let gridSection: 'none' | 'rows' | 'cols' = 'none';
+
+  for (const rawLine of bodyLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (GRID_ROWS_HEADER_RE.test(line)) {
+      gridSection = 'rows';
+      continue;
+    }
+    if (GRID_COLS_HEADER_RE.test(line)) {
+      gridSection = 'cols';
+      continue;
+    }
+    const cleaned = stripOptionBullet(line);
+    if (!cleaned) continue;
+
+    if (gridSection === 'rows') {
+      gridRows.push(cleaned);
+    } else if (gridSection === 'cols') {
+      gridCols.push(cleaned);
+    } else {
+      options.push(cleaned);
+    }
+  }
+
+  let resolvedType: GoogleFormQuestionType =
+    hintedType ||
+    (gridRows.length > 0 || gridCols.length > 0
+      ? 'multiple_choice_grid'
+      : options.length > 0
+      ? 'multiple_choice'
+      : 'paragraph');
+
+  if (
+    (resolvedType === 'multiple_choice' ||
+      resolvedType === 'checkboxes' ||
+      resolvedType === 'dropdown') &&
+    options.length === 0 &&
+    !hintedType
+  ) {
+    resolvedType = 'short_answer';
+  }
+
+  const isChoice =
+    resolvedType === 'multiple_choice' ||
+    resolvedType === 'checkboxes' ||
+    resolvedType === 'dropdown';
+  const isGrid =
+    resolvedType === 'multiple_choice_grid' ||
+    resolvedType === 'checkbox_grid';
+
+  return {
+    id: `q_paste_${Date.now()}_${idxSeed}`,
+    title,
+    type: resolvedType,
+    required,
+    options: isChoice
+      ? options.length > 0
+        ? options
+        : ['Lựa chọn 1', 'Lựa chọn 2']
+      : [],
+    allowOther: false,
+    scaleMin: resolvedType === 'linear_scale' ? 1 : undefined,
+    scaleMax: resolvedType === 'linear_scale' ? 5 : undefined,
+    scaleMinLabel:
+      resolvedType === 'linear_scale' ? 'Hoàn toàn không đồng ý' : undefined,
+    scaleMaxLabel:
+      resolvedType === 'linear_scale' ? 'Hoàn toàn đồng ý' : undefined,
+    gridRows: isGrid
+      ? gridRows.length > 0
+        ? gridRows
+        : ['Tiêu chí 1', 'Tiêu chí 2']
+      : undefined,
+    gridColumns: isGrid
+      ? gridCols.length > 0
+        ? gridCols
+        : ['Kém', 'Trung bình', 'Khá', 'Tốt', 'Rất tốt']
+      : undefined,
+  };
+}
+
+/**
+ * Parses pasted questionnaire text (e.g. from Word, Docs, ChatGPT) into structured GoogleFormQuestion items.
+ * Supports "Câu X.", "1.", grid rows/cols, type hints, and blank-line-separated blocks.
+ */
+export function parseBulkSurveyTextToQuestions(
+  rawText: string
+): GoogleFormQuestion[] {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const rawLines = normalized.split('\n');
+  const hasExplicitQuestions = rawLines.some((line) => {
+    const t = line.trim();
+    return (
+      EXPLICIT_QUESTION_PREFIX_RE.test(t) ||
+      NUMBERED_QUESTION_PREFIX_RE.test(t)
+    );
+  });
+
+  const blocks: string[][] = [];
+  let currentBlock: string[] = [];
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (!hasExplicitQuestions && currentBlock.length > 0) {
+        blocks.push(currentBlock);
+        currentBlock = [];
+      }
+      continue;
+    }
+
+    if (SECTION_HEADER_RE.test(trimmed) || /^[-_=]{3,}$/.test(trimmed)) {
+      if (currentBlock.length > 0) {
+        blocks.push(currentBlock);
+        currentBlock = [];
+      }
+      continue;
+    }
+
+    const startsNewQuestion =
+      EXPLICIT_QUESTION_PREFIX_RE.test(trimmed) ||
+      NUMBERED_QUESTION_PREFIX_RE.test(trimmed);
+
+    if (hasExplicitQuestions && startsNewQuestion) {
+      if (currentBlock.length > 0) {
+        blocks.push(currentBlock);
+      }
+      currentBlock = [trimmed];
+      continue;
+    }
+
+    currentBlock.push(trimmed);
+  }
+
+  if (currentBlock.length > 0) {
+    blocks.push(currentBlock);
+  }
+
+  const parsed: GoogleFormQuestion[] = [];
+  blocks.forEach((block, idx) => {
+    const q = buildQuestionFromLines(block, idx + 1);
+    if (q) parsed.push(q);
+  });
+  return parsed;
+}
+
+/**
+ * Parses a single pasted question + answers block for the "+ Thêm câu hỏi mới" quick box.
+ */
+export function parseSingleQuestionPaste(rawText: string): {
+  title: string;
+  type: GoogleFormQuestionType;
+  optionsRaw: string;
+  rowsRaw: string;
+  colsRaw: string;
+} | null {
+  const lines = rawText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+
+  const q = buildQuestionFromLines(lines, 1);
+  if (!q) return null;
+
+  return {
+    title: q.title,
+    type: q.type,
+    optionsRaw: q.options.join('\n'),
+    rowsRaw: (q.gridRows || []).join('\n'),
+    colsRaw: (q.gridColumns || []).join('\n'),
+  };
+}

@@ -157,14 +157,14 @@ export function OrderAttachmentsTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-zinc-200">
           <div className="bg-white border border-zinc-200 rounded-xl p-3.5 space-y-2">
             <span className="text-xs font-semibold text-slate-800 block">
-              Cách 1: Tải file từ máy (DOCX, PDF, Ảnh Poster PNG/JPG/WEBP...)
+              Cách 1: Tải file từ máy (DOCX, PDF, Excel XLSX/XLS/CSV, Ảnh Poster...)
             </span>
             <label className="btn-press inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
               {uploadingFile ? 'Đang tải lên...' : 'Chọn tệp để tải lên'}
               <input
                 type="file"
-                accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.webp,.gif"
+                accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp,.gif,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                 disabled={uploadingFile}
                 onChange={onUploadAttachment}
                 className="hidden"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ClipboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   CopyPlus,
   Edit3,
@@ -39,8 +40,10 @@ import {
   GoogleFormQuestion,
   GoogleFormQuestionType,
   GoogleFormResponseRow,
+  parseBulkSurveyTextToQuestions,
   parseGeneratedQuestionsJson,
   parseJsonPayload,
+  parseSingleQuestionPaste,
   QUESTION_TYPE_LABELS,
   RawAiRespondentRow,
 } from './googleFormHelpers';
@@ -226,10 +229,18 @@ export function GoogleFormSimulatorPanel({
   const [newQRowsRaw, setNewQRowsRaw] = useState('Tiêu chí 1\nTiêu chí 2\nTiêu chí 3');
   const [newQColsRaw, setNewQColsRaw] = useState('Kém\nTrung bình\nKhá\nTốt\nRất tốt');
 
+  // Quick Bulk Paste
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkPasteText, setBulkPasteText] = useState('');
+  const bulkParsedQuestions = useMemo(
+    () => parseBulkSurveyTextToQuestions(bulkPasteText),
+    [bulkPasteText]
+  );
+
   // AI Question Generator
   const [showAiBuilder, setShowAiBuilder] = useState(false);
   const [aiBuilderTopic, setAiBuilderTopic] = useState('');
-  const [aiBuilderCount, setAiBuilderCount] = useState(6);
+  const [aiBuilderCount, setAiBuilderCount] = useState(0);
   const [buildingQuestions, setBuildingQuestions] = useState(false);
 
   // AI Interviewee Simulation
@@ -427,6 +438,38 @@ export function GoogleFormSimulatorPanel({
     onToast('Đã thêm câu hỏi vào Google Form.');
   };
 
+  const handleSmartTitlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted || !pasted.includes('\n')) return;
+    const parsed = parseSingleQuestionPaste(pasted);
+    if (!parsed) return;
+    e.preventDefault();
+    setNewQTitle(parsed.title);
+    setNewQType(parsed.type);
+    if (parsed.optionsRaw) setNewQOptionsRaw(parsed.optionsRaw);
+    if (parsed.rowsRaw) setNewQRowsRaw(parsed.rowsRaw);
+    if (parsed.colsRaw) setNewQColsRaw(parsed.colsRaw);
+    onToast('Đã tự tách câu hỏi & các lựa chọn trả lời từ nội dung dán!');
+  };
+
+  const handleApplyBulkPaste = (mode: 'append' | 'replace') => {
+    if (bulkParsedQuestions.length === 0) {
+      onToast('Chưa nhận diện được câu hỏi nào từ văn bản đã dán.');
+      return;
+    }
+    if (mode === 'replace') {
+      setQuestions(bulkParsedQuestions);
+      setResponses([]);
+      setEditingQuestionId(null);
+      onToast(`Đã thay thế bằng ${bulkParsedQuestions.length} câu hỏi từ văn bản dán.`);
+    } else {
+      setQuestions((prev) => [...prev, ...bulkParsedQuestions]);
+      onToast(`Đã thêm ${bulkParsedQuestions.length} câu hỏi vào cuối danh sách.`);
+    }
+    setBulkPasteText('');
+    setShowBulkPaste(false);
+  };
+
   const handleUpdateQuestion = (id: string, patch: Partial<GoogleFormQuestion>) => {
     setQuestions((prev) => prev.map((q) => (q.id === id ? { ...q, ...patch } : q)));
   };
@@ -464,9 +507,9 @@ export function GoogleFormSimulatorPanel({
     if (editingQuestionId === id) setEditingQuestionId(null);
   };
 
-  const handleAiGenerateQuestions = async () => {
+  const handleAiGenerateQuestions = async (mode: 'replace' | 'append' = 'replace') => {
     if (!aiBuilderTopic.trim()) {
-      onToast('Vui lòng nhập chủ đề nghiên cứu để AI tạo bảng hỏi.');
+      onToast('Vui lòng nhập prompt hoặc dán nội dung câu hỏi để AI soạn & sắp xếp.');
       return;
     }
     const profile = await ensureAiConfigured();
@@ -475,13 +518,14 @@ export function GoogleFormSimulatorPanel({
     setBuildingQuestions(true);
     setErrorMsg('');
     try {
-      const systemPrompt = `You are a quantitative & qualitative survey methodologist designing an authentic Google Form questionnaire.
+      const systemPrompt = `You are a quantitative & qualitative survey methodologist designing and structuring an authentic Google Form questionnaire.
 Return ONLY valid RFC-8259 JSON (no markdown fences, no trailing commas):
 {
+  "formTitle": "Short clean survey title",
   "questions": [
     {
       "title": "...",
-      "type": "multiple_choice | checkboxes | dropdown | linear_scale | multiple_choice_grid | short_answer | paragraph",
+      "type": "multiple_choice | checkboxes | dropdown | linear_scale | multiple_choice_grid | checkbox_grid | short_answer | paragraph",
       "required": true,
       "options": ["..."],
       "allowOther": false,
@@ -494,31 +538,51 @@ Return ONLY valid RFC-8259 JSON (no markdown fences, no trailing commas):
     }
   ]
 }
-Mix question types realistically (demographics via multiple_choice/dropdown, multi-select via checkboxes, Likert via linear_scale or multiple_choice_grid, and 1–2 open-ended short_answer/paragraph). Write in the same language as the topic.`;
+Rules:
+- If the user provides raw/messy questions, notes, or partial answers: preserve their core intent, logically reorder them (Demographics -> Habits/Experience -> Core Pricing/Scale -> Influencing Factors -> Open-ended feedback), polish wording, choose the exact Google Form question type, and complete missing answer options/grid rows/columns cleanly.
+- If the user provides a topic or instruction: design a well-structured questionnaire mixing demographics (multiple_choice/dropdown), multi-select (checkboxes), Likert/pricing grids (linear_scale or multiple_choice_grid), and 1 open-ended question (paragraph/short_answer).
+- Write in the same language as the user's prompt.`;
 
-      const userPrompt = `Topic / Research Objective: ${aiBuilderTopic}
+      const countInstruction =
+        aiBuilderCount > 0
+          ? `Target number of questions: ${aiBuilderCount}`
+          : 'Number of questions: auto-determine based on all items in the prompt (or 10–15 well-structured questions if only a topic is given).';
+
+      const userPrompt = `User Prompt / Raw Questions:
+${aiBuilderTopic}
+
 Target Respondent Profile: ${intervieweeProfile}
-Number of questions to generate: ${aiBuilderCount}`;
+${countInstruction}`;
 
       const raw = await callAiChatbot({
         profile,
         systemPrompt,
         userPrompt,
         enableWebSearch: false,
-        maxOutputTokens: 3500,
+        maxOutputTokens: 4500,
         reasoningEffort: 'low',
       });
 
+      const parsedObj = parseJsonPayload(raw) as { formTitle?: string } | null;
       const generated = parseGeneratedQuestionsJson(raw);
       if (generated.length === 0) {
         throw new Error('AI không tạo được danh sách câu hỏi hợp lệ.');
       }
-      setQuestions(generated);
-      setResponses([]);
-      setFormTitle(`Khảo sát: ${aiBuilderTopic.trim().slice(0, 90)}`);
+      if (mode === 'append') {
+        setQuestions((prev) => [...prev, ...generated]);
+        onToast(`AI đã soạn & thêm ${generated.length} câu hỏi vào cuối danh sách!`);
+      } else {
+        setQuestions(generated);
+        setResponses([]);
+        if (parsedObj?.formTitle && typeof parsedObj.formTitle === 'string') {
+          setFormTitle(parsedObj.formTitle.trim().slice(0, 120));
+        } else {
+          setFormTitle(`Khảo sát: ${aiBuilderTopic.trim().split('\n')[0].slice(0, 90)}`);
+        }
+        onToast(`AI đã sắp xếp & soạn xong ${generated.length} câu hỏi chuẩn cấu trúc!`);
+      }
       setShowAiBuilder(false);
       setMainMode('form');
-      onToast(`Đã tạo tự động ${generated.length} câu hỏi chuẩn Google Form!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi AI tạo bộ câu hỏi.';
       setErrorMsg(msg);
@@ -1227,10 +1291,11 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
         {/* AI Question Generator Drawer */}
         {showAiBuilder && (
-          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-900">
-                AI tự động thiết kế bảng hỏi Google Form
+              <span className="text-xs font-bold text-amber-900 inline-flex items-center gap-1.5">
+                <Wand2 className="w-3.5 h-3.5 text-amber-700" />
+                Prompt AI sắp xếp &amp; soạn câu hỏi + đáp án chuẩn cấu trúc
               </span>
               <button
                 type="button"
@@ -1240,40 +1305,56 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            <p className="text-[10.5px] text-amber-900/80 leading-relaxed">
+              Nhập yêu cầu đề tài <strong>hoặc</strong> dán đống câu hỏi/ý thô lộn xộn để AI tự sắp xếp logic theo phần, chọn đúng loại câu hỏi và soạn đủ đáp án.
+            </p>
             <textarea
-              rows={2}
+              rows={4}
               value={aiBuilderTopic}
               onChange={(e) => setAiBuilderTopic(e.target.value)}
-              placeholder="Nhập đề tài nghiên cứu (VD: Các yếu tố ảnh hưởng đến quyết định mua hàng trên TikTok Shop của Gen Z)..."
-              className="w-full px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none"
+              placeholder={'VD 1: Soạn 12 câu hỏi khảo sát nhu cầu Study Cafe cho sinh viên HVNH (đủ nhân khẩu học, thói quen, mức giá, góp ý).\nVD 2: Dán các câu hỏi thô vào đây kèm ghi chú "Sắp xếp lại theo 4 phần và bổ sung đáp án chuẩn Google Form"...'}
+              className="w-full px-2.5 py-2 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-400 resize-y"
             />
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-[11px] text-amber-900 font-semibold flex items-center gap-1.5">
-                <span>Số câu hỏi:</span>
+                <span>Số câu:</span>
                 <select
                   value={aiBuilderCount}
                   onChange={(e) => setAiBuilderCount(Number(e.target.value))}
                   className="px-2 py-1 rounded border border-amber-200 bg-white text-xs"
                 >
-                  <option value={5}>5 câu</option>
+                  <option value={0}>Tự động theo prompt</option>
                   <option value={6}>6 câu</option>
-                  <option value={8}>8 câu</option>
                   <option value={10}>10 câu</option>
+                  <option value={12}>12 câu</option>
+                  <option value={15}>15 câu</option>
+                  <option value={17}>17 câu</option>
+                  <option value={20}>20 câu</option>
                 </select>
               </label>
-              <button
-                type="button"
-                disabled={buildingQuestions}
-                onClick={() => void handleAiGenerateQuestions()}
-                className="btn-press px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {buildingQuestions ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
-                <span>{buildingQuestions ? 'Đang tạo...' : 'Tạo bộ câu hỏi'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={buildingQuestions}
+                  onClick={() => void handleAiGenerateQuestions('append')}
+                  className="btn-press px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  + Thêm vào cuối
+                </button>
+                <button
+                  type="button"
+                  disabled={buildingQuestions}
+                  onClick={() => void handleAiGenerateQuestions('replace')}
+                  className="btn-press px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {buildingQuestions ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>{buildingQuestions ? 'AI đang soạn...' : 'Soạn & Thay thế'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1379,14 +1460,95 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
         {/* Questions List with Full Inline Editor */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-bold text-slate-700">
               Danh sách câu hỏi ({questions.length})
             </span>
-            <span className="text-[10.5px] text-zinc-500">
-              Bấm biểu tượng bút để sửa chi tiết
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowAiBuilder((v) => !v)}
+                className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  showAiBuilder
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <Wand2 className="w-3 h-3" />
+                <span>Prompt AI soạn</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBulkPaste((v) => !v)}
+                className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  showBulkPaste
+                    ? 'bg-purple-600 text-white border-purple-600'
+                    : 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100'
+                }`}
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                <span>Dán nhanh bộ câu hỏi</span>
+              </button>
+              <span className="text-[10.5px] text-zinc-500">
+                Bấm bút để sửa
+              </span>
+            </div>
           </div>
+
+          {showBulkPaste && (
+            <div className="p-3 rounded-xl border border-purple-200 bg-purple-50/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-purple-900">
+                  Dán hàng loạt câu hỏi &amp; đáp án (Word / Docs / ChatGPT)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPaste(false)}
+                  className="text-zinc-400 hover:text-zinc-700 p-0.5"
+                  title="Đóng"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[10.5px] text-zinc-600 leading-relaxed">
+                Dán nguyên văn bộ câu hỏi dạng <code className="bg-white px-1 rounded border border-purple-100">Câu 1. ...</code> kèm các dòng đáp án bên dưới (tự nhận diện Trắc nghiệm, Hộp kiểm, Lưới trắc nghiệm, Đoạn văn, Hàng/Cột).
+              </p>
+              <textarea
+                value={bulkPasteText}
+                onChange={(e) => setBulkPasteText(e.target.value)}
+                rows={7}
+                placeholder={'Ví dụ:\nCâu 1. Giới tính của bạn? (Trắc nghiệm - 1 lựa chọn)\nNam\nNữ\nKhác\n\nCâu 2. Yếu tố bạn quan tâm? (Hộp kiểm - Chọn tối đa 3)\n- Giá cả\n- Chất lượng\n- Vị trí'}
+                className="w-full px-2.5 py-2 text-[11px] bg-white border border-purple-200 rounded-lg focus:outline-none focus:border-purple-400 font-mono leading-relaxed"
+              />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold text-purple-800">
+                  {bulkPasteText.trim()
+                    ? bulkParsedQuestions.length > 0
+                      ? `Đã nhận diện ${bulkParsedQuestions.length} câu hỏi`
+                      : 'Chưa nhận diện được câu hỏi'
+                    : 'Sẵn sàng dán nội dung'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={bulkParsedQuestions.length === 0}
+                    onClick={() => handleApplyBulkPaste('append')}
+                    className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-40"
+                  >
+                    + Thêm vào cuối
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkParsedQuestions.length === 0}
+                    onClick={() => handleApplyBulkPaste('replace')}
+                    className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-40"
+                  >
+                    Thay thế toàn bộ
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
             {questions.map((q, idx) => {
               const isEditing = editingQuestionId === q.id;
@@ -1654,13 +1816,19 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
         {/* Add Question Box */}
         <div className="p-3 rounded-xl border border-zinc-200 bg-zinc-50/70 space-y-2">
-          <div className="text-[11px] font-bold text-slate-700">+ Thêm câu hỏi mới</div>
-          <input
-            type="text"
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-700">+ Thêm từng câu hỏi</span>
+            <span className="text-[10px] text-zinc-500">
+              Mẹo: Dán cả câu hỏi + đáp án vào ô dưới để tự tách
+            </span>
+          </div>
+          <textarea
+            rows={2}
             value={newQTitle}
             onChange={(e) => setNewQTitle(e.target.value)}
-            placeholder="Nhập nội dung câu hỏi..."
-            className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg"
+            onPaste={handleSmartTitlePaste}
+            placeholder="Nhập hoặc dán câu hỏi (có thể dán kèm các dòng đáp án bên dưới)..."
+            className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg resize-y"
           />
           <div className="flex items-center gap-2">
             <select
