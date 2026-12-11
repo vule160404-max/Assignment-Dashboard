@@ -617,8 +617,12 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
     detectedType = 'multiple_choice';
   }
 
-  // Strip pure type-hint parentheticals at the end while keeping useful instructions like "(Chọn tối đa 3 phương án)"
+  // Strip pure type-hint parentheticals at the start (e.g. "(Trắc nghiệm): ...") or end
   title = title
+    .replace(
+      /^\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|hộp\s+kiểm|checkbox(?:es)?|lưới\s+trắc\s+nghiệm|lưới\s+hộp\s+kiểm|đoạn\s+văn|trả\s+lời\s+ngắn|menu\s+thả\s+xuống|thang\s+đo(?:\s+tuyến\s+tính)?)\)\s*:?\s*/i,
+      ''
+    )
     .replace(
       /\s*\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|đoạn\s+văn|paragraph|trả\s+lời\s+ngắn|short\s+answer|menu\s+thả\s+xuống|dropdown|thang\s+đo(?:\s+tuyến\s+tính)?|ngày(?:\s*\/\s*thời\s+gian)?|chọn\s+loại\s+câu\s+hỏi:[^)]+)\)\s*$/i,
       ''

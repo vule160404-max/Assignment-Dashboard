@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import JSZip from 'jszip';
 import {
   BookOpen,
   Check,
+  Download,
   FilePlus2,
   FileText,
   FolderUp,
@@ -138,6 +140,87 @@ export function WriterSkillLibraryModal({
     );
   };
 
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSingleSkill = (skill: SkillDocument) => {
+    const safeName = (skill.fileName || `${skill.id}.md`).replace(/[^a-zA-Z0-9._-]/g, '-');
+    const fileName = safeName.endsWith('.md') || safeName.endsWith('.txt') ? safeName : `${safeName}.md`;
+    const body = `# ${skill.name}\n\n> ${skill.description}\n\n${skill.content.trim()}\n`;
+    triggerBlobDownload(new Blob([body], { type: 'text/markdown;charset=utf-8' }), fileName);
+    onToast(`Đã tải xuống ${fileName}`);
+  };
+
+  const handleDownloadAllSkillsZip = async () => {
+    const zip = new JSZip();
+    const activeSkills = skills.filter((s) => s.enabled);
+    const exportList = skills.length > 0 ? skills : DEFAULT_BUILTIN_SKILLS;
+
+    const masterSkillMd = [
+      '---',
+      'name: assigntrack-academic-writing',
+      'description: Complete academic essay, assignment, and thesis writing skill suite exported from AssignTrack AI Writer Studio (Rubric HD alignment, PEEL/MEAL critical analysis, strict citation integrity, Word TOC hierarchy, and Vietnamese/English academic rigor).',
+      '---',
+      '',
+      '# AssignTrack Academic Essay & Research Writing Skill Suite',
+      '',
+      `Exported: ${new Date().toISOString()}`,
+      `Active Skills Included: ${activeSkills.length}/${exportList.length}`,
+      '',
+      '## Core Execution Rules',
+      '- Strictly follow the assignment brief, marking rubric, and section-level word count targets (+/- 50 words).',
+      '- Write cohesive academic prose (PEEL/MEAL), using Markdown pipe tables whenever frameworks, action plans, KPIs, or matrices are required.',
+      '- Maintain 1-to-1 in-text citation and References consistency; never cite the assignment brief, rubric, or syllabus.',
+      '- Use clean plain-text hierarchical headings (1., 1.1, 1.1.1) without markdown `#` prefixes in final deliverable text.',
+      '',
+      '---',
+      '',
+      ...(activeSkills.length > 0 ? activeSkills : exportList).map(
+        (s, idx) =>
+          `## ${idx + 1}. ${s.name}\n\n*${s.description}*\n\n${s.content.trim()}\n`
+      ),
+    ].join('\n');
+
+    zip.file('SKILL.md', masterSkillMd);
+    zip.file(
+      'README.md',
+      [
+        '# Bộ Skill Viết Luận Học Thuật (AssignTrack)',
+        '',
+        'Gói này bao gồm:',
+        '- `SKILL.md`: File Skill tổng hợp chuẩn Antigravity / Claude / ChatGPT.',
+        '- `skills/*.md`: Từng file Skill riêng lẻ trong thư viện (mặc định + tùy chỉnh).',
+        '',
+        '## Cách sử dụng',
+        '- **Antigravity**: Copy `SKILL.md` vào thư mục `~/.gemini/config/skills/assigntrack-academic-writing/SKILL.md`.',
+        '- **AssignTrack Web**: Dùng nút "Tải lên File Skill" để nạp lại các file trong `skills/`.',
+        '- **ChatGPT / Claude**: Tải file `SKILL.md` vào mục Project Instructions / Custom Instructions.',
+      ].join('\n')
+    );
+
+    const skillsFolder = zip.folder('skills');
+    exportList.forEach((s, idx) => {
+      const safeFile = (s.fileName || `skill-${idx + 1}.md`).replace(/[^a-zA-Z0-9._-]/g, '-');
+      const finalName = safeFile.endsWith('.md') || safeFile.endsWith('.txt') ? safeFile : `${safeFile}.md`;
+      skillsFolder?.file(
+        finalName,
+        `# ${s.name}\n\n> ${s.description}\n> Trạng thái: ${s.enabled ? 'Đang bật' : 'Đang tắt'}\n\n${s.content.trim()}\n`
+      );
+    });
+
+    const blob = await zip.generateAsync({ type: 'blob' });
+    triggerBlobDownload(blob, 'assigntrack-academic-writing-skills.zip');
+    onToast(`Đã tải xuống trọn bộ ${exportList.length} Skill học thuật (.zip)!`);
+  };
+
   const activeCount = skills.filter((s) => s.enabled).length;
 
   return createPortal(
@@ -206,6 +289,15 @@ export function WriterSkillLibraryModal({
             >
               <FilePlus2 className="w-3.5 h-3.5" />
               <span>Viết Skill mới</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadAllSkillsZip()}
+              className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg inline-flex items-center gap-1.5 shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Tải bộ Skill (.zip)</span>
             </button>
           </div>
 
@@ -351,9 +443,20 @@ export function WriterSkillLibraryModal({
                     <label className="text-[11px] font-semibold text-zinc-500 uppercase">
                       Nội dung chỉ dẫn Skill (Sẽ được nạp trực tiếp vào System Prompt của AI)
                     </label>
-                    <span className="text-[11px] font-mono text-zinc-500">
-                      {countWords(selectedSkill.content)} từ
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono text-zinc-500">
+                        {countWords(selectedSkill.content)} từ
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSingleSkill(selectedSkill)}
+                        className="px-2 py-0.5 text-[11px] font-semibold text-[#12489B] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded inline-flex items-center gap-1"
+                        title="Tải riêng file .md của Skill này"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Tải .md</span>
+                      </button>
+                    </div>
                   </div>
                   <textarea
                     value={selectedSkill.content}

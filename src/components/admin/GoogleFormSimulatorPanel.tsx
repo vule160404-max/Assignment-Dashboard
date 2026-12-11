@@ -20,7 +20,6 @@ import {
   Table2,
   Trash2,
   UserCheck,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -41,7 +40,6 @@ import {
   GoogleFormQuestionType,
   GoogleFormResponseRow,
   parseBulkSurveyTextToQuestions,
-  parseGeneratedQuestionsJson,
   parseJsonPayload,
   parseSingleQuestionPaste,
   QUESTION_TYPE_LABELS,
@@ -57,6 +55,32 @@ const DEFAULT_GFORM_DESC =
   'Biểu mẫu thu thập dữ liệu nghiên cứu khoa học (thời gian hoàn thành ~3 phút). Mọi thông tin được bảo mật.';
 const DEFAULT_INTERVIEWEE_PROFILE =
   'Sinh viên đại học năm 2–4 tại Việt Nam (chuyên ngành Kinh tế, Ngôn ngữ Anh, CNTT), thường dùng ChatGPT/Gemini/Grammarly để kiểm tra ngữ pháp và lên dàn ý bài tiểu luận tiếng Anh.';
+
+const EXTERNAL_CHATBOT_SURVEY_PROMPT = `Bạn là chuyên gia thiết kế bảng hỏi khảo sát Google Form. Hãy sắp xếp lại thứ tự logic, trau chuốt câu chữ tự nhiên và chuẩn hóa toàn bộ câu hỏi + đáp án bên dưới theo ĐÚNG cấu trúc văn bản để tôi dán trực tiếp vào công cụ nhập khảo sát.
+
+QUY TẮC BẮT BUỘC:
+1. Chia theo các phần logic (PHẦN 1: THÔNG TIN CHUNG, PHẦN 2: THÓI QUEN / TRẢI NGHIỆM, PHẦN 3: MỨC GIÁ / ĐÁNH GIÁ, PHẦN 4: CÁC YẾU TỐ ẢNH HƯỞNG & GÓP Ý).
+2. Đánh số liên tục: "Câu 1. ...", "Câu 2. ...".
+3. KHÔNG ghi "(Trắc nghiệm):" hay "(Hộp kiểm):" ở ĐẦU câu hỏi. Chỉ đặt nhãn loại câu hỏi ở CUỐI câu trong ngoặc đơn theo đúng 1 trong các mẫu sau:
+   - (Trắc nghiệm - 1 lựa chọn)
+   - (Hộp kiểm - Chọn tối đa 3 phương án)
+   - (Menu thả xuống)
+   - (Thang đo tuyến tính)
+   - (Lưới trắc nghiệm)
+   - (Đoạn văn)
+   - (Trả lời ngắn)
+4. Nếu là câu hỏi không bắt buộc, thêm (Không bắt buộc) ngay sau "Câu X.".
+5. TUYỆT ĐỐI KHÔNG để ghi chú mục đích nghiên cứu của tác giả vào trong nội dung câu hỏi (ví dụ KHÔNG viết "(Dùng để tách 2 phân khúc)" hay "(Chứng minh khả năng tiếp cận...)"). Câu hỏi phải viết trực tiếp, lịch sự với người trả lời khảo sát.
+6. Mỗi phương án trả lời viết trên 1 dòng riêng ngay dưới câu hỏi. KHÔNG đánh số 1, 2, 3 hay A, B, C ở đầu phương án.
+7. Với câu hỏi (Lưới trắc nghiệm), trình bày đúng 2 mục con:
+   Các hàng:
+   [từng hàng trên 1 dòng]
+   Các cột:
+   [từng cột trên 1 dòng]
+8. Chỉ trả về nguyên khối văn bản thuần (Plain Text) đúng định dạng trên để tôi copy-paste 1 lần, không giải thích dài dòng.
+
+NỘI DUNG / ĐỀ TÀI / CÂU HỎI THÔ CỦA TÔI:
+[DÁN ĐỀ TÀI HOẶC CÂU HỎI THÔ CỦA BẠN VÀO ĐÂY]`;
 
 interface PersistedGFormSimulatorState {
   formTitle?: string;
@@ -230,18 +254,13 @@ export function GoogleFormSimulatorPanel({
   const [newQColsRaw, setNewQColsRaw] = useState('Kém\nTrung bình\nKhá\nTốt\nRất tốt');
 
   // Quick Bulk Paste
-  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [showBulkPaste, setShowBulkPaste] = useState(true);
   const [bulkPasteText, setBulkPasteText] = useState('');
+  const [copiedExternalPrompt, setCopiedExternalPrompt] = useState(false);
   const bulkParsedQuestions = useMemo(
     () => parseBulkSurveyTextToQuestions(bulkPasteText),
     [bulkPasteText]
   );
-
-  // AI Question Generator
-  const [showAiBuilder, setShowAiBuilder] = useState(false);
-  const [aiBuilderTopic, setAiBuilderTopic] = useState('');
-  const [aiBuilderCount, setAiBuilderCount] = useState(0);
-  const [buildingQuestions, setBuildingQuestions] = useState(false);
 
   // AI Interviewee Simulation
   const [intervieweeProfile, setIntervieweeProfile] = useState(
@@ -507,88 +526,14 @@ export function GoogleFormSimulatorPanel({
     if (editingQuestionId === id) setEditingQuestionId(null);
   };
 
-  const handleAiGenerateQuestions = async (mode: 'replace' | 'append' = 'replace') => {
-    if (!aiBuilderTopic.trim()) {
-      onToast('Vui lòng nhập prompt hoặc dán nội dung câu hỏi để AI soạn & sắp xếp.');
-      return;
-    }
-    const profile = await ensureAiConfigured();
-    if (!profile) return;
-
-    setBuildingQuestions(true);
-    setErrorMsg('');
+  const handleCopyExternalPrompt = async () => {
     try {
-      const systemPrompt = `You are a quantitative & qualitative survey methodologist designing and structuring an authentic Google Form questionnaire.
-Return ONLY valid RFC-8259 JSON (no markdown fences, no trailing commas):
-{
-  "formTitle": "Short clean survey title",
-  "questions": [
-    {
-      "title": "...",
-      "type": "multiple_choice | checkboxes | dropdown | linear_scale | multiple_choice_grid | checkbox_grid | short_answer | paragraph",
-      "required": true,
-      "options": ["..."],
-      "allowOther": false,
-      "scaleMin": 1,
-      "scaleMax": 5,
-      "scaleMinLabel": "...",
-      "scaleMaxLabel": "...",
-      "gridRows": ["..."],
-      "gridColumns": ["..."]
-    }
-  ]
-}
-Rules:
-- If the user provides raw/messy questions, notes, or partial answers: preserve their core intent, logically reorder them (Demographics -> Habits/Experience -> Core Pricing/Scale -> Influencing Factors -> Open-ended feedback), polish wording, choose the exact Google Form question type, and complete missing answer options/grid rows/columns cleanly.
-- If the user provides a topic or instruction: design a well-structured questionnaire mixing demographics (multiple_choice/dropdown), multi-select (checkboxes), Likert/pricing grids (linear_scale or multiple_choice_grid), and 1 open-ended question (paragraph/short_answer).
-- Write in the same language as the user's prompt.`;
-
-      const countInstruction =
-        aiBuilderCount > 0
-          ? `Target number of questions: ${aiBuilderCount}`
-          : 'Number of questions: auto-determine based on all items in the prompt (or 10–15 well-structured questions if only a topic is given).';
-
-      const userPrompt = `User Prompt / Raw Questions:
-${aiBuilderTopic}
-
-Target Respondent Profile: ${intervieweeProfile}
-${countInstruction}`;
-
-      const raw = await callAiChatbot({
-        profile,
-        systemPrompt,
-        userPrompt,
-        enableWebSearch: false,
-        maxOutputTokens: 4500,
-        reasoningEffort: 'low',
-      });
-
-      const parsedObj = parseJsonPayload(raw) as { formTitle?: string } | null;
-      const generated = parseGeneratedQuestionsJson(raw);
-      if (generated.length === 0) {
-        throw new Error('AI không tạo được danh sách câu hỏi hợp lệ.');
-      }
-      if (mode === 'append') {
-        setQuestions((prev) => [...prev, ...generated]);
-        onToast(`AI đã soạn & thêm ${generated.length} câu hỏi vào cuối danh sách!`);
-      } else {
-        setQuestions(generated);
-        setResponses([]);
-        if (parsedObj?.formTitle && typeof parsedObj.formTitle === 'string') {
-          setFormTitle(parsedObj.formTitle.trim().slice(0, 120));
-        } else {
-          setFormTitle(`Khảo sát: ${aiBuilderTopic.trim().split('\n')[0].slice(0, 90)}`);
-        }
-        onToast(`AI đã sắp xếp & soạn xong ${generated.length} câu hỏi chuẩn cấu trúc!`);
-      }
-      setShowAiBuilder(false);
-      setMainMode('form');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi khi AI tạo bộ câu hỏi.';
-      setErrorMsg(msg);
-      onToast(msg);
-    } finally {
-      setBuildingQuestions(false);
+      await navigator.clipboard.writeText(EXTERNAL_CHATBOT_SURVEY_PROMPT);
+      setCopiedExternalPrompt(true);
+      onToast('Đã copy Prompt chuẩn! Hãy dán vào ChatGPT / Gemini / Claude bên ngoài rồi copy kết quả dán vào ô bên dưới.');
+      window.setTimeout(() => setCopiedExternalPrompt(false), 2500);
+    } catch {
+      onToast('Không thể copy tự động. Vui lòng thử lại.');
     }
   };
 
@@ -1280,84 +1225,14 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             </button>
             <button
               type="button"
-              onClick={() => setShowAiBuilder((v) => !v)}
+              onClick={() => void handleCopyExternalPrompt()}
               className="btn-press inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-50 hover:bg-purple-100 text-[#673AB7] border border-purple-200"
             >
-              <Wand2 className="w-3 h-3" />
-              <span>AI Tạo Bộ Câu Hỏi</span>
+              {copiedExternalPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedExternalPrompt ? 'Đã copy Prompt!' : 'Copy Prompt chuẩn'}</span>
             </button>
           </div>
         </div>
-
-        {/* AI Question Generator Drawer */}
-        {showAiBuilder && (
-          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-900 inline-flex items-center gap-1.5">
-                <Wand2 className="w-3.5 h-3.5 text-amber-700" />
-                Prompt AI sắp xếp &amp; soạn câu hỏi + đáp án chuẩn cấu trúc
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowAiBuilder(false)}
-                className="text-amber-700 hover:text-amber-900"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <p className="text-[10.5px] text-amber-900/80 leading-relaxed">
-              Nhập yêu cầu đề tài <strong>hoặc</strong> dán đống câu hỏi/ý thô lộn xộn để AI tự sắp xếp logic theo phần, chọn đúng loại câu hỏi và soạn đủ đáp án.
-            </p>
-            <textarea
-              rows={4}
-              value={aiBuilderTopic}
-              onChange={(e) => setAiBuilderTopic(e.target.value)}
-              placeholder={'VD 1: Soạn 12 câu hỏi khảo sát nhu cầu Study Cafe cho sinh viên HVNH (đủ nhân khẩu học, thói quen, mức giá, góp ý).\nVD 2: Dán các câu hỏi thô vào đây kèm ghi chú "Sắp xếp lại theo 4 phần và bổ sung đáp án chuẩn Google Form"...'}
-              className="w-full px-2.5 py-2 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-400 resize-y"
-            />
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <label className="text-[11px] text-amber-900 font-semibold flex items-center gap-1.5">
-                <span>Số câu:</span>
-                <select
-                  value={aiBuilderCount}
-                  onChange={(e) => setAiBuilderCount(Number(e.target.value))}
-                  className="px-2 py-1 rounded border border-amber-200 bg-white text-xs"
-                >
-                  <option value={0}>Tự động theo prompt</option>
-                  <option value={6}>6 câu</option>
-                  <option value={10}>10 câu</option>
-                  <option value={12}>12 câu</option>
-                  <option value={15}>15 câu</option>
-                  <option value={17}>17 câu</option>
-                  <option value={20}>20 câu</option>
-                </select>
-              </label>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={buildingQuestions}
-                  onClick={() => void handleAiGenerateQuestions('append')}
-                  className="btn-press px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
-                >
-                  + Thêm vào cuối
-                </button>
-                <button
-                  type="button"
-                  disabled={buildingQuestions}
-                  onClick={() => void handleAiGenerateQuestions('replace')}
-                  className="btn-press px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {buildingQuestions ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>{buildingQuestions ? 'AI đang soạn...' : 'Soạn & Thay thế'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Form Title, Desc, Theme & Collect Email */}
         <div className="space-y-2">
@@ -1467,15 +1342,12 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => setShowAiBuilder((v) => !v)}
-                className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
-                  showAiBuilder
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                }`}
+                onClick={() => void handleCopyExternalPrompt()}
+                className="btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 transition-colors"
+                title="Copy prompt mẫu để dán sang ChatGPT / Gemini / Claude bên ngoài sắp xếp câu hỏi"
               >
-                <Wand2 className="w-3 h-3" />
-                <span>Prompt AI soạn</span>
+                {copiedExternalPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedExternalPrompt ? 'Đã copy Prompt' : 'Copy Prompt'}</span>
               </button>
               <button
                 type="button"
