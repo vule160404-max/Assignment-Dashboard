@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  UserCredential,
+  getAuth,
+  signInWithPopup,
+  signInWithRedirect,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -104,6 +110,27 @@ export async function testConnection(): Promise<boolean> {
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
+export async function signInWithGoogleWithFallback(): Promise<UserCredential | null> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
 export function mapFirebaseAuthError(error: unknown): {
   message: string;
   isProviderDisabled: boolean;
@@ -116,8 +143,33 @@ export function mapFirebaseAuthError(error: unknown): {
   if (code === 'auth/operation-not-allowed') {
     return {
       message:
-        'Phương thức xác thực Email/Mật khẩu hiện chưa được bật trên dự án Firebase. Vui lòng mở Firebase Console → Authentication → Sign-in method → bật "Email/Password" rồi thử lại.',
+        'Phương thức đăng nhập này (Google hoặc Email/Mật khẩu) chưa được bật trên Firebase Console → Authentication → Sign-in method.',
       isProviderDisabled: true,
+    };
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'domain hiện tại';
+    return {
+      message: `Tên miền "${host}" chưa được cấp phép trong Firebase Console → Authentication → Settings → Authorized domains.`,
+      isProviderDisabled: true,
+    };
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      message: 'Cửa sổ đăng nhập Google đã đóng trước khi hoàn tất. Vui lòng thử lại.',
+      isProviderDisabled: false,
+    };
+  }
+  if (code === 'auth/popup-blocked') {
+    return {
+      message: 'Trình duyệt đã chặn cửa sổ bật lên. Vui lòng cho phép popup hoặc thử lại.',
+      isProviderDisabled: false,
+    };
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return {
+      message: 'Email này đã đăng ký bằng mật khẩu trước đó. Vui lòng đăng nhập bằng Email & Mật khẩu.',
+      isProviderDisabled: false,
     };
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {

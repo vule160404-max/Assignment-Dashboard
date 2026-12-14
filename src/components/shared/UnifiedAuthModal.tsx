@@ -1,12 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  GoogleAuthProvider,
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -20,7 +18,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { auth, mapFirebaseAuthError } from '../../lib/firebase';
+import { auth, mapFirebaseAuthError, signInWithGoogleWithFallback } from '../../lib/firebase';
 import { ensureClientOrTeamProfile } from '../../services/teamService';
 import { UserProfile } from '../../types/domain';
 import { BrandLogo } from './BrandLogo';
@@ -91,9 +89,8 @@ export function UnifiedAuthModal({
     setErrorMsg('');
     setBusy(true);
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const cred = await signInWithPopup(auth, provider);
+      const cred = await signInWithGoogleWithFallback();
+      if (!cred) return; // Redirecting via Google OAuth
       const profile = await ensureClientOrTeamProfile(cred.user);
       onToast('Đăng nhập Google thành công.');
       onSuccess(profile);

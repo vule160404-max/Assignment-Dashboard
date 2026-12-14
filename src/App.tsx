@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, User } from 'firebase/auth';
 import { CheckCircle2, X } from 'lucide-react';
 import type { ClientPortalTab } from './components/client/ClientPortalView';
 import { QuickOrderModal } from './components/client/QuickOrderModal';
@@ -120,6 +120,14 @@ export default function App() {
 
   useEffect(() => {
     testConnection();
+    void getRedirectResult(auth)
+      .then(async (res) => {
+        if (res?.user) {
+          const prof = await ensureOwnerOrReadProfile(res.user);
+          if (prof) setUserProfile(prof);
+        }
+      })
+      .catch(() => undefined);
     const unsub = onAuthStateChanged(auth, (u) => {
       if (!u) {
         clearAllSensitiveBrowserStorage();
