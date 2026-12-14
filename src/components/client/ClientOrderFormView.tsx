@@ -289,7 +289,7 @@ export function ClientOrderFormView({
               Đã tiếp nhận yêu cầu đặt bài!
             </h2>
             <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">
-              Thông tin của bạn đã được chuyển ngay tới đội ngũ AssignTrack. Chúng tôi sẽ liên hệ qua{' '}
+              Thông tin của bạn đã được chuyển ngay tới đội ngũ AssignMart. Chúng tôi sẽ liên hệ qua{' '}
               <strong className="text-slate-900">{submittedInquiry.contactInfo}</strong> trong vòng 15 phút để báo giá &amp; cấp <strong>Mã đơn (Passcode)</strong> theo dõi tiến độ.
             </p>
           </div>

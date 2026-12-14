@@ -2533,7 +2533,7 @@ export function AiWriterStudioView({
               ...authHeaders,
             },
             body: JSON.stringify({
-              title: 'AssignTrack AI Writer · Đã viết xong bài tự động!',
+              title: 'AssignMart AI Writer · Đã viết xong bài tự động!',
               lines: [
                 finishedSnap.linkedOrderCode
                   ? `Mã đơn: #${finishedSnap.linkedOrderCode}`

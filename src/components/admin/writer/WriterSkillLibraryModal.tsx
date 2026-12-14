@@ -167,10 +167,10 @@ export function WriterSkillLibraryModal({
     const masterSkillMd = [
       '---',
       'name: assigntrack-academic-writing',
-      'description: Complete academic essay, assignment, and thesis writing skill suite exported from AssignTrack AI Writer Studio (Rubric HD alignment, PEEL/MEAL critical analysis, strict citation integrity, Word TOC hierarchy, and Vietnamese/English academic rigor).',
+      'description: Complete academic essay, assignment, and thesis writing skill suite exported from AssignMart AI Writer Studio (Rubric HD alignment, PEEL/MEAL critical analysis, strict citation integrity, Word TOC hierarchy, and Vietnamese/English academic rigor).',
       '---',
       '',
-      '# AssignTrack Academic Essay & Research Writing Skill Suite',
+      '# AssignMart Academic Essay & Research Writing Skill Suite',
       '',
       `Exported: ${new Date().toISOString()}`,
       `Active Skills Included: ${activeSkills.length}/${exportList.length}`,
@@ -193,7 +193,7 @@ export function WriterSkillLibraryModal({
     zip.file(
       'README.md',
       [
-        '# Bộ Skill Viết Luận Học Thuật (AssignTrack)',
+        '# Bộ Skill Viết Luận Học Thuật (AssignMart)',
         '',
         'Gói này bao gồm:',
         '- `SKILL.md`: File Skill tổng hợp chuẩn Antigravity / Claude / ChatGPT.',
@@ -201,7 +201,7 @@ export function WriterSkillLibraryModal({
         '',
         '## Cách sử dụng',
         '- **Antigravity**: Copy `SKILL.md` vào thư mục `~/.gemini/config/skills/assigntrack-academic-writing/SKILL.md`.',
-        '- **AssignTrack Web**: Dùng nút "Tải lên File Skill" để nạp lại các file trong `skills/`.',
+        '- **AssignMart Web**: Dùng nút "Tải lên File Skill" để nạp lại các file trong `skills/`.',
         '- **ChatGPT / Claude**: Tải file `SKILL.md` vào mục Project Instructions / Custom Instructions.',
       ].join('\n')
     );

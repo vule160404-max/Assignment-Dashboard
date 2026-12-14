@@ -5,7 +5,7 @@ import {
   type SampleTocItem,
 } from '../services/sampleLibraryService';
 
-export const SITE_ORIGIN = 'https://assigntrack.site';
+export const SITE_ORIGIN = 'https://assignmart.forum';
 
 export interface OrderPrefillData {
   serviceType?: string;
@@ -207,9 +207,9 @@ export function buildSampleSeoTitle(item: SampleCatalogItem): string {
       .replace(/\s*[\u2013\u2014-]\s*[\u2013\u2014-]\s*/g, ' · ')
       .replace(/[\u2013\u2014]/g, ' · ')
       .trim();
-    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
+    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignMart`;
   }
-  return `${item.title} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
+  return `${item.title} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignMart`;
 }
 
 export function buildSampleSeoDescription(item: SampleCatalogItem): string {
@@ -278,8 +278,8 @@ export function buildCourseSeoFaqs(item: SampleCatalogItem): CourseFaqItem[] {
       answer: `Tuyệt đối không nên. Toàn bộ bài mẫu tham khảo trên mạng và kho dữ liệu các khóa trước đều đã được hệ thống Turnitin quét lập chỉ mục. Việc sao chép hoặc đảo từ thủ công sẽ bị đánh dấu đạo văn (Similarity cao hoặc cờ giải trình học thuật). Bạn chỉ nên tham khảo bố cục triển khai và đặt viết bài mới độc bản 100% theo đúng đề kỳ học hiện tại.`,
     },
     {
-      question: `AssignTrack hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
-      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
+      question: `AssignMart hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
+      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignMart nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
     },
   ];
 }

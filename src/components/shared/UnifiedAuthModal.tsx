@@ -186,7 +186,7 @@ export function UnifiedAuthModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Đăng nhập tài khoản AssignTrack"
+      aria-label="Đăng nhập tài khoản AssignMart"
       className="modal-backdrop fixed inset-0 z-[115] bg-[#071636]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -215,7 +215,7 @@ export function UnifiedAuthModal({
               <span>CỔNG ĐĂNG NHẬP HỢP NHẤT · KHÁCH HÀNG &amp; ĐỘI NGŨ</span>
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              {tab === 'login' ? 'Đăng nhập AssignTrack' : 'Tạo tài khoản Khách hàng'}
+              {tab === 'login' ? 'Đăng nhập AssignMart' : 'Tạo tài khoản Khách hàng'}
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
               {noticeText ||

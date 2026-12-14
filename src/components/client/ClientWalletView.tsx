@@ -86,7 +86,7 @@ export function ClientWalletView({
           <Wallet className="w-6 h-6" />
         </div>
         <div className="space-y-1.5">
-          <h2 className="text-lg font-bold text-slate-900">Ví dịch vụ AssignTrack</h2>
+          <h2 className="text-lg font-bold text-slate-900">Ví dịch vụ AssignMart</h2>
           <p className="text-xs text-zinc-600 leading-relaxed max-w-md mx-auto">
             Đăng nhập tài khoản để xem số dư ví, nạp tiền VietQR tự động 24/7 và sử dụng{' '}
             <strong className="text-slate-900">
@@ -212,7 +212,7 @@ export function ClientWalletView({
                   <div className="p-2 bg-white border border-zinc-200 rounded-2xl shadow-2xs">
                     <img
                       src={qrUrl}
-                      alt="Mã VietQR nạp ví AssignTrack"
+                      alt="Mã VietQR nạp ví AssignMart"
                       className="w-44 h-44 object-contain rounded-lg"
                     />
                   </div>

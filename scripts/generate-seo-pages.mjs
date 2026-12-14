@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const SITE_ORIGIN = 'https://assigntrack.site';
+const SITE_ORIGIN = 'https://assignmart.forum';
 const DIST_DIR = path.resolve('dist');
 const SAMPLES_PUBLIC_DIR = path.resolve('public/samples');
 
@@ -112,9 +112,9 @@ function buildSampleSeoTitle(item) {
       .replace(/^[\s\u2013\u2014·-]+|[\s\u2013\u2014·-]+$/g, '')
       .replace(/\s*[\u2013\u2014·-]\s*[\u2013\u2014·-]\s*/g, ' · ')
       .trim();
-    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignTrack`;
+    return `${item.courseCode}${cleanName ? ` ${cleanName}` : ''} · Bài Mẫu ${grade} ${shortSchool} & Phân Tích Rubric | AssignMart`;
   }
-  return `${cleanSeoText(item.title)} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignTrack`;
+  return `${cleanSeoText(item.title)} · Bài Mẫu ${grade} ${shortSchool} & Hướng Dẫn Rubric | AssignMart`;
 }
 
 function buildSampleSeoDescription(item) {
@@ -145,8 +145,8 @@ function buildCourseFaqs(item) {
       answer: `Tuyệt đối không nên. Toàn bộ bài mẫu tham khảo trên mạng và kho dữ liệu các khóa trước đều đã được hệ thống Turnitin quét lập chỉ mục. Việc sao chép hoặc đảo từ thủ công sẽ bị đánh dấu đạo văn (Similarity cao hoặc cờ giải trình học thuật). Bạn chỉ nên tham khảo bố cục triển khai và đặt viết bài mới độc bản 100% theo đúng đề kỳ học hiện tại.`,
     },
     {
-      question: `AssignTrack hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
-      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignTrack nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
+      question: `AssignMart hỗ trợ làm bài mới môn ${item.courseCode || item.major} trong bao lâu?`,
+      answer: `Đội ngũ Writer chuyên ngành ${item.major} tại AssignMart nhận triển khai bài viết mới 100% cho sinh viên ${shortSchool} theo tiến độ tiêu chuẩn 3-7 ngày hoặc hỗ trợ ca gấp 12h-24h đêm khuya, bàn giao kèm báo cáo kiểm tra Turnitin & AI 0% và cho phép xem trước bài trên Portal trước khi tất toán.`,
     },
   ];
 }
@@ -231,7 +231,7 @@ async function main() {
     '@graph': [
       {
         '@type': 'EducationalOrganization',
-        name: 'AssignTrack Academic Support',
+        name: 'AssignMart Academic Support',
         url: `${SITE_ORIGIN}/`,
         logo: `${SITE_ORIGIN}/assets/assigntrack-og.png`,
         description:
@@ -239,7 +239,7 @@ async function main() {
       },
       {
         '@type': 'WebSite',
-        name: 'AssignTrack',
+        name: 'AssignMart',
         url: `${SITE_ORIGIN}/`,
       },
     ],
@@ -247,7 +247,7 @@ async function main() {
 
   const homeSemanticHtml = `
     <main style="max-width:1120px;margin:0 auto;padding:32px 16px;font-family:sans-serif">
-      <h1>AssignTrack · Hỗ trợ Assignment, Essay &amp; Luận văn Đại học Quốc tế chuẩn High Distinction</h1>
+      <h1>AssignMart · Hỗ trợ Assignment, Essay &amp; Luận văn Đại học Quốc tế chuẩn High Distinction</h1>
       <p>Viết bài đúng chuyên ngành, bám sát Marking Rubric từng môn học tại RMIT, Swinburne, Melbourne, Deakin, Coventry, Northampton và các đại học Anh, Úc, Mỹ, Canada.</p>
       <nav aria-label="Danh mục học thuật">
         <a href="/samples">Kho ${uniqueItems.length} Bài Mẫu &amp; Phân Tích Mã Môn Học Quốc Tế</a>
@@ -265,7 +265,7 @@ async function main() {
 
   const enhancedHomeHtml = injectSeoIntoShell(shellHtml, {
     title:
-      'AssignTrack · Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction',
+      'AssignMart · Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction',
     description:
       'Viết bài Assignment, Essay, Report & Luận văn đúng chuyên ngành, bám sát Rubric RMIT, Swinburne, Melbourne, UK/Úc/Mỹ. Cam kết 100% nguồn trích dẫn thật, tặng báo cáo Turnitin & AI 0%.',
     canonicalUrl: `${SITE_ORIGIN}/`,
@@ -279,7 +279,7 @@ async function main() {
   const samplesHubUrl = `${SITE_ORIGIN}/samples`;
   const samplesHubHtml = injectSeoIntoShell(shellHtml, {
     title:
-      `Kho ${uniqueItems.length} Bài Mẫu Assignment Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignTrack`,
+      `Kho ${uniqueItems.length} Bài Mẫu Assignment Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignMart`,
     description:
       `Tra cứu ${uniqueItems.length} bài mẫu Assignment, Report, Essay chuẩn High Distinction theo đúng mã môn học của ${schools.length} trường Đại học Quốc tế (RMIT, Swinburne, Deakin, Melbourne, Coventry...). Bóc tách Rubric & hỗ trợ viết bài mới độc bản 24/7.`,
     canonicalUrl: samplesHubUrl,
@@ -287,7 +287,7 @@ async function main() {
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'CollectionPage',
-      name: 'Thư viện Bài mẫu & Mã môn học Đại học Quốc tế AssignTrack',
+      name: 'Thư viện Bài mẫu & Mã môn học Đại học Quốc tế AssignMart',
       url: samplesHubUrl,
       numberOfItems: uniqueItems.length,
     },
@@ -332,7 +332,7 @@ async function main() {
   const clientStaticRoutes = [
     {
       slug: 'dat-bai',
-      title: 'Đặt bài & Nhận báo giá trong 15 phút | AssignTrack',
+      title: 'Đặt bài & Nhận báo giá trong 15 phút | AssignMart',
       description:
         'Gửi đề bài Assignment, Essay, Luận văn & Rubric để được đội ngũ Thạc sĩ chuyên ngành hỗ trợ chuẩn High Distinction.',
       ogType: 'website',
@@ -346,12 +346,12 @@ async function main() {
     },
     {
       slug: 'tra-cuu',
-      title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignTrack',
+      title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignMart',
       description:
         'Theo dõi trực tuyến 6 mốc tiến độ bài làm, xem bản nháp, tải báo cáo Turnitin và thanh toán minh bạch.',
       ogType: 'website',
       h1: 'Tra cứu tiến độ đơn hàng trực tuyến bằng Mã Passcode',
-      lead: 'Nhập mã đơn bảo mật do AssignTrack cung cấp để theo dõi 6 mốc triển khai, xem trước bản nháp ngay trên trình duyệt, gửi góp ý giảng viên và tải file hoàn chỉnh.',
+      lead: 'Nhập mã đơn bảo mật do AssignMart cung cấp để theo dõi 6 mốc triển khai, xem trước bản nháp ngay trên trình duyệt, gửi góp ý giảng viên và tải file hoàn chỉnh.',
       links: [
         { href: '/dat-bai', label: 'Đặt bài mới & Nhận báo giá 15 phút' },
         { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI miễn phí' },
@@ -360,7 +360,7 @@ async function main() {
     },
     {
       slug: 'check-ai',
-      title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignTrack',
+      title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignMart',
       description:
         'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin miễn phí kiểm tra nhanh · không lưu bài viết lên kho trường.',
       ogType: 'website',
@@ -389,13 +389,13 @@ async function main() {
         url: canonicalUrl,
         isPartOf: {
           '@type': 'WebSite',
-          name: 'AssignTrack',
+          name: 'AssignMart',
           url: `${SITE_ORIGIN}/`,
         },
       },
       rootInnerHtml: `
         <main style="max-width:960px;margin:0 auto;padding:32px 16px;font-family:sans-serif">
-          <nav><a href="/">Trang chủ AssignTrack</a> / <span>${route.h1}</span></nav>
+          <nav><a href="/">Trang chủ AssignMart</a> / <span>${route.h1}</span></nav>
           <h1>${route.h1}</h1>
           <p>${route.lead}</p>
           <ul>
@@ -428,7 +428,7 @@ async function main() {
       changefreq: 'weekly',
     });
 
-    const uniTitle = `Bài Mẫu Assignment ${uni.name} (${shortUni}) · ${uniItems.length} Mã Môn Chuẩn HD | AssignTrack`;
+    const uniTitle = `Bài Mẫu Assignment ${uni.name} (${shortUni}) · ${uniItems.length} Mã Môn Chuẩn HD | AssignMart`;
     const uniDesc = `Tổng hợp ${uniItems.length} bài mẫu Assignment, Essay, Report đạt HD/DI tại ${uni.name}${
       uniCodes.length > 0 ? ` (gồm mã môn ${uniCodes.join(', ')})` : ''
     }. Xem phân tích Rubric và đặt bài viết mới độc bản 0% Turnitin & AI.`;
@@ -525,7 +525,7 @@ async function main() {
         {
           '@type': 'BreadcrumbList',
           itemListElement: [
-            { '@type': 'ListItem', position: 1, name: 'Trang chủ AssignTrack', item: `${SITE_ORIGIN}/` },
+            { '@type': 'ListItem', position: 1, name: 'Trang chủ AssignMart', item: `${SITE_ORIGIN}/` },
             { '@type': 'ListItem', position: 2, name: 'Thư viện Bài mẫu', item: `${SITE_ORIGIN}/samples` },
             { '@type': 'ListItem', position: 3, name: item.school, item: schoolHubUrl },
             {
@@ -554,7 +554,7 @@ async function main() {
           },
           publisher: {
             '@type': 'Organization',
-            name: 'AssignTrack Academic Support',
+            name: 'AssignMart Academic Support',
             url: `${SITE_ORIGIN}/`,
           },
         },
@@ -614,7 +614,7 @@ async function main() {
 
           <section class="seo-paywall-locked">
             <h2>Nhận bài viết mới độc bản 100% cho kỳ học hiện tại của môn ${escapeHtml(codeLabel)}</h2>
-            <p>65% nội dung phân tích chuyên sâu, bảng kết quả và danh mục References đang được khóa bảo vệ. Không sao chép trực tiếp bài mẫu công khai để tránh trùng lặp Turnitin · đặt viết bài mới độc bản bám sát Rubric kỳ hiện tại tại AssignTrack (0% Turnitin &amp; AI).</p>
+            <p>65% nội dung phân tích chuyên sâu, bảng kết quả và danh mục References đang được khóa bảo vệ. Không sao chép trực tiếp bài mẫu công khai để tránh trùng lặp Turnitin · đặt viết bài mới độc bản bám sát Rubric kỳ hiện tại tại AssignMart (0% Turnitin &amp; AI).</p>
           </section>
 
           <section>

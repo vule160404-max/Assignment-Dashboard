@@ -84,12 +84,12 @@ export function BankSettingsView({
     '\\$&'
   );
 
-  const generatedAppsScriptCode = `// Google Apps Script: Đọc Email biến động số dư Gmail & bắn thẳng về AssignTrack
+  const generatedAppsScriptCode = `// Google Apps Script: Đọc Email biến động số dư Gmail & bắn thẳng về AssignMart
 // Cách cài (chỉ làm 1 lần): script.google.com -> Dự án mới -> Dán code -> Lưu -> Chạy setupTrigger()
 
 const WEBHOOK_URL = '${webhookUrl}';
 const SECRET_KEY = '${escapedSecretKey}';
-const PROCESSED_LABEL = 'AssignTrack_Paid';
+const PROCESSED_LABEL = 'AssignMart_Paid';
 const PROCESSED_IDS_PROP = 'ASSIGNTRACK_PROCESSED_MSG_IDS';
 const MAX_TRACKED_MSG_IDS = 200;
 

@@ -51,7 +51,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Chính sách và điều khoản AssignTrack"
+      aria-label="Chính sách và điều khoản AssignMart"
       className="modal-backdrop fixed inset-0 z-[110] bg-[#071636]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -67,7 +67,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
             </span>
             <div className="min-w-0">
               <div className="text-[10.5px] uppercase tracking-wider text-sky-200/80 font-semibold">
-                AssignTrack · Cam kết minh bạch &amp; Pháp lý
+                AssignMart · Cam kết minh bạch &amp; Pháp lý
               </div>
               <h2 className="text-base font-bold truncate">
                 {TABS.find((t) => t.key === activeTab)?.label}
@@ -112,7 +112,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
           {activeTab === 'refund' && (
             <>
               <div className="rounded-2xl bg-blue-50/70 border border-blue-200/80 p-4 text-xs text-[#0B2559]">
-                <strong>Nguyên tắc cốt lõi:</strong> AssignTrack đặt quyền lợi học thuật của sinh viên lên hàng đầu. Mọi yêu cầu chỉnh sửa và hoàn tiền đều được xử lý minh bạch, có căn cứ rõ ràng theo đúng gói dịch vụ đã thỏa thuận.
+                <strong>Nguyên tắc cốt lõi:</strong> AssignMart đặt quyền lợi học thuật của sinh viên lên hàng đầu. Mọi yêu cầu chỉnh sửa và hoàn tiền đều được xử lý minh bạch, có căn cứ rõ ràng theo đúng gói dịch vụ đã thỏa thuận.
               </div>
 
               <section className="space-y-2">
@@ -135,7 +135,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Không thể triển khai đơn hàng:</strong> AssignTrack không bố trí được chuyên gia đúng chuyên ngành sau khi khách hàng đã đặt cọc.
+                    <strong>Không thể triển khai đơn hàng:</strong> AssignMart không bố trí được chuyên gia đúng chuyên ngành sau khi khách hàng đã đặt cọc.
                   </li>
                   <li>
                     <strong>Trễ hạn nghiêm trọng do lỗi hệ thống/chuyên gia:</strong> Bài bàn giao chậm hơn hạn nộp chính thức khiến khách hàng không thể nộp bài (trừ trường hợp khách hàng gửi thiếu đề bài hoặc phản hồi chậm).
@@ -158,7 +158,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                     Áp dụng cho các đơn hàng đăng ký gói có cam kết mức điểm (<em>Standard 65% - 74%</em>, <em>Premium 75% - 84%</em>, <em>Ultra Premium 85%+</em>).
                   </li>
                   <li>
-                    Nếu điểm số thực tế thấp hơn mức cam kết của gói đã chọn (và bài nộp không bị khách hàng tự ý sửa sai lệch nội dung), AssignTrack sẽ hoàn trả từ <strong>30% đến 100%</strong> giá trị đơn hàng tương ứng với mức chênh lệch bậc điểm theo thỏa thuận đơn hàng.
+                    Nếu điểm số thực tế thấp hơn mức cam kết của gói đã chọn (và bài nộp không bị khách hàng tự ý sửa sai lệch nội dung), AssignMart sẽ hoàn trả từ <strong>30% đến 100%</strong> giá trị đơn hàng tương ứng với mức chênh lệch bậc điểm theo thỏa thuận đơn hàng.
                   </li>
                   <li>
                     Khách hàng vui lòng cung cấp <strong>bảng điểm chính thức và nhận xét chi tiết của giảng viên (Feedback/Rubric)</strong> trong vòng 07 ngày kể từ khi trường công bố kết quả để bộ phận QA thẩm định công bằng.
@@ -178,7 +178,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                     Khách hàng tự ý chỉnh sửa, chèn thêm đoạn văn từ AI/nguồn ngoài làm sai lệch cấu trúc hoặc tăng tỷ lệ đạo văn/AI.
                   </li>
                   <li>
-                    Khách hàng đơn phương hủy đơn khi bài làm đã hoàn thiện trên 50% tiến độ mà không xuất phát từ lỗi của AssignTrack (trường hợp hủy trước khi đạt 50%, mức hoàn sẽ tính theo khối lượng thực tế chưa thực hiện).
+                    Khách hàng đơn phương hủy đơn khi bài làm đã hoàn thiện trên 50% tiến độ mà không xuất phát từ lỗi của AssignMart (trường hợp hủy trước khi đạt 50%, mức hoàn sẽ tính theo khối lượng thực tế chưa thực hiện).
                   </li>
                 </ul>
               </section>
@@ -188,7 +188,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                   5. Quy trình &amp; Thời gian Hoàn tiền
                 </h3>
                 <p>
-                  Gửi yêu cầu kèm <strong>Mã đơn hàng</strong> và chứng từ liên quan qua Zalo <strong>0916.045.202</strong> hoặc Facebook Messenger chính thức. AssignTrack xác minh trong <strong>24-48 giờ làm việc</strong> và thực hiện chuyển khoản hoàn tiền trong vòng <strong>1-3 ngày làm việc</strong> sau khi thống nhất phương án.
+                  Gửi yêu cầu kèm <strong>Mã đơn hàng</strong> và chứng từ liên quan qua Zalo <strong>0916.045.202</strong> hoặc Facebook Messenger chính thức. AssignMart xác minh trong <strong>24-48 giờ làm việc</strong> và thực hiện chuyển khoản hoàn tiền trong vòng <strong>1-3 ngày làm việc</strong> sau khi thống nhất phương án.
                 </p>
               </section>
             </>
@@ -197,7 +197,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
           {activeTab === 'privacy' && (
             <>
               <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-4 text-xs text-emerald-900">
-                <strong>Cam kết Ẩn danh &amp; Không chia sẻ bên thứ ba:</strong> Bảo mật danh tính sinh viên là ưu tiên số 1 tại AssignTrack. Mọi thông tin liên hệ và tệp đề bài của bạn đều được mã hóa và lưu trữ nội bộ nghiêm ngặt.
+                <strong>Cam kết Ẩn danh &amp; Không chia sẻ bên thứ ba:</strong> Bảo mật danh tính sinh viên là ưu tiên số 1 tại AssignMart. Mọi thông tin liên hệ và tệp đề bài của bạn đều được mã hóa và lưu trữ nội bộ nghiêm ngặt.
               </div>
 
               <section className="space-y-2">
@@ -226,7 +226,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                     Hệ thống chặn hoàn toàn việc liệt kê danh sách đơn hàng từ bên ngoài; chỉ người nắm giữ chính xác mã đơn mới xem được tiến độ của đơn hàng đó.
                   </li>
                   <li>
-                    Tệp đề bài, Rubric và bài hoàn chỉnh được lưu trữ bảo mật trên hạ tầng đám mây Cloudflare R2. AssignTrack cam kết <strong>không công khai, không bán lại và không tái sử dụng</strong> bài viết của bạn dưới bất kỳ hình thức nào.
+                    Tệp đề bài, Rubric và bài hoàn chỉnh được lưu trữ bảo mật trên hạ tầng đám mây Cloudflare R2. AssignMart cam kết <strong>không công khai, không bán lại và không tái sử dụng</strong> bài viết của bạn dưới bất kỳ hình thức nào.
                   </li>
                 </ul>
               </section>
@@ -240,7 +240,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                     Quá trình kiểm tra đạo văn và dấu vết AI luôn sử dụng chế độ không lưu trữ vào kho dữ liệu công khai, đảm bảo bài của bạn không bị tự trùng lặp khi nộp lên hệ thống trường.
                   </li>
                   <li>
-                    Giao dịch chuyển khoản VietQR / ngân hàng chỉ phục vụ đối soát thanh toán đơn hàng; AssignTrack không thu thập hay lưu trữ mật khẩu ngân hàng hoặc thông tin thẻ của khách hàng.
+                    Giao dịch chuyển khoản VietQR / ngân hàng chỉ phục vụ đối soát thanh toán đơn hàng; AssignMart không thu thập hay lưu trữ mật khẩu ngân hàng hoặc thông tin thẻ của khách hàng.
                   </li>
                 </ul>
               </section>
@@ -251,10 +251,10 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Sau khi hoàn tất môn học, khách hàng có toàn quyền yêu cầu AssignTrack xóa vĩnh viễn tệp đề bài, bản thảo và lịch sử liên hệ khỏi hệ thống.
+                    Sau khi hoàn tất môn học, khách hàng có toàn quyền yêu cầu AssignMart xóa vĩnh viễn tệp đề bài, bản thảo và lịch sử liên hệ khỏi hệ thống.
                   </li>
                   <li>
-                    AssignTrack chỉ tiết lộ thông tin trong trường hợp bắt buộc theo yêu cầu hợp pháp bằng văn bản của cơ quan pháp luật có thẩm quyền.
+                    AssignMart chỉ tiết lộ thông tin trong trường hợp bắt buộc theo yêu cầu hợp pháp bằng văn bản của cơ quan pháp luật có thẩm quyền.
                   </li>
                 </ul>
               </section>
@@ -264,7 +264,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
           {activeTab === 'terms' && (
             <>
               <div className="rounded-2xl bg-amber-50/70 border border-amber-200/80 p-4 text-xs text-amber-950">
-                <strong>Lưu ý quan trọng:</strong> Khi gửi phiếu đăng ký, xác nhận báo giá và đặt cọc tại AssignTrack, bạn xác nhận đã đọc, hiểu rõ và đồng ý tuân thủ các Điều khoản &amp; Điều kiện sử dụng dưới đây.
+                <strong>Lưu ý quan trọng:</strong> Khi gửi phiếu đăng ký, xác nhận báo giá và đặt cọc tại AssignMart, bạn xác nhận đã đọc, hiểu rõ và đồng ý tuân thủ các Điều khoản &amp; Điều kiện sử dụng dưới đây.
               </div>
 
               <section className="space-y-2">
@@ -273,7 +273,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    AssignTrack cung cấp dịch vụ tư vấn học thuật, biên soạn tài liệu tham khảo mẫu, hiệu đính văn phong (Proofreading / Humanize) và kiểm tra định dạng trích dẫn theo yêu cầu riêng.
+                    AssignMart cung cấp dịch vụ tư vấn học thuật, biên soạn tài liệu tham khảo mẫu, hiệu đính văn phong (Proofreading / Humanize) và kiểm tra định dạng trích dẫn theo yêu cầu riêng.
                   </li>
                   <li>
                     Các bài mẫu trong <em>Sample Library</em> và tài liệu bàn giao nhằm hỗ trợ sinh viên tham khảo cấu trúc lập luận, phương pháp nghiên cứu và chuẩn trích dẫn. Khách hàng tự chịu trách nhiệm về việc sử dụng tài liệu phù hợp với quy chế đào tạo của trường.
@@ -304,10 +304,10 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Khách chưa đăng nhập có thể dán văn bản kiểm tra nhanh tối đa <strong>250 từ</strong>. Khi đăng nhập tài khoản Khách hàng AssignTrack, bạn được mở khóa tải tệp toàn bài (.docx, .pdf, .txt, .md) và xuất 2 báo cáo PDF chuẩn Turnitin (Trùng lặp nguồn mở &amp; Văn phong AI 2 màu AIW-2/AIR-1).
+                    Khách chưa đăng nhập có thể dán văn bản kiểm tra nhanh tối đa <strong>250 từ</strong>. Khi đăng nhập tài khoản Khách hàng AssignMart, bạn được mở khóa tải tệp toàn bài (.docx, .pdf, .txt, .md) và xuất 2 báo cáo PDF chuẩn Turnitin (Trùng lặp nguồn mở &amp; Văn phong AI 2 màu AIW-2/AIR-1).
                   </li>
                   <li>
-                    AssignTrack vận hành trực tiếp 1-1 cùng đội ngũ chuyên gia học thuật (không phải sàn trung gian cộng tác viên tự do). Toàn bộ tệp kiểm tra được xử lý trực tiếp trên trình duyệt và không lưu vào kho bài nộp của các trường đại học.
+                    AssignMart vận hành trực tiếp 1-1 cùng đội ngũ chuyên gia học thuật (không phải sàn trung gian cộng tác viên tự do). Toàn bộ tệp kiểm tra được xử lý trực tiếp trên trình duyệt và không lưu vào kho bài nộp của các trường đại học.
                   </li>
                 </ul>
               </section>
@@ -332,10 +332,10 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Toàn bộ giao diện, nội dung bài viết và tài liệu mẫu hiển thị trên website AssignTrack thuộc quyền sở hữu của AssignTrack. Đối với bài viết đặt riêng, quyền sử dụng được chuyển giao hoàn toàn cho khách hàng sau khi tất toán 100%.
+                    Toàn bộ giao diện, nội dung bài viết và tài liệu mẫu hiển thị trên website AssignMart thuộc quyền sở hữu của AssignMart. Đối với bài viết đặt riêng, quyền sử dụng được chuyển giao hoàn toàn cho khách hàng sau khi tất toán 100%.
                   </li>
                   <li>
-                    <strong>Thời gian hỗ trợ:</strong> 08:00 - 23:30 hằng ngày (GMT+7) qua Zalo chính thức <strong>0916.045.202</strong> và trang Facebook Messenger của AssignTrack.
+                    <strong>Thời gian hỗ trợ:</strong> 08:00 - 23:30 hằng ngày (GMT+7) qua Zalo chính thức <strong>0916.045.202</strong> và trang Facebook Messenger của AssignMart.
                   </li>
                 </ul>
               </section>

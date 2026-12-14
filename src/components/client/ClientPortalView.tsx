@@ -248,21 +248,21 @@ export function ClientPortalView({
 
     if (homeTab === 'checker') {
       syncDocumentSeoMeta({
-        title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignTrack',
+        title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignMart',
         description:
           'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin miễn phí kiểm tra nhanh · không lưu bài viết lên kho trường.',
         canonicalUrl: getCanonicalClientUrl('checker'),
       });
     } else if (homeTab === 'order') {
       syncDocumentSeoMeta({
-        title: 'Đặt bài & Nhận báo giá trong 15 phút | AssignTrack',
+        title: 'Đặt bài & Nhận báo giá trong 15 phút | AssignMart',
         description:
           'Gửi đề bài Assignment, Essay, Luận văn & Rubric để được đội ngũ Thạc sĩ chuyên ngành hỗ trợ chuẩn High Distinction.',
         canonicalUrl: getCanonicalClientUrl('order'),
       });
     } else {
       syncDocumentSeoMeta({
-        title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignTrack',
+        title: 'Tra cứu tiến độ đơn hàng bằng Passcode | AssignMart',
         description:
           'Theo dõi trực tuyến 6 mốc tiến độ bài làm, xem bản nháp, tải báo cáo Turnitin và thanh toán minh bạch.',
         canonicalUrl: getCanonicalClientUrl('lookup'),
@@ -876,7 +876,7 @@ export function ClientPortalView({
                             Mở khóa tiến độ &amp; Tài liệu bàn giao
                           </h2>
                           <p className="text-xs text-slate-600 leading-relaxed">
-                            Nhập chính xác mã định danh đơn hàng do AssignTrack cấp qua Zalo hoặc phiếu xác nhận.
+                            Nhập chính xác mã định danh đơn hàng do AssignMart cấp qua Zalo hoặc phiếu xác nhận.
                           </p>
                         </div>
                       </div>
@@ -1549,7 +1549,7 @@ export function ClientPortalView({
             <div className="space-y-1.5">
               <BrandLogo />
               <p className="text-xs text-zinc-500 max-w-md">
-                AssignTrack · Nền tảng hỗ trợ học thuật, kiểm định đạo văn &amp; theo dõi tiến độ minh bạch dành cho sinh viên.
+                AssignMart · Nền tảng hỗ trợ học thuật, kiểm định đạo văn &amp; theo dõi tiến độ minh bạch dành cho sinh viên.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-5 text-xs font-semibold text-slate-600">
@@ -1619,7 +1619,7 @@ export function ClientPortalView({
           </div>
 
           <div className="pt-4 border-t border-zinc-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[11.5px] text-zinc-500">
-            <span>© {new Date().getFullYear()} AssignTrack Academic Support · Zalo: 0916.045.202</span>
+            <span>© {new Date().getFullYear()} AssignMart Academic Support · Zalo: 0916.045.202</span>
             <div className="flex flex-wrap items-center gap-4 font-semibold text-slate-600">
               <button
                 type="button"

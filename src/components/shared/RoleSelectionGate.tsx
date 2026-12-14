@@ -305,17 +305,17 @@ const FAQS: FaqItemData[] = [
     topic: 'security',
     tag: 'An toàn',
     q: 'Kiểm tra Turnitin trước ở đây có sợ bị lưu bài vào hệ thống trường không?',
-    leadText: 'Hoàn toàn không. AssignTrack kiểm tra bằng ',
+    leadText: 'Hoàn toàn không. AssignMart kiểm tra bằng ',
     highlightPhrase: 'chế độ riêng không lưu bài vào kho dữ liệu',
     tailText: ' nên khi bạn nộp bài thật lên trường sẽ mới tinh 100%, không bao giờ bị báo trùng lặp lại.',
     plainAnswer:
-      'Hoàn toàn không. AssignTrack kiểm tra bằng chế độ riêng không lưu bài vào kho dữ liệu nên khi bạn nộp bài thật lên trường sẽ mới tinh 100%, không bao giờ bị báo trùng lặp lại.',
+      'Hoàn toàn không. AssignMart kiểm tra bằng chế độ riêng không lưu bài vào kho dữ liệu nên khi bạn nộp bài thật lên trường sẽ mới tinh 100%, không bao giờ bị báo trùng lặp lại.',
     proofBadge: 'KHÔNG LƯU BÀI',
     proofTitle: 'Kiểm Tra Turnitin Sạch · An Toàn Khi Nộp Trường',
     proofDiagram:
       'Kiểm tra bài viết -> Xuất 2 file kết quả PDF -> Xóa ngay bản quét (an toàn 100% khi nộp trường).',
     proofSummary:
-      'Khác với các trang quét trôi nổi dễ làm lộ hoặc lưu bài vào kho chung, bài làm tại AssignTrack luôn an toàn tuyệt đối khi nộp thật.',
+      'Khác với các trang quét trôi nổi dễ làm lộ hoặc lưu bài vào kho chung, bài làm tại AssignMart luôn an toàn tuyệt đối khi nộp thật.',
     proofRows: [
       { label: 'Chế độ kiểm tra Turnitin', value: 'Không lưu vào kho chung', accent: 'teal' },
       { label: 'Khi nộp bài thật lên trường', value: 'An toàn 100%', accent: 'teal' },
@@ -417,7 +417,7 @@ const FAQS: FaqItemData[] = [
 ];
 
 const HOME_SEO_TITLE =
-  'AssignTrack · Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction';
+  'AssignMart · Hỗ trợ Assignment, Essay & Luận văn Đại học Quốc tế chuẩn High Distinction';
 const HOME_SEO_DESC =
   'Viết bài Assignment, Essay, Report & Luận văn đúng chuyên ngành, bám sát Rubric RMIT, Swinburne, Melbourne, UK/Úc/Mỹ. Cam kết 100% nguồn trích dẫn thật, tặng báo cáo Turnitin & AI 0%.';
 
@@ -426,14 +426,14 @@ const HOME_JSON_LD = {
   '@graph': [
     {
       '@type': 'EducationalOrganization',
-      name: 'AssignTrack Academic Support',
+      name: 'AssignMart Academic Support',
       url: `${SITE_ORIGIN}/`,
       logo: `${SITE_ORIGIN}/assets/assigntrack-og.png`,
       description: HOME_SEO_DESC,
     },
     {
       '@type': 'WebSite',
-      name: 'AssignTrack',
+      name: 'AssignMart',
       url: `${SITE_ORIGIN}/`,
     },
     {
@@ -498,7 +498,7 @@ export function RoleSelectionGate({
     syncDocumentSeoMeta({
       title: HOME_SEO_TITLE,
       description: HOME_SEO_DESC,
-      canonicalUrl: 'https://assigntrack.site/',
+      canonicalUrl: 'https://assignmart.forum/',
       jsonLd: HOME_JSON_LD,
     });
   }, [activePage]);
@@ -928,7 +928,7 @@ export function RoleSelectionGate({
                                 : 'bg-[#050E22]/55 text-[#CBD5E1] border border-sky-300/20 hover:text-white'
                             }`}
                           >
-                            Tại AssignTrack
+                            Tại AssignMart
                           </button>
                           <button
                             type="button"
@@ -1224,7 +1224,7 @@ export function RoleSelectionGate({
                       </em>
                     </h2>
                     <p className="text-xs sm:text-[13.5px] text-[#586882] leading-[1.6]">
-                      Bấm vào từng câu hỏi bên phải để xem chi tiết cách AssignTrack bảo vệ quyền lợi và điểm số cho bạn.
+                      Bấm vào từng câu hỏi bên phải để xem chi tiết cách AssignMart bảo vệ quyền lợi và điểm số cho bạn.
                     </p>
                   </div>
 
@@ -1622,7 +1622,7 @@ export function RoleSelectionGate({
 
           <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11.5px] text-slate-400">
             <span>
-              © {new Date().getFullYear()} AssignTrack Academic Support · Zalo tư vấn 24/7: 0916.045.202
+              © {new Date().getFullYear()} AssignMart Academic Support · Zalo tư vấn 24/7: 0916.045.202
             </span>
             <span>Bảo mật danh tính · Cam kết No AI &amp; No Plagiarism</span>
           </div>

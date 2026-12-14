@@ -218,7 +218,7 @@ export function SampleReaderView({
             {
               '@type': 'ListItem',
               position: 1,
-              name: 'Trang chủ AssignTrack',
+              name: 'Trang chủ AssignMart',
               item: `${SITE_ORIGIN}/`,
             },
             {
@@ -265,7 +265,7 @@ export function SampleReaderView({
           },
           publisher: {
             '@type': 'Organization',
-            name: 'AssignTrack Academic Support',
+            name: 'AssignMart Academic Support',
             url: SITE_ORIGIN,
           },
         },
@@ -405,7 +405,7 @@ export function SampleReaderView({
   };
 
   const handleQuickZaloConsult = () => {
-    const msg = `Chào AssignTrack, mình đang xem bài mẫu ${
+    const msg = `Chào AssignMart, mình đang xem bài mẫu ${
       currentMeta.courseCode ? `mã môn ${currentMeta.courseCode} ` : ''
     }(${currentMeta.school}) và muốn nhận báo giá viết bài mới độc bản 100% cho kỳ học hiện tại.`;
     navigator.clipboard?.writeText(msg).catch(() => {});
@@ -1080,7 +1080,7 @@ export function SampleReaderView({
                 <ShieldCheck className="w-4 h-4 text-[#12489B] shrink-0 mt-0.5" />
                 <div>
                   <span className="font-bold text-[#0B2559]">
-                    Cam kết bảo mật học thuật AssignTrack:
+                    Cam kết bảo mật học thuật AssignMart:
                   </span>{' '}
                   Mỗi đơn đặt mới cho mã môn{' '}
                   <span className="font-mono font-bold">{courseBadgeText}</span> được phân công

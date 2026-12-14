@@ -769,7 +769,7 @@ export function useHumanizerSessions(params: {
             ...s,
             playbackStatus: 'paused',
             playbackError:
-              'Chưa phát hiện Chrome Extension "AssignTrack HIX Bridge". Hãy tải và cài Extension rồi bấm F5.',
+              'Chưa phát hiện Chrome Extension "AssignMart HIX Bridge". Hãy tải và cài Extension rồi bấm F5.',
           }));
           return;
         }

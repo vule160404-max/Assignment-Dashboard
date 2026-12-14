@@ -150,7 +150,7 @@ export function HixConnectionHeader({
               <span className="font-semibold">Developer mode</span> rồi bấm <span className="font-semibold">Load unpacked</span> (hoặc bấm biểu tượng <span className="font-semibold">Reload ↻</span> nếu đã cài sẵn).
             </li>
             <li>
-              Bấm <span className="font-semibold">F5</span> tải lại trang AssignTrack này. Muốn chạy nhiều bài song song, chỉ cần bấm <span className="font-semibold">Mở thêm tab HIX</span> để mở 2–3 tab <span className="font-mono">hixbypass.com</span> cùng tài khoản.
+              Bấm <span className="font-semibold">F5</span> tải lại trang AssignMart này. Muốn chạy nhiều bài song song, chỉ cần bấm <span className="font-semibold">Mở thêm tab HIX</span> để mở 2–3 tab <span className="font-mono">hixbypass.com</span> cùng tài khoản.
             </li>
           </ol>
         </div>

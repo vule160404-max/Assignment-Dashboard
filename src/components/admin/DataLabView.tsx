@@ -225,7 +225,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `AssignTrack_Survey_N${project.rows.length}.csv`;
+    a.download = `AssignMart_Survey_N${project.rows.length}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     onToast('Đã tải xuống file dữ liệu .CSV chuẩn Excel/SPSS.');
@@ -350,7 +350,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
           <div className="space-y-1 min-w-0">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[#12489B] text-[11px] font-bold">
               <BarChart3 className="w-3.5 h-3.5" />
-              <span>AssignTrack Data Lab · Khảo sát &amp; Phân tích Thống kê SPSS/APA</span>
+              <span>AssignMart Data Lab · Khảo sát &amp; Phân tích Thống kê SPSS/APA</span>
             </div>
             <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
               {project.title}

@@ -64,7 +64,7 @@ export function BrandLogo({
         >
           <span className={isDark ? 'text-[#FFFFFF]' : 'text-[#0A162E]'}>Assign</span>
           <em className={`italic ${isDark ? 'text-[#93C5FD]' : 'text-[#12489B]'}`}>
-            Track
+            Mart
           </em>
         </span>
       )}

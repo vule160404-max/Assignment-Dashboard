@@ -203,7 +203,7 @@ export function PaymentQrCard({
             )}
             <div className="pt-1.5 border-t border-emerald-100 flex items-center gap-1.5 text-[11px] text-emerald-800">
               <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-              <span>Cảm ơn bạn đã tin tưởng sử dụng AssignTrack.</span>
+              <span>Cảm ơn bạn đã tin tưởng sử dụng AssignMart.</span>
             </div>
           </div>
         </div>

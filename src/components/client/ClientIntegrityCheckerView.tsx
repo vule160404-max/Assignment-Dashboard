@@ -531,7 +531,7 @@ export function ClientIntegrityCheckerView({
           userProfile?.displayName ||
           currentUser?.displayName ||
           currentUser?.email?.split('@')[0] ||
-          'Khách hàng AssignTrack';
+          'Khách hàng AssignMart';
         buildPdfsInBackground(scanResult, authorLabel);
         onToast('Đã hoàn tất quét toàn bài chuẩn Turnitin.');
       }
@@ -663,7 +663,7 @@ export function ClientIntegrityCheckerView({
       ? 'Trùng lặp nguồn mở'
       : 'Văn phong AI';
 
-  const cleanStemForDownload = (result?.originalFilename || 'AssignTrack')
+  const cleanStemForDownload = (result?.originalFilename || 'AssignMart')
     .replace(/\.[^.]+$/, '')
     .replace(/[^A-Za-z0-9._-]+/g, '_')
     .slice(0, 48);

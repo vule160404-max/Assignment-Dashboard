@@ -186,7 +186,7 @@ export function openPrintableIntegrityReport(
 <body>
   <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:16px;margin-bottom:16px;">
     <div>
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#12489B;">AssignTrack Integrity Check (For Reference Only)</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#12489B;">AssignMart Integrity Check (For Reference Only)</div>
       <h1 style="margin:4px 0 6px 0;font-size:20px;">${escapeHtml(report.title)}</h1>
       <div style="font-size:12px;color:#52525b;">Mã báo cáo: <strong>${escapeHtml(
         report.reportId

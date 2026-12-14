@@ -94,12 +94,12 @@ const SOURCE_BADGE_COLORS = [
 const ACADEMIC_CONTACT_EMAIL =
   (typeof process !== 'undefined' &&
     process.env?.ACADEMIC_API_CONTACT_EMAIL?.trim()) ||
-  'support@assigntrack.site';
+  'support@assignmart.forum';
 
 const POLITE_HEADERS: Record<string, string> =
   typeof window === 'undefined'
     ? {
-        'User-Agent': `AssignTrackAcademicChecker/1.0 (mailto:${ACADEMIC_CONTACT_EMAIL})`,
+        'User-Agent': `AssignMartAcademicChecker/1.0 (mailto:${ACADEMIC_CONTACT_EMAIL})`,
         Accept: 'application/json',
       }
     : {

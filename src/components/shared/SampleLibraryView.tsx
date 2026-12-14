@@ -228,7 +228,7 @@ export function SampleLibraryView({
         )
       ).slice(0, 6);
       syncDocumentSeoMeta({
-        title: `Bài Mẫu Assignment ${schoolFilter} (${shortUni}) · ${uniCount} Mã Môn Chuẩn HD | AssignTrack`,
+        title: `Bài Mẫu Assignment ${schoolFilter} (${shortUni}) · ${uniCount} Mã Môn Chuẩn HD | AssignMart`,
         description: `Tổng hợp ${uniCount} bài mẫu Assignment, Essay, Report đạt HD/DI tại ${schoolFilter}${
           uniCodes.length > 0 ? ` (gồm mã môn ${uniCodes.join(', ')})` : ''
         }. Xem phân tích Rubric và đặt bài viết mới độc bản 0% Turnitin & AI.`,
@@ -242,7 +242,7 @@ export function SampleLibraryView({
     }
     syncDocumentSeoMeta({
       title:
-        'Thư Viện Bài Mẫu Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignTrack',
+        'Thư Viện Bài Mẫu Đại Học Quốc Tế & Tra Cứu Mã Môn RMIT, Swinburne, Melbourne | AssignMart',
       description:
         'Tra cứu bài mẫu Assignment, Report, Essay chuẩn High Distinction theo đúng mã môn học của 25 trường Đại học Quốc tế (RMIT, Swinburne, Deakin, Melbourne, Coventry...). Bóc tách Rubric & hỗ trợ viết bài mới độc bản 24/7.',
       canonicalUrl: `${SITE_ORIGIN}/samples`,

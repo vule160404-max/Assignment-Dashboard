@@ -1191,7 +1191,7 @@ export async function exportWriterSessionToPdf(
       .trim()
       .replace(/([A-Za-zÀ-ỹ0-9])([“"])(?=[A-Za-zÀ-ỹ0-9])/g, '$1 $2')
   );
-  pdfDoc.setCreator('AssignTrack Academic Studio');
+  pdfDoc.setCreator('AssignMart Academic Studio');
 
   for (const pageCanvas of allCanvases) {
     const jpegDataUrl = pageCanvas.toDataURL('image/jpeg', 0.92);
@@ -1216,13 +1216,13 @@ export async function exportWriterSessionToPdf(
   const safeBaseName = (
     session.linkedOrderCode
       ? `${session.linkedOrderCode}_${session.topic || session.title}`
-      : session.topic || session.title || 'AssignTrack_Paper'
+      : session.topic || session.title || 'AssignMart_Paper'
   )
     .replace(/[^a-zA-Z0-9À-ỹ_\- ]/g, '')
     .trim()
     .replace(/\s+/g, '_')
     .slice(0, 64);
-  const fileName = `${safeBaseName || 'AssignTrack_Paper'}.pdf`;
+  const fileName = `${safeBaseName || 'AssignMart_Paper'}.pdf`;
 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

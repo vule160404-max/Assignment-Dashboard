@@ -249,8 +249,8 @@ export function PublicTopNav({
                 setMobileMenuOpen(false);
                 onGoHome();
               }}
-              title="Về Trang chủ AssignTrack"
-              aria-label="AssignTrack Trang chủ"
+              title="Về Trang chủ AssignMart"
+              aria-label="AssignMart Trang chủ"
               className="btn-press min-h-[44px] lg:min-h-[38px] inline-flex items-center rounded-full pr-1 focus:outline-none cursor-pointer"
             >
               <BrandLogo size="xs" theme="light" />
