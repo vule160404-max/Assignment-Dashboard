@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Check, Copy, QrCode, RefreshCw, Send, ShieldCheck } from 'lucide-react';
+import { Bell, Check, Copy, QrCode, RefreshCw, Send, ShieldCheck, Wallet } from 'lucide-react';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   TelegramServerStatus,
@@ -14,6 +14,7 @@ import {
   savePayPersonalWebhookConfig,
   testPayPersonalWebhookLive,
 } from '../../services/apiClient';
+import { adminCreditCustomerWallet } from '../../services/walletClient';
 import { NAPAS_BANKS } from '../../lib/napasBanks';
 import { buildVietQrUrl, evaluateDeadline, formatDateTime, resolveVietQrBankBin } from '../../lib/utils';
 import {
@@ -44,11 +45,18 @@ export function BankSettingsView({
   // Pay Personal + Google Apps Script Webhook (1-time permanent setup)
   const [ppEnabled, setPpEnabled] = useState(true);
   const [ppSecretKey, setPpSecretKey] = useState('');
+  const [ppHasSavedSecret, setPpHasSavedSecret] = useState(false);
   const [ppPrefixes, setPpPrefixes] = useState('ASG, AS, DH, ORD, PAY, TT');
   const [testingPp, setTestingPp] = useState(false);
   const [ppTestOrderCode, setPpTestOrderCode] = useState('');
   const [copiedField, setCopiedField] = useState('');
   const [showGasCode, setShowGasCode] = useState(false);
+
+  // Admin Wallet Credit
+  const [creditTarget, setCreditTarget] = useState('');
+  const [creditAmount, setCreditAmount] = useState('50000');
+  const [creditNote, setCreditNote] = useState('Nạp ví thủ công bởi Admin');
+  const [creditingWallet, setCreditingWallet] = useState(false);
 
   // Telegram Bot notification preferences
   const [tgStatus, setTgStatus] = useState<TelegramServerStatus | null>(null);
@@ -225,6 +233,7 @@ function setupTrigger() {
       if (!cfg) return;
       setPpEnabled(cfg.enabled);
       setPpSecretKey(cfg.secretKey || '');
+      setPpHasSavedSecret(Boolean(cfg.hasSecretKey || cfg.secretKey));
       if (Array.isArray(cfg.codePrefixes) && cfg.codePrefixes.length > 0) {
         setPpPrefixes(cfg.codePrefixes.join(', '));
       }
@@ -290,6 +299,7 @@ function setupTrigger() {
             .filter(Boolean),
         }),
       ]);
+      if (ppSecretKey.trim()) setPpHasSavedSecret(true);
       onToast('Đã lưu cài đặt thanh toán VietQR & Pay Personal!');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Lưu cài đặt thất bại.');
@@ -547,15 +557,27 @@ function setupTrigger() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">
-                Secret Key (HMAC-SHA256)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block font-medium text-zinc-700">
+                  Secret Key (HMAC-SHA256)
+                </label>
+                {ppHasSavedSecret && !ppSecretKey && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                    <ShieldCheck className="w-3 h-3" />
+                    Đã lưu Secret Key trên server
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={ppSecretKey}
                   onChange={(e) => setPpSecretKey(e.target.value)}
-                  placeholder="Bấm Tạo mã..."
+                  placeholder={
+                    ppHasSavedSecret
+                      ? 'Đã ẩn để bảo mật — nhập mới nếu muốn đổi...'
+                      : 'Bấm Tạo mã...'
+                  }
                   className="flex-1 px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
                 />
                 <button
@@ -594,7 +616,13 @@ function setupTrigger() {
                   void navigator.clipboard.writeText(generatedAppsScriptCode);
                   setCopiedField('gas');
                   window.setTimeout(() => setCopiedField(''), 1500);
-                  onToast('Đã copy toàn bộ code Google Apps Script!');
+                  if (!ppSecretKey.trim()) {
+                    onToast(
+                      'Đã copy code GAS — lưu ý thay NHAP_SECRET_KEY_CUA_BAN bằng Secret Key thật trước khi chạy!'
+                    );
+                  } else {
+                    onToast('Đã copy toàn bộ code Google Apps Script!');
+                  }
                 }}
                 className="btn-press px-3 py-1.5 font-bold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg inline-flex items-center gap-1.5"
               >
@@ -654,6 +682,76 @@ function setupTrigger() {
               {generatedAppsScriptCode}
             </pre>
           )}
+        </div>
+      </div>
+
+      {/* 2.5 Admin Wallet Credit */}
+      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-3.5">
+        <div className="flex items-center gap-2">
+          <Wallet className="w-4 h-4 text-[#12489B]" />
+          <h3 className="text-sm font-semibold text-slate-900">
+            Cộng / Điều chỉnh Số dư Ví Khách hàng
+          </h3>
+        </div>
+        <p className="text-xs text-zinc-500">
+          Dùng khi khách chuyển khoản sai nội dung <code className="font-mono">NAPxxxxxx</code> hoặc cần cộng bù lượt Check AI Turnitin.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <input
+            type="text"
+            value={creditTarget}
+            onChange={(e) => setCreditTarget(e.target.value)}
+            placeholder="Mã nạp ví khách (VD: NAP123456)..."
+            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-zinc-200 rounded-lg"
+          />
+          <input
+            type="number"
+            min={1000}
+            step={1000}
+            value={creditAmount}
+            onChange={(e) => setCreditAmount(e.target.value)}
+            placeholder="Số tiền (VNĐ)"
+            className="px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+          />
+          <input
+            type="text"
+            value={creditNote}
+            onChange={(e) => setCreditNote(e.target.value)}
+            placeholder="Ghi chú giao dịch..."
+            className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg"
+          />
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={creditingWallet || !creditTarget.trim()}
+            onClick={async () => {
+              const amt = Number(creditAmount);
+              if (!Number.isFinite(amt) || amt <= 0) {
+                onToast('Số tiền cộng ví phải lớn hơn 0.');
+                return;
+              }
+              setCreditingWallet(true);
+              try {
+                const res = await adminCreditCustomerWallet({
+                  topupCode: creditTarget.trim().toUpperCase(),
+                  amount: amt,
+                  note: creditNote.trim() || 'Admin cộng ví thủ công',
+                });
+                onToast(
+                  `Đã cộng ${amt.toLocaleString('vi-VN')}đ cho ${res.email || res.topupCode}. Số dư mới: ${res.balance.toLocaleString('vi-VN')}đ`
+                );
+                setCreditTarget('');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : 'Không thể cộng ví khách.');
+              } finally {
+                setCreditingWallet(false);
+              }
+            }}
+            className="btn-press px-4 py-2 text-xs font-semibold bg-[#0B2559] hover:bg-[#12489B] text-white rounded-lg disabled:opacity-45"
+          >
+            {creditingWallet ? 'Đang xử lý...' : 'Cộng số dư Ví'}
+          </button>
         </div>
       </div>
 

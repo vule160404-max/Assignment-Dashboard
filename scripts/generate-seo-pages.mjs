@@ -340,7 +340,7 @@ async function main() {
       lead: 'Gửi file đề bài, Marking Rubric và hạn nộp trực tiếp (không cần đăng ký tài khoản). Đội ngũ Thạc sĩ chuyên ngành báo giá cố định sau 15 phút, tặng kèm báo cáo Turnitin Non-Repository &amp; AI 0%.',
       links: [
         { href: '/samples', label: `Xem ${uniqueItems.length} bài mẫu điểm cao` },
-        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI chuẩn Turnitin (10k/lượt)' },
+        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI miễn phí' },
         { href: '/tra-cuu', label: 'Tra cứu tiến độ đơn hàng bằng Passcode' },
       ],
     },
@@ -354,21 +354,21 @@ async function main() {
       lead: 'Nhập mã đơn bảo mật do AssignTrack cung cấp để theo dõi 6 mốc triển khai, xem trước bản nháp ngay trên trình duyệt, gửi góp ý giảng viên và tải file hoàn chỉnh.',
       links: [
         { href: '/dat-bai', label: 'Đặt bài mới & Nhận báo giá 15 phút' },
-        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI chuẩn Turnitin (10k/lượt)' },
+        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI miễn phí' },
         { href: '/samples', label: 'Thư viện Bài mẫu Đại học Quốc tế' },
       ],
     },
     {
       slug: 'check-ai',
-      title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin (10k/lượt) | AssignTrack',
+      title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignTrack',
       description:
-        'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin kèm 2 báo cáo PDF chỉ 10.000đ/lượt · không lưu bài viết lên kho trường.',
+        'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin miễn phí kiểm tra nhanh · không lưu bài viết lên kho trường.',
       ogType: 'website',
-      h1: 'Kiểm tra Đạo văn &amp; Dấu vết AI chuẩn Turnitin (10.000đ/lượt)',
-      lead: 'Tải lên tệp Word (.docx), PDF hoặc dán đoạn văn bản để rà soát trùng lặp trên kho học thuật và phân tích chỉ số ngôn ngữ AI từng câu kèm 2 báo cáo PDF chuẩn Turnitin.',
+      h1: 'Kiểm tra Đạo văn &amp; Dấu vết AI chuẩn Turnitin',
+      lead: 'Tải lên tệp Word (.docx), PDF hoặc dán đoạn văn bản để rà soát trùng lặp trên kho học thuật và phân tích chỉ số ngôn ngữ AI từng câu kèm báo cáo PDF chuẩn Turnitin.',
       links: [
         { href: '/dat-bai', label: 'Đặt sửa giảm AI & Đạo văn thủ công' },
-        { href: '/vi', label: 'Nạp Ví dịch vụ (VietQR tự động)' },
+        { href: '/samples', label: `Xem ${uniqueItems.length} bài mẫu điểm cao` },
         { href: '/tra-cuu', label: 'Tra cứu đơn hàng' },
       ],
     },

@@ -153,7 +153,7 @@ export function ClientIntentHubView({
                 </h3>
                 <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F766E]">
                   <CircleVerifySvg className="w-3 h-3 shrink-0" />
-                  <span>10.000đ / lượt · 2 báo cáo PDF</span>
+                  <span>Miễn phí · Không lưu bài</span>
                 </span>
               </div>
               <p className="text-xs text-[#586882] mt-0.5">

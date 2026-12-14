@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  Settings,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -180,6 +181,7 @@ interface AdminPortalViewProps {
   nowMs: number;
   onSwitchToClientPortal: (orderCode?: string) => void;
   onBackToRoleSelect?: () => void;
+  onOpenAccountSettings?: () => void;
   onRefreshProfile: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -193,6 +195,7 @@ export function AdminPortalView({
   nowMs,
   onSwitchToClientPortal,
   onBackToRoleSelect,
+  onOpenAccountSettings,
   onRefreshProfile,
   onToast,
 }: AdminPortalViewProps) {
@@ -1209,14 +1212,27 @@ export function AdminPortalView({
                     {user.email}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  aria-label="Đăng xuất"
-                  className="btn-press p-1.5 text-zinc-400 hover:text-slate-900 rounded-md shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onOpenAccountSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAccountSettings}
+                      title="Cài đặt tài khoản cá nhân"
+                      aria-label="Cài đặt tài khoản cá nhân"
+                      className="btn-press p-1.5 text-zinc-400 hover:text-slate-900 rounded-md shrink-0"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    aria-label="Đăng xuất"
+                    className="btn-press p-1.5 text-zinc-400 hover:text-slate-900 rounded-md shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </>
           )}

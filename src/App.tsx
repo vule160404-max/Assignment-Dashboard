@@ -17,7 +17,7 @@ const ClientPortalView = lazy(() =>
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { FloatingSupportDock } from './components/shared/FloatingSupportDock';
 import { UnifiedAuthModal } from './components/shared/UnifiedAuthModal';
-import { AccountSettingsModal } from './components/shared/AccountSettingsModal';
+import { AccountSettingsModal, AccountSettingsTab } from './components/shared/AccountSettingsModal';
 import {
   ClientPortalLaunchOptions,
   RoleSelectionGate,
@@ -38,7 +38,11 @@ import {
   ensureOwnerOrReadProfile,
   subscribeUserProfile,
 } from './services/firestoreService';
-import { UserProfile } from './types/domain';
+import {
+  DEFAULT_BANK_SETTINGS,
+  subscribeBankSettings,
+} from './services/crmSettingsService';
+import { BankSettings, UserProfile } from './types/domain';
 
 function resolveInitialPortalState(): {
   mode: PortalMode;
@@ -95,6 +99,8 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authNoticeText, setAuthNoticeText] = useState<string | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
+  const [accountSettingsTab, setAccountSettingsTab] = useState<AccountSettingsTab>('profile');
+  const [bankSettings, setBankSettings] = useState<BankSettings>(DEFAULT_BANK_SETTINGS);
   const quickOrderReturnUrlRef = useRef<string>('/');
 
   const isAdminSession = Boolean(
@@ -191,6 +197,22 @@ export default function App() {
     const id = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const unsub = subscribeBankSettings((cfg) => setBankSettings(cfg));
+    return () => unsub();
+  }, [user]);
+
+  useEffect(() => {
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (p === '/vi' || p === '/wallet') {
+      if (user) {
+        setAccountSettingsTab('wallet');
+        setAccountSettingsOpen(true);
+      }
+    }
+  }, [user]);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
@@ -324,6 +346,11 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
+  const openAccountSettings = useCallback((tab: AccountSettingsTab = 'profile') => {
+    setAccountSettingsTab(tab);
+    setAccountSettingsOpen(true);
+  }, []);
+
   let activeContent = (
     <RoleSelectionGate
       key={`role-gate-${roleGatePage}`}
@@ -338,7 +365,8 @@ export default function App() {
       }}
       onSelectClient={(options) => handleSwitchToClient(options?.code, options)}
       onOpenAuth={openAuthModal}
-      onOpenAccountSettings={() => setAccountSettingsOpen(true)}
+      onOpenAccountSettings={() => openAccountSettings('profile')}
+      onOpenClientPortal={() => handleSwitchToClient(undefined, { tab: 'lookup' })}
       onSelectAdmin={handleSwitchToAdmin}
     />
   );
@@ -354,7 +382,8 @@ export default function App() {
         userProfile={userProfile}
         canAccessAdminWorkspace={canAccessAdminWorkspace}
         onOpenAuth={openAuthModal}
-        onOpenAccountSettings={() => setAccountSettingsOpen(true)}
+        onOpenAccountSettings={() => openAccountSettings('profile')}
+        onOpenWalletSettings={() => openAccountSettings('wallet')}
         onSwitchToAdmin={handleSwitchToAdmin}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
         onOpenSamples={() => handleBackToRoleSelect('samples')}
@@ -373,6 +402,7 @@ export default function App() {
         nowMs={nowMs}
         onSwitchToClientPortal={(code) => handleSwitchToClient(code)}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
+        onOpenAccountSettings={() => openAccountSettings('profile')}
         onRefreshProfile={refreshProfile}
         onToast={showToast}
       />
@@ -409,6 +439,17 @@ export default function App() {
         onSuccess={(prof) => {
           if (prof) setUserProfile(prof);
           void refreshProfile();
+          if (
+            prof &&
+            prof.status === 'active' &&
+            (prof.role === 'owner' || prof.role === 'admin' || prof.role === 'staff')
+          ) {
+            handleSwitchToAdmin();
+          } else if (mode === 'select') {
+            setClientInitialTab('lookup');
+            setMode('client');
+            persistPortalMode('client', { tab: 'lookup' });
+          }
         }}
         onSwitchToTeamInvite={handleSwitchToAdmin}
         onToast={showToast}
@@ -419,9 +460,13 @@ export default function App() {
         user={user}
         profile={userProfile}
         canAccessAdminWorkspace={canAccessAdminWorkspace}
+        initialTab={accountSettingsTab}
+        bankSettings={bankSettings}
         onClose={() => setAccountSettingsOpen(false)}
         onRefreshProfile={refreshProfile}
         onSwitchToAdminWorkspace={handleSwitchToAdmin}
+        onSelectOrderCode={(code) => handleSwitchToClient(code, { tab: 'lookup' })}
+        onOpenChecker={() => handleSwitchToClient(undefined, { tab: 'checker' })}
         onToast={showToast}
       />
 

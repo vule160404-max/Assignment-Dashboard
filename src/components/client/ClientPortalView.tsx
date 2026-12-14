@@ -16,9 +16,11 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Unlock,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -61,7 +63,6 @@ import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
 import { PublicTopNav } from '../shared/PublicTopNav';
 import { ClientIntegrityCheckerView } from './ClientIntegrityCheckerView';
 import { ClientOrderFormView } from './ClientOrderFormView';
-import { ClientWalletView } from './ClientWalletView';
 import {
   ClientLandingSections,
   ClientValuePropCard,
@@ -71,11 +72,7 @@ import {
   removeClientOrderBookmark,
   saveClientOrderBookmark,
 } from '../../services/teamService';
-import {
-  DEFAULT_BANK_SETTINGS,
-  subscribeBankSettings,
-} from '../../services/crmSettingsService';
-import type { BankSettings } from '../../types/domain';
+import { fetchMyWallet } from '../../services/walletClient';
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
 const ACTIVE_PASSCODE_SESSION_KEY = 'assigntrack_client_active_passcode_v1';
@@ -120,7 +117,7 @@ const CELEBRATION_CONFETTI = [
   { left: '91%', color: '#16A34A', x: '20px', y: '160px', rot: '-160deg', delay: '70ms', dur: '1620ms' },
 ];
 
-export type ClientPortalTab = 'order' | 'lookup' | 'checker' | 'wallet';
+export type ClientPortalTab = 'order' | 'lookup' | 'checker';
 
 interface ClientPortalViewProps {
   initialOrderCode?: string;
@@ -132,6 +129,7 @@ interface ClientPortalViewProps {
   canAccessAdminWorkspace?: boolean;
   onOpenAuth?: (notice?: string) => void;
   onOpenAccountSettings?: () => void;
+  onOpenWalletSettings?: () => void;
   onSwitchToAdmin: () => void;
   onBackToRoleSelect?: () => void;
   onOpenSamples?: () => void;
@@ -156,6 +154,7 @@ export function ClientPortalView({
   canAccessAdminWorkspace = false,
   onOpenAuth,
   onOpenAccountSettings,
+  onOpenWalletSettings,
   onSwitchToAdmin,
   onBackToRoleSelect,
   onOpenSamples,
@@ -249,17 +248,10 @@ export function ClientPortalView({
 
     if (homeTab === 'checker') {
       syncDocumentSeoMeta({
-        title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin (10k/lượt) | AssignTrack',
+        title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin | AssignTrack',
         description:
-          'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin kèm 2 báo cáo PDF · chỉ 10.000đ/lượt, không lưu bài viết lên kho trường.',
+          'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin miễn phí kiểm tra nhanh · không lưu bài viết lên kho trường.',
         canonicalUrl: getCanonicalClientUrl('checker'),
-      });
-    } else if (homeTab === 'wallet') {
-      syncDocumentSeoMeta({
-        title: 'Ví khách hàng & Nạp tiền VietQR | AssignTrack',
-        description:
-          'Quản lý số dư ví, nạp tiền VietQR tự động 24/7 và thanh toán dịch vụ Check AI Turnitin 10.000đ/lượt.',
-        canonicalUrl: getCanonicalClientUrl('wallet'),
       });
     } else if (homeTab === 'order') {
       syncDocumentSeoMeta({
@@ -297,14 +289,24 @@ export function ClientPortalView({
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
-  const [bankSettings, setBankSettings] = useState<BankSettings>(DEFAULT_BANK_SETTINGS);
+  const [workspaceWalletBalance, setWorkspaceWalletBalance] = useState<number | null>(null);
   const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
 
   useEffect(() => {
-    if (homeTab !== 'wallet') return;
-    const unsub = subscribeBankSettings((cfg) => setBankSettings(cfg));
-    return () => unsub();
-  }, [homeTab]);
+    if (!currentUser) {
+      setWorkspaceWalletBalance(null);
+      return;
+    }
+    let cancelled = false;
+    fetchMyWallet()
+      .then((res) => {
+        if (!cancelled) setWorkspaceWalletBalance(res.balance);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, homeTab]);
 
   useEffect(() => {
     if (!activeCode) {
@@ -578,137 +580,200 @@ export function ClientPortalView({
       ],
     },
     checker: {
-      eyebrow: 'Công cụ kiểm tra AI & Đạo văn chuẩn Turnitin (AIW-2 & AIR-1)',
+      eyebrow: 'Công cụ kiểm tra AI & Đạo văn chuẩn Turnitin',
       titlePrefix: 'Kiểm tra Turnitin',
       titleHighlight: 'Đạo văn & Dấu vết AI',
       subtitle:
-        'Xem trước 250 từ ngay trên trình duyệt; đăng nhập & thanh toán qua Ví chỉ 10.000đ/lượt để quét toàn bài (.docx, .pdf) và xuất 2 file PDF chuẩn Turnitin.',
+        'Dán văn bản kiểm tra nhanh miễn phí hoặc đăng nhập để quét toàn bài (.docx, .pdf) và xuất báo cáo PDF chuẩn Turnitin.',
       badges: [
-        'Chỉ 10.000đ / lượt toàn bài',
-        'Xuất 2 báo cáo PDF chuẩn Turnitin',
+        'Kiểm tra nhanh miễn phí',
+        'Xuất báo cáo PDF chuẩn Turnitin',
         'Không lưu bài lên kho trường',
-      ],
-    },
-    wallet: {
-      eyebrow: 'Ví dịch vụ AssignTrack · Nạp VietQR tự động 24/7',
-      titlePrefix: 'Ví khách hàng',
-      titleHighlight: '& Lịch sử giao dịch',
-      subtitle:
-        'Nạp số dư nhanh qua VietQR và sử dụng trực tiếp cho Check AI & Đạo văn Turnitin (10.000đ/lượt) cùng các tiện ích học thuật.',
-      badges: [
-        'Cộng số dư tự động 10–30 giây',
-        'Check Turnitin chỉ 10.000đ/lượt',
-        'Minh bạch lịch sử từng giao dịch',
       ],
     },
   };
 
   const currentHero = tabHeroMeta[homeTab];
+  const isWorkspaceSession = Boolean(currentUser);
   const showHeroBanner =
-    !portal && !(activeCode && loading) && homeTab !== 'checker' && homeTab !== 'wallet';
+    !isWorkspaceSession && !portal && !(activeCode && loading) && homeTab !== 'checker';
 
   return (
     <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A] flex flex-col">
-      <PublicTopNav
-        activeNav={portal ? 'lookup' : homeTab}
-        currentUser={currentUser}
-        userProfile={userProfile}
-        canAccessAdminWorkspace={canAccessAdminWorkspace}
-        onGoHome={() => {
-          if (onBackToRoleSelect) {
-            onBackToRoleSelect();
-          } else {
-            handleResetLookup();
-            setHomeTab('lookup');
-          }
-        }}
-        onOpenOrder={() => {
-          if (onOpenOrderModal) {
-            onOpenOrderModal();
-          } else {
-            handleResetLookup();
-            setHomeTab('order');
-          }
-        }}
-        onOpenLookup={(code) => {
-          if (code) {
-            setHomeTab('lookup');
-            void openOrderByCode(code);
-          } else {
-            handleResetLookup();
-            setHomeTab('lookup');
-          }
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onOpenChecker={() => {
-          handleResetLookup();
-          setHomeTab('checker');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onOpenWallet={() => {
-          handleResetLookup();
-          setHomeTab('wallet');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onOpenSamples={() => {
-          if (onOpenSamples) {
-            onOpenSamples();
-          } else if (onBackToRoleSelect) {
-            onBackToRoleSelect();
-          }
-        }}
-        onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
-        onOpenAccountSettings={onOpenAccountSettings}
-        onSelectAdmin={onSwitchToAdmin}
-      />
-
-      {/* Clean 5-Pillar Customer Workspace Navigation */}
-      <div className="bg-white border-b border-zinc-200/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-1.5 overflow-x-auto">
-          {(
-            [
-              { key: 'lookup', label: 'Tiến độ đơn hàng' },
-              { key: 'order', label: 'Đặt đơn' },
-              { key: 'checker', label: 'Check AI Turnitin (10k)' },
-              { key: 'wallet', label: 'Ví' },
-            ] as const
-          ).map((item) => {
-            const isActive = (portal ? 'lookup' : homeTab) === item.key;
-            return (
+      {isWorkspaceSession ? (
+        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {onBackToRoleSelect && (
+                <button
+                  type="button"
+                  onClick={onBackToRoleSelect}
+                  title="Về trang chủ"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Trang chủ</span>
+                </button>
+              )}
               <button
-                key={item.key}
                 type="button"
                 onClick={() => {
-                  if (item.key !== 'lookup') handleResetLookup();
-                  setHomeTab(item.key);
+                  handleResetLookup();
+                  setHomeTab('lookup');
                 }}
-                className={`btn-press shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  isActive
-                    ? 'bg-[#12489B] text-white shadow-2xs'
-                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-slate-900'
-                }`}
+                className="text-left focus:outline-none"
               >
-                {item.label}
+                <BrandLogo size="md" />
               </button>
-            );
-          })}
-          {onOpenAccountSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                if (currentUser) {
-                  onOpenAccountSettings();
-                } else {
-                  onOpenAuth?.('Đăng nhập để mở Cài đặt tài khoản.');
-                }
-              }}
-              className="btn-press shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-slate-900 transition-colors"
-            >
-              Cài đặt
-            </button>
-          )}
-        </div>
-      </div>
+            </div>
+
+            <nav aria-label="Cổng Khách hàng" className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {(
+                [
+                  { key: 'lookup', label: 'Đơn hàng của tôi' },
+                  { key: 'order', label: 'Đặt đơn mới' },
+                  { key: 'checker', label: 'Check AI & Turnitin' },
+                ] as const
+              ).map((item) => {
+                const isActive = (portal ? 'lookup' : homeTab) === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      if (item.key !== 'lookup') handleResetLookup();
+                      setHomeTab(item.key);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      isActive
+                        ? 'bg-[#0B2559] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenWalletSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenWalletSettings}
+                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-xs font-bold text-[#0B2559] tabular-nums"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-[#12489B]" />
+                  <span>
+                    {workspaceWalletBalance !== null
+                      ? `${workspaceWalletBalance.toLocaleString('vi-VN')}đ`
+                      : 'Ví'}
+                  </span>
+                </button>
+              )}
+
+              {onOpenAccountSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAccountSettings}
+                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  <Settings className="w-3.5 h-3.5 text-slate-500" />
+                  <span className="hidden sm:inline">Cài đặt</span>
+                </button>
+              )}
+
+              {canAccessAdminWorkspace && (
+                <button
+                  type="button"
+                  onClick={onSwitchToAdmin}
+                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-xs font-semibold text-white"
+                >
+                  <span>Khu làm việc</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile workspace tab bar */}
+          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
+            {(
+              [
+                { key: 'lookup', label: 'Đơn hàng của tôi' },
+                { key: 'order', label: 'Đặt đơn mới' },
+                { key: 'checker', label: 'Check AI & Turnitin' },
+              ] as const
+            ).map((item) => {
+              const isActive = (portal ? 'lookup' : homeTab) === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    if (item.key !== 'lookup') handleResetLookup();
+                    setHomeTab(item.key);
+                  }}
+                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                    isActive
+                      ? 'bg-[#0B2559] text-white'
+                      : 'text-slate-600 bg-slate-100 hover:bg-slate-200/70'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+      ) : (
+        <PublicTopNav
+          activeNav={portal ? 'lookup' : homeTab}
+          currentUser={currentUser}
+          userProfile={userProfile}
+          canAccessAdminWorkspace={canAccessAdminWorkspace}
+          onGoHome={() => {
+            if (onBackToRoleSelect) {
+              onBackToRoleSelect();
+            } else {
+              handleResetLookup();
+              setHomeTab('lookup');
+            }
+          }}
+          onOpenOrder={() => {
+            if (onOpenOrderModal) {
+              onOpenOrderModal();
+            } else {
+              handleResetLookup();
+              setHomeTab('order');
+            }
+          }}
+          onOpenLookup={(code) => {
+            if (code) {
+              setHomeTab('lookup');
+              void openOrderByCode(code);
+            } else {
+              handleResetLookup();
+              setHomeTab('lookup');
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenChecker={() => {
+            handleResetLookup();
+            setHomeTab('checker');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenSamples={() => {
+            if (onOpenSamples) {
+              onOpenSamples();
+            } else if (onBackToRoleSelect) {
+              onBackToRoleSelect();
+            }
+          }}
+          onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
+          onOpenAccountSettings={onOpenAccountSettings}
+          onSelectAdmin={onSwitchToAdmin}
+        />
+      )}
 
       {/* Refined Editorial Sub-Page Header */}
       {showHeroBanner && (
@@ -789,19 +854,8 @@ export function ClientPortalView({
                   currentUser={currentUser}
                   userProfile={userProfile}
                   onOpenAuth={onOpenAuth}
-                  onOpenWallet={() => setHomeTab('wallet')}
+                  onOpenWallet={onOpenWalletSettings}
                   onToast={onToast}
-                />
-              );
-            }
-
-            if (homeTab === 'wallet') {
-              return (
-                <ClientWalletView
-                  currentUser={currentUser || null}
-                  bankSettings={bankSettings}
-                  onOpenAuth={() => onOpenAuth?.('Đăng nhập để xem và nạp Ví dịch vụ AssignTrack.')}
-                  onOpenChecker={() => setHomeTab('checker')}
                 />
               );
             }
@@ -936,20 +990,22 @@ export function ClientPortalView({
                   </div>
                 </div>
 
-                {/* Row 2 (Operational Metrics) + Row 3 (3 Cohesive Service Cards) */}
-                <ClientLandingSections
-                  onOpenChecker={(hintToast) => {
-                    handleResetLookup();
-                    setHomeTab('checker');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                    if (hintToast) {
-                      onToast(hintToast);
+                {/* Row 2 (Operational Metrics) + Row 3 (3 Cohesive Service Cards) — guests only */}
+                {!isWorkspaceSession && (
+                  <ClientLandingSections
+                    onOpenChecker={(hintToast) => {
+                      handleResetLookup();
+                      setHomeTab('checker');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      if (hintToast) {
+                        onToast(hintToast);
+                      }
+                    }}
+                    onOpenOrder={() =>
+                      onOpenOrderModal ? onOpenOrderModal() : setHomeTab('order')
                     }
-                  }}
-                  onOpenOrder={() =>
-                    onOpenOrderModal ? onOpenOrderModal() : setHomeTab('order')
-                  }
-                />
+                  />
+                )}
               </div>
             );
           }

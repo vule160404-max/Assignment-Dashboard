@@ -77,7 +77,17 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     };
   }
 
-  // 2. Clean path-based routes for Client tabs (/dat-bai, /tra-cuu, /check-ai)
+  // 2. Clean path-based routes for Client tabs (/portal, /dat-bai, /tra-cuu, /check-ai)
+  if (lowerPath === '/portal' || lowerPath === '/dashboard') {
+    return {
+      mode: 'client',
+      rolePage: 'home',
+      clientTab: 'lookup',
+      orderCode: normalizedCode,
+      adminTab: null,
+    };
+  }
+
   if (lowerPath === '/dat-bai' || lowerPath === '/order') {
     return {
       mode: 'client',
@@ -112,7 +122,7 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     return {
       mode: 'client',
       rolePage: 'home',
-      clientTab: 'wallet',
+      clientTab: 'lookup',
       orderCode: '',
       adminTab: null,
     };
@@ -154,14 +164,10 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     portalParam === 'client' ||
     tabParam === 'order' ||
     tabParam === 'checker' ||
-    tabParam === 'lookup' ||
-    tabParam === 'wallet'
+    tabParam === 'lookup'
   ) {
     const clientTab: ClientPortalTab =
-      tabParam === 'order' ||
-      tabParam === 'checker' ||
-      tabParam === 'lookup' ||
-      tabParam === 'wallet'
+      tabParam === 'order' || tabParam === 'checker' || tabParam === 'lookup'
         ? tabParam
         : 'lookup';
     return {
@@ -185,7 +191,6 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
 export function buildClientTabPath(tab: ClientPortalTab, orderCode?: string): string {
   if (tab === 'order') return '/dat-bai';
   if (tab === 'checker') return '/check-ai';
-  if (tab === 'wallet') return '/vi';
   const trimmed = orderCode ? orderCode.trim() : '';
   return trimmed ? `/tra-cuu?code=${encodeURIComponent(trimmed)}` : '/tra-cuu';
 }

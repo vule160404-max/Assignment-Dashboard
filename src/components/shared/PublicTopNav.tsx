@@ -10,7 +10,7 @@ import {
 } from './AcademicIcons';
 import { BrandLogo } from './BrandLogo';
 
-export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'wallet' | 'samples';
+export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'samples';
 
 interface PublicTopNavProps {
   activeNav: PublicNavKey;
@@ -23,8 +23,8 @@ interface PublicTopNavProps {
   onOpenOrder: () => void;
   onOpenLookup: (orderCode?: string) => void;
   onOpenChecker: () => void;
-  onOpenWallet?: () => void;
   onOpenSamples: () => void;
+  onOpenClientPortal?: () => void;
   onOpenAuth?: () => void;
   onOpenAccountSettings?: () => void;
   onSelectAdmin: () => void;
@@ -79,8 +79,8 @@ export function PublicTopNav({
   onOpenOrder,
   onOpenLookup,
   onOpenChecker,
-  onOpenWallet,
   onOpenSamples,
+  onOpenClientPortal,
   onOpenAuth,
   onOpenAccountSettings,
   onSelectAdmin,
@@ -104,8 +104,6 @@ export function PublicTopNav({
   const resolvedTrackIdx =
     activeNav === 'checker'
       ? 2
-      : activeNav === 'wallet'
-      ? 3
       : activeNav === 'samples'
       ? 3
       : activeNav === 'lookup'
@@ -190,25 +188,25 @@ export function PublicTopNav({
   const trackItems = [
     {
       idx: 0,
-      label: 'Báo giá 15p',
+      label: 'Bản thảo mẫu',
       hasDot: true,
       onClick: () => {
         onSelectFeature?.(0);
-        onOpenOrder();
-      },
-    },
-    {
-      idx: 1,
-      label: '100% Viết tay',
-      hasDot: false,
-      onClick: () => {
-        onSelectFeature?.(1);
         scrollToHomeSection('ban-thao', onGoHome, isHome);
       },
     },
     {
+      idx: 1,
+      label: 'Quy trình 4 bước',
+      hasDot: false,
+      onClick: () => {
+        onSelectFeature?.(1);
+        scrollToHomeSection('quy-trinh', onGoHome, isHome);
+      },
+    },
+    {
       idx: 2,
-      label: 'Check AI Turnitin',
+      label: 'Check AI miễn phí',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(2);
@@ -217,24 +215,20 @@ export function PublicTopNav({
     },
     {
       idx: 3,
-      label: onOpenWallet ? 'Ví' : '73 Bài mẫu',
+      label: '73 Bài mẫu',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(3);
-        if (onOpenWallet) {
-          onOpenWallet();
-        } else {
-          onOpenSamples();
-        }
+        onOpenSamples();
       },
     },
     {
       idx: 4,
-      label: 'Bảo mật',
+      label: 'Dịch vụ & Cam kết',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(4);
-        scrollToHomeSection('bao-chung', onGoHome, isHome);
+        scrollToHomeSection('dich-vu', onGoHome, isHome);
       },
     },
   ];
@@ -352,7 +346,7 @@ export function PublicTopNav({
 
             {currentUser ? (
               <>
-                {canAccessAdminWorkspace && (
+                {canAccessAdminWorkspace ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -364,7 +358,19 @@ export function PublicTopNav({
                   >
                     Khu làm việc
                   </button>
-                )}
+                ) : onOpenClientPortal ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      setMobileMenuOpen(false);
+                      onOpenClientPortal();
+                    }}
+                    className="btn-press hidden md:inline-flex items-center px-3 py-1.5 min-h-[38px] rounded-full bg-[#EBF2FE] border border-[#BBD0EE] hover:bg-[#DCE8FC] text-[#0B2559] text-[11.5px] font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    Cổng Khách hàng
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -580,7 +586,7 @@ export function PublicTopNav({
                     : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
                 }`}
               >
-                <span>Check AI Turnitin</span>
+                <span>Check AI miễn phí</span>
               </button>
 
               <button
@@ -602,11 +608,33 @@ export function PublicTopNav({
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  scrollToHomeSection('ban-thao', onGoHome, isHome);
+                  scrollToHomeSection('quy-trinh', onGoHome, isHome);
                 }}
                 className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
               >
-                <span>Bản thảo DOI</span>
+                <span>Quy trình 4 bước</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  scrollToHomeSection('bao-chung', onGoHome, isHome);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
+              >
+                <span>Bảo mật Non-Repo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  scrollToHomeSection('dich-vu', onGoHome, isHome);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
+              >
+                <span>Dịch vụ &amp; Cam kết</span>
               </button>
 
               <button
@@ -628,14 +656,14 @@ export function PublicTopNav({
                       setMobileMenuOpen(false);
                       onOpenAccountSettings?.();
                     }}
-                    className={`${canAccessAdminWorkspace ? '' : 'col-span-2 '}min-h-[44px] px-3 py-2 rounded-xl text-center bg-white border border-[#D3E0F4] text-[#0A162E] font-semibold flex items-center justify-center truncate`}
+                    className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-white border border-[#D3E0F4] text-[#0A162E] font-semibold flex items-center justify-center truncate"
                   >
                     {userProfile?.displayName ||
                       currentUser.displayName ||
                       currentUser.email?.split('@')[0] ||
                       'Tài khoản'}
                   </button>
-                  {canAccessAdminWorkspace && (
+                  {canAccessAdminWorkspace ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -646,7 +674,18 @@ export function PublicTopNav({
                     >
                       Khu làm việc
                     </button>
-                  )}
+                  ) : onOpenClientPortal ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenClientPortal();
+                      }}
+                      className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#0B2559] text-white font-semibold flex items-center justify-center"
+                    >
+                      Cổng Khách hàng
+                    </button>
+                  ) : null}
                 </>
               ) : (
                 <button

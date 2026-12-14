@@ -53,7 +53,7 @@ const GUEST_PREVIEW_WORD_LIMIT = 250;
 const DRAFT_STORAGE_KEY = 'assigntrack_checker_draft_v1';
 
 const SCAN_PHASES = [
-  'Đang khởi chạy mô hình Neural AIW-2 (TMR-RoBERTa) & phân tích câu...',
+  'Đang khởi chạy mô hình phân tích ngữ nghĩa & cấu trúc câu...',
   'Đang quét trực tiếp 16+ kho học thuật, luận văn & nguồn mở toàn cầu...',
   'Đang so khớp 3 tầng (nguyên văn, biến thể, paraphrase) & dựng báo cáo...',
 ];
@@ -150,7 +150,7 @@ function getCleanVerdict(
       subline:
         simPct >= 20
           ? 'Phát hiện đồng thời mật độ văn phong AI cao và nhiều đoạn trùng khớp nguồn mở.'
-          : 'Cửa sổ trượt Neural AIW-2/AIR-1 phát hiện cấu trúc đặc trưng của mô hình ngôn ngữ lớn.',
+          : 'Phát hiện cấu trúc ngôn ngữ đặc trưng của mô hình ngôn ngữ lớn.',
     };
   }
   if (safeAi >= 20 || simPct >= 25) {
@@ -554,7 +554,7 @@ export function ClientIntegrityCheckerView({
     setInsufficientBalance(false);
     if (activeMode === 'file') {
       if (!isAuthenticated) {
-        onOpenAuth?.('Đăng nhập để tải tệp toàn bài và xuất 2 báo cáo PDF chuẩn Turnitin (10.000đ/lượt).');
+        onOpenAuth?.('Đăng nhập để tải tệp toàn bài và xuất 2 báo cáo PDF chuẩn Turnitin.');
         return;
       }
       if (!pickedFileInfo) {
@@ -677,11 +677,11 @@ export function ClientIntegrityCheckerView({
       >
         <Info className="h-4 w-4 shrink-0 text-[#12489B]" aria-hidden="true" />
         <p>
-          <strong className="font-semibold">Kiểm tra chuẩn Turnitin (AIW-2 &amp; AIR-1):</strong>{' '}
-          Quét thật bằng <strong className="font-semibold">Neural Transformer</strong> kết hợp{' '}
+          <strong className="font-semibold">Kiểm tra Đạo văn &amp; Văn phong AI miễn phí:</strong>{' '}
+          Quét ngữ nghĩa chuyên sâu kết hợp{' '}
           <strong className="font-semibold tabular-nums">16+</strong> kho học thuật &amp; luận văn
-          toàn cầu. Xem trước miễn phí <strong className="font-semibold">250 từ</strong>; đăng nhập
-          để quét toàn bài &amp; xuất PDF (không lưu bài lên kho trường).
+          toàn cầu. Dán văn bản kiểm tra nhanh ngay hoặc đăng nhập để tải tệp toàn bài &amp; xuất PDF
+          (không lưu bài lên kho trường).
         </p>
       </div>
 
@@ -749,7 +749,7 @@ export function ClientIntegrityCheckerView({
                   </div>
                 ) : (
                   <span className="text-[13px] font-semibold text-[#111827]">
-                    Kiểm tra nhanh (250 từ · Toàn bài + 2 PDF: 10.000đ/lượt)
+                    Kiểm tra nhanh miễn phí
                   </span>
                 )}
 
@@ -759,7 +759,7 @@ export function ClientIntegrityCheckerView({
                     <span>
                       {walletInternalFree
                         ? 'Nội bộ (Miễn phí)'
-                        : `Ví: ${walletBalance !== null ? walletBalance.toLocaleString('vi-VN') : '...'}đ · 10k/lượt`}
+                        : `Ví: ${walletBalance !== null ? walletBalance.toLocaleString('vi-VN') : '...'}đ`}
                     </span>
                     {!walletInternalFree && onOpenWallet && (
                       <button
@@ -974,7 +974,7 @@ export function ClientIntegrityCheckerView({
                           return (
                             <mark
                               key={idx}
-                              title="AI-generated only (AIW-2)"
+                              title="Đoạn văn mang dấu vết AI"
                               className={`ts-hl-ai ${dimmed ? 'ts-hl-dim' : ''}`}
                             >
                               {seg.text}
@@ -984,7 +984,7 @@ export function ClientIntegrityCheckerView({
                         return (
                           <mark
                             key={idx}
-                            title="AI-generated & AI-paraphrased (AIR-1)"
+                            title="Đoạn văn chỉnh sửa / paraphrase bằng AI"
                             className={`ts-hl-ai-rev ${dimmed ? 'ts-hl-dim' : ''}`}
                           >
                             {seg.text}
@@ -1032,8 +1032,7 @@ export function ClientIntegrityCheckerView({
 
                         <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-white/55 via-white/90 to-white px-5 text-center backdrop-blur-[1.5px]">
                           <p className="text-xs font-semibold text-[#111827] tabular-nums">
-                            Đã ẩn {result.hiddenWordCount.toLocaleString('vi-VN')} từ còn lại (giới
-                            hạn xem trước 250 từ)
+                            Đã ẩn {result.hiddenWordCount.toLocaleString('vi-VN')} từ còn lại của bài viết
                           </p>
                           <p className="mt-1 max-w-sm text-xs text-[#6B7280]">
                             Đăng nhập miễn phí để mở khóa tải tệp toàn bài (.docx, .pdf) và xuất 2
@@ -1043,7 +1042,7 @@ export function ClientIntegrityCheckerView({
                             type="button"
                             onClick={() =>
                               onOpenAuth?.(
-                                'Đăng nhập để mở khóa quét toàn bài không giới hạn 250 từ và xuất 2 file PDF chuẩn Turnitin.'
+                                'Đăng nhập để mở khóa quét toàn bài và xuất 2 file PDF chuẩn Turnitin.'
                               )
                             }
                             className="ts-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#12489B]"
@@ -1177,7 +1176,7 @@ export function ClientIntegrityCheckerView({
                       setPastedText(e.target.value);
                       if (result) setResult(null);
                     }}
-                    placeholder="Dán đoạn văn bản tiếng Anh hoặc tiếng Việt tại đây (tối thiểu 15 từ; khách chưa đăng nhập xem trước tối đa 250 từ)..."
+                    placeholder="Dán đoạn văn bản tiếng Anh hoặc tiếng Việt tại đây để kiểm tra miễn phí..."
                     className="ts-scroll min-h-[380px] w-full flex-1 resize-none border-0 bg-transparent px-5 py-5 text-[15px] leading-[1.8] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none sm:px-6"
                   />
                 </div>
@@ -1208,32 +1207,13 @@ export function ClientIntegrityCheckerView({
                     </span>
                   </div>
                 ) : (
-                  <>
-                    <div className="flex items-center gap-2 text-xs tabular-nums">
-                      <span className="font-semibold text-[#111827]">
-                        {Math.min(wordCount, GUEST_PREVIEW_WORD_LIMIT).toLocaleString('vi-VN')} /{' '}
-                        {GUEST_PREVIEW_WORD_LIMIT} từ
-                      </span>
-                      {wordCount > GUEST_PREVIEW_WORD_LIMIT ? (
-                        <span className="text-[#B45309]">
-                          (+{(wordCount - GUEST_PREVIEW_WORD_LIMIT).toLocaleString('vi-VN')} từ vượt
-                          giới hạn xem trước)
-                        </span>
-                      ) : (
-                        <span className="text-[#6B7280]">Xem trước miễn phí</span>
-                      )}
-                    </div>
-                    <div className="h-[3px] w-40 overflow-hidden rounded-full bg-[#E5E7EB]">
-                      <div
-                        className="h-full rounded-full transition-[width,background-color] duration-200 ease-out"
-                        style={{
-                          width: `${wordLimitPct}%`,
-                          backgroundColor:
-                            wordCount > GUEST_PREVIEW_WORD_LIMIT ? '#D97706' : '#0B2559',
-                        }}
-                      />
-                    </div>
-                  </>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#4B5563] tabular-nums">
+                    <span className="font-semibold text-[#111827]">
+                      {wordCount.toLocaleString('vi-VN')} từ
+                    </span>
+                    <span className="text-[#D1D5DB]">|</span>
+                    <span className="font-medium text-[#15803D]">Kiểm tra miễn phí</span>
+                  </div>
                 )}
               </div>
 
@@ -1289,7 +1269,7 @@ export function ClientIntegrityCheckerView({
             <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] px-5 py-3 text-xs">
               <span className="font-semibold text-[#111827]">Kết quả phân tích</span>
               <span className="text-[#6B7280] tabular-nums">
-                {isAuthenticated ? 'Chế độ toàn bài · PDF' : 'Giới hạn 250 từ'}
+                {isAuthenticated ? 'Chế độ toàn bài · PDF' : 'Miễn phí · Không lưu bài'}
               </span>
             </div>
 
@@ -1314,7 +1294,7 @@ export function ClientIntegrityCheckerView({
 
                 <div className="divide-y divide-[#E5E7EB] px-5 py-3 text-xs">
                   <div className="flex items-center justify-between gap-3 py-2.5">
-                    <span className="text-[#4B5563]">Dán chữ kiểm tra nhanh (≤ 250 từ)</span>
+                    <span className="text-[#4B5563]">Dán chữ kiểm tra nhanh</span>
                     <span className="font-semibold text-[#15803D]">Miễn phí</span>
                   </div>
                   <div className="flex items-center justify-between gap-3 py-2.5">
@@ -1417,7 +1397,7 @@ export function ClientIntegrityCheckerView({
                                 ? '*%'
                                 : `${result.aiDetection.aiOnlyPct}%`}
                           </div>
-                          <div className="text-[11px] text-[#0891B2]">Thuần AI (AIW-2)</div>
+                          <div className="text-[11px] text-[#0891B2]">Thuần AI</div>
                         </div>
                         <div>
                           <div className="text-sm font-bold text-[#111827]">
@@ -1427,7 +1407,7 @@ export function ClientIntegrityCheckerView({
                                 ? '*%'
                                 : `${result.aiDetection.aiRevisedPct}%`}
                           </div>
-                          <div className="text-[11px] text-[#7C3AED]">AI Paraphrase (AIR-1)</div>
+                          <div className="text-[11px] text-[#7C3AED]">AI Paraphrase</div>
                         </div>
                         <div>
                           <div className="text-sm font-bold text-[#111827]">
@@ -1446,7 +1426,7 @@ export function ClientIntegrityCheckerView({
                           <div className="mt-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] leading-snug text-[#92400E]">
                             Trình duyệt chưa tải được mô hình Neural ONNX (mạng yếu hoặc chặn CDN),
                             đang hiển thị chế độ dự phòng ngoại tuyến. Hãy bấm quét lại khi mạng ổn
-                            định để đạt độ chính xác chuẩn Turnitin AIW-2/AIR-1.
+                            định để đạt độ chính xác cao nhất chuẩn Turnitin.
                           </div>
                         )}
                     </>

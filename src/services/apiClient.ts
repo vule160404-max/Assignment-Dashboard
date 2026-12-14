@@ -306,6 +306,8 @@ export interface PayPersonalWebhookConfigDto {
   authType: 'hmac' | 'api_key' | 'bearer';
   secretKey: string;
   apiKey: string;
+  hasSecretKey?: boolean;
+  hasApiKey?: boolean;
   codePrefixes: string[];
   updatedAt?: string;
 }

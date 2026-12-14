@@ -26,15 +26,16 @@ import {
   ShieldNonRepoSvg,
 } from './AcademicIcons';
 import { BrandLogo } from './BrandLogo';
+import { CrystalToteLockHero } from './CrystalToteLockHero';
 import { HeroWorkspacePreview } from './HeroWorkspacePreview';
 import { PolicyModal, PolicyTabKey } from './PolicyModal';
-import { PublicTopNav, scrollToHomeSection } from './PublicTopNav';
+import { PublicTopNav } from './PublicTopNav';
 import { RevealOnScroll } from './RevealOnScroll';
 import { SampleLibraryView } from './SampleLibraryView';
 
 export interface ClientPortalLaunchOptions {
   code?: string;
-  tab?: 'lookup' | 'order' | 'checker' | 'wallet';
+  tab?: 'lookup' | 'order' | 'checker';
   serviceType?: string;
   orderPrefill?: OrderPrefillData;
 }
@@ -47,6 +48,7 @@ interface RoleSelectionGateProps {
   canAccessAdminWorkspace?: boolean;
   onPageChange?: (page: 'home' | 'samples') => void;
   onSelectClient: (options?: ClientPortalLaunchOptions) => void;
+  onOpenClientPortal?: () => void;
   onOpenAuth?: (notice?: string) => void;
   onOpenAccountSettings?: () => void;
   onSelectAdmin: () => void;
@@ -395,18 +397,18 @@ const FAQS: FaqItemData[] = [
     q: 'Tôi có được xem thử bài mẫu hoặc kiểm tra AI Turnitin trước không?',
     leadText: 'Hoàn toàn được. Bạn có thể đọc miễn phí ',
     highlightPhrase: '73 bài mẫu điểm cao từ 25 trường Đại học',
-    tailText: ' hoặc quét thử 250 từ trên công cụ Turnitin ngay đầu trang (đăng nhập để quét toàn bài & xuất PDF).',
+    tailText: ' hoặc kiểm tra Đạo văn & AI miễn phí trên công cụ Turnitin ngay đầu trang (đăng nhập để tải tệp toàn bài & xuất PDF).',
     plainAnswer:
-      'Hoàn toàn được. Bạn có thể đọc miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học hoặc quét thử 250 từ trên công cụ Turnitin ngay đầu trang (đăng nhập để quét toàn bài & xuất PDF).',
-    proofBadge: 'XEM THỬ 250 TỪ',
+      'Hoàn toàn được. Bạn có thể đọc miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học hoặc kiểm tra Đạo văn & AI miễn phí trên công cụ Turnitin ngay đầu trang (đăng nhập để tải tệp toàn bài & xuất PDF).',
+    proofBadge: 'KIỂM TRA MIỄN PHÍ',
     proofTitle: 'Xem Chất Lượng Thực Tế Trước Khi Quyết Định',
     proofDiagram:
-      'Đọc thử 73 bài mẫu thực tế + Quét thử 250 từ Turnitin (Đăng nhập để quét toàn bài & xuất 2 PDF).',
+      'Đọc thử 73 bài mẫu thực tế + Kiểm tra Đạo văn & AI miễn phí (Đăng nhập để quét file toàn bài & xuất 2 PDF).',
     proofSummary:
       'Bạn dễ dàng tự đánh giá cách hành văn, lập luận của đội ngũ và kiểm tra thử AI/Đạo văn chuẩn Turnitin.',
     proofRows: [
       { label: 'Kho bài mẫu mở công khai', value: '73 bài · 25 trường', accent: 'blue' },
-      { label: 'Check Đạo văn & AI Turnitin', value: '250 từ thử · Login quét hết', accent: 'teal' },
+      { label: 'Check Đạo văn & AI Turnitin', value: 'Miễn phí · Đăng nhập xuất PDF', accent: 'teal' },
       { label: 'Khi đặt làm bài mới', value: 'Viết mới riêng 100%', accent: 'teal' },
     ],
     proofActionLabel: 'Xem kho 73 bài mẫu',
@@ -466,6 +468,7 @@ export function RoleSelectionGate({
   canAccessAdminWorkspace = false,
   onPageChange,
   onSelectClient,
+  onOpenClientPortal,
   onOpenAuth,
   onOpenAccountSettings,
   onSelectAdmin,
@@ -480,8 +483,6 @@ export function RoleSelectionGate({
   });
 
   const [activeFeatureIdx, setActiveFeatureIdx] = useState(0);
-  const [spotlightSwitching, setSpotlightSwitching] = useState(false);
-  const [displayedSpotlightIdx, setDisplayedSpotlightIdx] = useState(0);
 
   const [activePipelineStep, setActivePipelineStep] = useState(0);
   const [vaultRepoMode, setVaultRepoMode] = useState<'safe' | 'risk'>('safe');
@@ -502,17 +503,6 @@ export function RoleSelectionGate({
     });
   }, [activePage]);
 
-  // Smooth spotlight drawer crossfade when activeFeatureIdx changes
-  useEffect(() => {
-    if (activeFeatureIdx === displayedSpotlightIdx) return;
-    setSpotlightSwitching(true);
-    const timer = window.setTimeout(() => {
-      setDisplayedSpotlightIdx(activeFeatureIdx);
-      setSpotlightSwitching(false);
-    }, 115);
-    return () => window.clearTimeout(timer);
-  }, [activeFeatureIdx, displayedSpotlightIdx]);
-
   const openSampleLibrary = () => {
     setActivePage('samples');
     setSampleResetNonce((n) => n + 1);
@@ -526,6 +516,21 @@ export function RoleSelectionGate({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const scrollToHomeSection = (
+    sectionId: string,
+    goHome: () => void,
+    isHome: boolean
+  ) => {
+    if (!isHome) {
+      goHome();
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 140);
+      return;
+    }
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleOrderNow = () => onSelectClient({ tab: 'order' });
 
   const handleOrderWithPrefill = (prefill?: OrderPrefillData) =>
@@ -534,26 +539,6 @@ export function RoleSelectionGate({
       serviceType: prefill?.serviceType,
       orderPrefill: prefill,
     });
-
-  const triggerSpotlightAction = (actionType: SpotlightFeature['actionType']) => {
-    if (actionType === 'order') {
-      handleOrderNow();
-      return;
-    }
-    if (actionType === 'workbench') {
-      scrollToHomeSection('ban-thao', openHomePage, activePage === 'home');
-      return;
-    }
-    if (actionType === 'checker') {
-      onSelectClient({ tab: 'checker' });
-      return;
-    }
-    if (actionType === 'samples') {
-      openSampleLibrary();
-      return;
-    }
-    onSelectClient({ tab: 'lookup' });
-  };
 
   const handleSelectFaqTopic = (nextTopic: FaqTopicKey) => {
     setFaqTopic(nextTopic);
@@ -571,7 +556,6 @@ export function RoleSelectionGate({
     }
   };
 
-  const currentSpotlight = HERO_SPOTLIGHTS[displayedSpotlightIdx] || HERO_SPOTLIGHTS[0];
   const currentStepDetail = PIPELINE_STEPS[activePipelineStep] || PIPELINE_STEPS[0];
   const activeProofFaq = FAQS[focusedFaqIdx] || FAQS[1];
 
@@ -589,6 +573,7 @@ export function RoleSelectionGate({
         onOpenLookup={(code) => onSelectClient({ code, tab: 'lookup' })}
         onOpenChecker={() => onSelectClient({ tab: 'checker' })}
         onOpenSamples={openSampleLibrary}
+        onOpenClientPortal={onOpenClientPortal}
         onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
         onOpenAccountSettings={onOpenAccountSettings}
         onSelectAdmin={onSelectAdmin}
@@ -646,7 +631,7 @@ export function RoleSelectionGate({
                       onClick={() => onSelectClient({ tab: 'checker' })}
                       className="pill-cta-secondary min-h-[44px] px-5 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
-                      <span>Kiểm tra AI &amp; Đạo văn chuẩn Turnitin</span>
+                      <span>Kiểm tra AI &amp; Đạo văn miễn phí</span>
                     </button>
                   </div>
 
@@ -666,379 +651,13 @@ export function RoleSelectionGate({
                   </div>
                 </div>
 
-                {/* 5-Card Interactive Feature Fan */}
-                <div
-                  role="region"
-                  aria-label="5 quyền lợi cốt lõi của AssignTrack"
-                  className="hero-reveal hero-delay-2 max-w-[1120px] mx-auto pt-1 pb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 items-stretch"
-                >
-                  {/* Card 0: Stepped Grade Target Selector */}
-                  <button
-                    type="button"
-                    data-fan="0"
-                    data-selected={activeFeatureIdx === 0 ? 'true' : 'false'}
-                    onMouseEnter={() => setActiveFeatureIdx(0)}
-                    onFocus={() => setActiveFeatureIdx(0)}
-                    onClick={() => {
-                      if (activeFeatureIdx === 0) {
-                        handleOrderNow();
-                      } else {
-                        setActiveFeatureIdx(0);
-                      }
-                    }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
-                          activeFeatureIdx === 0
-                            ? 'bg-[#12489B] border-[#12489B] text-white'
-                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
-                        }`}
-                      >
-                        <MortarboardSvg className="w-3.5 h-3.5" />
-                      </span>
-                      <span
-                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
-                          activeFeatureIdx === 0 ? 'text-[#0B2559]' : 'text-[#334155]'
-                        }`}
-                      >
-                        Chọn mức điểm mong muốn
-                      </span>
-                    </div>
-
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
-                      <div className="space-y-1">
-                        <div className="bg-white/80 border border-[#E2ECF9] rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] text-[#586882]">
-                          <span>Đạt chuẩn</span>
-                          <span className="font-mono font-semibold text-[#334155] tabular-nums">
-                            65+
-                          </span>
-                        </div>
-
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-medium text-[#334155]">
-                          <span>Khá - Giỏi (DI)</span>
-                          <span className="font-mono font-bold text-[#0B2559] tabular-nums">
-                            75+
-                          </span>
-                        </div>
-
-                        <div className="bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-[0_4px_12px_rgba(18,72,155,0.2)]">
-                          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold whitespace-nowrap">
-                            <HairlineCheckSvg className="w-3 h-3 text-[#93C5FD] shrink-0" />
-                            <span>Xuất sắc · HD</span>
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-white/15 font-mono text-[10px] font-bold text-white tabular-nums shrink-0">
-                            85+
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px] text-[#586882]">
-                        <span>Cam kết đầu ra</span>
-                        <span className="font-semibold text-[#12489B]">Báo giá 15p →</span>
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Card 1: 100% Human Master Writers */}
-                  <button
-                    type="button"
-                    data-fan="1"
-                    data-selected={activeFeatureIdx === 1 ? 'true' : 'false'}
-                    onMouseEnter={() => setActiveFeatureIdx(1)}
-                    onFocus={() => setActiveFeatureIdx(1)}
-                    onClick={() => {
-                      setActiveFeatureIdx(1);
-                      scrollToHomeSection('ban-thao', openHomePage, true);
-                    }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
-                          activeFeatureIdx === 1
-                            ? 'bg-[#12489B] border-[#12489B] text-white'
-                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
-                        }`}
-                      >
-                        <ScholarNibSvg className="w-3.5 h-3.5" />
-                      </span>
-                      <span
-                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
-                          activeFeatureIdx === 1 ? 'text-[#0B2559]' : 'text-[#334155]'
-                        }`}
-                      >
-                        100% Thạc sĩ viết từ đầu
-                      </span>
-                    </div>
-
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#081533] border border-[#163068] text-[#E2E8F0] flex flex-col justify-between gap-2">
-                      <div className="flex items-center gap-2 pb-2 border-b border-white/10">
-                        <span className="relative w-7 h-7 rounded-full bg-[#12489B] border border-[#60A5FA]/40 text-[9.5px] font-bold text-white flex items-center justify-center shrink-0">
-                          ThS
-                          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#10B981] ring-2 ring-[#081533]" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[10.5px] font-semibold text-white whitespace-nowrap">
-                            Thạc sĩ Chuyên ngành
-                          </div>
-                          <div className="text-[9px] text-[#93C5FD] whitespace-nowrap">
-                            100% người thật viết bài
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="rounded-lg bg-white/[0.06] border border-white/10 px-2.5 py-1.5 space-y-1">
-                        <div className="text-[9.5px] text-slate-200 leading-snug">
-                          Lập luận tự nhiên, bám sát đề bài môn học
-                          <span className="inline-block w-[1.5px] h-2.5 bg-[#38BDF8] ml-0.5 align-middle animate-pulse" />
-                        </div>
-                        <div className="flex items-center gap-1 text-[9px] text-[#6EE7B7] font-medium whitespace-nowrap">
-                          <CircleVerifySvg className="w-2.5 h-2.5 shrink-0" />
-                          <span>Không dùng AI · Nguồn thật</span>
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Card 2: Free AI & Plagiarism Checker */}
-                  <button
-                    type="button"
-                    data-fan="2"
-                    data-selected={activeFeatureIdx === 2 ? 'true' : 'false'}
-                    onMouseEnter={() => setActiveFeatureIdx(2)}
-                    onFocus={() => setActiveFeatureIdx(2)}
-                    onClick={() => {
-                      setActiveFeatureIdx(2);
-                      onSelectClient({ tab: 'checker' });
-                    }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
-                          activeFeatureIdx === 2
-                            ? 'bg-[#12489B] border-[#12489B] text-white'
-                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
-                        }`}
-                      >
-                        <ManuscriptEssaySvg className="w-3.5 h-3.5" />
-                      </span>
-                      <span
-                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
-                          activeFeatureIdx === 2 ? 'text-[#0B2559]' : 'text-[#334155]'
-                        }`}
-                      >
-                        Kiểm tra AI Turnitin
-                      </span>
-                    </div>
-
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-2">
-                      <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1.5">
-                        <span className="text-[10px] font-medium text-[#334155] whitespace-nowrap">
-                          Tieu_luan.docx
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#E6F6EE] text-[9px] font-semibold text-[#0D8A52] shrink-0 whitespace-nowrap">
-                          Đạt chuẩn
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2 py-1.5 text-center">
-                          <div className="font-mono text-xs font-bold text-[#0D8A52] tabular-nums">
-                            0%
-                          </div>
-                          <div className="text-[9px] font-medium text-[#586882]">
-                            Dấu vết AI
-                          </div>
-                        </div>
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2 py-1.5 text-center">
-                          <div className="font-mono text-xs font-bold text-[#12489B] tabular-nums">
-                            4%
-                          </div>
-                          <div className="text-[9px] font-medium text-[#586882]">
-                            Trùng lặp
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
-                        <span className="text-[#586882]">250 từ thử · Login PDF</span>
-                        <span className="font-semibold text-[#12489B]">Quét thử ngay →</span>
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Card 3: 73 University Samples */}
-                  <button
-                    type="button"
-                    data-fan="3"
-                    data-selected={activeFeatureIdx === 3 ? 'true' : 'false'}
-                    onMouseEnter={() => setActiveFeatureIdx(3)}
-                    onFocus={() => setActiveFeatureIdx(3)}
-                    onClick={() => {
-                      setActiveFeatureIdx(3);
-                      openSampleLibrary();
-                    }}
-                    className="fan-card p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[224px] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
-                          activeFeatureIdx === 3
-                            ? 'bg-[#12489B] border-[#12489B] text-white'
-                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
-                        }`}
-                      >
-                        <ArchiveLibrarySvg className="w-3.5 h-3.5" />
-                      </span>
-                      <span
-                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
-                          activeFeatureIdx === 3 ? 'text-[#0B2559]' : 'text-[#334155]'
-                        }`}
-                      >
-                        Xem 73 Bài mẫu điểm cao
-                      </span>
-                    </div>
-
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
-                      <div className="space-y-1.5">
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[10.5px] font-bold text-[#0A162E] whitespace-nowrap">
-                              ĐH RMIT
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-[#EBF2FE] text-[9px] font-bold text-[#12489B] whitespace-nowrap shrink-0">
-                              35 bài mẫu
-                            </span>
-                          </div>
-                          <div className="text-[9px] text-[#586882]">
-                            Kinh tế · Quản trị · Tài chính
-                          </div>
-                        </div>
-
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[10.5px] font-bold text-[#0A162E] whitespace-nowrap">
-                              ĐH Úc &amp; Anh
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-[#E6F6EE] text-[9px] font-bold text-[#0D8A52] whitespace-nowrap shrink-0">
-                              HD 85+
-                            </span>
-                          </div>
-                          <div className="text-[9px] text-[#586882]">
-                            Melbourne · Swinburne · Deakin
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
-                        <span className="text-[#586882]">25 trường ĐH</span>
-                        <span className="font-semibold text-[#12489B]">Đọc miễn phí →</span>
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Card 4: Privacy & Safe Submission */}
-                  <button
-                    type="button"
-                    data-fan="4"
-                    data-selected={activeFeatureIdx === 4 ? 'true' : 'false'}
-                    onMouseEnter={() => setActiveFeatureIdx(4)}
-                    onFocus={() => setActiveFeatureIdx(4)}
-                    onClick={() => {
-                      setActiveFeatureIdx(4);
-                      onSelectClient({ tab: 'lookup' });
-                    }}
-                    className="fan-card sm:col-span-2 lg:col-span-1 p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[190px] lg:min-h-[224px] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
-                          activeFeatureIdx === 4
-                            ? 'bg-[#12489B] border-[#12489B] text-white'
-                            : 'bg-[#F2F6FD] border-[#DCE6F7] text-[#12489B]'
-                        }`}
-                      >
-                        <ShieldNonRepoSvg className="w-3.5 h-3.5" />
-                      </span>
-                      <span
-                        className={`text-[12px] font-semibold leading-[1.3] transition-colors ${
-                          activeFeatureIdx === 4 ? 'text-[#0B2559]' : 'text-[#334155]'
-                        }`}
-                      >
-                        Giữ kín danh tính · Nộp an toàn
-                      </span>
-                    </div>
-
-                    <div className="flex-1 rounded-xl p-2.5 bg-[#F6F9FF] border border-[#E2ECF9] flex flex-col justify-between gap-1.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
-                        <div className="bg-white border border-[#DCE6F7] rounded-lg px-2.5 py-1.5 space-y-0.5">
-                          <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[#0A162E] whitespace-nowrap">
-                            <ShieldNonRepoSvg className="w-3 h-3 text-[#12489B] shrink-0" />
-                            <span>Ẩn danh thông tin</span>
-                          </div>
-                          <div className="text-[9px] text-[#586882] pl-[18px]">
-                            Không lộ tên &amp; trường học
-                          </div>
-                        </div>
-
-                        <div className="bg-[#E6F6EE]/85 border border-[#B8E6CE] rounded-lg px-2.5 py-1.5 space-y-0.5">
-                          <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[#0D8A52] whitespace-nowrap">
-                            <CircleVerifySvg className="w-3 h-3 shrink-0" />
-                            <span>Không bị lưu bài</span>
-                          </div>
-                          <div className="text-[9px] text-[#0F766E] pl-[18px]">
-                            Mới tinh khi nộp trường
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
-                        <span className="text-[#586882]">Mã đơn riêng tư</span>
-                        <span className="font-semibold text-[#12489B]">Tra cứu đơn →</span>
-                      </div>
-                    </div>
-                  </button>
-                </div>
-
-                {/* Synchronized Feature Spotlight Drawer (12c Spec) */}
-                <div
-                  className={`max-w-[880px] mx-auto mt-3.5 rounded-2xl bg-white border border-[#C9DBF5] px-4 py-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-[0_8px_24px_rgba(11,37,89,0.05)] transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                    spotlightSwitching
-                      ? 'opacity-0 translate-y-1'
-                      : 'opacity-100 translate-y-0'
-                  }`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3.5 max-w-[630px] min-w-0">
-                    <span className="self-start sm:self-center font-mono text-[10px] font-semibold px-2.5 py-1 rounded-lg bg-[#EBF2FE] text-[#12489B] shrink-0">
-                      {currentSpotlight.tag}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-bold text-[#0A162E] leading-snug">
-                        {currentSpotlight.title}
-                      </div>
-                      <div className="text-[12px] text-[#586882] leading-[1.48] mt-0.5">
-                        {currentSpotlight.desc}
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => triggerSpotlightAction(currentSpotlight.actionType)}
-                    className="btn-press min-h-[40px] px-4 py-2 rounded-full bg-[#EBF2FE] hover:bg-[#D6E6FF] text-[#0B2559] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                  >
-                    <span>{currentSpotlight.ctaLabel}</span>
-                    <ArrowUpRightHairlineSvg className="w-3 h-3 shrink-0" />
-                  </button>
-                </div>
+                {/* Crystal Tote -> Lock Morph Hero Stage */}
+                <CrystalToteLockHero />
               </div>
             </section>
 
             {/* 2. REFINED MACBOOK BUSM2570 WORKBENCH SHOWCASE (13b Approved Spec) */}
-            <section className="py-10 sm:py-14 bg-white">
+            <section id="ban-thao" className="scroll-mt-24 py-10 sm:py-14 bg-white">
               <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-5">
                 <div className="max-w-2xl mx-auto text-center space-y-1.5">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#12489B]">
@@ -1961,14 +1580,7 @@ export function RoleSelectionGate({
                   onClick={() => onSelectClient({ tab: 'checker' })}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Check AI Turnitin (10k)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectClient({ tab: 'wallet' })}
-                  className="hover:text-white transition-colors cursor-pointer"
-                >
-                  Ví dịch vụ
+                  Check AI &amp; Đạo văn miễn phí
                 </button>
               </div>
             </div>
