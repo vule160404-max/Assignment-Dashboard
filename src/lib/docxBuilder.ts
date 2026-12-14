@@ -1361,7 +1361,11 @@ export async function buildFormattedDocxFromSession(
       if (sec.title.trim()) {
         const headingLevel = sec.headingLevel || 'h1';
         const needsPageBreakBefore =
-          isRefSection && format.preset === 'APA7' && bodyParagraphsXml.length > 0;
+          isRefSection &&
+          (format.preset === 'APA7' ||
+            session.citationStyle === 'APA' ||
+            session.citationStyle === 'Harvard') &&
+          bodyParagraphsXml.length > 0;
         if (needsPageBreakBefore && cumulativeWords % wordsPerPage > 0) {
           cumulativeWords =
             (Math.floor(cumulativeWords / wordsPerPage) + 1) * wordsPerPage;
