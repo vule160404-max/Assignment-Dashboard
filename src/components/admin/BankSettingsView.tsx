@@ -14,6 +14,7 @@ import {
   savePayPersonalWebhookConfig,
   testPayPersonalWebhookLive,
 } from '../../services/apiClient';
+import { NAPAS_BANKS } from '../../lib/napasBanks';
 import { buildVietQrUrl, evaluateDeadline, formatDateTime, resolveVietQrBankBin } from '../../lib/utils';
 import {
   BankSettings,
@@ -99,14 +100,41 @@ function saveProcessedMsgIds_(ids) {
   PropertiesService.getScriptProperties().setProperty(PROCESSED_IDS_PROP, JSON.stringify(trimmed));
 }
 
+const TRUSTED_BANK_DOMAINS = [
+  'vietcombank.com.vn','mbbank.com.vn','techcombank.com.vn','acb.com.vn','bidv.com.vn',
+  'vietinbank.vn','vpbank.com.vn','tpb.vn','sacombank.com.vn','agribank.com.vn',
+  'vib.com.vn','hdbank.com.vn','ocb.com.vn','msb.com.vn','shb.com.vn','eximbank.com.vn',
+  'seabank.com.vn','cake.vn','timo.vn','lpbank.com.vn','namabank.com.vn','shinhan.com.vn'
+];
+
+function isTrustedBankEmail_(msg) {
+  const from = String(msg.getFrom() || '').toLowerCase();
+  const domainMatch = TRUSTED_BANK_DOMAINS.some(d => from.indexOf('@' + d) !== -1 || from.indexOf('.' + d) !== -1);
+  if (!domainMatch) return false;
+  const raw = String(msg.getRawContent() || '').slice(0, 6000).toLowerCase();
+  return raw.indexOf('dkim=pass') !== -1 || raw.indexOf('spf=pass') !== -1;
+}
+
+function detectTransferDirection_(text) {
+  const lower = String(text || '').toLowerCase();
+  if (/(?:ghi\\s*nợ|trừ\\s*tiền|thanh\\s*toán\\s*thành\\s*công|chuyển\\s*tiền\\s*đi|-\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ))/i.test(lower)) {
+    return 'out';
+  }
+  return 'in';
+}
+
 function checkBankEmails() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return;
+  try {
   let label = GmailApp.getUserLabelByName(PROCESSED_LABEL);
   if (!label) label = GmailApp.createLabel(PROCESSED_LABEL);
 
   let processedIds = getProcessedMsgIds_();
   const processedSet = new Set(processedIds);
 
-  const query = 'newer_than:2d (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "VND" OR "VNĐ")';
+  const domainFilter = 'from:(' + TRUSTED_BANK_DOMAINS.join(' OR ') + ')';
+  const query = 'newer_than:2d ' + domainFilter + ' (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "VND" OR "VNĐ")';
   const threads = GmailApp.search(query, 0, 20);
 
   for (const thread of threads) {
@@ -116,13 +144,22 @@ function checkBankEmails() {
     for (const msg of messages) {
       const msgId = msg.getId();
       if (processedSet.has(msgId)) continue;
+      if (!isTrustedBankEmail_(msg)) {
+        Logger.log('Skipped untrusted/unauthenticated sender: ' + msg.getFrom());
+        continue;
+      }
+
+      const plainBody = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
+      const direction = detectTransferDirection_(msg.getSubject() + ' ' + plainBody);
+      if (direction === 'out') continue;
 
       const payloadObj = {
         source: 'google_apps_script',
         messageId: msgId,
+        transferType: direction,
         from: msg.getFrom(),
         subject: msg.getSubject(),
-        emailBody: msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' '),
+        emailBody: plainBody,
         transactionDate: msg.getDate().toISOString()
       };
       const serialized = JSON.stringify(payloadObj);
@@ -162,6 +199,9 @@ function checkBankEmails() {
     if (allSucceededInThread && messages.length > 0) {
       thread.addLabel(label);
     }
+  }
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -363,6 +403,35 @@ function setupTrigger() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-zinc-700 mb-1">
+              Chọn nhanh Ngân hàng NAPAS (42 ngân hàng · Tự điền mã BIN VietQR)
+            </label>
+            <select
+              value={
+                NAPAS_BANKS.find(
+                  (b) =>
+                    b.bin === vietqrBankBin.trim() ||
+                    b.shortName.toLowerCase() === bankName.trim().toLowerCase()
+                )?.bin || ''
+              }
+              onChange={(e) => {
+                const hit = NAPAS_BANKS.find((b) => b.bin === e.target.value);
+                if (hit) {
+                  setBankName(hit.shortName);
+                  setVietqrBankBin(hit.bin);
+                }
+              }}
+              className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+            >
+              <option value="">-- Chọn từ danh sách 42 ngân hàng NAPAS --</option>
+              {NAPAS_BANKS.map((b) => (
+                <option key={b.bin} value={b.bin}>
+                  {b.shortName} ({b.code} · BIN {b.bin}) — {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div>
             <label className="block text-xs font-medium text-zinc-700 mb-1">
               Tên ngân hàng

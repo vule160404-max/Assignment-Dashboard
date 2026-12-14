@@ -108,6 +108,16 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     };
   }
 
+  if (lowerPath === '/vi' || lowerPath === '/wallet') {
+    return {
+      mode: 'client',
+      rolePage: 'home',
+      clientTab: 'wallet',
+      orderCode: '',
+      adminTab: null,
+    };
+  }
+
   // 3. SEO & Samples paths (/samples, /samples/<slug>, /uni/<school>)
   if (parseSampleRouteFromLocation(loc).isSamplesRoute) {
     return {
@@ -144,10 +154,14 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     portalParam === 'client' ||
     tabParam === 'order' ||
     tabParam === 'checker' ||
-    tabParam === 'lookup'
+    tabParam === 'lookup' ||
+    tabParam === 'wallet'
   ) {
     const clientTab: ClientPortalTab =
-      tabParam === 'order' || tabParam === 'checker' || tabParam === 'lookup'
+      tabParam === 'order' ||
+      tabParam === 'checker' ||
+      tabParam === 'lookup' ||
+      tabParam === 'wallet'
         ? tabParam
         : 'lookup';
     return {
@@ -171,6 +185,7 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
 export function buildClientTabPath(tab: ClientPortalTab, orderCode?: string): string {
   if (tab === 'order') return '/dat-bai';
   if (tab === 'checker') return '/check-ai';
+  if (tab === 'wallet') return '/vi';
   const trimmed = orderCode ? orderCode.trim() : '';
   return trimmed ? `/tra-cuu?code=${encodeURIComponent(trimmed)}` : '/tra-cuu';
 }

@@ -16,6 +16,8 @@ const ClientPortalView = lazy(() =>
 );
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { FloatingSupportDock } from './components/shared/FloatingSupportDock';
+import { UnifiedAuthModal } from './components/shared/UnifiedAuthModal';
+import { AccountSettingsModal } from './components/shared/AccountSettingsModal';
 import {
   ClientPortalLaunchOptions,
   RoleSelectionGate,
@@ -90,6 +92,9 @@ export default function App() {
   const [quickOrderOpen, setQuickOrderOpen] = useState(false);
   const [quickOrderServiceType, setQuickOrderServiceType] = useState<string | undefined>(undefined);
   const [quickOrderPrefill, setQuickOrderPrefill] = useState<OrderPrefillData | undefined>(undefined);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authNoticeText, setAuthNoticeText] = useState<string | null>(null);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const quickOrderReturnUrlRef = useRef<string>('/');
 
   const isAdminSession = Boolean(
@@ -97,6 +102,14 @@ export default function App() {
       emailVerified &&
       userProfile &&
       (userProfile.role === 'owner' || userProfile.role === 'admin')
+  );
+  const canAccessAdminWorkspace = Boolean(
+    user &&
+      userProfile &&
+      userProfile.status === 'active' &&
+      (userProfile.role === 'owner' ||
+        userProfile.role === 'admin' ||
+        userProfile.role === 'staff')
   );
 
   useEffect(() => {
@@ -306,16 +319,26 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openAuthModal = useCallback((notice?: string) => {
+    setAuthNoticeText(notice ?? null);
+    setAuthModalOpen(true);
+  }, []);
+
   let activeContent = (
     <RoleSelectionGate
       key={`role-gate-${roleGatePage}`}
       initialPage={roleGatePage}
       isAdmin={isAdminSession}
+      currentUser={user}
+      userProfile={userProfile}
+      canAccessAdminWorkspace={canAccessAdminWorkspace}
       onPageChange={(page) => {
         setRoleGatePage(page);
         persistPortalMode('select', { page });
       }}
       onSelectClient={(options) => handleSwitchToClient(options?.code, options)}
+      onOpenAuth={openAuthModal}
+      onOpenAccountSettings={() => setAccountSettingsOpen(true)}
       onSelectAdmin={handleSwitchToAdmin}
     />
   );
@@ -327,6 +350,11 @@ export default function App() {
         initialTab={clientInitialTab}
         initialServiceType={clientInitialServiceType}
         nowMs={nowMs}
+        currentUser={user}
+        userProfile={userProfile}
+        canAccessAdminWorkspace={canAccessAdminWorkspace}
+        onOpenAuth={openAuthModal}
+        onOpenAccountSettings={() => setAccountSettingsOpen(true)}
         onSwitchToAdmin={handleSwitchToAdmin}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
         onOpenSamples={() => handleBackToRoleSelect('samples')}
@@ -373,6 +401,29 @@ export default function App() {
           onToast={showToast}
         />
       )}
+
+      <UnifiedAuthModal
+        isOpen={authModalOpen}
+        noticeText={authNoticeText}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={(prof) => {
+          if (prof) setUserProfile(prof);
+          void refreshProfile();
+        }}
+        onSwitchToTeamInvite={handleSwitchToAdmin}
+        onToast={showToast}
+      />
+
+      <AccountSettingsModal
+        isOpen={accountSettingsOpen}
+        user={user}
+        profile={userProfile}
+        canAccessAdminWorkspace={canAccessAdminWorkspace}
+        onClose={() => setAccountSettingsOpen(false)}
+        onRefreshProfile={refreshProfile}
+        onSwitchToAdminWorkspace={handleSwitchToAdmin}
+        onToast={showToast}
+      />
 
       {toast && (
         <div

@@ -208,16 +208,16 @@ export function ClientLandingSections({
                   <ShieldCheck className="w-4 h-4" />
                 </span>
                 <span className="px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200/80 text-[#12489B] font-mono text-[11px] font-bold">
-                  Miễn phí trên Web
+                  250 từ thử · Login quét hết
                 </span>
               </div>
 
               <div className="space-y-1">
                 <h3 className="text-sm sm:text-[15px] font-bold text-slate-900">
-                  Quét sơ bộ Đạo văn &amp; Dấu vết AI
+                  Kiểm tra Đạo văn &amp; AI chuẩn Turnitin
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Tự kiểm tra nhanh từng câu trên trình duyệt hoàn toàn miễn phí trước khi nộp bài, không lưu trữ tài liệu của bạn.
+                  Xem trước 250 từ trên trình duyệt; đăng nhập tài khoản để tải tệp toàn bài (.docx, .pdf) và xuất 2 file PDF báo cáo chuẩn Turnitin, không lưu bài.
                 </p>
               </div>
             </div>
@@ -228,7 +228,7 @@ export function ClientLandingSections({
                 onClick={() => onOpenChecker()}
                 className="btn-press w-full py-2.5 px-3.5 rounded-xl bg-[#12489B] hover:bg-[#0B2559] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
-                <span>Mở công cụ quét miễn phí</span>
+                <span>Mở công cụ Check Turnitin</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

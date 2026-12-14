@@ -1,0 +1,154 @@
+/* ==========================================================================
+   Clean Utilitarian Check Turnitin & AI Studio (ZeroGPT-inspired)
+   Disciplined motion, crisp 1px hairlines, tabular numbers, zero AI-slop
+   ========================================================================== */
+
+.ts-studio {
+  --ts-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ts-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ts-ink: #111827;
+  --ts-muted: #6B7280;
+  --ts-border: #E5E7EB;
+  --ts-surface: #FFFFFF;
+  --ts-rail: #FAFAFB;
+  --ts-accent: #1D4ED8;
+  --ts-accent-hover: #1E40AF;
+}
+
+.ts-studio ::selection {
+  background: #DBEAFE;
+  color: #111827;
+}
+
+.ts-press {
+  transition:
+    transform 140ms var(--ts-ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.ts-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ts-reveal {
+  animation: ts-fade-up 220ms var(--ts-ease-out) both;
+}
+
+@keyframes ts-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ts-scan-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background: #E5E7EB;
+}
+
+.ts-scan-bar {
+  position: absolute;
+  inset-block: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, #1D4ED8 45%, #1D4ED8 55%, transparent);
+  animation: ts-scan-slide 1.15s var(--ts-ease-in-out) infinite;
+}
+
+@keyframes ts-scan-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.ts-gauge-arc {
+  transition:
+    stroke-dashoffset 620ms var(--ts-ease-out),
+    stroke 280ms ease;
+}
+
+.ts-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ts-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ts-scroll::-webkit-scrollbar-thumb {
+  background: #D1D5DB;
+  border-radius: 999px;
+}
+
+.ts-scroll::-webkit-scrollbar-thumb:hover {
+  background: #9CA3AF;
+}
+
+/* Signature ZeroGPT-style readable prose highlights */
+.ts-hl-ai {
+  background-color: #FEF08A;
+  color: #111827;
+  padding: 1px 2px;
+  border-radius: 2px;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.ts-hl-ai-rev {
+  background-color: #FEF9C3;
+  box-shadow: inset 0 -1.5px 0 #FACC15;
+  color: #111827;
+  padding: 1px 2px;
+  border-radius: 2px;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.ts-hl-sim {
+  background-color: #FFE4E6;
+  box-shadow: inset 0 -1.5px 0 #FB7185;
+  color: #111827;
+  padding: 1px 2px;
+  border-radius: 2px;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.ts-hl-both {
+  background-color: #FDE68A;
+  box-shadow: inset 0 -2px 0 #E11D48;
+  color: #111827;
+  padding: 1px 2px;
+  border-radius: 2px;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.ts-hl-dim {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-reveal,
+  .ts-scan-bar {
+    animation: none !important;
+  }
+  .ts-press,
+  .ts-gauge-arc,
+  .ts-hl-ai,
+  .ts-hl-ai-rev,
+  .ts-hl-sim,
+  .ts-hl-both {
+    transition: none !important;
+  }
+}

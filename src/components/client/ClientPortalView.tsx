@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -50,6 +51,7 @@ import {
   ORDER_STAGES,
   RevisionRequest,
   TrackingPortalRecord,
+  UserProfile,
 } from '../../types/domain';
 import { DeadlineBadge } from '../shared/DeadlineBadge';
 import { BrandLogo } from '../shared/BrandLogo';
@@ -59,11 +61,21 @@ import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
 import { PublicTopNav } from '../shared/PublicTopNav';
 import { ClientIntegrityCheckerView } from './ClientIntegrityCheckerView';
 import { ClientOrderFormView } from './ClientOrderFormView';
+import { ClientWalletView } from './ClientWalletView';
 import {
   ClientLandingSections,
   ClientValuePropCard,
 } from './ClientLandingSections';
 import { PaymentQrCard } from './PaymentQrCard';
+import {
+  removeClientOrderBookmark,
+  saveClientOrderBookmark,
+} from '../../services/teamService';
+import {
+  DEFAULT_BANK_SETTINGS,
+  subscribeBankSettings,
+} from '../../services/crmSettingsService';
+import type { BankSettings } from '../../types/domain';
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
 const ACTIVE_PASSCODE_SESSION_KEY = 'assigntrack_client_active_passcode_v1';
@@ -108,13 +120,18 @@ const CELEBRATION_CONFETTI = [
   { left: '91%', color: '#16A34A', x: '20px', y: '160px', rot: '-160deg', delay: '70ms', dur: '1620ms' },
 ];
 
-export type ClientPortalTab = 'order' | 'lookup' | 'checker';
+export type ClientPortalTab = 'order' | 'lookup' | 'checker' | 'wallet';
 
 interface ClientPortalViewProps {
   initialOrderCode?: string;
   initialTab?: ClientPortalTab;
   initialServiceType?: string;
   nowMs: number;
+  currentUser?: User | null;
+  userProfile?: UserProfile | null;
+  canAccessAdminWorkspace?: boolean;
+  onOpenAuth?: (notice?: string) => void;
+  onOpenAccountSettings?: () => void;
   onSwitchToAdmin: () => void;
   onBackToRoleSelect?: () => void;
   onOpenSamples?: () => void;
@@ -134,6 +151,11 @@ export function ClientPortalView({
   initialTab,
   initialServiceType,
   nowMs,
+  currentUser = null,
+  userProfile = null,
+  canAccessAdminWorkspace = false,
+  onOpenAuth,
+  onOpenAccountSettings,
   onSwitchToAdmin,
   onBackToRoleSelect,
   onOpenSamples,
@@ -227,10 +249,17 @@ export function ClientPortalView({
 
     if (homeTab === 'checker') {
       syncDocumentSeoMeta({
-        title: 'Kiểm tra Đạo văn & Dấu vết AI miễn phí | AssignTrack',
+        title: 'Kiểm tra Đạo văn & Dấu vết AI chuẩn Turnitin (10k/lượt) | AssignTrack',
         description:
-          'Công cụ quét sơ bộ tỷ lệ trùng lặp và văn phong AI miễn phí từng câu · không lưu bài viết vào hệ thống.',
+          'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin kèm 2 báo cáo PDF · chỉ 10.000đ/lượt, không lưu bài viết lên kho trường.',
         canonicalUrl: getCanonicalClientUrl('checker'),
+      });
+    } else if (homeTab === 'wallet') {
+      syncDocumentSeoMeta({
+        title: 'Ví khách hàng & Nạp tiền VietQR | AssignTrack',
+        description:
+          'Quản lý số dư ví, nạp tiền VietQR tự động 24/7 và thanh toán dịch vụ Check AI Turnitin 10.000đ/lượt.',
+        canonicalUrl: getCanonicalClientUrl('wallet'),
       });
     } else if (homeTab === 'order') {
       syncDocumentSeoMeta({
@@ -268,7 +297,14 @@ export function ClientPortalView({
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
+  const [bankSettings, setBankSettings] = useState<BankSettings>(DEFAULT_BANK_SETTINGS);
   const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
+
+  useEffect(() => {
+    if (homeTab !== 'wallet') return;
+    const unsub = subscribeBankSettings((cfg) => setBankSettings(cfg));
+    return () => unsub();
+  }, [homeTab]);
 
   useEffect(() => {
     if (!activeCode) {
@@ -303,12 +339,26 @@ export function ClientPortalView({
     };
   }, [activeCode]);
 
+  useEffect(() => {
+    if (!userProfile?.savedOrderCodes?.length) return;
+    setRecentCodes((prev) => {
+      const merged = Array.from(
+        new Set([...(userProfile.savedOrderCodes || []), ...prev])
+      ).slice(0, 12);
+      saveRecentOrderCodes(merged);
+      return merged;
+    });
+  }, [userProfile?.savedOrderCodes]);
+
   const rememberOrderCode = (code: string) => {
     setRecentCodes((prev) => {
       const next = [code, ...prev.filter((c) => c !== code)].slice(0, 12);
       saveRecentOrderCodes(next);
       return next;
     });
+    if (currentUser?.uid) {
+      void saveClientOrderBookmark(currentUser.uid, userProfile?.savedOrderCodes, code).catch(() => {});
+    }
   };
 
   const removeRecentOrderCode = (code: string) => {
@@ -317,6 +367,9 @@ export function ClientPortalView({
       saveRecentOrderCodes(next);
       return next;
     });
+    if (currentUser?.uid) {
+      void removeClientOrderBookmark(currentUser.uid, userProfile?.savedOrderCodes, code).catch(() => {});
+    }
   };
 
   const openOrderByCode = async (rawCode: string) => {
@@ -525,27 +578,42 @@ export function ClientPortalView({
       ],
     },
     checker: {
-      eyebrow: 'Công cụ rà soát văn bản học thuật miễn phí',
-      titlePrefix: 'Kiểm tra sơ bộ',
+      eyebrow: 'Công cụ kiểm tra AI & Đạo văn chuẩn Turnitin (AIW-2 & AIR-1)',
+      titlePrefix: 'Kiểm tra Turnitin',
       titleHighlight: 'Đạo văn & Dấu vết AI',
       subtitle:
-        'Tải lên tệp Word (.docx), PDF (.pdf) hoặc dán đoạn văn để quét đối chiếu nguồn mở và đo chỉ số ngôn ngữ AI từng câu hoàn toàn miễn phí.',
+        'Xem trước 250 từ ngay trên trình duyệt; đăng nhập & thanh toán qua Ví chỉ 10.000đ/lượt để quét toàn bài (.docx, .pdf) và xuất 2 file PDF chuẩn Turnitin.',
       badges: [
-        'Miễn phí · Không cần đăng nhập',
-        'Phân tích trực quan từng câu',
-        'Không lưu bài viết của bạn',
+        'Chỉ 10.000đ / lượt toàn bài',
+        'Xuất 2 báo cáo PDF chuẩn Turnitin',
+        'Không lưu bài lên kho trường',
+      ],
+    },
+    wallet: {
+      eyebrow: 'Ví dịch vụ AssignTrack · Nạp VietQR tự động 24/7',
+      titlePrefix: 'Ví khách hàng',
+      titleHighlight: '& Lịch sử giao dịch',
+      subtitle:
+        'Nạp số dư nhanh qua VietQR và sử dụng trực tiếp cho Check AI & Đạo văn Turnitin (10.000đ/lượt) cùng các tiện ích học thuật.',
+      badges: [
+        'Cộng số dư tự động 10–30 giây',
+        'Check Turnitin chỉ 10.000đ/lượt',
+        'Minh bạch lịch sử từng giao dịch',
       ],
     },
   };
 
   const currentHero = tabHeroMeta[homeTab];
   const showHeroBanner =
-    !portal && !(activeCode && loading) && homeTab !== 'checker';
+    !portal && !(activeCode && loading) && homeTab !== 'checker' && homeTab !== 'wallet';
 
   return (
     <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A] flex flex-col">
       <PublicTopNav
         activeNav={portal ? 'lookup' : homeTab}
+        currentUser={currentUser}
+        userProfile={userProfile}
+        canAccessAdminWorkspace={canAccessAdminWorkspace}
         onGoHome={() => {
           if (onBackToRoleSelect) {
             onBackToRoleSelect();
@@ -577,6 +645,11 @@ export function ClientPortalView({
           setHomeTab('checker');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenWallet={() => {
+          handleResetLookup();
+          setHomeTab('wallet');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onOpenSamples={() => {
           if (onOpenSamples) {
             onOpenSamples();
@@ -584,8 +657,58 @@ export function ClientPortalView({
             onBackToRoleSelect();
           }
         }}
+        onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
+        onOpenAccountSettings={onOpenAccountSettings}
         onSelectAdmin={onSwitchToAdmin}
       />
+
+      {/* Clean 5-Pillar Customer Workspace Navigation */}
+      <div className="bg-white border-b border-zinc-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-1.5 overflow-x-auto">
+          {(
+            [
+              { key: 'lookup', label: 'Tiến độ đơn hàng' },
+              { key: 'order', label: 'Đặt đơn' },
+              { key: 'checker', label: 'Check AI Turnitin (10k)' },
+              { key: 'wallet', label: 'Ví' },
+            ] as const
+          ).map((item) => {
+            const isActive = (portal ? 'lookup' : homeTab) === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  if (item.key !== 'lookup') handleResetLookup();
+                  setHomeTab(item.key);
+                }}
+                className={`btn-press shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  isActive
+                    ? 'bg-[#12489B] text-white shadow-2xs'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+          {onOpenAccountSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                if (currentUser) {
+                  onOpenAccountSettings();
+                } else {
+                  onOpenAuth?.('Đăng nhập để mở Cài đặt tài khoản.');
+                }
+              }}
+              className="btn-press shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-slate-900 transition-colors"
+            >
+              Cài đặt
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Refined Editorial Sub-Page Header */}
       {showHeroBanner && (
@@ -661,7 +784,26 @@ export function ClientPortalView({
             }
 
             if (homeTab === 'checker') {
-              return <ClientIntegrityCheckerView onToast={onToast} />;
+              return (
+                <ClientIntegrityCheckerView
+                  currentUser={currentUser}
+                  userProfile={userProfile}
+                  onOpenAuth={onOpenAuth}
+                  onOpenWallet={() => setHomeTab('wallet')}
+                  onToast={onToast}
+                />
+              );
+            }
+
+            if (homeTab === 'wallet') {
+              return (
+                <ClientWalletView
+                  currentUser={currentUser || null}
+                  bankSettings={bankSettings}
+                  onOpenAuth={() => onOpenAuth?.('Đăng nhập để xem và nạp Ví dịch vụ AssignTrack.')}
+                  onOpenChecker={() => setHomeTab('checker')}
+                />
+              );
             }
 
             return (

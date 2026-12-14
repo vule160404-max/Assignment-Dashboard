@@ -220,7 +220,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Khách hàng theo dõi tiến độ trực tiếp bằng <strong>Mã đơn hàng có hậu tố ngẫu nhiên</strong>, không cần tạo tài khoản. Trang tra cứu công khai <strong>tuyệt đối không lưu và không hiển thị</strong> tên thật, số điện thoại hay thông tin cá nhân của khách hàng.
+                    Khách hàng theo dõi tiến độ trực tiếp bằng <strong>Mã đơn hàng (Passcode)</strong> hoặc đăng nhập tài khoản Khách hàng (Google / Email) để lưu lịch sử đơn hàng và sử dụng công cụ Check Turnitin toàn bài. Trang tra cứu công khai <strong>không hiển thị</strong> tên thật hay thông tin cá nhân của bạn.
                   </li>
                   <li>
                     Hệ thống chặn hoàn toàn việc liệt kê danh sách đơn hàng từ bên ngoài; chỉ người nắm giữ chính xác mã đơn mới xem được tiến độ của đơn hàng đó.
@@ -300,7 +300,21 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
 
               <section className="space-y-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  3. Trách nhiệm cung cấp thông tin của Khách hàng
+                  3. Công cụ Kiểm tra Đạo văn &amp; AI chuẩn Turnitin (Giới hạn 250 từ / Đăng nhập toàn bài)
+                </h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    Khách chưa đăng nhập có thể dán văn bản kiểm tra nhanh tối đa <strong>250 từ</strong>. Khi đăng nhập tài khoản Khách hàng AssignTrack, bạn được mở khóa tải tệp toàn bài (.docx, .pdf, .txt, .md) và xuất 2 báo cáo PDF chuẩn Turnitin (Trùng lặp nguồn mở &amp; Văn phong AI 2 màu AIW-2/AIR-1).
+                  </li>
+                  <li>
+                    AssignTrack vận hành trực tiếp 1-1 cùng đội ngũ chuyên gia học thuật (không phải sàn trung gian cộng tác viên tự do). Toàn bộ tệp kiểm tra được xử lý trực tiếp trên trình duyệt và không lưu vào kho bài nộp của các trường đại học.
+                  </li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  4. Trách nhiệm cung cấp thông tin của Khách hàng
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
@@ -314,7 +328,7 @@ export function PolicyModal({ initialTab, onClose }: PolicyModalProps) {
 
               <section className="space-y-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  4. Quyền Sở hữu Trí tuệ &amp; Kênh Liên hệ Chính thức
+                  5. Quyền Sở hữu Trí tuệ &amp; Kênh Liên hệ Chính thức
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>

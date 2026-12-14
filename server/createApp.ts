@@ -15,6 +15,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { analyzeDocumentIntegrity } from './integrityAnalyzer.js';
+import { runDeepSourcesSearch } from '../src/modules/plagiarism/deep-sources.service.js';
 import {
   ALLOWED_AI_PROVIDERS,
   type AiProviderKeyName,
@@ -33,6 +34,7 @@ import {
   saveAiProviderKeysUnified,
   saveNotificationPrefsUnified,
   streamToBuffer,
+  verifyFirebaseIdToken,
   verifyFirestoreClientEventRecord,
   verifyTeamBearerToken,
 } from './serverAuthAndStorage.js';
@@ -42,6 +44,116 @@ const UPLOADS_DIR = process.env.VERCEL
   : path.resolve(process.cwd(), 'uploads');
 const META_FILE = path.join(UPLOADS_DIR, '.file-meta.json');
 const PAY_PERSONAL_CONFIG_FILE = path.join(UPLOADS_DIR, '.pay-personal-config.json');
+const WALLET_LEDGER_FILE = path.join(UPLOADS_DIR, '.wallet-ledger.json');
+const TURNITIN_CHECK_PRICE_VND = 10_000;
+
+interface WalletTransactionRecord {
+  id: string;
+  txKey?: string;
+  type: 'topup' | 'turnitin_check' | 'admin_adjust';
+  amount: number;
+  balanceAfter: number;
+  description: string;
+  gateway?: string;
+  referenceCode?: string;
+  createdAt: string;
+}
+
+interface WalletAccountRecord {
+  uid: string;
+  email: string;
+  topupCode: string;
+  balance: number;
+  transactions: WalletTransactionRecord[];
+  updatedAt: string;
+}
+
+function computeWalletTopupCode(uid: string): string {
+  const hash = crypto
+    .createHash('sha256')
+    .update(`assigntrack-wallet:${uid}`)
+    .digest('hex')
+    .toUpperCase();
+  return `NAP${hash.slice(0, 6)}`;
+}
+
+function extractWalletTopupCode(rawText: string): string {
+  const cleaned = String(rawText || '').toUpperCase().replace(/[^A-Z0-9\s\-]/g, ' ');
+  const m = cleaned.match(/\bNAP[\s\-]?([A-F0-9]{6})\b/);
+  return m ? `NAP${m[1]}` : '';
+}
+
+function hasExecutableBinaryMagic(buf: Buffer): boolean {
+  if (!buf || buf.length < 4) return false;
+  // Windows PE / DOS MZ
+  if (buf[0] === 0x4d && buf[1] === 0x5a) return true;
+  // Linux ELF
+  if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return true;
+  // Mach-O 32/64
+  const magic = buf.readUInt32BE(0);
+  if (
+    magic === 0xfeedface ||
+    magic === 0xfeedfacf ||
+    magic === 0xcefaedfe ||
+    magic === 0xcffaedfe
+  ) {
+    return true;
+  }
+  // Shebang script
+  if (buf[0] === 0x23 && buf[1] === 0x21) return true;
+  return false;
+}
+
+let walletLockChain: Promise<unknown> = Promise.resolve();
+function withWalletLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = walletLockChain.then(fn, fn);
+  walletLockChain = next.catch(() => {});
+  return next;
+}
+
+async function getWalletLedger(): Promise<Record<string, WalletAccountRecord>> {
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: '_meta/wallet_ledger.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      return JSON.parse(buf.toString('utf8')) as Record<string, WalletAccountRecord>;
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(WALLET_LEDGER_FILE, 'utf8');
+    return JSON.parse(raw) as Record<string, WalletAccountRecord>;
+  } catch {
+    return {};
+  }
+}
+
+async function saveWalletLedger(
+  ledger: Record<string, WalletAccountRecord>
+): Promise<void> {
+  const payload = JSON.stringify(ledger, null, 2);
+  const r2 = getR2();
+  if (r2) {
+    await r2.client.send(
+      new PutObjectCommand({
+        Bucket: r2.config.bucket,
+        Key: '_meta/wallet_ledger.json',
+        Body: Buffer.from(payload, 'utf8'),
+        ContentType: 'application/json',
+      })
+    );
+    return;
+  }
+  ensureLocalUploadsDir();
+  await fs.promises.writeFile(WALLET_LEDGER_FILE, payload, 'utf8');
+}
 const PAY_PERSONAL_LEDGER_FILE = path.join(UPLOADS_DIR, '.pay-personal-ledger.json');
 
 function getR2() {
@@ -1551,6 +1663,13 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      if (hasExecutableBinaryMagic(req.file.buffer)) {
+        res.status(400).json({
+          error: 'Tệp thực thi hoặc mã nhị phân không được phép tải lên vì lý do bảo mật.',
+        });
+        return;
+      }
+
       const fileId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
       const ext = sanitizeExt(req.file.originalname);
       const storedName = `${fileId}${ext}`;
@@ -1907,6 +2026,13 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      if (hasExecutableBinaryMagic(req.file.buffer)) {
+        res.status(400).json({
+          error: 'Tệp thực thi hoặc mã nhị phân không được phép tải lên vì lý do bảo mật.',
+        });
+        return;
+      }
+
       const fileId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
       const ext = sanitizeExt(originalName);
       const storedName = `${fileId}${ext}`;
@@ -2228,6 +2354,15 @@ export function createApiApp(): express.Express {
 
     try {
       const zip = await JSZip.loadAsync(fileBuffer);
+      const entryNames = Object.keys(zip.files);
+      if (entryNames.length > 500) {
+        res.status(422).json({ error: 'Tệp Word (.docx) vượt quá giới hạn an toàn cấu trúc ZIP.' });
+        return;
+      }
+      if (zip.file('word/vbaProject.bin')) {
+        res.status(422).json({ error: 'Tệp Word chứa Macro VBA không được phép xem trước.' });
+        return;
+      }
       const docXmlFile = zip.file('word/document.xml');
       if (!docXmlFile) {
         res.status(422).json({ error: 'Tệp Word (.docx) không hợp lệ.' });
@@ -3867,6 +4002,49 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // Turnitin-Exact v4.0 Deep Open-Source Scholarly & Thesis Retrieval (16+ repositories + SSRF hardened)
+  app.post('/api/plagiarism/deep-sources', async (req, res) => {
+    const rl = checkIpRateLimit('plagiarism-deep-sources', getClientIp(req), 45, 600_000);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Bạn đã gửi quá nhiều yêu cầu tra cứu nguồn mở. Vui lòng đợi ít phút.',
+      });
+      return;
+    }
+
+    const rawQueries = Array.isArray(req.body?.queries) ? req.body.queries : [];
+    const queries = rawQueries
+      .filter((q: unknown): q is string => typeof q === 'string' && q.trim().length >= 8)
+      .slice(0, 8);
+    const rawUrls = Array.isArray(req.body?.citedUrls) ? req.body.citedUrls : [];
+    const citedUrls = rawUrls
+      .filter((u: unknown): u is string => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))
+      .slice(0, 4);
+
+    if (queries.length === 0 && citedUrls.length === 0) {
+      res.json({ ok: true, candidates: [], queriedProviders: [], durationMs: 0 });
+      return;
+    }
+
+    try {
+      const result = await runDeepSourcesSearch({
+        queries,
+        citedUrls,
+        isVietnamese: Boolean(req.body?.isVietnamese),
+        maxQueries: 8,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `Lỗi tra cứu nguồn mở: ${err.message}`
+            : 'Không thể kết nối kho nguồn mở.',
+      });
+    }
+  });
+
   // Intermediary Plagiarism (Crossref + OpenAlex + Wikipedia) & AI Forensics Checker
   app.post('/api/check/analyze', async (req, res) => {
     const rl = checkIpRateLimit('check-analyze', getClientIp(req), 15, 600_000);
@@ -3990,7 +4168,11 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const body = (req.body || {}) as Record<string, unknown>;
+    const rawReqBody = (req.body || {}) as Record<string, unknown>;
+    const body =
+      rawReqBody.data && typeof rawReqBody.data === 'object' && !Array.isArray(rawReqBody.data)
+        ? { ...rawReqBody, ...(rawReqBody.data as Record<string, unknown>) }
+        : rawReqBody;
     const isDryRunFlag = Boolean(body.dryRun);
 
     // Support direct Google Apps Script Gmail forwarding payloads in addition to Pay Personal SePay JSON
@@ -3998,7 +4180,11 @@ export function createApiApp(): express.Express {
       body.transferType || body.transfer_type || body.transaction_type || ''
     ).toLowerCase();
     let amount = Math.round(Number(body.transferAmount ?? body.amount ?? 0));
-    let content = String(body.content || body.description || '').trim();
+    const mergedMemo = [body.content, body.description]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ')
+      .trim();
+    let content = mergedMemo;
     const explicitCode = String(body.code || body.order_id || '').trim();
     let gateway = String(body.gateway || body.bank_name || body.bank_code || '');
 
@@ -4055,10 +4241,13 @@ export function createApiApp(): express.Express {
 
     const rawCode = explicitCode.trim().toUpperCase();
     const explicitCanonical = canonicalizePaymentOrderCode(rawCode);
+    const cleanedMemoForOrder = content
+      .replace(/\b(?:MBVCB|BFTVG)\.\d+\b/gi, ' ')
+      .replace(/\bFT\d{8,}\b/gi, ' ');
     const canonicalCode =
       explicitCanonical.length >= 4
         ? explicitCanonical
-        : extractOrderCodeFromPayment(content, cfg.codePrefixes);
+        : extractOrderCodeFromPayment(cleanedMemoForOrder, cfg.codePrefixes);
 
     if (isDryRunFlag || canonicalCode === 'ASGTESTDEMO') {
       const displayCode =
@@ -4103,23 +4292,80 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const transactionDate = String(
+      body.transactionDate || body.transaction_date || new Date().toISOString()
+    );
+    const deterministicFallbackKey = crypto
+      .createHash('sha256')
+      .update(`${amount}|${content.slice(0, 120)}|${transactionDate.slice(0, 16)}`)
+      .digest('hex')
+      .slice(0, 24);
+    const txKey = String(
+      body.id || body.messageId || body.referenceCode || body.reference_code || `h_${deterministicFallbackKey}`
+    );
+    const referenceCode = String(body.referenceCode || body.reference_code || body.messageId || txKey);
+
+    // Check if transfer is a Customer Wallet Top-Up (NAPxxxxxx)
+    const walletTopupCode = extractWalletTopupCode(`${explicitCode} ${content}`);
+    if (walletTopupCode) {
+      const walletResult = await withWalletLock(async () => {
+        const wLedger = await getWalletLedger();
+        const matchedEntry = Object.values(wLedger).find(
+          (acc) => acc.topupCode === walletTopupCode
+        );
+        if (!matchedEntry) {
+          return { matched: false as const };
+        }
+        const alreadySeen = matchedEntry.transactions.some((t) => t.txKey === txKey);
+        if (!alreadySeen) {
+          matchedEntry.balance = Math.max(0, (matchedEntry.balance || 0) + amount);
+          matchedEntry.transactions.unshift({
+            id: `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            txKey,
+            type: 'topup',
+            amount,
+            balanceAfter: matchedEntry.balance,
+            description: `Nạp ví tự động qua ${gateway}`,
+            gateway,
+            referenceCode,
+            createdAt: new Date().toISOString(),
+          });
+          matchedEntry.transactions = matchedEntry.transactions.slice(0, 60);
+          matchedEntry.updatedAt = new Date().toISOString();
+          wLedger[matchedEntry.uid] = matchedEntry;
+          await saveWalletLedger(wLedger);
+        }
+        return {
+          matched: true as const,
+          alreadySeen,
+          uid: matchedEntry.uid,
+          email: matchedEntry.email,
+          balance: matchedEntry.balance,
+        };
+      });
+
+      if (walletResult.matched) {
+        res.json({
+          success: true,
+          matched: true,
+          walletTopup: true,
+          topupCode: walletTopupCode,
+          balance: walletResult.balance,
+          alreadyRecorded: walletResult.alreadySeen,
+        });
+        return;
+      }
+    }
+
     const orderCode = canonicalCode;
     if (!orderCode) {
       res.json({
         success: true,
         matched: false,
-        message: 'No order code found in transfer content.',
+        message: 'No order code or wallet top-up code found in transfer content.',
       });
       return;
     }
-
-    const txKey = String(
-      body.id || body.messageId || body.referenceCode || body.reference_code || `${Date.now()}_${amount}`
-    );
-    const referenceCode = String(body.referenceCode || body.reference_code || body.messageId || txKey);
-    const transactionDate = String(
-      body.transactionDate || body.transaction_date || new Date().toISOString()
-    );
 
     const portalAmounts = await fetchPortalExpectedRemainingVnd(explicitCode || orderCode);
     const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
@@ -4161,7 +4407,7 @@ export function createApiApp(): express.Express {
         const confirmed =
           current.paidConfirmed ||
           (portalAmounts.found &&
-            (isAdminTestCall ||
+            ((isAdminTestCall && isDryRunFlag) ||
               remainingNeeded <= 0 ||
               current.totalReceived >= remainingNeeded));
 
@@ -4251,7 +4497,16 @@ export function createApiApp(): express.Express {
 
   app.get('/api/payments/webhook-config', requireAdminAuth, async (_req, res) => {
     const cfg = await getPayPersonalConfig();
-    res.json({ ok: true, config: cfg });
+    res.json({
+      ok: true,
+      config: {
+        ...cfg,
+        secretKey: '',
+        apiKey: '',
+        hasSecretKey: Boolean(cfg.secretKey),
+        hasApiKey: Boolean(cfg.apiKey),
+      },
+    });
   });
 
   app.post('/api/payments/webhook-config', requireAdminAuth, async (req, res) => {
@@ -4262,6 +4517,11 @@ export function createApiApp(): express.Express {
           .filter(Boolean)
       : current.codePrefixes;
 
+    const incomingSecret =
+      typeof req.body?.secretKey === 'string' ? req.body.secretKey.trim() : '';
+    const incomingApiKey =
+      typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+
     const next: PayPersonalWebhookConfig = {
       enabled:
         typeof req.body?.enabled === 'boolean' ? req.body.enabled : current.enabled,
@@ -4269,19 +4529,213 @@ export function createApiApp(): express.Express {
         req.body?.authType === 'api_key' || req.body?.authType === 'bearer'
           ? req.body.authType
           : 'hmac',
-      secretKey:
-        typeof req.body?.secretKey === 'string'
-          ? req.body.secretKey.trim()
-          : current.secretKey,
-      apiKey:
-        typeof req.body?.apiKey === 'string'
-          ? req.body.apiKey.trim()
-          : current.apiKey,
+      secretKey: incomingSecret || current.secretKey,
+      apiKey: incomingApiKey || current.apiKey,
       codePrefixes: rawPrefixes.length > 0 ? rawPrefixes : ['ASG', 'AS', 'DH', 'ORD'],
       updatedAt: new Date().toISOString(),
     };
     await savePayPersonalConfig(next);
-    res.json({ ok: true, config: next });
+    res.json({
+      ok: true,
+      config: {
+        ...next,
+        secretKey: '',
+        apiKey: '',
+        hasSecretKey: Boolean(next.secretKey),
+        hasApiKey: Boolean(next.apiKey),
+      },
+    });
+  });
+
+  // --- Customer Wallet & 10,000 VND Turnitin Check Billing ---
+  app.get('/api/wallet/me', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ ok: false, error: 'Vui lòng đăng nhập để xem Ví của bạn.' });
+      return;
+    }
+    const tokenCheck = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+    if (!tokenCheck.ok) {
+      res.status(401).json({ ok: false, error: tokenCheck.error });
+      return;
+    }
+    const teamCheck = await verifyTeamBearerToken(authHeader);
+    const isInternalFree = teamCheck.ok;
+
+    const account = await withWalletLock(async () => {
+      const ledger = await getWalletLedger();
+      let entry = ledger[tokenCheck.uid];
+      if (!entry) {
+        entry = {
+          uid: tokenCheck.uid,
+          email: tokenCheck.email,
+          topupCode: computeWalletTopupCode(tokenCheck.uid),
+          balance: 0,
+          transactions: [],
+          updatedAt: new Date().toISOString(),
+        };
+        ledger[tokenCheck.uid] = entry;
+        await saveWalletLedger(ledger);
+      }
+      return entry;
+    });
+
+    res.json({
+      ok: true,
+      uid: account.uid,
+      email: account.email,
+      topupCode: account.topupCode,
+      balance: account.balance,
+      pricePerCheck: TURNITIN_CHECK_PRICE_VND,
+      isInternalFree,
+      transactions: account.transactions.slice(0, 30),
+    });
+  });
+
+  app.post('/api/wallet/consume-turnitin', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ ok: false, error: 'Vui lòng đăng nhập để sử dụng Check AI Turnitin.' });
+      return;
+    }
+    const tokenCheck = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+    if (!tokenCheck.ok) {
+      res.status(401).json({ ok: false, error: tokenCheck.error });
+      return;
+    }
+
+    const teamCheck = await verifyTeamBearerToken(authHeader);
+    if (teamCheck.ok) {
+      res.json({
+        ok: true,
+        charged: 0,
+        isInternalFree: true,
+        pricePerCheck: TURNITIN_CHECK_PRICE_VND,
+      });
+      return;
+    }
+
+    const documentLabel =
+      typeof req.body?.documentName === 'string' && req.body.documentName.trim()
+        ? req.body.documentName.trim().slice(0, 80)
+        : 'Bài kiểm tra Turnitin';
+
+    const outcome = await withWalletLock(async () => {
+      const ledger = await getWalletLedger();
+      let entry = ledger[tokenCheck.uid];
+      if (!entry) {
+        entry = {
+          uid: tokenCheck.uid,
+          email: tokenCheck.email,
+          topupCode: computeWalletTopupCode(tokenCheck.uid),
+          balance: 0,
+          transactions: [],
+          updatedAt: new Date().toISOString(),
+        };
+        ledger[tokenCheck.uid] = entry;
+        await saveWalletLedger(ledger);
+      }
+
+      if (entry.balance < TURNITIN_CHECK_PRICE_VND) {
+        return {
+          ok: false as const,
+          balance: entry.balance,
+          topupCode: entry.topupCode,
+        };
+      }
+
+      entry.balance -= TURNITIN_CHECK_PRICE_VND;
+      entry.transactions.unshift({
+        id: `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        type: 'turnitin_check',
+        amount: -TURNITIN_CHECK_PRICE_VND,
+        balanceAfter: entry.balance,
+        description: `Check AI & Đạo văn Turnitin: ${documentLabel}`,
+        createdAt: new Date().toISOString(),
+      });
+      entry.transactions = entry.transactions.slice(0, 60);
+      entry.updatedAt = new Date().toISOString();
+      ledger[tokenCheck.uid] = entry;
+      await saveWalletLedger(ledger);
+
+      return {
+        ok: true as const,
+        balance: entry.balance,
+        topupCode: entry.topupCode,
+      };
+    });
+
+    if (!outcome.ok) {
+      res.status(402).json({
+        ok: false,
+        code: 'INSUFFICIENT_BALANCE',
+        error: `Số dư ví chưa đủ ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ (hiện có ${outcome.balance.toLocaleString('vi-VN')}đ). Vui lòng nạp thêm vào Ví.`,
+        balance: outcome.balance,
+        required: TURNITIN_CHECK_PRICE_VND,
+        topupCode: outcome.topupCode,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      charged: TURNITIN_CHECK_PRICE_VND,
+      balance: outcome.balance,
+      topupCode: outcome.topupCode,
+      isInternalFree: false,
+    });
+  });
+
+  app.post('/api/wallet/admin-credit', requireAdminAuth, async (req, res) => {
+    const rawTarget = String(req.body?.topupCode || req.body?.uid || '').trim();
+    const amount = Math.round(Number(req.body?.amount || 0));
+    const note =
+      typeof req.body?.note === 'string' && req.body.note.trim()
+        ? req.body.note.trim().slice(0, 120)
+        : 'Admin cộng/điều chỉnh số dư ví';
+
+    if (!rawTarget || !Number.isFinite(amount) || amount === 0) {
+      res.status(400).json({ ok: false, error: 'Thiếu mã nạp ví / UID hoặc số tiền hợp lệ.' });
+      return;
+    }
+
+    const updated = await withWalletLock(async () => {
+      const ledger = await getWalletLedger();
+      const targetUpper = rawTarget.toUpperCase();
+      const entry =
+        ledger[rawTarget] ||
+        Object.values(ledger).find(
+          (a) => a.topupCode === targetUpper || a.email.toLowerCase() === rawTarget.toLowerCase()
+        );
+      if (!entry) return null;
+      entry.balance = Math.max(0, entry.balance + amount);
+      entry.transactions.unshift({
+        id: `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        type: 'admin_adjust',
+        amount,
+        balanceAfter: entry.balance,
+        description: note,
+        createdAt: new Date().toISOString(),
+      });
+      entry.transactions = entry.transactions.slice(0, 60);
+      entry.updatedAt = new Date().toISOString();
+      ledger[entry.uid] = entry;
+      await saveWalletLedger(ledger);
+      return entry;
+    });
+
+    if (!updated) {
+      res.status(404).json({ ok: false, error: 'Không tìm thấy ví khách hàng khớp mã nạp / email.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      uid: updated.uid,
+      email: updated.email,
+      topupCode: updated.topupCode,
+      balance: updated.balance,
+    });
   });
 
   app.get('/api/payments/ledger', requireAdminAuth, async (_req, res) => {

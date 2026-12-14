@@ -149,15 +149,15 @@ export function ClientIntentHubView({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h3 className="text-sm font-semibold text-[#0A162E]">
-                  Kiểm tra Đạo văn &amp; Văn phong AI miễn phí
+                  Kiểm tra Đạo văn &amp; Văn phong AI chuẩn Turnitin
                 </h3>
                 <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F766E]">
                   <CircleVerifySvg className="w-3 h-3 shrink-0" />
-                  <span>Miễn phí · Tức thì</span>
+                  <span>10.000đ / lượt · 2 báo cáo PDF</span>
                 </span>
               </div>
               <p className="text-xs text-[#586882] mt-0.5">
-                Tải file Word (.docx) hoặc dán bài viết để kiểm tra nhanh · Không lưu bài của bạn.
+                Tải file Word (.docx, .pdf) để quét toàn bài &amp; xuất 2 báo cáo PDF chuẩn Turnitin · Không lưu bài lên kho trường.
               </p>
             </div>
           </div>
@@ -167,7 +167,7 @@ export function ClientIntentHubView({
             onClick={onSelectChecker}
             className="pill-cta-secondary shrink-0 min-h-[42px] px-4 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <span>Mở công cụ Check Free</span>
+            <span>Mở Check AI Turnitin</span>
             <ArrowRightHairlineSvg className="w-3.5 h-3.5 text-[#12489B]" />
           </button>
         </div>

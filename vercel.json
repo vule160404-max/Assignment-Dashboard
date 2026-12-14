@@ -8,6 +8,17 @@
       "includeFiles": "{extension/hix-bridge/**,server/samples-vault/**,firebase-applet-config.json}"
     }
   },
+  "cleanUrls": true,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/files/(.*)",
@@ -26,6 +37,14 @@
       "destination": "/api/server"
     },
     {
+      "source": "/api/plagiarism/(.*)",
+      "destination": "/api/server"
+    },
+    {
+      "source": "/api/wallet/(.*)",
+      "destination": "/api/server"
+    },
+    {
       "source": "/api/extension/(.*)",
       "destination": "/api/server"
     },
@@ -34,7 +53,7 @@
       "destination": "/api/server"
     },
     {
-      "source": "/((?!api/|assets/).*)",
+      "source": "/((?!api/|assets/|workers/|fonts/|report-assets/|sitemap\\.xml|robots\\.txt|google[^/]*\\.html).*)",
       "destination": "/index.html"
     }
   ]

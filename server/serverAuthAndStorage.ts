@@ -651,6 +651,11 @@ function getVaultSecretString(): string {
   if (paySecret) return paySecret;
   const r2Secret = cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY);
   if (r2Secret) return `r2:${r2Secret}`;
+  if (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'Missing VAULT_SECRET / PAY_PERSONAL_WEBHOOK_SECRET / R2_SECRET_ACCESS_KEY in production environment.'
+    );
+  }
   return 'assigntrack-local-dev-vault-key';
 }
 

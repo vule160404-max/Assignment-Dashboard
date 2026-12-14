@@ -225,6 +225,8 @@ export function getStageMeta(stage: OrderStage) {
   return ORDER_STAGES.find((s) => s.key === stage) || ORDER_STAGES[0];
 }
 
+import { findNapasBank } from './napasBanks';
+
 const VIETQR_BANK_BIN_MAP: Array<[RegExp, string]> = [
   [/^(?:970422|mb|mbbank|mb\s*bank|quan\s*doi)$/i, '970422'],
   [/^(?:970436|vcb|vietcombank|ngoai\s*thuong)$/i, '970436'],
@@ -277,6 +279,8 @@ export function resolveVietQrBankBin(rawBinOrName?: string): string {
     }
     if (/^\d{6}$/.test(compact)) return compact;
   }
+  const napasMatch = findNapasBank(rawBinOrName || '');
+  if (napasMatch) return napasMatch.bin;
   return '';
 }
 

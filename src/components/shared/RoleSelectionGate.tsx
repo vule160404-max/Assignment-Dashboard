@@ -1,3 +1,5 @@
+import type { User } from 'firebase/auth';
+import type { UserProfile } from '../../types/domain';
 import { useEffect, useState } from 'react';
 import {
   SITE_ORIGIN,
@@ -32,7 +34,7 @@ import { SampleLibraryView } from './SampleLibraryView';
 
 export interface ClientPortalLaunchOptions {
   code?: string;
-  tab?: 'lookup' | 'order' | 'checker';
+  tab?: 'lookup' | 'order' | 'checker' | 'wallet';
   serviceType?: string;
   orderPrefill?: OrderPrefillData;
 }
@@ -40,8 +42,13 @@ export interface ClientPortalLaunchOptions {
 interface RoleSelectionGateProps {
   initialPage?: 'home' | 'samples';
   isAdmin?: boolean;
+  currentUser?: User | null;
+  userProfile?: UserProfile | null;
+  canAccessAdminWorkspace?: boolean;
   onPageChange?: (page: 'home' | 'samples') => void;
   onSelectClient: (options?: ClientPortalLaunchOptions) => void;
+  onOpenAuth?: (notice?: string) => void;
+  onOpenAccountSettings?: () => void;
   onSelectAdmin: () => void;
 }
 
@@ -89,10 +96,10 @@ const HERO_SPOTLIGHTS: SpotlightFeature[] = [
     actionType: 'workbench',
   },
   {
-    tag: 'MIỄN PHÍ',
-    title: 'Tự kiểm tra tỷ lệ AI & trùng lặp trước khi nộp bài',
-    desc: 'Tải file Word hoặc dán bài viết để rà soát nhanh ngay trên trình duyệt, hoàn toàn miễn phí và không lưu bài.',
-    ctaLabel: 'Kiểm tra miễn phí',
+    tag: 'CHUẨN TURNITIN',
+    title: 'Kiểm tra AI & Đạo văn chuẩn Turnitin trước khi nộp',
+    desc: 'Xem trước miễn phí 250 từ ngay trên trình duyệt; đăng nhập tài khoản để tải tệp toàn bài (.docx, .pdf) và xuất 2 báo cáo PDF chuẩn Turnitin.',
+    ctaLabel: 'Quét thử 250 từ',
     actionType: 'checker',
   },
   {
@@ -385,21 +392,21 @@ const FAQS: FaqItemData[] = [
     num: '06',
     topic: 'academic',
     tag: '73 Bài mẫu',
-    q: 'Tôi có được xem thử bài mẫu hoặc kiểm tra đạo văn miễn phí trước không?',
+    q: 'Tôi có được xem thử bài mẫu hoặc kiểm tra AI Turnitin trước không?',
     leadText: 'Hoàn toàn được. Bạn có thể đọc miễn phí ',
     highlightPhrase: '73 bài mẫu điểm cao từ 25 trường Đại học',
-    tailText: ' hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
+    tailText: ' hoặc quét thử 250 từ trên công cụ Turnitin ngay đầu trang (đăng nhập để quét toàn bài & xuất PDF).',
     plainAnswer:
-      'Hoàn toàn được. Bạn có thể đọc miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học hoặc tải bài viết lên công cụ kiểm tra miễn phí ngay trên đầu trang.',
-    proofBadge: 'XEM MIỄN PHÍ',
+      'Hoàn toàn được. Bạn có thể đọc miễn phí 73 bài mẫu điểm cao từ 25 trường Đại học hoặc quét thử 250 từ trên công cụ Turnitin ngay đầu trang (đăng nhập để quét toàn bài & xuất PDF).',
+    proofBadge: 'XEM THỬ 250 TỪ',
     proofTitle: 'Xem Chất Lượng Thực Tế Trước Khi Quyết Định',
     proofDiagram:
-      'Đọc thử 73 bài mẫu thực tế của các trường + Tự quét kiểm tra bài viết miễn phí trên web.',
+      'Đọc thử 73 bài mẫu thực tế + Quét thử 250 từ Turnitin (Đăng nhập để quét toàn bài & xuất 2 PDF).',
     proofSummary:
-      'Bạn dễ dàng tự đánh giá cách hành văn, lập luận và trình bày của đội ngũ qua hàng trăm bài mẫu đạt điểm Giỏi & Xuất sắc.',
+      'Bạn dễ dàng tự đánh giá cách hành văn, lập luận của đội ngũ và kiểm tra thử AI/Đạo văn chuẩn Turnitin.',
     proofRows: [
       { label: 'Kho bài mẫu mở công khai', value: '73 bài · 25 trường', accent: 'blue' },
-      { label: 'Công cụ kiểm tra Đạo văn & AI', value: 'Miễn phí 100%', accent: 'teal' },
+      { label: 'Check Đạo văn & AI Turnitin', value: '250 từ thử · Login quét hết', accent: 'teal' },
       { label: 'Khi đặt làm bài mới', value: 'Viết mới riêng 100%', accent: 'teal' },
     ],
     proofActionLabel: 'Xem kho 73 bài mẫu',
@@ -454,8 +461,13 @@ function VerificationSealIcon({ topic }: { topic: Exclude<FaqTopicKey, 'all'> })
 export function RoleSelectionGate({
   initialPage = 'home',
   isAdmin = false,
+  currentUser = null,
+  userProfile = null,
+  canAccessAdminWorkspace = false,
   onPageChange,
   onSelectClient,
+  onOpenAuth,
+  onOpenAccountSettings,
   onSelectAdmin,
 }: RoleSelectionGateProps) {
   const [activePage, setActivePage] = useState<'home' | 'samples'>(() => {
@@ -568,12 +580,17 @@ export function RoleSelectionGate({
       <PublicTopNav
         activeNav={activePage === 'samples' ? 'samples' : 'home'}
         activeFeatureIdx={activeFeatureIdx}
+        currentUser={currentUser}
+        userProfile={userProfile}
+        canAccessAdminWorkspace={canAccessAdminWorkspace}
         onSelectFeature={setActiveFeatureIdx}
         onGoHome={openHomePage}
         onOpenOrder={handleOrderNow}
         onOpenLookup={(code) => onSelectClient({ code, tab: 'lookup' })}
         onOpenChecker={() => onSelectClient({ tab: 'checker' })}
         onOpenSamples={openSampleLibrary}
+        onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
+        onOpenAccountSettings={onOpenAccountSettings}
         onSelectAdmin={onSelectAdmin}
       />
 
@@ -629,7 +646,7 @@ export function RoleSelectionGate({
                       onClick={() => onSelectClient({ tab: 'checker' })}
                       className="pill-cta-secondary min-h-[44px] px-5 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
-                      <span>Kiểm tra Đạo văn &amp; AI miễn phí</span>
+                      <span>Kiểm tra AI &amp; Đạo văn chuẩn Turnitin</span>
                     </button>
                   </div>
 
@@ -813,7 +830,7 @@ export function RoleSelectionGate({
                           activeFeatureIdx === 2 ? 'text-[#0B2559]' : 'text-[#334155]'
                         }`}
                       >
-                        Kiểm tra Đạo văn &amp; AI Free
+                        Kiểm tra AI Turnitin
                       </span>
                     </div>
 
@@ -847,7 +864,7 @@ export function RoleSelectionGate({
                       </div>
 
                       <div className="pt-1 border-t border-[#E2ECF9] flex items-center justify-between text-[9.5px]">
-                        <span className="text-[#586882]">Miễn phí 100%</span>
+                        <span className="text-[#586882]">250 từ thử · Login PDF</span>
                         <span className="font-semibold text-[#12489B]">Quét thử ngay →</span>
                       </div>
                     </div>
@@ -1944,7 +1961,14 @@ export function RoleSelectionGate({
                   onClick={() => onSelectClient({ tab: 'checker' })}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Check AI Miễn phí
+                  Check AI Turnitin (10k)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectClient({ tab: 'wallet' })}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Ví dịch vụ
                 </button>
               </div>
             </div>

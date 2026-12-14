@@ -90,6 +90,77 @@ export async function ensureOwnerOrReadProfile(user: User): Promise<UserProfile 
   }
 }
 
+/**
+ * Ensures any signed-in customer has a `users/{uid}` profile with `role: 'client'`.
+ * If the user is already an owner/admin/staff (or bootstrapped owner), returns their existing/owner profile.
+ */
+export async function ensureClientOrTeamProfile(
+  user: User,
+  opts?: { displayName?: string; phoneNumber?: string }
+): Promise<UserProfile | null> {
+  const existing = await ensureOwnerOrReadProfile(user);
+  if (existing) return existing;
+
+  const email = (user.email || '').trim().toLowerCase();
+  if (!email) return null;
+
+  const now = new Date().toISOString();
+  const fallbackName = email.split('@')[0] || 'Khách hàng';
+  const cleanName = (opts?.displayName || user.displayName || fallbackName)
+    .trim()
+    .slice(0, FIELD_LIMITS.displayNameMax);
+  const cleanPhone = (opts?.phoneNumber || '').trim().slice(0, 24);
+
+  const clientProfile: UserProfile = {
+    uid: user.uid,
+    email: email.slice(0, FIELD_LIMITS.emailMax),
+    displayName: cleanName || 'Khách hàng',
+    ...(cleanPhone ? { phoneNumber: cleanPhone } : {}),
+    role: 'client',
+    status: 'active',
+    savedOrderCodes: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'users', user.uid), clientProfile);
+    return clientProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${user.uid}`);
+  }
+}
+
+export async function updateOwnAccountProfile(
+  uid: string,
+  patch: {
+    displayName?: string;
+    phoneNumber?: string;
+    savedOrderCodes?: string[];
+  }
+): Promise<void> {
+  const cleanPatch: Record<string, unknown> = {
+    updatedAt: new Date().toISOString(),
+  };
+  if (typeof patch.displayName === 'string') {
+    cleanPatch.displayName = patch.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax);
+  }
+  if (typeof patch.phoneNumber === 'string') {
+    cleanPatch.phoneNumber = patch.phoneNumber.trim().slice(0, 24);
+  }
+  if (Array.isArray(patch.savedOrderCodes)) {
+    cleanPatch.savedOrderCodes = patch.savedOrderCodes
+      .map((c) => normalizeOrderCode(c))
+      .filter(Boolean)
+      .slice(0, 50);
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid), cleanPatch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
 export function subscribeUserProfile(
   uid: string,
   onData: (profile: UserProfile | null) => void

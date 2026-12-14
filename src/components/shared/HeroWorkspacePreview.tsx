@@ -1123,7 +1123,7 @@ export function HeroWorkspacePreview({
                         onClick={onOpenChecker}
                         className="pill-cta-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold cursor-pointer"
                       >
-                        <span>Thử Check AI Free ngay</span>
+                        <span>Thử Check AI Turnitin (250 từ)</span>
                         <ArrowUpRightHairlineSvg className="w-3 h-3" />
                       </button>
                       <button

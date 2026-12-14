@@ -1,3 +1,5 @@
+import type { User } from 'firebase/auth';
+import type { UserProfile } from '../../types/domain';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeOrderCode } from '../../lib/utils';
 import {
@@ -8,17 +10,23 @@ import {
 } from './AcademicIcons';
 import { BrandLogo } from './BrandLogo';
 
-export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'samples';
+export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'wallet' | 'samples';
 
 interface PublicTopNavProps {
   activeNav: PublicNavKey;
   activeFeatureIdx?: number;
+  currentUser?: User | null;
+  userProfile?: UserProfile | null;
+  canAccessAdminWorkspace?: boolean;
   onSelectFeature?: (idx: number) => void;
   onGoHome: () => void;
   onOpenOrder: () => void;
   onOpenLookup: (orderCode?: string) => void;
   onOpenChecker: () => void;
+  onOpenWallet?: () => void;
   onOpenSamples: () => void;
+  onOpenAuth?: () => void;
+  onOpenAccountSettings?: () => void;
   onSelectAdmin: () => void;
 }
 
@@ -63,12 +71,18 @@ export function scrollToHomeSection(
 export function PublicTopNav({
   activeNav,
   activeFeatureIdx = 0,
+  currentUser,
+  userProfile,
+  canAccessAdminWorkspace = false,
   onSelectFeature,
   onGoHome,
   onOpenOrder,
   onOpenLookup,
   onOpenChecker,
+  onOpenWallet,
   onOpenSamples,
+  onOpenAuth,
+  onOpenAccountSettings,
   onSelectAdmin,
 }: PublicTopNavProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -90,6 +104,8 @@ export function PublicTopNav({
   const resolvedTrackIdx =
     activeNav === 'checker'
       ? 2
+      : activeNav === 'wallet'
+      ? 3
       : activeNav === 'samples'
       ? 3
       : activeNav === 'lookup'
@@ -192,7 +208,7 @@ export function PublicTopNav({
     },
     {
       idx: 2,
-      label: 'Check AI Free',
+      label: 'Check AI Turnitin',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(2);
@@ -201,11 +217,15 @@ export function PublicTopNav({
     },
     {
       idx: 3,
-      label: '73 Bài mẫu',
+      label: onOpenWallet ? 'Ví' : '73 Bài mẫu',
       hasDot: false,
       onClick: () => {
         onSelectFeature?.(3);
-        onOpenSamples();
+        if (onOpenWallet) {
+          onOpenWallet();
+        } else {
+          onOpenSamples();
+        }
       },
     },
     {
@@ -330,17 +350,53 @@ export function PublicTopNav({
               <span>Tra cứu đơn</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setPopoverOpen(false);
-                setMobileMenuOpen(false);
-                onSelectAdmin();
-              }}
-              className="btn-press hidden md:inline-flex items-center px-3.5 py-1.5 min-h-[38px] rounded-full bg-white border border-[#D3E0F4] hover:border-[#12489B] hover:bg-[#F8FAFF] text-[#0A162E] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
-            >
-              Đăng nhập
-            </button>
+            {currentUser ? (
+              <>
+                {canAccessAdminWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      setMobileMenuOpen(false);
+                      onSelectAdmin();
+                    }}
+                    className="btn-press hidden md:inline-flex items-center px-3 py-1.5 min-h-[38px] rounded-full bg-[#EBF2FE] border border-[#BBD0EE] hover:bg-[#DCE8FC] text-[#0B2559] text-[11.5px] font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    Khu làm việc
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    setMobileMenuOpen(false);
+                    onOpenAccountSettings?.();
+                  }}
+                  className="btn-press hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-white border border-[#D3E0F4] hover:border-[#12489B] hover:bg-[#F8FAFF] text-[#0A162E] text-[12px] font-semibold whitespace-nowrap cursor-pointer max-w-[150px]"
+                >
+                  <span className="h-2 w-2 rounded-full bg-[#10B981] shrink-0" />
+                  <span className="truncate">
+                    {userProfile?.displayName ||
+                      currentUser.displayName ||
+                      currentUser.email?.split('@')[0] ||
+                      'Tài khoản'}
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  setMobileMenuOpen(false);
+                  if (onOpenAuth) onOpenAuth();
+                  else onSelectAdmin();
+                }}
+                className="btn-press hidden md:inline-flex items-center px-3.5 py-1.5 min-h-[38px] rounded-full bg-white border border-[#D3E0F4] hover:border-[#12489B] hover:bg-[#F8FAFF] text-[#0A162E] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Đăng nhập
+              </button>
+            )}
 
             <button
               type="button"
@@ -524,7 +580,7 @@ export function PublicTopNav({
                     : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
                 }`}
               >
-                <span>Check AI Free</span>
+                <span>Check AI Turnitin</span>
               </button>
 
               <button
@@ -564,16 +620,47 @@ export function PublicTopNav({
                 <span>Câu hỏi #FAQ</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onSelectAdmin();
-                }}
-                className="col-span-2 min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#EBF2FE] border border-[#BBD0EE] text-[#0B2559] font-semibold flex items-center justify-center"
-              >
-                Đăng nhập Hệ thống
-              </button>
+              {currentUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenAccountSettings?.();
+                    }}
+                    className={`${canAccessAdminWorkspace ? '' : 'col-span-2 '}min-h-[44px] px-3 py-2 rounded-xl text-center bg-white border border-[#D3E0F4] text-[#0A162E] font-semibold flex items-center justify-center truncate`}
+                  >
+                    {userProfile?.displayName ||
+                      currentUser.displayName ||
+                      currentUser.email?.split('@')[0] ||
+                      'Tài khoản'}
+                  </button>
+                  {canAccessAdminWorkspace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onSelectAdmin();
+                      }}
+                      className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#0B2559] text-white font-semibold flex items-center justify-center"
+                    >
+                      Khu làm việc
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    if (onOpenAuth) onOpenAuth();
+                    else onSelectAdmin();
+                  }}
+                  className="col-span-2 min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#EBF2FE] border border-[#BBD0EE] text-[#0B2559] font-semibold flex items-center justify-center"
+                >
+                  Đăng nhập / Đăng ký
+                </button>
+              )}
             </div>
           </div>
         )}
