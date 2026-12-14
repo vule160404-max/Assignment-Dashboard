@@ -1053,22 +1053,24 @@ export function AdminPortalView({
     icon: typeof LayoutList;
     badge?: number;
     adminOnly?: boolean;
+    group: string;
   }[] = [
     {
       key: 'orders',
       label: isStaff ? 'Đơn được giao' : 'Đơn hàng',
       icon: LayoutList,
       badge: ordersTabBadge > 0 ? ordersTabBadge : undefined,
+      group: 'Vận hành',
     },
-    { key: 'calendar', label: 'Lịch Deadline', icon: Calendar },
-    { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2 },
-    { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck },
-    { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3 },
-    { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText },
-    { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true },
-    { key: 'revenue', label: 'Doanh thu & Công CTV', icon: TrendingUp, adminOnly: true },
-    { key: 'team', label: 'Nhân sự & Phân quyền', icon: ShieldCheck, adminOnly: true },
-    { key: 'settings', label: 'Thanh toán & Cảnh báo', icon: CreditCard, adminOnly: true },
+    { key: 'calendar', label: 'Lịch Deadline', icon: Calendar, group: 'Vận hành' },
+    { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
+    { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
+    { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3, group: 'AI & Công cụ' },
+    { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText, group: 'AI & Công cụ' },
+    { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true, group: 'Quản trị' },
+    { key: 'revenue', label: 'Doanh thu & Công CTV', icon: TrendingUp, adminOnly: true, group: 'Quản trị' },
+    { key: 'team', label: 'Nhân sự & Phân quyền', icon: ShieldCheck, adminOnly: true, group: 'Quản trị' },
+    { key: 'settings', label: 'Thanh toán & Cảnh báo', icon: CreditCard, adminOnly: true, group: 'Quản trị' },
   ];
 
   const navItems = allNavItems.filter((item) => !item.adminOnly || isAdmin);
@@ -1081,18 +1083,18 @@ export function AdminPortalView({
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#0F172A] flex">
-      {/* Desktop Collapsible Sidebar (240px expanded / 68px icon rail) */}
+    <div className="min-h-screen bg-[#F5F8FE] text-[#0A162E] flex">
+      {/* Desktop Collapsible Sidebar (248px expanded / 68px icon rail) */}
       <aside
-        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-zinc-200/80 transition-[width] duration-200 ease-out z-30 ${
-          sidebarCollapsed ? 'md:w-[68px]' : 'md:w-60'
+        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-[#DCE5FA] shadow-[4px_0_24px_-16px_rgba(11,37,89,0.08)] transition-[width] duration-200 ease-out z-30 ${
+          sidebarCollapsed ? 'md:w-[68px]' : 'md:w-[248px]'
         }`}
       >
         <div
-          className={`h-14 border-b border-zinc-200/80 flex items-center ${
+          className={`h-14 border-b border-[#E8EFFC] flex items-center ${
             sidebarCollapsed
               ? 'justify-center px-2'
-              : 'justify-between gap-2 px-3.5'
+              : 'justify-between gap-2 px-4'
           }`}
         >
           {!sidebarCollapsed && <BrandLogo className="min-w-0" />}
@@ -1109,7 +1111,7 @@ export function AdminPortalView({
                 ? 'Mở rộng thanh điều hướng'
                 : 'Thu gọn thanh điều hướng'
             }
-            className="btn-press p-1.5 rounded-lg text-zinc-500 hover:text-[#12489B] hover:bg-blue-50/80 shrink-0"
+            className="btn-press p-1.5 rounded-lg text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] shrink-0"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -1119,51 +1121,63 @@ export function AdminPortalView({
           </button>
         </div>
 
-        <nav className={`flex-1 space-y-1 ${sidebarCollapsed ? 'p-2' : 'p-3'}`}>
-          {navItems.map((item) => {
+        <nav className={`flex-1 overflow-y-auto space-y-1 ${sidebarCollapsed ? 'p-2' : 'p-3'}`}>
+          {navItems.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
+            const prevGroup = idx > 0 ? navItems[idx - 1]?.group : null;
+            const showGroupHeader = !sidebarCollapsed && item.group !== prevGroup;
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setActiveTab(item.key)}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`btn-press relative w-full flex items-center text-sm font-medium rounded-lg whitespace-nowrap ${
-                  sidebarCollapsed
-                    ? 'justify-center p-2.5'
-                    : 'justify-between gap-2 px-3 py-2'
-                } ${
-                  active
-                    ? 'bg-blue-50 text-[#12489B]'
-                    : 'text-zinc-600 hover:bg-zinc-100/80 hover:text-slate-900'
-                }`}
-              >
-                <span
-                  className={`flex items-center min-w-0 ${
-                    sidebarCollapsed ? 'justify-center' : 'gap-2.5'
+              <div key={item.key}>
+                {showGroupHeader && (
+                  <div
+                    className={`px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 ${
+                      idx === 0 ? 'pt-0.5 pb-1' : 'pt-3 pb-1'
+                    }`}
+                  >
+                    {item.group}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(item.key)}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  className={`btn-press relative w-full flex items-center text-[13px] font-semibold rounded-xl whitespace-nowrap transition-colors ${
+                    sidebarCollapsed
+                      ? 'justify-center p-2.5'
+                      : 'justify-between gap-2 px-3 py-2'
+                  } ${
+                    active
+                      ? 'bg-[#EEF4FF] text-[#1D4ED8] shadow-[inset_3px_0_0_0_#1D4ED8]'
+                      : 'text-[#36415C] hover:bg-[#F5F8FE] hover:text-[#0B2559]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && (
-                    <span className="truncate">{item.label}</span>
-                  )}
-                </span>
-                {item.badge !== undefined &&
-                  (sidebarCollapsed ? (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#DC2626]" />
-                  ) : (
-                    <span className="font-mono text-[11px] font-semibold text-[#DC2626] tabular-nums">
-                      {item.badge}
-                    </span>
-                  ))}
-              </button>
+                  <span
+                    className={`flex items-center min-w-0 ${
+                      sidebarCollapsed ? 'justify-center' : 'gap-2.5'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#1D4ED8]' : 'text-slate-400'}`} />
+                    {!sidebarCollapsed && (
+                      <span className="truncate">{item.label}</span>
+                    )}
+                  </span>
+                  {item.badge !== undefined &&
+                    (sidebarCollapsed ? (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#DC2626]" />
+                    ) : (
+                      <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#DC2626] tabular-nums">
+                        {item.badge}
+                      </span>
+                    ))}
+                </button>
+              </div>
             );
           })}
         </nav>
 
         <div
-          className={`border-t border-zinc-200/80 space-y-2 ${
+          className={`border-t border-[#E8EFFC] space-y-2 ${
             sidebarCollapsed ? 'p-2 flex flex-col items-center' : 'p-3'
           }`}
         >
@@ -1174,7 +1188,7 @@ export function AdminPortalView({
                 onClick={() => onSwitchToClientPortal()}
                 title="Xem cổng Khách hàng"
                 aria-label="Xem cổng Khách hàng"
-                className="btn-press p-2 text-zinc-600 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg"
+                className="btn-press p-2 text-slate-600 bg-[#F5F8FE] hover:bg-[#EEF4FF] hover:text-[#1D4ED8] rounded-lg"
               >
                 <ExternalLink className="w-4 h-4" />
               </button>
@@ -1183,7 +1197,7 @@ export function AdminPortalView({
                 onClick={handleSignOut}
                 title={`Đăng xuất (${user.email})`}
                 aria-label="Đăng xuất"
-                className="btn-press p-2 text-zinc-400 hover:text-slate-900 hover:bg-zinc-100 rounded-lg"
+                className="btn-press p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -1193,33 +1207,39 @@ export function AdminPortalView({
               <button
                 type="button"
                 onClick={() => onSwitchToClientPortal()}
-                className="btn-press w-full px-3 py-2 text-xs font-medium text-left text-zinc-700 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg"
+                className="btn-press w-full px-3 py-2 text-xs font-semibold text-left text-[#0B2559] bg-[#F3F7FE] border border-[#DCE5FA] hover:bg-[#E8F1FE] rounded-xl flex items-center justify-between"
               >
-                Xem cổng Khách hàng →
+                <span>Xem cổng Khách hàng</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#12489B]" />
               </button>
 
-              <div className="px-2 py-1.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-xs font-medium text-slate-800 truncate">
-                      {userProfile?.displayName || user.displayName || roleLabel}
+              <div className="rounded-xl border border-[#E5ECF9] bg-[#F8FAFF] px-2.5 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#0B2559] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {(userProfile?.displayName || user.displayName || roleLabel).charAt(0).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-bold text-[#0A162E] truncate">
+                        {userProfile?.displayName || user.displayName || roleLabel}
+                      </p>
+                      <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#E8F1FE] text-[#12489B] shrink-0">
+                        {roleLabel}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 truncate font-mono">
+                      {user.email}
                     </p>
-                    <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-50 text-[#12489B] shrink-0">
-                      {roleLabel}
-                    </span>
                   </div>
-                  <p className="text-[11px] text-zinc-500 truncate">
-                    {user.email}
-                  </p>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 shrink-0">
                   {onOpenAccountSettings && (
                     <button
                       type="button"
                       onClick={onOpenAccountSettings}
                       title="Cài đặt tài khoản cá nhân"
                       aria-label="Cài đặt tài khoản cá nhân"
-                      className="btn-press p-1.5 text-zinc-400 hover:text-slate-900 rounded-md shrink-0"
+                      className="btn-press p-1.5 text-slate-400 hover:text-[#1D4ED8] hover:bg-white rounded-lg shrink-0"
                     >
                       <Settings className="w-3.5 h-3.5" />
                     </button>
@@ -1228,7 +1248,7 @@ export function AdminPortalView({
                     type="button"
                     onClick={handleSignOut}
                     aria-label="Đăng xuất"
-                    className="btn-press p-1.5 text-zinc-400 hover:text-slate-900 rounded-md shrink-0"
+                    className="btn-press p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg shrink-0"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                   </button>
@@ -1314,16 +1334,16 @@ export function AdminPortalView({
       {/* Main Content Area */}
       <div
         className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out ${
-          sidebarCollapsed ? 'md:pl-[68px]' : 'md:pl-60'
+          sidebarCollapsed ? 'md:pl-[68px]' : 'md:pl-[248px]'
         }`}
       >
         {/* Translucent Contextual Top Header */}
-        <header className="sticky-glass border-b border-zinc-200/80 px-5 h-14 flex items-center justify-between gap-4 sticky top-0 z-20">
+        <header className="bg-white/90 backdrop-blur-md border-b border-[#DCE5FA] px-5 h-14 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="btn-press md:hidden p-1.5 text-zinc-600 hover:bg-zinc-100 rounded-lg"
+              className="btn-press md:hidden p-1.5 text-slate-600 hover:bg-[#F3F7FE] rounded-lg"
               aria-label="Mở menu"
             >
               <Menu className="w-5 h-5" />
@@ -1336,7 +1356,7 @@ export function AdminPortalView({
                   ? 'Mở rộng thanh điều hướng'
                   : 'Thu gọn thanh điều hướng'
               }
-              className="btn-press hidden md:inline-flex p-1.5 text-zinc-500 hover:text-[#12489B] hover:bg-blue-50/80 rounded-lg"
+              className="btn-press hidden md:inline-flex p-1.5 text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] rounded-lg"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -1344,16 +1364,21 @@ export function AdminPortalView({
                 <PanelLeftClose className="w-4 h-4" />
               )}
             </button>
-            <span className="text-sm font-semibold text-slate-900 truncate">
-              {navItems.find((n) => n.key === activeTab)?.label}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="hidden sm:inline text-xs font-medium text-slate-400">
+                AssignMart Điều hành /
+              </span>
+              <span className="text-sm font-bold text-[#0A162E] truncate">
+                {navItems.find((n) => n.key === activeTab)?.label}
+              </span>
+            </div>
           </div>
 
           {isAdmin && (
             <button
               type="button"
               onClick={openNewOrder}
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap shrink-0"
+              className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-[#0B2559] text-white rounded-xl hover:bg-[#1D4ED8] shadow-[0_4px_12px_rgba(11,37,89,0.18)] whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Tạo đơn mới
@@ -1362,54 +1387,88 @@ export function AdminPortalView({
         </header>
 
         <main
-          className={`p-4 sm:p-5 w-full mx-auto space-y-6 ${
+          className={`p-4 sm:p-6 w-full mx-auto space-y-6 am-page-enter ${
             activeTab === 'ai_writer' ? 'max-w-[1720px]' : 'max-w-6xl'
           }`}
         >
           {activeTab === 'orders' && (
             <>
-              {/* Cohesive Operational Strip */}
-              <div className="bg-white border border-zinc-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200/80">
-                <div className="p-4 sm:px-5">
-                  <p className="text-xs text-zinc-500">Đơn đang thực hiện</p>
-                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                    {metrics.activeCount}
-                  </p>
+              {/* Elevated Operational KPI Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Đơn đang thực hiện</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-[#0A162E] mt-1.5">
+                      {metrics.activeCount}
+                    </p>
+                  </div>
+                  <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                    <LayoutList className="w-4 h-4" />
+                  </span>
                 </div>
-                <div className="p-4 sm:px-5">
-                  <p className="text-xs text-zinc-500">Sắp hạn (&lt;24h) / Quá hạn</p>
-                  <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1">
-                    {metrics.urgentCount}
-                  </p>
+
+                <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Sắp hạn (&lt;24h) / Quá hạn</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1.5">
+                      {metrics.urgentCount}
+                    </p>
+                  </div>
+                  <span className="w-9 h-9 rounded-xl bg-rose-50 text-[#DC2626] flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-4 h-4" />
+                  </span>
                 </div>
+
                 {isAdmin ? (
                   <>
-                    <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Yêu cầu sửa chưa xong</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
-                        {metrics.openRevisionsCount}
-                      </p>
+                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-slate-500">Yêu cầu sửa chưa xong</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-[#1D4ED8] mt-1.5">
+                          {metrics.openRevisionsCount}
+                        </p>
+                      </div>
+                      <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                        <MessageSquare className="w-4 h-4" />
+                      </span>
                     </div>
-                    <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Công nợ cần thu</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1">
-                        {formatVnd(metrics.receivable)}
-                      </p>
+
+                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-slate-500">Công nợ cần thu</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1.5">
+                          {formatVnd(metrics.receivable)}
+                        </p>
+                      </div>
+                      <span className="w-9 h-9 rounded-xl bg-amber-50 text-[#D97706] flex items-center justify-center shrink-0">
+                        <CreditCard className="w-4 h-4" />
+                      </span>
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Đơn đã hoàn thành</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1">
-                        {metrics.completedCount}
-                      </p>
+                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-slate-500">Đơn đã hoàn thành</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1.5">
+                          {metrics.completedCount}
+                        </p>
+                      </div>
+                      <span className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center shrink-0">
+                        <Check className="w-4 h-4" />
+                      </span>
                     </div>
-                    <div className="p-4 sm:px-5">
-                      <p className="text-xs text-zinc-500">Tổng đơn được phân công</p>
-                      <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
-                        {orders.length}
-                      </p>
+
+                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-slate-500">Tổng đơn được phân công</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-[#1D4ED8] mt-1.5">
+                          {orders.length}
+                        </p>
+                      </div>
+                      <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                        <ClipboardCheck className="w-4 h-4" />
+                      </span>
                     </div>
                   </>
                 )}

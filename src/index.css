@@ -1526,3 +1526,67 @@
     height: 300px;
   }
 }
+
+/* AssignMart Portal Motion & Sliding Controls */
+@keyframes am-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes am-page-glide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.am-popover-enter {
+  animation: am-popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.am-page-enter {
+  animation: am-page-glide 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.am-tab-slider {
+  transition:
+    transform 230ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 230ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
+  will-change: transform, width;
+}
+
+.am-card-hover {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.am-card-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgba(29, 78, 216, 0.22);
+  box-shadow: 0 14px 30px -16px rgba(11, 37, 89, 0.16);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-popover-enter,
+  .am-page-enter {
+    animation: none;
+  }
+  .am-tab-slider,
+  .am-card-hover {
+    transition: none;
+    transform: none;
+  }
+}

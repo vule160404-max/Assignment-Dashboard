@@ -53,6 +53,10 @@
       "destination": "/api/server"
     },
     {
+      "source": "/__/auth/(.*)",
+      "destination": "https://gen-lang-client-0888688386.firebaseapp.com/__/auth/$1"
+    },
+    {
       "source": "/((?!api/|assets/|workers/|fonts/|report-assets/|sitemap\\.xml|robots\\.txt|google[^/]*\\.html).*)",
       "destination": "/index.html"
     }

@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -16,11 +16,9 @@ import {
   RefreshCw,
   Search,
   Send,
-  Settings,
   ShieldCheck,
   Sparkles,
   Unlock,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -56,6 +54,7 @@ import {
   UserProfile,
 } from '../../types/domain';
 import { DeadlineBadge } from '../shared/DeadlineBadge';
+import { AccountDropdownPill } from '../shared/AccountDropdownPill';
 import { BrandLogo } from '../shared/BrandLogo';
 import { OrderChatPanel } from '../shared/OrderChatPanel';
 import { PdfPreviewModal } from '../shared/PdfPreviewModal';
@@ -130,6 +129,7 @@ interface ClientPortalViewProps {
   onOpenAuth?: (notice?: string) => void;
   onOpenAccountSettings?: () => void;
   onOpenWalletSettings?: () => void;
+  onOpenSavedOrders?: () => void;
   onSwitchToAdmin: () => void;
   onBackToRoleSelect?: () => void;
   onOpenSamples?: () => void;
@@ -155,6 +155,7 @@ export function ClientPortalView({
   onOpenAuth,
   onOpenAccountSettings,
   onOpenWalletSettings,
+  onOpenSavedOrders,
   onSwitchToAdmin,
   onBackToRoleSelect,
   onOpenSamples,
@@ -291,6 +292,14 @@ export function ClientPortalView({
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
   const [workspaceWalletBalance, setWorkspaceWalletBalance] = useState<number | null>(null);
   const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
+  const wsListRef = useRef<HTMLDivElement | null>(null);
+  const wsLinkRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [wsSlider, setWsSlider] = useState<{
+    left: number;
+    width: number;
+    visible: boolean;
+    animate: boolean;
+  }>({ left: 0, width: 0, visible: false, animate: false });
 
   useEffect(() => {
     if (!currentUser) {
@@ -595,39 +604,67 @@ export function ClientPortalView({
 
   const currentHero = tabHeroMeta[homeTab];
   const isWorkspaceSession = Boolean(currentUser);
+  const activeWorkspaceTab: ClientPortalTab = portal ? 'lookup' : homeTab;
+
+  const syncWorkspaceSlider = useCallback(() => {
+    if (!isWorkspaceSession) return;
+    const container = wsListRef.current;
+    const activeBtn = wsLinkRefs.current[activeWorkspaceTab];
+    if (!container || !activeBtn) return;
+    setWsSlider((prev) => ({
+      left: activeBtn.offsetLeft,
+      width: activeBtn.offsetWidth,
+      visible: true,
+      animate: prev.visible,
+    }));
+  }, [isWorkspaceSession, activeWorkspaceTab]);
+
+  useLayoutEffect(() => {
+    syncWorkspaceSlider();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && wsListRef.current
+        ? new ResizeObserver(() => syncWorkspaceSlider())
+        : null;
+    if (ro && wsListRef.current) ro.observe(wsListRef.current);
+    return () => ro?.disconnect();
+  }, [syncWorkspaceSlider]);
+
   const showHeroBanner =
     !isWorkspaceSession && !portal && !(activeCode && loading) && homeTab !== 'checker';
 
   return (
-    <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A] flex flex-col">
-      {isWorkspaceSession ? (
-        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#F5F8FE] text-[#0A162E] flex flex-col">
+      {isWorkspaceSession && currentUser ? (
+        <header className="sticky top-0 z-40 px-3 sm:px-6 pt-2.5 pb-1.5 bg-[#F5F8FE]/85 backdrop-blur-md">
+          <div className="max-w-6xl mx-auto rounded-2xl border border-[#0B2559]/10 bg-white/95 backdrop-blur-md px-3.5 sm:px-5 h-14 flex items-center justify-between gap-3 shadow-[0_8px_28px_-14px_rgba(11,37,89,0.16)]">
             <div className="flex items-center gap-3 min-w-0">
-              {onBackToRoleSelect && (
-                <button
-                  type="button"
-                  onClick={onBackToRoleSelect}
-                  title="Về trang chủ"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Trang chủ</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => {
                   handleResetLookup();
                   setHomeTab('lookup');
                 }}
-                className="text-left focus:outline-none"
+                className="text-left focus:outline-none cursor-pointer"
               >
-                <BrandLogo size="md" />
+                <BrandLogo size="sm" />
               </button>
             </div>
 
-            <nav aria-label="Cổng Khách hàng" className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <nav
+              ref={wsListRef}
+              aria-label="Thanh làm việc AssignMart"
+              className="hidden md:flex relative items-center gap-1 rounded-xl bg-[#F7FAFF] p-1 ring-1 ring-[#E5ECF9]"
+            >
+              <span
+                aria-hidden="true"
+                className="am-tab-slider pointer-events-none absolute bottom-1 top-1 left-0 rounded-lg bg-white shadow-[0_2px_8px_rgba(11,37,89,0.09)] ring-1 ring-[#1D4ED8]/15"
+                style={{
+                  width: `${wsSlider.width}px`,
+                  transform: `translate3d(${wsSlider.left}px, 0, 0)`,
+                  opacity: wsSlider.visible ? 1 : 0,
+                  transition: wsSlider.animate ? undefined : 'none',
+                }}
+              />
               {(
                 [
                   { key: 'lookup', label: 'Đơn hàng của tôi' },
@@ -635,68 +672,54 @@ export function ClientPortalView({
                   { key: 'checker', label: 'Check AI & Turnitin' },
                 ] as const
               ).map((item) => {
-                const isActive = (portal ? 'lookup' : homeTab) === item.key;
+                const isActive = activeWorkspaceTab === item.key;
                 return (
                   <button
                     key={item.key}
+                    ref={(el) => {
+                      wsLinkRefs.current[item.key] = el;
+                    }}
                     type="button"
                     onClick={() => {
                       if (item.key !== 'lookup') handleResetLookup();
                       setHomeTab(item.key);
                     }}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-colors duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-[#0B2559] text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                        ? 'text-[#1D4ED8]'
+                        : 'text-[#36415C] hover:text-[#0B2559]'
                     }`}
                   >
-                    {item.label}
+                    {item.key === 'checker' && (
+                      <FileCheck2
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isActive ? 'text-[#1D4ED8]' : 'text-[#2447E5]'
+                        }`}
+                      />
+                    )}
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
             <div className="flex items-center gap-2 shrink-0">
-              {onOpenWalletSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenWalletSettings}
-                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-xs font-bold text-[#0B2559] tabular-nums"
-                >
-                  <Wallet className="w-3.5 h-3.5 text-[#12489B]" />
-                  <span>
-                    {workspaceWalletBalance !== null
-                      ? `${workspaceWalletBalance.toLocaleString('vi-VN')}đ`
-                      : 'Ví'}
-                  </span>
-                </button>
-              )}
-
-              {onOpenAccountSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenAccountSettings}
-                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                >
-                  <Settings className="w-3.5 h-3.5 text-slate-500" />
-                  <span className="hidden sm:inline">Cài đặt</span>
-                </button>
-              )}
-
-              {canAccessAdminWorkspace && (
-                <button
-                  type="button"
-                  onClick={onSwitchToAdmin}
-                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-xs font-semibold text-white"
-                >
-                  <span>Khu làm việc</span>
-                </button>
-              )}
+              <AccountDropdownPill
+                user={currentUser}
+                profile={userProfile}
+                walletBalance={workspaceWalletBalance}
+                canAccessAdminWorkspace={canAccessAdminWorkspace}
+                onOpenProfile={() => onOpenAccountSettings?.()}
+                onOpenWallet={() => onOpenWalletSettings?.()}
+                onOpenSavedOrders={() => (onOpenSavedOrders ?? onOpenAccountSettings)?.()}
+                onSwitchToAdmin={onSwitchToAdmin}
+                onToast={onToast}
+              />
             </div>
           </div>
 
           {/* Mobile workspace tab bar */}
-          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
+          <div className="md:hidden max-w-6xl mx-auto mt-2 rounded-xl border border-[#DCE5FA] bg-white p-1 flex items-center gap-1 overflow-x-auto shadow-2xs">
             {(
               [
                 { key: 'lookup', label: 'Đơn hàng của tôi' },
@@ -704,7 +727,7 @@ export function ClientPortalView({
                 { key: 'checker', label: 'Check AI & Turnitin' },
               ] as const
             ).map((item) => {
-              const isActive = (portal ? 'lookup' : homeTab) === item.key;
+              const isActive = activeWorkspaceTab === item.key;
               return (
                 <button
                   key={item.key}
@@ -713,10 +736,10 @@ export function ClientPortalView({
                     if (item.key !== 'lookup') handleResetLookup();
                     setHomeTab(item.key);
                   }}
-                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  className={`shrink-0 flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     isActive
-                      ? 'bg-[#0B2559] text-white'
-                      : 'text-slate-600 bg-slate-100 hover:bg-slate-200/70'
+                      ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                      : 'text-[#36415C] hover:bg-[#F3F7FE]'
                   }`}
                 >
                   {item.label}

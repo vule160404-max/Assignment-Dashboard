@@ -340,7 +340,23 @@ export default function App() {
     persistPortalMode('admin');
   };
 
+  useEffect(() => {
+    if (!authReady || !user || !userProfile) return;
+    if (!canAccessAdminWorkspace && mode === 'select' && roleGatePage === 'home') {
+      setClientInitialTab('lookup');
+      setMode('client');
+      persistPortalMode('client', { tab: 'lookup' });
+    }
+  }, [authReady, user, userProfile, canAccessAdminWorkspace, mode, roleGatePage, persistPortalMode]);
+
   const handleBackToRoleSelect = (page: 'home' | 'samples' = 'home') => {
+    if (user && !canAccessAdminWorkspace && page === 'home') {
+      setQuickOrderOpen(false);
+      setClientInitialTab('lookup');
+      setMode('client');
+      persistPortalMode('client', { tab: 'lookup' });
+      return;
+    }
     setQuickOrderOpen(false);
     setClientInitialCode('');
     setRoleGatePage(page);
@@ -392,6 +408,7 @@ export default function App() {
         onOpenAuth={openAuthModal}
         onOpenAccountSettings={() => openAccountSettings('profile')}
         onOpenWalletSettings={() => openAccountSettings('wallet')}
+        onOpenSavedOrders={() => openAccountSettings('orders')}
         onSwitchToAdmin={handleSwitchToAdmin}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
         onOpenSamples={() => handleBackToRoleSelect('samples')}
