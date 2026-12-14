@@ -19,13 +19,13 @@
  *  5. Turnitin 4-Group citation/quotation classification & accurate percentage allocation.
  */
 
-import { buildQuotedWordMask } from "./ai-detector-v3";
-import type { PdfSimilaritySpan, RichDocBlock } from "./turnitin-pdf-builder";
+import { buildQuotedWordMask } from "./ai-detector-v3.js";
+import type { PdfSimilaritySpan, RichDocBlock } from "./turnitin-pdf-builder.js";
 import type {
   MicroserviceCategory,
   MicroserviceMatchGroup,
   MicroserviceTopSource,
-} from "./types";
+} from "./types.js";
 
 export interface CandidateDocV3 {
   sourceId: string;

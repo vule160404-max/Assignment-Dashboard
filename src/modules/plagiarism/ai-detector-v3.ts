@@ -25,9 +25,9 @@
 import type {
   NeuralAiProgressCallback,
   NeuralWindowScorer,
-} from "./browser-neural-ai";
-import type { PdfAiSpan, RichDocBlock } from "./turnitin-pdf-builder";
-import type { MicroserviceIntegrityFlag } from "./types";
+} from "./browser-neural-ai.js";
+import type { PdfAiSpan, RichDocBlock } from "./turnitin-pdf-builder.js";
+import type { MicroserviceIntegrityFlag } from "./types.js";
 
 export const ZERO_WIDTH_GLOBAL_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD]/g;
 

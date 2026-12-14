@@ -2,33 +2,33 @@ import JSZip from "jszip";
 import {
   analyzeDocumentAiV3,
   detectIntegrityFlagsV3,
-} from "./ai-detector-v3";
+} from "./ai-detector-v3.js";
 import {
   scoreWindowsWithBrowserNeuralAi,
   type NeuralAiProgressCallback,
   type NeuralWindowScorer,
-} from "./browser-neural-ai";
+} from "./browser-neural-ai.js";
 import {
   isVietnameseDocumentText,
   VIETNAMESE_FILE_AI_BLOCKED_MESSAGE,
-} from "./language-utils";
+} from "./language-utils.js";
 import {
   classifySourceCategoryV3,
   extractDocumentUrlsAndDois,
   extractTurnitinGradeQueries,
   scoreDocumentSimilarityV3,
   type CandidateDocV3,
-} from "./similarity-matcher-v3";
+} from "./similarity-matcher-v3.js";
 import {
   buildTurnitinExactPdfBytes,
   type PdfAiSpan,
   type PdfSimilaritySpan,
   type RichDocBlock,
-} from "./turnitin-pdf-builder";
+} from "./turnitin-pdf-builder.js";
 import type {
   AnnotatedTextSegment,
   PlagiarismCheckPublicDto,
-} from "./types";
+} from "./types.js";
 
 const BROWSER_GUEST_WORD_LIMIT = 250;
 const BROWSER_MAX_FILE_BYTES = 15 * 1024 * 1024;

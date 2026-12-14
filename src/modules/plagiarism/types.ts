@@ -2,7 +2,7 @@ import type {
   PdfAiSpan,
   PdfSimilaritySpan,
   RichDocBlock,
-} from './turnitin-pdf-builder';
+} from './turnitin-pdf-builder.js';
 
 export interface MicroserviceTopSource {
   id?: number;

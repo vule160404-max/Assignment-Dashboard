@@ -4,7 +4,7 @@ import {
   classifySourceCategoryV3,
   mergeCandidateDocsV3,
   type CandidateDocV3,
-} from "./similarity-matcher-v3";
+} from "./similarity-matcher-v3.js";
 
 const SERVER_UA =
   "AssignMartAcademicIntegrity/3.0 (https://assignmart.forum; mailto:support@assignmart.forum)";

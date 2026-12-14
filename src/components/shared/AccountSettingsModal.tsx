@@ -173,11 +173,9 @@ export function AccountSettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`modal-panel w-full ${
-          activeTab === 'wallet' ? 'max-w-3xl' : 'max-w-lg'
-        } bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden transition-all`}
+        className="modal-panel w-full max-w-4xl h-[min(640px,88vh)] bg-white rounded-3xl border border-[#DCE5FA] shadow-2xl overflow-hidden flex flex-col"
       >
-        <div className="px-6 py-4 bg-[#0B2559] text-white flex items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-[#0B2559] text-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-8 h-8 rounded-xl bg-sky-400/20 border border-sky-300/30 text-sky-300 flex items-center justify-center shrink-0">
               <UserIcon className="w-4 h-4" />
@@ -199,56 +197,59 @@ export function AccountSettingsModal({
           </button>
         </div>
 
-        {/* Modal tabs */}
-        <div className="px-6 pt-3 pb-2 bg-slate-50/90 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('profile')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
-              activeTab === 'profile'
-                ? 'bg-[#0B2559] text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <UserIcon className="w-3.5 h-3.5" />
-            <span>Hồ sơ &amp; Bảo mật</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('wallet')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
-              activeTab === 'wallet'
-                ? 'bg-[#0B2559] text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>Ví dịch vụ</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
-              activeTab === 'orders'
-                ? 'bg-[#0B2559] text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Bookmark className="w-3.5 h-3.5" />
-            <span>Đơn đã lưu</span>
-            {savedCodes.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
-                  activeTab === 'orders' ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#12489B]'
-                }`}
-              >
-                {savedCodes.length}
+        {/* Fixed-size 2-column body: Left Sidebar + Right Scrollable Content */}
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+          <aside className="w-full md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[#E5ECF9] bg-[#F8FAFF] p-2.5 md:p-3 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible">
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors shrink-0 md:w-full text-left cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-[#EEF4FF] text-[#1D4ED8] md:shadow-[inset_3px_0_0_0_#1D4ED8]'
+                  : 'text-[#36415C] hover:bg-white hover:text-[#0B2559]'
+              }`}
+            >
+              <UserIcon className={`w-4 h-4 shrink-0 ${activeTab === 'profile' ? 'text-[#1D4ED8]' : 'text-slate-400'}`} />
+              <span>Hồ sơ &amp; Bảo mật</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('wallet')}
+              className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors shrink-0 md:w-full text-left cursor-pointer ${
+                activeTab === 'wallet'
+                  ? 'bg-[#EEF4FF] text-[#1D4ED8] md:shadow-[inset_3px_0_0_0_#1D4ED8]'
+                  : 'text-[#36415C] hover:bg-white hover:text-[#0B2559]'
+              }`}
+            >
+              <Wallet className={`w-4 h-4 shrink-0 ${activeTab === 'wallet' ? 'text-[#1D4ED8]' : 'text-slate-400'}`} />
+              <span>Ví dịch vụ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`inline-flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors shrink-0 md:w-full text-left cursor-pointer ${
+                activeTab === 'orders'
+                  ? 'bg-[#EEF4FF] text-[#1D4ED8] md:shadow-[inset_3px_0_0_0_#1D4ED8]'
+                  : 'text-[#36415C] hover:bg-white hover:text-[#0B2559]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Bookmark className={`w-4 h-4 shrink-0 ${activeTab === 'orders' ? 'text-[#1D4ED8]' : 'text-slate-400'}`} />
+                <span>Đơn đã lưu</span>
               </span>
-            )}
-          </button>
-        </div>
+              {savedCodes.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                    activeTab === 'orders' ? 'bg-[#1D4ED8] text-white' : 'bg-blue-100 text-[#12489B]'
+                  }`}
+                >
+                  {savedCodes.length}
+                </span>
+              )}
+            </button>
+          </aside>
 
-        <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+          <div className="flex-1 min-w-0 p-5 sm:p-6 space-y-5 overflow-y-auto">
           {activeTab === 'profile' && (
             <>
               {canAccessAdminWorkspace && (
@@ -432,6 +433,7 @@ export function AccountSettingsModal({
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>,
