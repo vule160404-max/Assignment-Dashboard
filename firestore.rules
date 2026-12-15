@@ -115,7 +115,7 @@ service cloud.firestore {
         && att.sourceType in ['upload', 'url']
         && att.fileIdOrUrl is string && att.fileIdOrUrl.size() <= 1000
         && (
-          (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_]+$'))
+          (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_.-]+(\\?[a-zA-Z0-9_=&%.-]*)?$'))
           || (att.sourceType == 'url' && (att.fileIdOrUrl == '' || att.fileIdOrUrl.matches('^https?://.*')))
         )
         && att.isPaymentLocked is bool
@@ -531,7 +531,10 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+            && (
+              incoming().clientId == existing().clientId
+              || exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'subject', 'topic', 'wordCount', 'citationStyle',
               'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
