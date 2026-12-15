@@ -9,6 +9,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   LayoutList,
@@ -112,6 +113,11 @@ const WordHumanizerView = lazy(() =>
     default: m.WordHumanizerView,
   }))
 );
+const ClientIntegrityCheckerView = lazy(() =>
+  import('../client/ClientIntegrityCheckerView').then((m) => ({
+    default: m.ClientIntegrityCheckerView,
+  }))
+);
 const ClientsCrmView = lazy(() =>
   import('./ClientsCrmView').then((m) => ({
     default: m.ClientsCrmView,
@@ -132,6 +138,7 @@ const HEAVY_ADMIN_TABS: ReadonlySet<AdminTab> = new Set([
   'grader',
   'data_lab',
   'humanizer',
+  'checker',
 ]);
 const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
@@ -140,6 +147,7 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'grader',
   'data_lab',
   'humanizer',
+  'checker',
   'clients',
   'revenue',
   'team',
@@ -1067,6 +1075,7 @@ export function AdminPortalView({
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3, group: 'AI & Công cụ' },
     { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText, group: 'AI & Công cụ' },
+    { key: 'checker', label: 'Check AI & Turnitin', icon: FileCheck2, group: 'AI & Công cụ' },
     { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true, group: 'Quản trị' },
     { key: 'revenue', label: 'Doanh thu & Công CTV', icon: TrendingUp, adminOnly: true, group: 'Quản trị' },
     { key: 'team', label: 'Nhân sự & Phân quyền', icon: ShieldCheck, adminOnly: true, group: 'Quản trị' },
@@ -1868,6 +1877,27 @@ export function AdminPortalView({
                     setPendingAutoHumanizeJob(null)
                   }
                   onAttachDocxToOrder={handleAttachHumanizedDocx}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {visitedHeavyTabs.has('checker') && (
+            <div
+              className={activeTab === 'checker' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'checker'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <ClientIntegrityCheckerView
+                  currentUser={user}
+                  userProfile={userProfile}
                   onToast={onToast}
                 />
               </Suspense>

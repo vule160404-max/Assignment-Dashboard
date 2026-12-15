@@ -11,6 +11,7 @@ export type AdminTabKey =
   | 'grader'
   | 'data_lab'
   | 'humanizer'
+  | 'checker'
   | 'clients'
   | 'revenue'
   | 'team'
@@ -31,6 +32,7 @@ const ADMIN_TAB_SLUGS: Record<AdminTabKey, string> = {
   grader: 'grader',
   data_lab: 'data-lab',
   humanizer: 'humanizer',
+  checker: 'turnitin',
   clients: 'clients',
   revenue: 'revenue',
   team: 'team',
@@ -46,6 +48,8 @@ const SLUG_TO_ADMIN_TAB: Record<string, AdminTabKey> = {
   'data-lab': 'data_lab',
   data_lab: 'data_lab',
   humanizer: 'humanizer',
+  turnitin: 'checker',
+  checker: 'checker',
   clients: 'clients',
   revenue: 'revenue',
   team: 'team',
