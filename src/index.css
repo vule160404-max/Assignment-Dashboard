@@ -1590,3 +1590,95 @@
     transform: none;
   }
 }
+
+/* PublicTopNav — desktop navigation underline & mobile drawer */
+.am-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #475874;
+  white-space: nowrap;
+  transition:
+    color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .am-nav-link:hover {
+    color: #0a162e;
+    background-color: #f4f8fe;
+  }
+}
+
+.am-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background-color: #12489b;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms var(--ease-out);
+}
+
+.am-nav-link[aria-current] {
+  color: #0b2559;
+}
+
+.am-nav-link[aria-current]::after {
+  transform: scaleX(1);
+}
+
+.am-focus-ring:focus-visible {
+  outline: 2px solid #12489b;
+  outline-offset: 2px;
+}
+
+@keyframes amNavDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes amNavScrimIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.am-nav-panel {
+  animation: amNavDrawerIn 220ms var(--ease-out) both;
+}
+
+.am-nav-scrim {
+  animation: amNavScrimIn 180ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-nav-link {
+    transition-duration: 1ms;
+  }
+  .am-nav-link::after {
+    transition: none;
+  }
+  .am-nav-panel,
+  .am-nav-scrim {
+    animation: none;
+  }
+}

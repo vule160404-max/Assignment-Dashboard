@@ -1,6 +1,14 @@
 import type { User } from 'firebase/auth';
 import type { UserProfile } from '../../types/domain';
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  FormEvent,
+  MouseEvent as ReactMouseEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { normalizeOrderCode } from '../../lib/utils';
 import {
   ArrowUpRightHairlineSvg,
@@ -32,6 +40,65 @@ interface PublicTopNavProps {
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
 
+const SECTION_IDS = [
+  'ban-thao',
+  'quy-trinh',
+  'bao-chung',
+  'cam-ket',
+  'dich-vu',
+  'dich-vu-nhanh',
+  'faq',
+];
+
+const SECTION_TO_FEATURE_IDX: Record<string, number> = {
+  'ban-thao': 0,
+  'quy-trinh': 1,
+  'dich-vu': 4,
+};
+
+const FOCUSABLE_SELECTOR =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+type RouteKey = 'lookup' | 'checker' | 'samples';
+
+interface DesktopNavItem {
+  label: string;
+  href: string;
+  sectionId?: string;
+  route?: RouteKey;
+}
+
+interface DrawerNavItem {
+  label: string;
+  href: string;
+  sectionId?: string;
+  route?: RouteKey;
+  home?: boolean;
+}
+
+const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
+  { label: 'Bản thảo mẫu', href: '/#ban-thao', sectionId: 'ban-thao' },
+  { label: 'Quy trình 4 bước', href: '/#quy-trinh', sectionId: 'quy-trinh' },
+  { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
+  { label: '73 Bài mẫu', href: '/samples', route: 'samples' },
+  { label: 'Dịch vụ & Cam kết', href: '/#dich-vu', sectionId: 'dich-vu' },
+];
+
+const DRAWER_PRIMARY_ITEMS: DrawerNavItem[] = [
+  { label: 'Trang chủ', href: '/', home: true },
+  { label: 'Cổng tra cứu', href: '/tra-cuu', route: 'lookup' },
+  { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
+  { label: '73 Bài mẫu', href: '/samples', route: 'samples' },
+];
+
+// Keeps every label from the previous mobile menu, preserving its order and destinations.
+const DRAWER_SECTION_ITEMS: DrawerNavItem[] = [
+  { label: 'Quy trình 4 bước', href: '/#quy-trinh', sectionId: 'quy-trinh' },
+  { label: 'Bảo mật Non-Repo', href: '/#bao-chung', sectionId: 'bao-chung' },
+  { label: 'Dịch vụ & Cam kết', href: '/#dich-vu', sectionId: 'dich-vu' },
+  { label: 'Câu hỏi #FAQ', href: '/#faq', sectionId: 'faq' },
+];
+
 function readSavedPasscodes(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_CODES_STORAGE_KEY);
@@ -46,31 +113,40 @@ function readSavedPasscodes(): string[] {
   }
 }
 
+function isModifiedClick(event: ReactMouseEvent<Element>): boolean {
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export function scrollToHomeSection(
   sectionId: string,
   onGoHome: () => void,
   isHome: boolean
 ) {
   const hashUrl = `/#${sectionId}`;
+  const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+
+  const scrollNow = () => {
+    document
+      .getElementById(sectionId)
+      ?.scrollIntoView({ behavior, block: 'start' });
+    window.history.replaceState({}, '', hashUrl);
+  };
+
   if (!isHome) {
     onGoHome();
-    window.setTimeout(() => {
-      document
-        .getElementById(sectionId)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      window.history.replaceState({}, '', hashUrl);
-    }, 150);
+    window.setTimeout(scrollNow, 150);
     return;
   }
-  document
-    .getElementById(sectionId)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  window.history.replaceState({}, '', hashUrl);
+  scrollNow();
 }
 
 export function PublicTopNav({
   activeNav,
-  activeFeatureIdx = 0,
   currentUser,
   userProfile,
   canAccessAdminWorkspace = false,
@@ -89,92 +165,279 @@ export function PublicTopNav({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [passcodeDraft, setPasscodeDraft] = useState('');
   const [recentCodes, setRecentCodes] = useState<string[]>([]);
-  const [pillRect, setPillRect] = useState<{ x: number; w: number; ready: boolean }>({
-    x: 0,
-    w: 88,
-    ready: false,
+  const [scrolled, setScrolled] = useState(false);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const hash = window.location.hash.slice(1);
+    return SECTION_IDS.includes(hash) ? hash : null;
   });
 
   const navWrapRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLElement | null>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const popoverInputRef = useRef<HTMLInputElement | null>(null);
+  const lookupTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const activeSectionIdRef = useRef<string | null>(activeSectionId);
+  const onSelectFeatureRef = useRef(onSelectFeature);
+
+  const navId = useId();
+  const drawerId = `${navId}-nav-menu`;
+  const lookupPopoverId = `${navId}-lookup-popover`;
 
   const isHome = activeNav === 'home';
 
-  const resolvedTrackIdx =
-    activeNav === 'checker'
-      ? 2
-      : activeNav === 'samples'
-      ? 3
-      : activeNav === 'lookup'
-      ? 4
-      : activeNav === 'order'
-      ? 0
-      : activeFeatureIdx;
-
-  const syncSlidingPill = useCallback(() => {
-    const trackEl = trackRef.current;
-    const btnEl = itemRefs.current[resolvedTrackIdx];
-    if (!trackEl || !btnEl) return;
-    const trackBox = trackEl.getBoundingClientRect();
-    const btnBox = btnEl.getBoundingClientRect();
-    if (btnBox.width <= 0) return;
-    setPillRect({
-      x: Math.max(0, btnBox.left - trackBox.left - 3),
-      w: btnBox.width,
-      ready: true,
-    });
-  }, [resolvedTrackIdx]);
+  // Logged-in headers carry extra account controls, so they need a wider viewport
+  // before the full feature navigation can appear without clipping the order CTA.
+  const wideDesktop = Boolean(currentUser);
+  const desktopNavVisibility = wideDesktop
+    ? 'hidden min-[1440px]:inline-flex'
+    : 'hidden xl:inline-flex';
+  const hideOnDesktop = wideDesktop ? 'min-[1440px]:hidden' : 'xl:hidden';
+  const headerMaxWidth = wideDesktop
+    ? 'max-w-7xl min-[1440px]:max-w-[1400px]'
+    : 'max-w-7xl';
+  const drawerCloseDesktopMinWidth = wideDesktop ? 1440 : 1280;
 
   useEffect(() => {
-    syncSlidingPill();
-    const timer = window.setTimeout(syncSlidingPill, 80);
-    window.addEventListener('resize', syncSlidingPill);
-    let cancelled = false;
-    if (typeof document !== 'undefined' && 'fonts' in document) {
-      document.fonts.ready
-        .then(() => {
-          if (!cancelled) syncSlidingPill();
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      window.removeEventListener('resize', syncSlidingPill);
+    activeSectionIdRef.current = activeSectionId;
+  }, [activeSectionId]);
+
+  useEffect(() => {
+    onSelectFeatureRef.current = onSelectFeature;
+  }, [onSelectFeature]);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    setRecentCodes(readSavedPasscodes());
+  }, [popoverOpen]);
+
+  // Track the header shadow on scroll.
+  useEffect(() => {
+    const handleScroll = () => setScrolled(window.scrollY > 8);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // Close the quick-lookup popover when the desktop trigger disappears.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const handleChange = () => {
+      if (!mq.matches) setPopoverOpen(false);
     };
-  }, [syncSlidingPill]);
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, []);
 
+  // Close the mobile drawer when the desktop navigation takes over.
   useEffect(() => {
-    if (popoverOpen || mobileMenuOpen) {
-      setRecentCodes(readSavedPasscodes());
-    }
-  }, [popoverOpen, mobileMenuOpen]);
+    const mq = window.matchMedia(`(min-width: ${drawerCloseDesktopMinWidth}px)`);
+    const handleChange = () => {
+      if (mq.matches) setMobileMenuOpen(false);
+    };
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, [drawerCloseDesktopMinWidth]);
 
+  // Quick lookup: focus the input on open, close on outside click / Escape,
+  // and return focus to the trigger when Escape is used.
   useEffect(() => {
-    if (!popoverOpen && !mobileMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (navWrapRef.current && !navWrapRef.current.contains(e.target as Node)) {
+    if (!popoverOpen) return;
+    const focusTimer = window.setTimeout(() => popoverInputRef.current?.focus(), 60);
+    const handleOutside = (event: MouseEvent) => {
+      if (navWrapRef.current && !navWrapRef.current.contains(event.target as Node)) {
         setPopoverOpen(false);
-        setMobileMenuOpen(false);
       }
     };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setPopoverOpen(false);
-        setMobileMenuOpen(false);
+        lookupTriggerRef.current?.focus();
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleEsc);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [popoverOpen, mobileMenuOpen]);
+  }, [popoverOpen]);
 
-  const handlePasscodeSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  // Mobile drawer: scroll lock, focus trap, Escape close, and focus restoration.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const drawerEl = drawerRef.current;
+
+    lastFocusedRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => drawerCloseRef.current?.focus(), 60);
+
+    const getFocusableElements = () => {
+      if (!drawerEl) return [];
+      return Array.from(drawerEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (element) =>
+          !element.hasAttribute('disabled') &&
+          element.getAttribute('aria-hidden') !== 'true' &&
+          element.getClientRects().length > 0
+      );
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = getFocusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !drawerEl?.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !drawerEl?.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    const previousOverflow = document.body.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+      const target = lastFocusedRef.current;
+      if (target && document.contains(target) && target.getClientRects().length > 0) {
+        target.focus({ preventScroll: true });
+      }
+    };
+  }, [mobileMenuOpen]);
+
+  // Scroll spy: keep the active section linked to the section crossing the header.
+  useEffect(() => {
+    if (!isHome) return;
+    let rafId = 0;
+
+    const updateActiveSection = () => {
+      rafId = 0;
+      const headerBottom = headerRef.current?.getBoundingClientRect().bottom ?? 72;
+      // Sections use scroll-margin-top: 6rem (96px). Keep the marker just below
+      // that line so a programmatic scroll (which lands the section at 96px)
+      // still activates the matching navigation item.
+      const marker = Math.max(headerBottom + 24, 96) + 12;
+      let next: string | null = null;
+      for (const id of SECTION_IDS) {
+        const element = document.getElementById(id);
+        if (!element) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.top <= marker && rect.bottom > marker) {
+          next = id;
+          break;
+        }
+      }
+      if (activeSectionIdRef.current !== next) {
+        activeSectionIdRef.current = next;
+        setActiveSectionId(next);
+        const featureIdx = next ? SECTION_TO_FEATURE_IDX[next] : undefined;
+        if (featureIdx !== undefined) {
+          onSelectFeatureRef.current?.(featureIdx);
+        }
+      }
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(updateActiveSection);
+    };
+
+    updateActiveSection();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, [isHome]);
+
+  // Keep the section highlight in sync with deep links and browser history.
+  useEffect(() => {
+    if (!isHome) return;
+    const syncFromHash = () => {
+      const hash = window.location.hash.slice(1);
+      if (!hash || !SECTION_IDS.includes(hash)) return;
+      if (activeSectionIdRef.current !== hash) {
+        activeSectionIdRef.current = hash;
+        setActiveSectionId(hash);
+      }
+      const featureIdx = SECTION_TO_FEATURE_IDX[hash];
+      if (featureIdx !== undefined) {
+        onSelectFeatureRef.current?.(featureIdx);
+      }
+    };
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [isHome]);
+
+  const closeOverlays = () => {
+    setPopoverOpen(false);
+    setMobileMenuOpen(false);
+  };
+
+  const handleHomeClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (isModifiedClick(event)) return;
+    event.preventDefault();
+    closeOverlays();
+    onGoHome();
+  };
+
+  const handleSectionClick = (event: ReactMouseEvent<Element>, sectionId: string) => {
+    if (isModifiedClick(event)) return;
+    event.preventDefault();
+    closeOverlays();
+    activeSectionIdRef.current = sectionId;
+    setActiveSectionId(sectionId);
+    const featureIdx = SECTION_TO_FEATURE_IDX[sectionId];
+    if (featureIdx !== undefined) onSelectFeature?.(featureIdx);
+    scrollToHomeSection(sectionId, onGoHome, isHome);
+  };
+
+  const handleRouteClick = (
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    route: RouteKey
+  ) => {
+    if (isModifiedClick(event)) return;
+    event.preventDefault();
+    closeOverlays();
+    if (route === 'lookup') onOpenLookup();
+    else if (route === 'checker') onOpenChecker();
+    else onOpenSamples();
+  };
+
+  const handlePasscodeSubmit = (event: FormEvent) => {
+    event.preventDefault();
     const cleaned = normalizeOrderCode(passcodeDraft.trim());
     setPopoverOpen(false);
     setMobileMenuOpen(false);
@@ -185,162 +448,107 @@ export function PublicTopNav({
     }
   };
 
-  const trackItems = [
-    {
-      idx: 0,
-      label: 'Bản thảo mẫu',
-      hasDot: true,
-      onClick: () => {
-        onSelectFeature?.(0);
-        scrollToHomeSection('ban-thao', onGoHome, isHome);
-      },
-    },
-    {
-      idx: 1,
-      label: 'Quy trình 4 bước',
-      hasDot: false,
-      onClick: () => {
-        onSelectFeature?.(1);
-        scrollToHomeSection('quy-trinh', onGoHome, isHome);
-      },
-    },
-    {
-      idx: 2,
-      label: 'Check AI miễn phí',
-      hasDot: false,
-      onClick: () => {
-        onSelectFeature?.(2);
-        onOpenChecker();
-      },
-    },
-    {
-      idx: 3,
-      label: '73 Bài mẫu',
-      hasDot: false,
-      onClick: () => {
-        onSelectFeature?.(3);
-        onOpenSamples();
-      },
-    },
-    {
-      idx: 4,
-      label: 'Dịch vụ & Cam kết',
-      hasDot: false,
-      onClick: () => {
-        onSelectFeature?.(4);
-        scrollToHomeSection('dich-vu', onGoHome, isHome);
-      },
-    },
-  ];
+  const isSectionActive = (sectionId?: string) =>
+    Boolean(sectionId) && isHome && activeSectionId === sectionId;
+
+  const isRouteActive = (route?: RouteKey) => {
+    if (!route) return false;
+    if (route === 'lookup') return activeNav === 'lookup';
+    if (route === 'checker') return activeNav === 'checker';
+    return activeNav === 'samples';
+  };
+
+  const drawerLinkClass = (active: boolean) =>
+    `am-focus-ring flex min-h-[48px] items-center justify-between gap-3 rounded-xl px-3 text-[15px] font-semibold transition-colors ${
+      active ? 'bg-[#EBF2FE] text-[#0B2559]' : 'text-[#33425E] active:bg-[#F4F8FE]'
+    }`;
 
   return (
     <div
       ref={navWrapRef}
-      className="sticky top-0 z-50 px-3 sm:px-5 pt-2.5 pb-2 bg-gradient-to-b from-[#F8FAFF]/95 via-white/86 to-white/0"
+      className={`sticky top-0 z-50 border-b border-[#E3ECFA] bg-white/95 backdrop-blur-xl transition-shadow duration-200 motion-reduce:transition-none ${
+        scrolled ? 'shadow-[0_10px_30px_rgba(11,37,89,0.07)]' : ''
+      }`}
     >
-      <div className="max-w-6xl mx-auto relative">
-        <header className="capsule-glass rounded-full pl-3.5 pr-2 py-1.5 min-h-[54px] flex items-center justify-between gap-2">
-          {/* Left: Official Scholar Nib & Star A Brand Identity */}
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setPopoverOpen(false);
-                setMobileMenuOpen(false);
-                onGoHome();
-              }}
-              title="Về Trang chủ AssignMart"
-              aria-label="AssignMart Trang chủ"
-              className="btn-press min-h-[44px] lg:min-h-[38px] inline-flex items-center rounded-full pr-1 focus:outline-none cursor-pointer"
-            >
-              <BrandLogo size="xs" theme="light" />
-            </button>
-
-            {!isHome && (
-              <button
-                type="button"
-                onClick={onGoHome}
-                className="hidden sm:inline-flex lg:hidden items-center px-2.5 py-1 rounded-full bg-[#F2F6FD] border border-[#DCE6F7] text-[11px] font-semibold text-[#12489B] hover:text-[#0B2559]"
-              >
-                Trang chủ
-              </button>
-            )}
-          </div>
-
-          {/* Center: Sliding-Pill Feature & Navigation Track (12c Spec) */}
-          <nav
-            ref={trackRef}
-            aria-label="Điều hướng tính năng cốt lõi"
-            className="hidden lg:inline-flex relative items-center bg-[#F2F6FD] border border-[#E1EBF9] rounded-full p-[3px] gap-0.5 shrink-0"
+      <div className={`relative mx-auto ${headerMaxWidth}`}>
+        <header
+          ref={headerRef}
+          className="flex h-16 items-center gap-2 px-4 sm:px-6 lg:h-[72px] lg:px-8"
+        >
+          <a
+            href="/"
+            onClick={handleHomeClick}
+            title="Về Trang chủ AssignMart"
+            aria-label="AssignMart Trang chủ"
+            className="btn-press am-focus-ring inline-flex min-h-[44px] shrink-0 items-center rounded-lg pr-1"
           >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-full bg-white shadow-[0_1px_4px_rgba(11,37,89,0.1),0_0_0_1px_rgba(18,72,155,0.08)]"
-              style={{
-                width: `${pillRect.w}px`,
-                transform: `translateX(${pillRect.x}px)`,
-                opacity: pillRect.ready ? 1 : 0,
-                transition:
-                  'transform 280ms cubic-bezier(0.23, 1, 0.32, 1), width 280ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease',
-              }}
-            />
+            <BrandLogo size="xs" theme="light" />
+          </a>
 
-            {trackItems.map((item) => {
-              const active = resolvedTrackIdx === item.idx;
+          {!isHome && (
+            <a
+              href="/"
+              onClick={handleHomeClick}
+              className={`am-focus-ring hidden sm:inline-flex ${hideOnDesktop} min-h-[44px] items-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] px-3 text-[12px] font-semibold text-[#12489B]`}
+            >
+              Trang chủ
+            </a>
+          )}
+
+          <nav
+            aria-label="Điều hướng tính năng cốt lõi"
+            className={`${desktopNavVisibility} ml-1 items-center gap-0.5`}
+          >
+            {DESKTOP_NAV_ITEMS.map((item) => {
+              const active = item.sectionId
+                ? isSectionActive(item.sectionId)
+                : isRouteActive(item.route);
               return (
-                <button
+                <a
                   key={item.label}
-                  ref={(el) => {
-                    itemRefs.current[item.idx] = el;
-                  }}
-                  type="button"
-                  onMouseEnter={() => {
-                    if (isHome) onSelectFeature?.(item.idx);
-                  }}
-                  onClick={item.onClick}
-                  className={`btn-press relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                    active ? 'text-[#0B2559]' : 'text-[#586882] hover:text-[#0A162E]'
-                  }`}
+                  href={item.href}
+                  onClick={(event) =>
+                    item.sectionId
+                      ? handleSectionClick(event, item.sectionId)
+                      : handleRouteClick(event, item.route as RouteKey)
+                  }
+                  aria-current={active ? (item.sectionId ? 'location' : 'page') : undefined}
+                  className="am-nav-link am-focus-ring"
                 >
-                  {item.hasDot && (
-                    <span
-                      aria-hidden="true"
-                      className="w-1.5 h-1.5 rounded-full bg-[#10B981] shadow-[0_0_0_2px_rgba(16,185,129,0.2)] shrink-0"
-                    />
-                  )}
-                  <span>{item.label}</span>
-                </button>
+                  {item.label}
+                </a>
               );
             })}
           </nav>
 
-          {/* Right: Quick Passcode Trigger + Sign In + Tactile Order CTA */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!isHome && (
-              <button
-                type="button"
-                onClick={onGoHome}
-                className="hidden xl:inline-flex btn-press items-center px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold text-[#586882] hover:text-[#0B2559] hover:bg-[#F2F6FD] cursor-pointer"
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {!isHome && !wideDesktop && (
+              <a
+                href="/"
+                onClick={handleHomeClick}
+                className="am-focus-ring hidden xl:inline-flex min-h-[44px] items-center rounded-full px-2 text-[12px] font-semibold text-[#475874] hover:bg-[#F2F6FD] hover:text-[#0B2559]"
               >
                 Trang chủ
-              </button>
+              </a>
             )}
 
             <button
+              ref={lookupTriggerRef}
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                setPopoverOpen((v) => !v);
+                setPopoverOpen((value) => !value);
               }}
               aria-expanded={popoverOpen}
               aria-haspopup="dialog"
-              className={`btn-press hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full font-mono text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+              aria-controls={lookupPopoverId}
+              className={`am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold whitespace-nowrap transition-colors ${
                 popoverOpen || activeNav === 'lookup'
-                  ? 'bg-[#EBF2FE] text-[#12489B] border border-[#BBD0EE]'
-                  : 'text-[#586882] border border-transparent hover:bg-[#EBF2FE] hover:text-[#12489B]'
+                  ? 'bg-[#EBF2FE] text-[#12489B]'
+                  : 'text-[#475874] hover:bg-[#F2F6FD] hover:text-[#0B2559]'
               }`}
             >
-              <PasscodeKeySvg className="w-3.5 h-3.5 shrink-0" />
+              <PasscodeKeySvg className="h-3.5 w-3.5 shrink-0" />
               <span>Tra cứu đơn</span>
             </button>
 
@@ -350,11 +558,10 @@ export function PublicTopNav({
                   <button
                     type="button"
                     onClick={() => {
-                      setPopoverOpen(false);
-                      setMobileMenuOpen(false);
+                      closeOverlays();
                       onSelectAdmin();
                     }}
-                    className="btn-press hidden md:inline-flex items-center px-3 py-1.5 min-h-[38px] rounded-full bg-[#EBF2FE] border border-[#BBD0EE] hover:bg-[#DCE8FC] text-[#0B2559] text-[11.5px] font-bold whitespace-nowrap cursor-pointer"
+                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3 text-[12.5px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
                   >
                     Khu làm việc
                   </button>
@@ -362,11 +569,10 @@ export function PublicTopNav({
                   <button
                     type="button"
                     onClick={() => {
-                      setPopoverOpen(false);
-                      setMobileMenuOpen(false);
+                      closeOverlays();
                       onOpenClientPortal();
                     }}
-                    className="btn-press hidden md:inline-flex items-center px-3 py-1.5 min-h-[38px] rounded-full bg-[#EBF2FE] border border-[#BBD0EE] hover:bg-[#DCE8FC] text-[#0B2559] text-[11.5px] font-bold whitespace-nowrap cursor-pointer"
+                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3 text-[12.5px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
                   >
                     Cổng Khách hàng
                   </button>
@@ -374,13 +580,12 @@ export function PublicTopNav({
                 <button
                   type="button"
                   onClick={() => {
-                    setPopoverOpen(false);
-                    setMobileMenuOpen(false);
+                    closeOverlays();
                     onOpenAccountSettings?.();
                   }}
-                  className="btn-press hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-white border border-[#D3E0F4] hover:border-[#12489B] hover:bg-[#F8FAFF] text-[#0A162E] text-[12px] font-semibold whitespace-nowrap cursor-pointer max-w-[150px]"
+                  className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] max-w-[128px] items-center gap-1.5 rounded-full border border-[#D3E0F4] bg-white px-3 text-[12.5px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
                 >
-                  <span className="h-2 w-2 rounded-full bg-[#10B981] shrink-0" />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
                   <span className="truncate">
                     {userProfile?.displayName ||
                       currentUser.displayName ||
@@ -393,12 +598,11 @@ export function PublicTopNav({
               <button
                 type="button"
                 onClick={() => {
-                  setPopoverOpen(false);
-                  setMobileMenuOpen(false);
+                  closeOverlays();
                   if (onOpenAuth) onOpenAuth();
                   else onSelectAdmin();
                 }}
-                className="btn-press hidden md:inline-flex items-center px-3.5 py-1.5 min-h-[38px] rounded-full bg-white border border-[#D3E0F4] hover:border-[#12489B] hover:bg-[#F8FAFF] text-[#0A162E] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+                className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center rounded-full border border-[#D3E0F4] bg-white px-3.5 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
               >
                 Đăng nhập
               </button>
@@ -411,37 +615,39 @@ export function PublicTopNav({
                 setMobileMenuOpen(false);
                 onOpenOrder();
               }}
-              className="pill-cta-primary inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 min-h-[44px] lg:min-h-[38px] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+              className="pill-cta-primary am-focus-ring inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap cursor-pointer sm:px-4"
             >
               <span>Đặt bài</span>
-              <ArrowUpRightHairlineSvg className="w-3 h-3 shrink-0" />
+              <ArrowUpRightHairlineSvg className="h-3 w-3 shrink-0" />
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setPopoverOpen(false);
-                setMobileMenuOpen((v) => !v);
+                setMobileMenuOpen((value) => !value);
               }}
               aria-expanded={mobileMenuOpen}
+              aria-controls={drawerId}
+              aria-haspopup="dialog"
               aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
-              className="lg:hidden btn-press w-11 h-11 rounded-full bg-[#F2F6FD] hover:bg-[#EBF2FE] border border-[#DCE6F7] text-[#0A162E] inline-flex items-center justify-center shrink-0 cursor-pointer"
+              className={`am-focus-ring btn-press ${hideOnDesktop} inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] text-[#0A162E] transition-colors hover:bg-[#EBF2FE]`}
             >
               {mobileMenuOpen ? (
-                <CloseXHairlineSvg className="w-4 h-4" />
+                <CloseXHairlineSvg className="h-4 w-4" />
               ) : (
-                <MenuBarsHairlineSvg className="w-4 h-4" />
+                <MenuBarsHairlineSvg className="h-4 w-4" />
               )}
             </button>
           </div>
         </header>
 
-        {/* Featherlight Quick-Order Passcode Popover (12c Spec - 100% Real Lookup) */}
         {popoverOpen && (
           <div
+            id={lookupPopoverId}
             role="dialog"
             aria-label="Tra cứu nhanh mã đơn Passcode"
-            className="popover-enter absolute right-0 top-[calc(100%+8px)] w-[min(328px,calc(100vw-24px))] rounded-2xl bg-white/98 backdrop-blur-md border border-[#C4D5F0] p-3.5 shadow-[0_18px_40px_rgba(11,37,89,0.13)] z-50 space-y-2.5"
+            className="popover-enter absolute right-4 top-[calc(100%+8px)] z-50 w-[min(340px,calc(100vw-24px))] space-y-2.5 rounded-2xl border border-[#C4D5F0] bg-white/98 p-3.5 shadow-[0_18px_40px_rgba(11,37,89,0.13)] backdrop-blur-md sm:right-6 xl:right-8"
           >
             <div className="flex items-center justify-between text-[11px] font-semibold text-[#12489B]">
               <span>Tra cứu nhanh đơn hàng</span>
@@ -453,16 +659,17 @@ export function PublicTopNav({
 
             <form onSubmit={handlePasscodeSubmit} className="flex items-center gap-1.5">
               <input
+                ref={popoverInputRef}
                 type="text"
                 value={passcodeDraft}
-                onChange={(e) => setPasscodeDraft(e.target.value)}
+                onChange={(event) => setPasscodeDraft(event.target.value)}
                 placeholder="VD: ASG-2026-001"
                 aria-label="Nhập mã đơn Passcode"
-                className="flex-1 min-w-0 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DCE6F7] focus:border-[#12489B] bg-white font-mono text-[16px] sm:text-xs text-[#0A162E] outline-none"
+                className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCE6F7] bg-white px-3 py-1.5 font-mono text-[16px] text-[#0A162E] outline-none focus:border-[#12489B] focus:ring-2 focus:ring-[#12489B]/20 sm:min-h-[40px] sm:text-xs"
               />
               <button
                 type="submit"
-                className="btn-press min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold shrink-0 cursor-pointer"
+                className="btn-press am-focus-ring min-h-[44px] shrink-0 rounded-xl bg-[#0B2559] px-3.5 py-1.5 text-xs font-semibold text-white sm:min-h-[40px]"
               >
                 Xem
               </button>
@@ -482,7 +689,7 @@ export function PublicTopNav({
                         setPopoverOpen(false);
                         onOpenLookup(code);
                       }}
-                      className="btn-press px-2.5 py-1 rounded-lg bg-[#F2F7FF] hover:bg-[#EBF2FE] border border-[#D5E4FA] font-mono text-[11px] font-semibold text-[#0B2559] cursor-pointer"
+                      className="btn-press am-focus-ring rounded-lg border border-[#D5E4FA] bg-[#F2F7FF] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#0B2559] hover:bg-[#EBF2FE]"
                     >
                       {code}
                     </button>
@@ -491,219 +698,204 @@ export function PublicTopNav({
               </div>
             )}
 
-            <div className="pt-2 border-t border-[#E6EEF8] flex items-center justify-between gap-2 text-[11.5px]">
+            <div className="flex items-center justify-between gap-2 border-t border-[#E6EEF8] pt-2 text-[11.5px]">
               <button
                 type="button"
                 onClick={() => {
                   setPopoverOpen(false);
                   onOpenLookup();
                 }}
-                className="inline-flex items-center gap-1 font-semibold text-[#12489B] hover:text-[#0B2559] cursor-pointer"
+                className="am-focus-ring inline-flex items-center gap-1 font-semibold text-[#12489B] hover:text-[#0B2559]"
               >
                 <span>Mở Cổng tra cứu đầy đủ</span>
-                <ArrowUpRightHairlineSvg className="w-2.5 h-2.5" />
+                <ArrowUpRightHairlineSvg className="h-2.5 w-2.5" />
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setPopoverOpen(false);
-                  scrollToHomeSection('faq', onGoHome, isHome);
-                }}
-                className="text-[#586882] hover:text-[#0A162E] font-medium cursor-pointer"
+                onClick={(event) => handleSectionClick(event, 'faq')}
+                className="am-focus-ring font-medium text-[#586882] hover:text-[#0A162E]"
               >
                 Hỏi đáp #FAQ
               </button>
             </div>
           </div>
         )}
+      </div>
 
-        {/* Mobile Floating Capsule Drawer (360px - 430px, >=44px touch targets, 16px input) */}
-        {mobileMenuOpen && (
-          <div className="popover-enter lg:hidden mt-2 rounded-2xl bg-white/98 backdrop-blur-md border border-[#C4D5F0] p-3.5 shadow-[0_18px_40px_rgba(11,37,89,0.13)] space-y-3">
-            <form onSubmit={handlePasscodeSubmit} className="space-y-1.5">
-              <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-[#12489B]">
-                <span>TRA CỨU NHANH ĐƠN HÀNG (#PASSCODE)</span>
-                <span className="text-[#0F766E]">LIVE</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={passcodeDraft}
-                  onChange={(e) => setPasscodeDraft(e.target.value)}
-                  placeholder="Nhập mã đơn (VD: ASG-2026-001)"
-                  aria-label="Mã đơn Passcode"
-                  className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-[#DCE6F7] focus:border-[#12489B] bg-[#F8FAFF] font-mono text-[16px] text-[#0A162E] outline-none"
-                />
+      {mobileMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className={`fixed inset-0 z-[140] ${hideOnDesktop}`}>
+            <div
+              aria-hidden="true"
+              onClick={() => setMobileMenuOpen(false)}
+              className="am-nav-scrim absolute inset-0 bg-[#071636]/55 backdrop-blur-[2px]"
+            />
+
+            <div
+              ref={drawerRef}
+              id={drawerId}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Menu điều hướng"
+              className="am-nav-panel absolute right-0 top-0 flex h-full w-[min(420px,100%)] flex-col border-l border-[#E3ECFA] bg-white shadow-[-24px_0_60px_rgba(7,22,54,0.18)]"
+            >
+              <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#E8F0FB] px-4">
+                <span aria-hidden="true">
+                  <BrandLogo size="xs" theme="light" />
+                </span>
                 <button
-                  type="submit"
-                  className="btn-press min-h-[44px] px-4 rounded-xl bg-[#0B2559] text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  ref={drawerCloseRef}
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Đóng menu điều hướng"
+                  className="am-focus-ring btn-press inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#DCE6F7] bg-white text-[#0A162E] transition-colors hover:bg-[#F2F6FD]"
                 >
-                  Xem đơn
+                  <CloseXHairlineSvg className="h-4 w-4" />
                 </button>
               </div>
-            </form>
 
-            <div className="grid grid-cols-2 gap-1.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onGoHome();
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-left flex items-center justify-between ${
-                  activeNav === 'home'
-                    ? 'bg-[#0B2559] text-white'
-                    : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
-                }`}
-              >
-                <span>Trang chủ</span>
-              </button>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
+                <nav aria-label="Menu điều hướng" className="space-y-1">
+                  {DRAWER_PRIMARY_ITEMS.map((item) => {
+                    const active = item.home
+                      ? activeNav === 'home' && activeSectionId === null
+                      : isRouteActive(item.route);
+                    return (
+                      <a
+                        key={item.label}
+                        href={item.href}
+                        onClick={(event) =>
+                          item.home
+                            ? handleHomeClick(event)
+                            : handleRouteClick(event, item.route as RouteKey)
+                        }
+                        aria-current={active ? 'page' : undefined}
+                        className={drawerLinkClass(active)}
+                      >
+                        <span>{item.label}</span>
+                      </a>
+                    );
+                  })}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenLookup();
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-left flex items-center justify-between ${
-                  activeNav === 'lookup'
-                    ? 'bg-[#0B2559] text-white'
-                    : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
-                }`}
-              >
-                <span>Cổng tra cứu</span>
-              </button>
+                  <div className="my-3 h-px bg-[#E8F0FB]" aria-hidden="true" />
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenChecker();
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-left flex items-center justify-between ${
-                  activeNav === 'checker'
-                    ? 'bg-[#0B2559] text-white'
-                    : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
-                }`}
-              >
-                <span>Check AI miễn phí</span>
-              </button>
+                  {DRAWER_SECTION_ITEMS.map((item) => {
+                    const active = isSectionActive(item.sectionId);
+                    return (
+                      <a
+                        key={item.label}
+                        href={item.href}
+                        onClick={(event) =>
+                          handleSectionClick(event, item.sectionId as string)
+                        }
+                        aria-current={active ? 'location' : undefined}
+                        className={drawerLinkClass(active)}
+                      >
+                        <span>{item.label}</span>
+                      </a>
+                    );
+                  })}
+                </nav>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenSamples();
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-left flex items-center justify-between ${
-                  activeNav === 'samples'
-                    ? 'bg-[#0B2559] text-white'
-                    : 'bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E]'
-                }`}
-              >
-                <span>73 Bài mẫu</span>
-              </button>
+                <div className="mt-4 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFF] p-3.5">
+                  <div className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[#12489B]">
+                    TRA CỨU NHANH ĐƠN HÀNG (#PASSCODE)
+                  </div>
+                  <form onSubmit={handlePasscodeSubmit} className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={passcodeDraft}
+                      onChange={(event) => setPasscodeDraft(event.target.value)}
+                      placeholder="Nhập mã đơn (VD: ASG-2026-001)"
+                      aria-label="Mã đơn Passcode"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCE6F7] bg-white px-3 py-2 font-mono text-[16px] text-[#0A162E] outline-none focus:border-[#12489B] focus:ring-2 focus:ring-[#12489B]/20"
+                    />
+                    <button
+                      type="submit"
+                      className="btn-press am-focus-ring min-h-[44px] shrink-0 rounded-xl bg-[#0B2559] px-4 text-xs font-semibold text-white"
+                    >
+                      Xem đơn
+                    </button>
+                  </form>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  scrollToHomeSection('quy-trinh', onGoHome, isHome);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
-              >
-                <span>Quy trình 4 bước</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  scrollToHomeSection('bao-chung', onGoHome, isHome);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
-              >
-                <span>Bảo mật Non-Repo</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  scrollToHomeSection('dich-vu', onGoHome, isHome);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
-              >
-                <span>Dịch vụ &amp; Cam kết</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  scrollToHomeSection('faq', onGoHome, isHome);
-                }}
-                className="min-h-[44px] px-3 py-2 rounded-xl text-left bg-[#F4F8FE] border border-[#DCE6F7] text-[#0A162E] flex items-center"
-              >
-                <span>Câu hỏi #FAQ</span>
-              </button>
-
-              {currentUser ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenAccountSettings?.();
-                    }}
-                    className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-white border border-[#D3E0F4] text-[#0A162E] font-semibold flex items-center justify-center truncate"
-                  >
-                    {userProfile?.displayName ||
-                      currentUser.displayName ||
-                      currentUser.email?.split('@')[0] ||
-                      'Tài khoản'}
-                  </button>
-                  {canAccessAdminWorkspace ? (
+                <div className="mt-4 space-y-2 border-t border-[#E8F0FB] pt-4">
+                  {currentUser ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onOpenAccountSettings?.();
+                        }}
+                        className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center gap-2 truncate rounded-xl border border-[#D3E0F4] bg-white px-3 text-[14px] font-semibold text-[#0A162E]"
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
+                        <span className="truncate">
+                          {userProfile?.displayName ||
+                            currentUser.displayName ||
+                            currentUser.email?.split('@')[0] ||
+                            'Tài khoản'}
+                        </span>
+                      </button>
+                      {canAccessAdminWorkspace ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onSelectAdmin();
+                          }}
+                          className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#0B2559] px-3 text-[14px] font-semibold text-white"
+                        >
+                          Khu làm việc
+                        </button>
+                      ) : onOpenClientPortal ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onOpenClientPortal();
+                          }}
+                          className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#0B2559] px-3 text-[14px] font-semibold text-white"
+                        >
+                          Cổng Khách hàng
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
-                        onSelectAdmin();
+                        if (onOpenAuth) onOpenAuth();
+                        else onSelectAdmin();
                       }}
-                      className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#0B2559] text-white font-semibold flex items-center justify-center"
+                      className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center rounded-xl border border-[#BBD0EE] bg-[#EBF2FE] px-3 text-[14px] font-semibold text-[#0B2559]"
                     >
-                      Khu làm việc
+                      Đăng nhập / Đăng ký
                     </button>
-                  ) : onOpenClientPortal ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        onOpenClientPortal();
-                      }}
-                      className="min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#0B2559] text-white font-semibold flex items-center justify-center"
-                    >
-                      Cổng Khách hàng
-                    </button>
-                  ) : null}
-                </>
-              ) : (
+                  )}
+                </div>
+              </div>
+
+              <div className="shrink-0 border-t border-[#E8F0FB] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    if (onOpenAuth) onOpenAuth();
-                    else onSelectAdmin();
+                    onOpenOrder();
                   }}
-                  className="col-span-2 min-h-[44px] px-3 py-2 rounded-xl text-center bg-[#EBF2FE] border border-[#BBD0EE] text-[#0B2559] font-semibold flex items-center justify-center"
+                  className="pill-cta-primary am-focus-ring inline-flex min-h-[48px] w-full items-center justify-center gap-2 px-4 text-[14px] font-semibold"
                 >
-                  Đăng nhập / Đăng ký
+                  <span>Đặt bài</span>
+                  <ArrowUpRightHairlineSvg className="h-3.5 w-3.5 shrink-0" />
                 </button>
-              )}
+              </div>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
-      </div>
     </div>
   );
 }
