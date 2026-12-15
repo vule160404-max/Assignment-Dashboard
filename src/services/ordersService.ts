@@ -210,13 +210,8 @@ function stripUndefinedDeep<T>(value: T): T {
     const portalPayload = sanitizeOrderForTracking(fullRecord, bankSettings);
 
     const batch = writeBatch(db);
-    if (existingId) {
-      batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload), { merge: true });
-      batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload), { merge: true });
-    } else {
-      batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload));
-      batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload));
-    }
+    batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload));
+    batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload));
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `orders/${id}`);

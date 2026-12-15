@@ -115,18 +115,10 @@ service cloud.firestore {
         && att.sourceType in ['upload', 'url']
         && att.fileIdOrUrl is string && att.fileIdOrUrl.size() <= 1000
         && (
-          (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_.-]+(\\?[a-zA-Z0-9_=&%.-]*)?$'))
+          (att.sourceType == 'upload' && att.fileIdOrUrl.matches('^/api/files/[a-zA-Z0-9_]+$'))
           || (att.sourceType == 'url' && (att.fileIdOrUrl == '' || att.fileIdOrUrl.matches('^https?://.*')))
         )
-        && att.isPaymentLocked is bool
-        && (!('mimeType' in att) || (att.mimeType is string && att.mimeType.size() <= 160))
-        && (!('sizeBytes' in att) || (att.sizeBytes is number && att.sizeBytes >= 0 && att.sizeBytes <= 104857600))
-        && (!('previewMaxPages' in att) || (att.previewMaxPages is number && att.previewMaxPages >= 0 && att.previewMaxPages <= 10000))
-        && (!('turnitinScorePage' in att) || (att.turnitinScorePage is number && att.turnitinScorePage >= 0 && att.turnitinScorePage <= 10000))
-        && (!('uploadedAt' in att) || isValidTimestampStr(att.uploadedAt))
-        && (!('isBackup' in att) || att.isBackup is bool)
-        && (!('replacedAt' in att) || (att.replacedAt is string && att.replacedAt.size() <= 40))
-        && (!('r2Key' in att) || (att.r2Key is string && att.r2Key.size() <= 500));
+        && att.isPaymentLocked is bool;
     }
 
     function isValidInquiryAttachmentItem(att) {
@@ -150,7 +142,7 @@ service cloud.firestore {
           list.size() == 0
           || (
             isValidAttachmentItem(list[0])
-            && isValidAttachmentItem(list[list.size() - 1])
+            && (list.size() == 1 || isValidAttachmentItem(list[list.size() - 1]))
           )
         );
     }
@@ -526,19 +518,25 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(orderId) && isValidOrder(incoming())
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
       allow update: if isValidId(orderId) && isValidOrder(incoming())
+        && incoming().createdAt == existing().createdAt
         && incoming().orderCode == existing().orderCode
         && (
           (
             isAdmin()
-            && (
-              incoming().clientId == existing().clientId
-              || exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-            )
+            && (incoming().clientId == existing().clientId || exists(/databases/$(database)/documents/clients/$(incoming().clientId)))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subject', 'topic', 'wordCount', 'citationStyle',
+              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
+              'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
+              'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
+              'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
+              'staffPayoutAmount', 'staffPayoutStatus', 'staffPayoutPaidAt',
+              'attachments', 'updatedAt'
+            ])
           )
           || (
             isActiveStaff()
             && existing().assignedStaffUid == request.auth.uid
-            && incoming().createdAt == existing().createdAt
             && incoming().clientId == existing().clientId
             && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -685,12 +683,21 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isAdmin() && isValidOrderCode(orderCode) && isValidTrackingPortal(incoming(), orderCode);
       allow update: if isValidOrderCode(orderCode) && isValidTrackingPortal(incoming(), orderCode)
+        && incoming().orderId == existing().orderId
+        && incoming().orderCode == existing().orderCode
         && (
-          isAdmin()
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subject', 'topic', 'wordCount', 'citationStyle',
+              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
+              'progressPercent', 'publicStatusNote', 'orderStatus',
+              'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
+              'attachments', 'bankSnapshot', 'updatedAt'
+            ])
+          )
           || (
             isAssignedToPortal(orderCode)
-            && incoming().orderId == existing().orderId
-            && incoming().orderCode == existing().orderCode
             && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'stage', 'progressPercent', 'publicStatusNote', 'orderStatus', 'attachments', 'updatedAt'

@@ -342,17 +342,13 @@ export function sanitizeOrderForTracking(
     paymentStatus: order.paymentStatus,
     attachments: sanitizedAttachments,
     bankSnapshot: {
-      qrMode: bankSettings.qrMode === 'vietqr_dynamic' ? 'vietqr_dynamic' : 'uploaded_default',
-      uploadedQrUrl: (bankSettings.uploadedQrUrl || '').slice(0, 500),
-      bankName: (bankSettings.bankName || '').slice(0, 100),
-      accountNumber: (bankSettings.accountNumber || '').slice(0, 40),
-      accountName: (bankSettings.accountName || '').slice(0, 120),
-      vietqrBankBin: (bankSettings.vietqrBankBin || '').slice(0, 20),
-      vietqrTemplate: (['compact2', 'compact', 'qr_only', 'print'].includes(
-        bankSettings.vietqrTemplate
-      )
-        ? bankSettings.vietqrTemplate
-        : 'compact2') as BankSettings['vietqrTemplate'],
+      qrMode: bankSettings.qrMode || 'uploaded_default',
+      uploadedQrUrl: bankSettings.uploadedQrUrl || '',
+      bankName: bankSettings.bankName || '',
+      accountNumber: bankSettings.accountNumber || '',
+      accountName: bankSettings.accountName || '',
+      vietqrBankBin: bankSettings.vietqrBankBin || '',
+      vietqrTemplate: bankSettings.vietqrTemplate || 'compact2',
     },
     updatedAt: order.updatedAt,
   };
