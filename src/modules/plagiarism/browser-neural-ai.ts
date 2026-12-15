@@ -276,7 +276,7 @@ export function createNeuralScorerFromPipeline(
       texts,
       indices: order,
       deadlineMs,
-      progressLabel: "Đang chấm AI chuẩn Turnitin AIW-2 (TMR-RoBERTa)",
+      progressLabel: "Đang đánh giá sắc thái và độ tự nhiên văn phong",
       onProgress,
     });
     return { probs, primaryProbs: probs, modelId, usedNeural: anyScored };
@@ -318,7 +318,7 @@ export function createDualNeuralScorerFromPipelines(
       texts,
       indices: order,
       deadlineMs: stage1Budget,
-      progressLabel: "Đang chấm tầng 1 AIW-2 (TMR-RoBERTa)",
+      progressLabel: "Đang đánh giá sắc thái và cấu trúc câu",
       onProgress,
     });
 
@@ -346,7 +346,7 @@ export function createDualNeuralScorerFromPipelines(
         texts,
         indices: stage2Indices,
         deadlineMs,
-        progressLabel: "Đang xác minh tầng 2 AIR-1 (E5-Small Paraphrase)",
+        progressLabel: "Đang kiểm tra chéo các đoạn cần lưu ý",
         onProgress,
       });
       secondaryProbs = sRes.probs;
@@ -401,8 +401,8 @@ async function loadBrowserNeuralPipeline(
       try {
         onProgress?.(
           attempt === 1
-            ? "Đang khởi tạo mô hình Neural AIW-2 (TMR-RoBERTa ONNX)..."
-            : "Đang thử tải lại mô hình Neural AIW-2..."
+            ? "Đang chuẩn bị bộ phân tích văn phong học thuật..."
+            : "Đang kết nối lại bộ phân tích văn phong..."
         );
         const mod = await importTransformersFromCdn();
 
@@ -430,9 +430,9 @@ async function loadBrowserNeuralPipeline(
             if (!onProgress) return;
             if (ev?.status === "progress" && typeof ev.progress === "number") {
               const pct = Math.max(1, Math.min(99, Math.round(ev.progress)));
-              onProgress(`Đang tải mô hình Neural AIW-2 vào bộ nhớ trình duyệt (${pct}%)...`);
+              onProgress(`Đang nạp dữ liệu phân tích văn phong (${pct}%)...`);
             } else if (ev?.status === "ready") {
-              onProgress("Mô hình Neural AIW-2 (TMR-RoBERTa) đã sẵn sàng.");
+              onProgress("Bộ phân tích văn phong đã sẵn sàng.");
             }
           },
         });

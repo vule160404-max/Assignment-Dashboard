@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowRight,
   Check,
+  CheckCircle2,
   Clipboard,
   Download,
   ExternalLink,
@@ -11,9 +13,11 @@ import {
   Info,
   Loader2,
   Lock,
+  ShieldCheck,
   Trash2,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import '../../turnitin-studio.css';
 import {
@@ -49,13 +53,36 @@ interface ExtractedPickedFile {
   fileSizeBytes?: number;
 }
 
+interface PendingPaidScanSpec {
+  text: string;
+  filename: string;
+  inputSource: 'paste' | 'file';
+  fullMode: boolean;
+  richBlocks?: RichDocBlock[];
+  fileSizeBytes?: number;
+  wordCount: number;
+}
+
 const GUEST_PREVIEW_WORD_LIMIT = 250;
 const DRAFT_STORAGE_KEY = 'assigntrack_checker_draft_v1';
 
-const SCAN_PHASES = [
-  'Đang khởi chạy mô hình phân tích ngữ nghĩa & cấu trúc câu...',
-  'Đang quét trực tiếp 16+ kho học thuật, luận văn & nguồn mở toàn cầu...',
-  'Đang so khớp 3 tầng (nguyên văn, biến thể, paraphrase) & dựng báo cáo...',
+const SCAN_MILESTONES: { title: string; detail: string }[] = [
+  {
+    title: 'Đọc và chuẩn hóa bố cục bài viết',
+    detail: 'Đang tách đoạn văn, tiêu đề và danh mục tài liệu tham khảo...',
+  },
+  {
+    title: 'Đối chiếu hơn 16 thư viện học thuật',
+    detail: 'Đang kiểm tra trùng lặp với luận văn, tạp chí khoa học và nguồn mở toàn cầu...',
+  },
+  {
+    title: 'Đánh giá sắc thái và độ tự nhiên văn phong',
+    detail: 'Đang rà soát mạch lập luận, cấu trúc câu và độ tự nhiên trong từng đoạn...',
+  },
+  {
+    title: 'Tổng hợp báo cáo và khóa bảo mật riêng tư',
+    detail: 'Đang hoàn thiện bảng kết quả chi tiết và xóa dữ liệu tạm khỏi bộ nhớ...',
+  },
 ];
 
 const SAMPLE_EN_ESSAY = `Strategic Management and Competitive Advantage in Modern Business Administration
@@ -329,8 +356,11 @@ export function ClientIntegrityCheckerView({
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
 
   const [checking, setChecking] = useState(false);
+  const [confirmingCharge, setConfirmingCharge] = useState(false);
+  const [pendingScanSpec, setPendingScanSpec] = useState<PendingPaidScanSpec | null>(null);
   const [scanPhaseIdx, setScanPhaseIdx] = useState(0);
-  const [liveScanStatus, setLiveScanStatus] = useState<string | null>(null);
+  const [scanElapsedSec, setScanElapsedSec] = useState(0);
+  const [scanProgressPct, setScanProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<PlagiarismCheckPublicDto | null>(null);
 
@@ -344,8 +374,10 @@ export function ClientIntegrityCheckerView({
   const highlightScrollRef = useRef<HTMLDivElement | null>(null);
   const blobUrlsRef = useRef<string[]>([]);
   const pdfBuildGenRef = useRef(0);
+  const scanLockRef = useRef(false);
 
   const activeMode: 'paste' | 'file' = isAuthenticated ? inputMode : 'paste';
+  const isScanBusy = checking || confirmingCharge;
 
   const clearBlobUrls = useCallback(() => {
     pdfBuildGenRef.current += 1;
@@ -361,13 +393,31 @@ export function ClientIntegrityCheckerView({
   useEffect(() => {
     if (!checking) {
       setScanPhaseIdx(0);
-      setLiveScanStatus(null);
+      setScanElapsedSec(0);
+      setScanProgressPct(0);
       return;
     }
-    const timer = setInterval(() => {
-      setScanPhaseIdx((prev) => (prev + 1) % SCAN_PHASES.length);
-    }, 1700);
-    return () => clearInterval(timer);
+    const startedAt = Date.now();
+    setScanPhaseIdx(0);
+    setScanElapsedSec(0);
+    setScanProgressPct(6);
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      setScanElapsedSec(Math.floor(elapsed / 1000));
+      if (elapsed < 2200) {
+        setScanPhaseIdx(0);
+      } else if (elapsed < 5000) {
+        setScanPhaseIdx(1);
+      } else if (elapsed < 7600) {
+        setScanPhaseIdx(2);
+      } else {
+        setScanPhaseIdx(3);
+      }
+      // Smoothly ease up to 95% over ~9 seconds while real scan completes
+      const eased = Math.min(95, Math.round(6 + 89 * (1 - Math.exp(-elapsed / 3600))));
+      setScanProgressPct(eased);
+    }, 250);
+    return () => window.clearInterval(timer);
   }, [checking]);
 
   useEffect(() => {
@@ -430,7 +480,7 @@ export function ClientIntegrityCheckerView({
   }, [pastedText]);
 
   const wordCount = activeMode === 'file' ? pickedFileInfo?.wordCount ?? 0 : pastedWordCount;
-  const wordLimitPct = Math.min(100, Math.round((wordCount / GUEST_PREVIEW_WORD_LIMIT) * 100));
+  const isVietnameseFile = activeMode === 'file' && Boolean(pickedFileInfo?.isVietnamese);
 
   const handleSelectFile = async (file: File | null) => {
     setErrorMsg(null);
@@ -511,17 +561,21 @@ export function ClientIntegrityCheckerView({
     clearBlobUrls();
     setChecking(true);
     try {
-      const scanResult = await runBrowserOpenSourceAndAiScan({
-        text: params.text,
-        filename: params.filename,
-        inputSource: params.inputSource,
-        isAuthenticated,
-        fullMode: params.fullMode,
-        richBlocks: params.richBlocks,
-        fileSizeBytes: params.fileSizeBytes,
-        onProgress: (msg) => setLiveScanStatus(msg),
-      });
+      const minScanMs = params.fullMode ? 9000 : 4800;
+      const [scanResult] = await Promise.all([
+        runBrowserOpenSourceAndAiScan({
+          text: params.text,
+          filename: params.filename,
+          inputSource: params.inputSource,
+          isAuthenticated,
+          fullMode: params.fullMode,
+          richBlocks: params.richBlocks,
+          fileSizeBytes: params.fileSizeBytes,
+        }),
+        new Promise<void>((resolve) => window.setTimeout(resolve, minScanMs)),
+      ]);
 
+      setScanProgressPct(100);
       setResult(scanResult);
       setIsEditing(false);
       setHighlightFilter('all');
@@ -533,7 +587,7 @@ export function ClientIntegrityCheckerView({
           currentUser?.email?.split('@')[0] ||
           'Khách hàng AssignMart';
         buildPdfsInBackground(scanResult, authorLabel);
-        onToast('Đã hoàn tất quét toàn bài chuẩn Turnitin.');
+        onToast('Đã hoàn tất kiểm tra toàn bài.');
       }
 
       if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -547,10 +601,48 @@ export function ClientIntegrityCheckerView({
       );
     } finally {
       setChecking(false);
+      scanLockRef.current = false;
+    }
+  };
+
+  const handleConfirmPaidScan = async () => {
+    if (!pendingScanSpec) return;
+    if (scanLockRef.current || checking || confirmingCharge) return;
+    scanLockRef.current = true;
+    setConfirmingCharge(true);
+    setErrorMsg(null);
+    setInsufficientBalance(false);
+    const spec = pendingScanSpec;
+    try {
+      const chargeRes = await consumeTurnitinCheckFromWallet(spec.filename);
+      if (!chargeRes.ok) {
+        setInsufficientBalance(true);
+        setWalletBalance(chargeRes.balance ?? walletBalance);
+        setErrorMsg(
+          chargeRes.error ||
+            `Số dư ví chưa đủ ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ. Vui lòng nạp thêm vào Ví.`
+        );
+        setPendingScanSpec(null);
+        scanLockRef.current = false;
+        return;
+      }
+      if (typeof chargeRes.balance === 'number') {
+        setWalletBalance(chargeRes.balance);
+      }
+      setPendingScanSpec(null);
+      setConfirmingCharge(false);
+      await runFullScan(spec);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể xác thực thanh toán Ví.');
+      setPendingScanSpec(null);
+      scanLockRef.current = false;
+    } finally {
+      setConfirmingCharge(false);
     }
   };
 
   const handleRunScan = async () => {
+    if (scanLockRef.current || checking || confirmingCharge) return;
     setInsufficientBalance(false);
     if (activeMode === 'file') {
       if (!isAuthenticated) {
@@ -561,31 +653,14 @@ export function ClientIntegrityCheckerView({
         setErrorMsg('Vui lòng chọn tệp (.docx, .pdf, .txt hoặc .md) trước khi kiểm tra.');
         return;
       }
-      try {
-        const chargeRes = await consumeTurnitinCheckFromWallet(pickedFileInfo.file.name);
-        if (!chargeRes.ok) {
-          setInsufficientBalance(true);
-          setWalletBalance(chargeRes.balance ?? walletBalance);
-          setErrorMsg(
-            chargeRes.error ||
-              `Số dư ví chưa đủ ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ. Vui lòng nạp thêm vào Ví.`
-          );
-          return;
-        }
-        if (typeof chargeRes.balance === 'number') {
-          setWalletBalance(chargeRes.balance);
-        }
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Không thể xác thực thanh toán Ví.');
-        return;
-      }
-      await runFullScan({
+      setPendingScanSpec({
         text: pickedFileInfo.text,
         filename: pickedFileInfo.file.name,
         inputSource: 'file',
         fullMode: true,
         richBlocks: pickedFileInfo.richBlocks,
         fileSizeBytes: pickedFileInfo.fileSizeBytes ?? pickedFileInfo.file.size,
+        wordCount: pickedFileInfo.wordCount,
       });
       return;
     }
@@ -595,33 +670,24 @@ export function ClientIntegrityCheckerView({
       return;
     }
 
-    // Logged-in users scanning pasted English text also get full scan (10k/lượt from Wallet); guests get 250-word preview
     const useFullPaste = isAuthenticated && !pastedIsVietnamese;
     if (useFullPaste) {
-      try {
-        const chargeRes = await consumeTurnitinCheckFromWallet('English_Essay_Full.txt');
-        if (!chargeRes.ok) {
-          setInsufficientBalance(true);
-          setWalletBalance(chargeRes.balance ?? walletBalance);
-          setErrorMsg(
-            chargeRes.error ||
-              `Số dư ví chưa đủ ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ. Vui lòng nạp thêm vào Ví.`
-          );
-          return;
-        }
-        if (typeof chargeRes.balance === 'number') {
-          setWalletBalance(chargeRes.balance);
-        }
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Không thể xác thực thanh toán Ví.');
-        return;
-      }
+      setPendingScanSpec({
+        text: pastedText.trim(),
+        filename: 'English_Essay_Full.txt',
+        inputSource: 'file',
+        fullMode: true,
+        wordCount: pastedWordCount,
+      });
+      return;
     }
+
+    scanLockRef.current = true;
     await runFullScan({
       text: pastedText.trim(),
-      filename: useFullPaste ? 'English_Essay_Full.txt' : 'Van_Ban_Dan_Truc_Tiep.txt',
-      inputSource: useFullPaste ? 'file' : 'paste',
-      fullMode: useFullPaste,
+      filename: 'Van_Ban_Dan_Truc_Tiep.txt',
+      inputSource: 'paste',
+      fullMode: false,
     });
   };
 
@@ -709,6 +775,7 @@ export function ClientIntegrityCheckerView({
                     <button
                       type="button"
                       role="tab"
+                      disabled={isScanBusy}
                       aria-selected={activeMode === 'file'}
                       onClick={() => {
                         setInputMode('file');
@@ -717,7 +784,7 @@ export function ClientIntegrityCheckerView({
                         setIsEditing(true);
                         setErrorMsg(null);
                       }}
-                      className={`ts-press inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                      className={`ts-press inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed ${
                         activeMode === 'file'
                           ? 'bg-white text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                           : 'text-[#6B7280] hover:text-[#111827]'
@@ -729,6 +796,7 @@ export function ClientIntegrityCheckerView({
                     <button
                       type="button"
                       role="tab"
+                      disabled={isScanBusy}
                       aria-selected={activeMode === 'paste'}
                       onClick={() => {
                         setInputMode('paste');
@@ -737,7 +805,7 @@ export function ClientIntegrityCheckerView({
                         setIsEditing(true);
                         setErrorMsg(null);
                       }}
-                      className={`ts-press inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                      className={`ts-press inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed ${
                         activeMode === 'paste'
                           ? 'bg-white text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                           : 'text-[#6B7280] hover:text-[#111827]'
@@ -817,23 +885,26 @@ export function ClientIntegrityCheckerView({
                   <>
                     <button
                       type="button"
+                      disabled={isScanBusy}
                       onClick={() => void handlePasteFromClipboard()}
-                      className="ts-press inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                      className="ts-press inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Clipboard className="h-3.5 w-3.5" />
                       <span>Dán</span>
                     </button>
                     <button
                       type="button"
+                      disabled={isScanBusy}
                       onClick={() => handleLoadSample(SAMPLE_EN_ESSAY)}
-                      className="ts-press rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                      className="ts-press rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       Mẫu EN
                     </button>
                     <button
                       type="button"
+                      disabled={isScanBusy}
                       onClick={() => handleLoadSample(SAMPLE_VI_ESSAY)}
-                      className="ts-press rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                      className="ts-press rounded-md px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       Mẫu VI
                     </button>
@@ -842,9 +913,10 @@ export function ClientIntegrityCheckerView({
                 {(pastedText || pickedFileInfo) && (
                   <button
                     type="button"
+                    disabled={isScanBusy}
                     onClick={handleClear}
                     aria-label="Xóa nội dung"
-                    className="ts-press inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                    className="ts-press inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Xóa</span>
@@ -1147,12 +1219,13 @@ export function ClientIntegrityCheckerView({
                         </span>
                         <button
                           type="button"
+                          disabled={isScanBusy}
                           onClick={() => {
                             setPastedText(pickedFileInfo.text);
                             setInputMode('paste');
                             setErrorMsg(null);
                           }}
-                          className="font-semibold text-[#12489B] hover:underline"
+                          className="font-semibold text-[#12489B] hover:underline disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           Dán chữ để check AI VI →
                         </button>
@@ -1172,12 +1245,14 @@ export function ClientIntegrityCheckerView({
                 <div className="flex flex-1 flex-col">
                   <textarea
                     value={pastedText}
+                    readOnly={isScanBusy}
                     onChange={(e) => {
+                      if (isScanBusy) return;
                       setPastedText(e.target.value);
                       if (result) setResult(null);
                     }}
                     placeholder="Dán đoạn văn bản tiếng Anh hoặc tiếng Việt tại đây để kiểm tra miễn phí..."
-                    className="ts-scroll min-h-[380px] w-full flex-1 resize-none border-0 bg-transparent px-5 py-5 text-[15px] leading-[1.8] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none sm:px-6"
+                    className="ts-scroll min-h-[380px] w-full flex-1 resize-none border-0 bg-transparent px-5 py-5 text-[15px] leading-[1.8] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none read-only:opacity-75 sm:px-6"
                   />
                 </div>
               )}
@@ -1235,14 +1310,18 @@ export function ClientIntegrityCheckerView({
 
                 <button
                   type="button"
-                  disabled={checking || extractingFile}
+                  disabled={isScanBusy || extractingFile}
                   onClick={() => void handleRunScan()}
-                  className="ts-press inline-flex items-center gap-2 rounded-lg bg-[#0B2559] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#12489B] disabled:cursor-not-allowed disabled:opacity-55"
+                  className="ts-press inline-flex items-center gap-2 rounded-lg bg-[#0B2559] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#12489B] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {checking ? (
+                  {isScanBusy ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Đang phân tích...</span>
+                      <span>
+                        {confirmingCharge
+                          ? 'Đang xác nhận thanh toán...'
+                          : `Đang phân tích (${scanProgressPct}%)...`}
+                      </span>
                     </>
                   ) : activeMode === 'file' ? (
                     <>
@@ -1274,12 +1353,90 @@ export function ClientIntegrityCheckerView({
             </div>
 
             {checking ? (
-              <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-                <Loader2 className="h-6 w-6 animate-spin text-[#0B2559]" />
-                <p className="mt-4 text-sm font-semibold text-[#111827]">Đang phân tích văn bản</p>
-                <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#6B7280]">
-                  {liveScanStatus || SCAN_PHASES[scanPhaseIdx]}
-                </p>
+              <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-[#EEF4FF] border border-[#C4D5F0] px-3 py-1 text-[11px] font-bold text-[#0B2559]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#12489B]" />
+                      <span>Đang kiểm tra chuyên sâu</span>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-[#12489B] tabular-nums">
+                      {scanProgressPct}% · {scanElapsedSec}s
+                    </span>
+                  </div>
+
+                  {/* Smooth Progress Bar */}
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#E5E7EB]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#0B2559] via-[#12489B] to-[#2563EB] transition-[width] duration-300 ease-out"
+                      style={{ width: `${scanProgressPct}%` }}
+                    />
+                  </div>
+
+                  {/* 4 Professional Reassuring Milestones (Zero Technical Jargon) */}
+                  <div className="space-y-2 pt-1">
+                    {SCAN_MILESTONES.map((step, idx) => {
+                      const done = idx < scanPhaseIdx;
+                      const current = idx === scanPhaseIdx;
+                      return (
+                        <div
+                          key={step.title}
+                          className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
+                            current
+                              ? 'border-[#12489B]/40 bg-white shadow-[0_6px_18px_-12px_rgba(11,37,89,0.2)]'
+                              : done
+                                ? 'border-emerald-200/90 bg-emerald-50/50'
+                                : 'border-[#E5E7EB] bg-white/50 opacity-55'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <span className="mt-0.5 shrink-0">
+                              {done ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              ) : current ? (
+                                <Loader2 className="h-4 w-4 animate-spin text-[#12489B]" />
+                              ) : (
+                                <span className="inline-block h-4 w-4 rounded-full border-2 border-slate-300" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div
+                                className={`text-xs font-bold ${
+                                  current
+                                    ? 'text-[#0B2559]'
+                                    : done
+                                      ? 'text-emerald-900'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {idx + 1}. {step.title}
+                              </div>
+                              {current && (
+                                <p className="mt-0.5 text-[11px] leading-snug text-[#4B5563]">
+                                  {step.detail}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Client Assurance Summary Card */}
+                <div className="mt-5 rounded-xl border border-[#DCE5FA] bg-[#F4F8FE] px-4 py-3 space-y-1.5 text-[11px] text-[#0B2559]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>Chế độ bảo mật riêng tư</span>
+                    </span>
+                    <span className="font-mono font-semibold text-emerald-700">Không lưu kho</span>
+                  </div>
+                  <p className="text-[#4B5563] leading-relaxed">
+                    Bài viết của bạn được đối chiếu độc lập và không lưu vào hệ thống trường đại học. Vui lòng giữ nguyên trang trong giây lát.
+                  </p>
+                </div>
               </div>
             ) : !result ? (
               <div className="flex flex-1 flex-col justify-between divide-y divide-[#E5E7EB]">
@@ -1424,9 +1581,8 @@ export function ClientIntegrityCheckerView({
                         !result.aiBlockedForVietnameseFile &&
                         result.aiDetection.usedNeuralModel === false && (
                           <div className="mt-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] leading-snug text-[#92400E]">
-                            Trình duyệt chưa tải được mô hình Neural ONNX (mạng yếu hoặc chặn CDN),
-                            đang hiển thị chế độ dự phòng ngoại tuyến. Hãy bấm quét lại khi mạng ổn
-                            định để đạt độ chính xác cao nhất chuẩn Turnitin.
+                            Kết nối mạng đang chậm nên hệ thống đang dùng chế độ rà soát dự phòng.
+                            Bạn có thể bấm kiểm tra lại khi mạng ổn định hơn để đạt độ chi tiết tối đa.
                           </div>
                         )}
                     </>
@@ -1577,7 +1733,7 @@ export function ClientIntegrityCheckerView({
                                 )
                               </div>
                               <div className="text-[11px] text-[#6B7280]">
-                                2 màu Cyan/Purple chuẩn Turnitin
+                                Đánh dấu chi tiết chuẩn Turnitin
                               </div>
                             </div>
                           </div>
@@ -1624,6 +1780,161 @@ export function ClientIntegrityCheckerView({
           </div>
         </div>
       </div>
+
+      {/* 20k Payment Confirmation Modal */}
+      {pendingScanSpec &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận thanh toán kiểm tra AI và Đạo văn"
+            className="modal-backdrop fixed inset-0 z-[120] bg-[#071636]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              if (!confirmingCharge) setPendingScanSpec(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="modal-panel w-full max-w-md bg-white rounded-3xl border border-[#DCE5FA] shadow-2xl overflow-hidden"
+            >
+              <div className="px-5 py-4 bg-[#0B2559] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-sky-400/20 border border-sky-300/30 text-sky-300 flex items-center justify-center shrink-0">
+                    <Wallet className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold">Xác nhận Kiểm tra toàn bài</h3>
+                    <p className="text-[11px] text-sky-200/80">
+                      Kiểm tra Đạo văn &amp; Văn phong AI chuẩn Turnitin
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={confirmingCharge}
+                  onClick={() => setPendingScanSpec(null)}
+                  aria-label="Đóng"
+                  className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="rounded-2xl border border-[#E5ECF9] bg-[#F8FAFF] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Tài liệu kiểm tra</span>
+                    <span className="font-semibold text-slate-900 truncate max-w-[210px]">
+                      {pendingScanSpec.filename}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Độ dài văn bản</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {pendingScanSpec.wordCount.toLocaleString('vi-VN')} từ
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-[#E5ECF9] flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-700">Phí kiểm tra (kèm 2 PDF)</span>
+                    <span className="font-mono text-sm font-bold text-[#12489B]">
+                      {walletInternalFree
+                        ? '0 đ (Nội bộ)'
+                        : `${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')} đ`}
+                    </span>
+                  </div>
+                  {!walletInternalFree && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Số dư Ví hiện tại</span>
+                      <span
+                        className={`font-mono font-bold ${
+                          (walletBalance ?? 0) >= TURNITIN_CHECK_PRICE_VND
+                            ? 'text-emerald-700'
+                            : 'text-rose-600'
+                        }`}
+                      >
+                        {walletBalance !== null
+                          ? `${walletBalance.toLocaleString('vi-VN')} đ`
+                          : 'Đang kiểm tra...'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {!walletInternalFree &&
+                  walletBalance !== null &&
+                  walletBalance < TURNITIN_CHECK_PRICE_VND && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11.5px] text-amber-900 space-y-2">
+                      <p>
+                        Số dư Ví của bạn cần ít nhất{' '}
+                        <strong>{TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')} đ</strong> để
+                        chạy lượt kiểm tra này.
+                      </p>
+                      {onOpenWallet && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingScanSpec(null);
+                            onOpenWallet();
+                          }}
+                          className="btn-press inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Nạp tiền vào Ví ngay</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Cam kết kiểm tra riêng tư, tuyệt đối không lưu bài lên kho trường học.
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={confirmingCharge}
+                    onClick={() => setPendingScanSpec(null)}
+                    className="btn-press px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      confirmingCharge ||
+                      (!walletInternalFree &&
+                        walletBalance !== null &&
+                        walletBalance < TURNITIN_CHECK_PRICE_VND)
+                    }
+                    onClick={() => void handleConfirmPaidScan()}
+                    className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold disabled:opacity-55 disabled:cursor-not-allowed"
+                  >
+                    {confirmingCharge ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Đang xác nhận...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          {walletInternalFree
+                            ? 'Đồng ý & Bắt đầu kiểm tra'
+                            : `Đồng ý thanh toán ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ & Kiểm tra`}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

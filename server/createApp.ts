@@ -45,7 +45,7 @@ const UPLOADS_DIR = process.env.VERCEL
 const META_FILE = path.join(UPLOADS_DIR, '.file-meta.json');
 const PAY_PERSONAL_CONFIG_FILE = path.join(UPLOADS_DIR, '.pay-personal-config.json');
 const WALLET_LEDGER_FILE = path.join(UPLOADS_DIR, '.wallet-ledger.json');
-const TURNITIN_CHECK_PRICE_VND = 10_000;
+const TURNITIN_CHECK_PRICE_VND = 20_000;
 
 interface WalletTransactionRecord {
   id: string;

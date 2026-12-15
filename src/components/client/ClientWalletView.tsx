@@ -152,7 +152,7 @@ export function ClientWalletView({
               className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white text-[#0B2559] hover:bg-blue-50 rounded-xl shadow-xs"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>Check AI Turnitin (10k)</span>
+              <span>Check AI &amp; Đạo văn (20k)</span>
             </button>
           </div>
         </div>

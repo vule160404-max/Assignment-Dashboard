@@ -1,6 +1,6 @@
 import { auth } from '../lib/firebase';
 
-export const TURNITIN_CHECK_PRICE_VND = 10_000;
+export const TURNITIN_CHECK_PRICE_VND = 20_000;
 
 export interface WalletTransactionItem {
   id: string;

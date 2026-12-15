@@ -57,6 +57,30 @@
       "destination": "https://gen-lang-client-0888688386.firebaseapp.com/__/auth/$1"
     },
     {
+      "source": "/admin",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/portal",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/vi",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/wallet",
+      "destination": "/index.html"
+    },
+    {
       "source": "/((?!api/|assets/|workers/|fonts/|report-assets/|sitemap\\.xml|robots\\.txt|google[^/]*\\.html).*)",
       "destination": "/index.html"
     }

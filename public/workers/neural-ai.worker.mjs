@@ -41,8 +41,8 @@ async function getPrimaryPipe(onProgress) {
       try {
         onProgress?.(
           attempt === 1
-            ? "Đang khởi tạo mô hình Neural AIW-2 (TMR-RoBERTa ONNX)..."
-            : "Đang thử tải lại mô hình Neural AIW-2..."
+            ? "Đang chuẩn bị bộ phân tích văn phong học thuật..."
+            : "Đang kết nối lại bộ phân tích văn phong..."
         );
         const mod = await loadTransformersMod();
         const pipe = await mod.pipeline("text-classification", NEURAL_AI_MODEL_ID, {
@@ -51,9 +51,9 @@ async function getPrimaryPipe(onProgress) {
             if (!onProgress) return;
             if (ev?.status === "progress" && typeof ev.progress === "number") {
               const pct = Math.max(1, Math.min(99, Math.round(ev.progress)));
-              onProgress(`Đang tải mô hình Neural AIW-2 vào bộ nhớ nền (${pct}%)...`);
+              onProgress(`Đang nạp dữ liệu phân tích văn phong (${pct}%)...`);
             } else if (ev?.status === "ready") {
-              onProgress("Mô hình Neural AIW-2 (TMR-RoBERTa) đã sẵn sàng.");
+              onProgress("Bộ phân tích văn phong đã sẵn sàng.");
             }
           },
         });
@@ -178,7 +178,7 @@ async function runPipe(pipe, texts, indices, deadlineMs, progressLabel, onProgre
     const snippet = truncateWindow(texts[i], 240, 1450);
     if (snippet.split(/\s+/).length < 12) continue;
     if (onProgress && (step === 0 || step % 3 === 0)) {
-      onProgress(`${progressLabel} (${step + 1}/${indices.length} cửa sổ)...`);
+      onProgress(`${progressLabel} (${step + 1}/${indices.length} đoạn)...`);
     }
     try {
       const raw = await pipe(snippet, { top_k: 2, truncation: true, max_length: 512 });
@@ -240,7 +240,7 @@ self.onmessage = async (event) => {
         texts,
         order,
         stage1Deadline,
-        "Đang chấm tầng 1 AIW-2 (TMR-RoBERTa)",
+        "Đang đánh giá sắc thái và cấu trúc câu",
         postProgress
       );
 
@@ -265,7 +265,7 @@ self.onmessage = async (event) => {
             texts,
             stage2Indices,
             deadlineMs,
-            "Đang xác minh tầng 2 AIR-1 (E5-Small Paraphrase)",
+            "Đang kiểm tra chéo các đoạn cần lưu ý",
             postProgress
           );
           secondaryProbs = sRes.probs;
