@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { countWords } from '../wordHumanizer';
 import { WordFormatterConfig, WordAuditReport, FormattedWordOutput, DetectedOutlineItem, createDefaultFormatterConfig } from './typesAndPresets';
+import { detectDocumentCategoryAndUni } from './vnUniversities';
 import { XmlElement, XmlNode, el, txt, escXml, parseXml, serializeXml, findChild, findAll, getParagraphPlainText, hasLiveFieldCode } from './xmlAst';
 import { ParsedReference, parseReferenceLines, formatAndSortReferences, exportReferencesToRis, exportReferencesToBibtex, buildWordSourcesCustomXml, buildZoteroBiblWrapperNodes } from './referenceFormatter';
 
@@ -37,7 +38,12 @@ function computeMetrics(cfg: WordFormatterConfig) {
   const contentWidthTwips = Math.max(5400, paperW - mLeft - mRight);
   return {
     paperW, paperH, mTop, mBottom, mLeft, mRight, contentWidthTwips, maxImageWidthEmu: contentWidthTwips * 635,
-    baseHalfPt: Math.round(cfg.fontSizePt * 2), lineTwips: Math.round(cfg.lineSpacing * 240),
+    baseHalfPt: Math.round(cfg.fontSizePt * 2),
+    h1HalfPt: Math.round((cfg.headingSizesPt?.h1 ?? cfg.fontSizePt + 1) * 2),
+    h2HalfPt: Math.round((cfg.headingSizesPt?.h2 ?? cfg.fontSizePt + 1) * 2),
+    h3HalfPt: Math.round((cfg.headingSizesPt?.h3 ?? cfg.fontSizePt) * 2),
+    captionHalfPt: Math.round((cfg.headingSizesPt?.caption ?? Math.max(10, cfg.fontSizePt - 1)) * 2),
+    lineTwips: Math.round(cfg.lineSpacing * 240),
     beforeTwips: Math.round(cfg.spaceBeforePt * 20), afterTwips: Math.round(cfg.spaceAfterPt * 20),
     firstLineTwips: cmToTwips(cfg.firstLineIndentCm), font: cfg.fontFamily, align: cfg.alignment,
   };
@@ -303,9 +309,10 @@ function processCoverFrontMainPass3(blocks: XmlElement[], cfg: WordFormatterConf
         setPPr(pPr, el('w:pStyle', { 'w:val': `Heading${lvl}` })); setPPr(pPr, el('w:outlineLvl', { 'w:val': String(lvl - 1) }));
         setPPr(pPr, el('w:keepNext')); setPPr(pPr, el('w:keepLines')); setPPr(pPr, el('w:ind', { 'w:firstLine': '0' }), !majorBreak);
         if (majorBreak) setPPr(pPr, el('w:pageBreakBefore'), true);
-        for (const r of findAll(b, 'w:r')) { const rPr = findChild(r, 'w:rPr'); if (rPr) { if (!findChild(rPr, 'w:b')) rPr.children.push(el('w:b')); const sz = String(m.baseHalfPt + (lvl === 1 ? 4 : lvl === 2 ? 2 : 0)); for (const s of [...findAll(rPr, 'w:sz'), ...findAll(rPr, 'w:szCs')]) s.attrs['w:val'] = sz; } }
+        const sz = String(lvl === 1 ? m.h1HalfPt : lvl === 2 ? m.h2HalfPt : m.h3HalfPt);
+        for (const r of findAll(b, 'w:r')) { const rPr = findChild(r, 'w:rPr'); if (rPr) { if (!findChild(rPr, 'w:b')) rPr.children.push(el('w:b')); for (const s of [...findAll(rPr, 'w:sz'), ...findAll(rPr, 'w:szCs')]) s.attrs['w:val'] = sz; } }
         wrapBookmark(b, id, bm);
-        outline.push({ node: b, bookmark: bm, isMajorBreak: majorBreak, item: { level: lvl, text: raw, zone, estPage: 1 } });
+        if (lvl <= (cfg.maxHeadingDepth || 4)) outline.push({ node: b, bookmark: bm, isMajorBreak: majorBreak, item: { level: lvl, text: raw, zone, estPage: 1 } });
       } else if (!isProtectedPara(b)) {
         const pPr = ensurePPr(b);
         const isBullet = !inRefs && /^[+\-*•◦▪▫]\s+\S/.test(raw);
@@ -478,7 +485,7 @@ function makeSectPr(m: Metrics, o: { type?: string; headerRef?: string; footerRe
 function buildStylesXml(m: Metrics): string {
   const f = escXml(m.font), sz = m.baseHalfPt, tab = m.contentWidthTwips;
   const st = (id: string, name: string, pPr: string, rPr = '', def = false) => `<w:style w:type="paragraph"${def ? ' w:default="1"' : ''} w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:widowControl/>${pPr}</w:pPr>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}</w:style>`;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="${NS.w}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}" w:eastAsia="${f}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:before="${m.beforeTwips}" w:after="${m.afterTwips}" w:line="${m.lineTwips}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>${st('Normal', 'Normal', `<w:jc w:val="${m.align}"/>`, '', true)}${st('Heading1', 'heading 1', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="0"/>', `<w:b/><w:sz w:val="${sz + 4}"/><w:szCs w:val="${sz + 4}"/>`)}${st('Heading2', 'heading 2', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="1"/>', `<w:b/><w:sz w:val="${sz + 2}"/><w:szCs w:val="${sz + 2}"/>`)}${st('Heading3', 'heading 3', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="2"/>', `<w:b/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`)}${st('TOCHeading', 'TOC Heading', '<w:keepNext/><w:jc w:val="center"/><w:outlineLvl w:val="9"/>', `<w:b/><w:sz w:val="${sz + 4}"/><w:szCs w:val="${sz + 4}"/>`)}${st('TOC1', 'toc 1', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:spacing w:before="100" w:after="40" w:line="276" w:lineRule="auto"/>`, '<w:b/>')}${st('TOC2', 'toc 2', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:ind w:left="360"/><w:spacing w:before="40" w:after="30" w:line="276" w:lineRule="auto"/>`)}${st('TOC3', 'toc 3', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:ind w:left="720"/><w:spacing w:before="20" w:after="20" w:line="276" w:lineRule="auto"/>`)}${st('TableCaption', 'TableCaption', '<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="120" w:after="60" w:line="240" w:lineRule="auto"/>', '<w:b/>')}${st('FigureCaption', 'FigureCaption', '<w:jc w:val="center"/><w:spacing w:before="40" w:after="140" w:line="240" w:lineRule="auto"/>', '<w:i/>')}${st('ReferenceItem', 'ReferenceItem', `<w:ind w:left="720" w:hanging="720"/><w:jc w:val="left"/><w:spacing w:before="0" w:after="80" w:line="${m.lineTwips}" w:lineRule="auto"/>`)}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="000000"/></w:rPr></w:style></w:styles>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="${NS.w}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}" w:eastAsia="${f}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:before="${m.beforeTwips}" w:after="${m.afterTwips}" w:line="${m.lineTwips}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>${st('Normal', 'Normal', `<w:jc w:val="${m.align}"/>`, '', true)}${st('Heading1', 'heading 1', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="0"/>', `<w:b/><w:sz w:val="${m.h1HalfPt}"/><w:szCs w:val="${m.h1HalfPt}"/>`)}${st('Heading2', 'heading 2', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="1"/>', `<w:b/><w:sz w:val="${m.h2HalfPt}"/><w:szCs w:val="${m.h2HalfPt}"/>`)}${st('Heading3', 'heading 3', '<w:keepNext/><w:keepLines/><w:outlineLvl w:val="2"/>', `<w:b/><w:sz w:val="${m.h3HalfPt}"/><w:szCs w:val="${m.h3HalfPt}"/>`)}${st('TOCHeading', 'TOC Heading', '<w:keepNext/><w:jc w:val="center"/><w:outlineLvl w:val="9"/>', `<w:b/><w:sz w:val="${m.h1HalfPt}"/><w:szCs w:val="${m.h1HalfPt}"/>`)}${st('TOC1', 'toc 1', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:spacing w:before="100" w:after="40" w:line="276" w:lineRule="auto"/>`, '<w:b/>')}${st('TOC2', 'toc 2', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:ind w:left="360"/><w:spacing w:before="40" w:after="30" w:line="276" w:lineRule="auto"/>`)}${st('TOC3', 'toc 3', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tab}"/></w:tabs><w:ind w:left="720"/><w:spacing w:before="20" w:after="20" w:line="276" w:lineRule="auto"/>`)}${st('TableCaption', 'TableCaption', '<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="120" w:after="60" w:line="240" w:lineRule="auto"/>', `<w:b/><w:sz w:val="${m.captionHalfPt}"/><w:szCs w:val="${m.captionHalfPt}"/>`)}${st('FigureCaption', 'FigureCaption', '<w:jc w:val="center"/><w:spacing w:before="40" w:after="140" w:line="240" w:lineRule="auto"/>', `<w:i/><w:sz w:val="${m.captionHalfPt}"/><w:szCs w:val="${m.captionHalfPt}"/>`)}${st('ReferenceItem', 'ReferenceItem', `<w:ind w:left="720" w:hanging="720"/><w:jc w:val="left"/><w:spacing w:before="0" w:after="80" w:line="${m.lineTwips}" w:lineRule="auto"/>`)}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="000000"/></w:rPr></w:style></w:styles>`;
 }
 
 function buildHdrFtrXml(kind: 'hdr' | 'ftr', m: Metrics, align: 'center' | 'right', label?: string): string {
@@ -519,8 +526,13 @@ export async function analyzeRawWordDocument(input: File | string, virtualName?:
     }
   }
   flushMd(rest.length - mdRun - 1);
+  const headText = allP.slice(0, 24).map((p) => getParagraphPlainText(p).trim()).filter(Boolean).join('\n');
+  const detected = detectDocumentCategoryAndUni(headText);
   return {
     fileName, wordCount: countWords(allP.map((p) => getParagraphPlainText(p)).join(' ')), paragraphCount: allP.length, hasDetectedCover: coverEnd > 0,
+    detectedUniversityId: detected.university?.id,
+    detectedUniversityName: detected.university?.name ?? (detected.category === 'nd30' ? 'Nghị định 30/2020/NĐ-CP' : detected.category === 'exam' ? 'Đề thi & Đề cương' : undefined),
+    detectedCategory: detected.category,
     frontMatterHeadings, headingsH1, headingsH2, headingsH3, tablesCount: allTbl.length + mdTables, uncaptionedTables,
     overflowingTables: allTbl.filter((t) => Number(findChild(findChild(t, 'w:tblPr') ?? el('x'), 'w:tblW')?.attrs['w:w'] || 0) > m.contentWidthTwips).length,
     figuresCount: allP.filter(isMediaPara).length, uncaptionedFigures, equationsCount: allP.filter((p) => findAll(p, 'm:oMath').length > 0 || findAll(p, 'w:object').length > 0).length,
@@ -533,17 +545,20 @@ export async function formatWordDocument(input: File | string, config: WordForma
   onProgress?.(8, 'Đang đọc cấu trúc tài liệu & phân tích bố cục gốc');
   const { zip, fileName, prolog, docEl, bodyEl } = await loadNormalizedZip(input);
   const m = computeMetrics(config), isVi = config.language === 'vi', allRawText = findAll(bodyEl, 'w:p').map((p) => getParagraphPlainText(p)).join(' ');
+  const bodyHadLandscape = config.preserveLandscape && findAll(bodyEl, 'w:pgSz').some((s) => s.attrs['w:orient'] === 'landscape');
   onProgress?.(22, 'Đang căn lề, đồng bộ phông chữ & dọn khoảng trắng thừa');
   const p1 = cleanBodyPass1(bodyEl, config, m);
   onProgress?.(38, 'Đang căn chỉnh công thức toán học (Equation / MathType)');
   const p2 = normalizeMathAndEquations(p1.blocks, m, config.normalizeMathAndEquations);
-  onProgress?.(54, 'Đang phân vùng Trang bìa, Phần mở đầu & gắn Heading 1–3');
-  const p3 = processCoverFrontMainPass3(p1.blocks, config, m);
+  onProgress?.(54, config.layoutOnlyMode ? 'Đang áp dụng bố cục & phông chữ (giữ nguyên cấu trúc)' : 'Đang phân vùng Trang bìa, Phần mở đầu & gắn Heading 1–3');
+  const p3 = config.layoutOnlyMode
+    ? { coverBlocks: [], frontBlocks: [], mainBlocks: p1.blocks, outline: [] as Array<{ item: DetectedOutlineItem; bookmark: string; node: XmlElement; isMajorBreak: boolean }>, hasDetectedCover: false, nextBmId: 1 }
+    : processCoverFrontMainPass3(p1.blocks, config, m);
   onProgress?.(70, 'Đang chống tràn bảng, lặp tiêu đề & đánh Caption Hình/Bảng');
   const p4Front = processTablesAndFiguresPass4(p3.frontBlocks, config, m, p3.nextBmId);
   const p4Main = processTablesAndFiguresPass4(p3.mainBlocks, config, m, p3.nextBmId + p4Front.tableCaptions.length + p4Front.figureCaptions.length + 10);
   onProgress?.(84, 'Đang sắp xếp Tài liệu tham khảo & dữ liệu trích dẫn');
-  const p5 = processReferencesPass5(p4Main.blocks, config, m);
+  const p5 = config.layoutOnlyMode ? { blocks: p4Main.blocks, parsedRefs: [], risContent: '', bibContent: '', liveCitationFieldsDetected: 0 } : processReferencesPass5(p4Main.blocks, config, m);
 
   onProgress?.(94, 'Đang tạo Mục lục tự động, Danh mục & tách Section Break');
   const allTables = [...p4Front.tableCaptions, ...p4Main.tableCaptions], allFigs = [...p4Front.figureCaptions, ...p4Main.figureCaptions];
@@ -570,18 +585,16 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const ctParsed = ctXml ? parseXml(ctXml) : { prolog: undefined, root: el('Types', { xmlns: 'http://schemas.openxmlformats.org/package/2006/content-types' }) };
   const findRel = (target: string, fb: string) => findAll(relParsed.root, 'Relationship').find((r) => r.attrs.Target === target)?.attrs.Id || fb;
   const rStyles = findRel('styles.xml', 'rIdAMStyles'), rSettings = findRel('settings.xml', 'rIdAMSettings'), rHdr1 = findRel('header1.xml', 'rIdAMHeader1'), rFtr1 = findRel('footer1.xml', 'rIdAMFooter1'), rFtr2 = findRel('footer2.xml', 'rIdAMFooter2');
-  const hdrText = config.headerText.trim(), showHeader = Boolean(hdrText);
+  const hdrText = config.headerText.trim(), isTopCenter = config.pageNumberPosition === 'top_center', showHeader = Boolean(hdrText) || isTopCenter;
+  const ftrAlign: 'center' | 'right' = config.pageNumberPosition === 'bottom_right' || config.pageNumberAlign === 'right' ? 'right' : 'center';
 
   let sectionBreaksCreated = 0;
   const bodyChildren: XmlNode[] = [...p3.coverBlocks];
   if (config.enableSectionBreaks && p3.coverBlocks.length) {
     const coverSect = makeSectPr(m, { type: 'nextPage' });
     const lastCover = bodyChildren[bodyChildren.length - 1];
-    if (lastCover && isEl(lastCover) && lastCover.tag === 'w:p') {
-      setPPr(ensurePPr(lastCover), coverSect, true);
-    } else {
-      bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), coverSect])]));
-    }
+    if (lastCover && isEl(lastCover) && lastCover.tag === 'w:p') setPPr(ensurePPr(lastCover), coverSect, true);
+    else bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), coverSect])]));
     sectionBreaksCreated++;
   }
   bodyChildren.push(...frontWithToc);
@@ -589,22 +602,24 @@ export async function formatWordDocument(input: File | string, config: WordForma
     const romanFront = config.frontMatterNumbering === 'roman';
     const frontSect = makeSectPr(m, { type: 'nextPage', footerRef: romanFront ? rFtr1 : undefined, fmt: romanFront ? 'lowerRoman' : undefined, start: 1 });
     const lastFront = bodyChildren[bodyChildren.length - 1];
-    if (lastFront && isEl(lastFront) && lastFront.tag === 'w:p') {
-      setPPr(ensurePPr(lastFront), frontSect, true);
-    } else {
-      bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), frontSect])]));
-    }
+    if (lastFront && isEl(lastFront) && lastFront.tag === 'w:p') setPPr(ensurePPr(lastFront), frontSect, true);
+    else bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), frontSect])]));
     sectionBreaksCreated++;
   }
-  bodyChildren.push(...p5.blocks, makeSectPr(m, { headerRef: showHeader ? rHdr1 : undefined, footerRef: rFtr2, fmt: 'decimal', start: 1 }));
+  const finalSect = makeSectPr(m, { headerRef: showHeader ? rHdr1 : undefined, footerRef: isTopCenter ? undefined : rFtr2, fmt: 'decimal', start: 1 });
+  if (bodyHadLandscape) {
+    const pgSz = findChild(finalSect, 'w:pgSz');
+    if (pgSz) { pgSz.attrs['w:w'] = String(m.paperH); pgSz.attrs['w:h'] = String(m.paperW); pgSz.attrs['w:orient'] = 'landscape'; }
+  }
+  bodyChildren.push(...p5.blocks, finalSect);
   bodyEl.children = bodyChildren;
 
   zip.file('word/document.xml', serializeXml({ prolog, root: docEl }));
   zip.file('word/styles.xml', buildStylesXml(m));
   zip.file('word/settings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="${NS.w}"><w:updateFields w:val="true"/></w:settings>`);
-  zip.file('word/footer1.xml', buildHdrFtrXml('ftr', m, config.pageNumberAlign));
-  zip.file('word/footer2.xml', buildHdrFtrXml('ftr', m, config.pageNumberAlign));
-  if (showHeader) zip.file('word/header1.xml', buildHdrFtrXml('hdr', m, config.pageNumberAlign, hdrText));
+  zip.file('word/footer1.xml', buildHdrFtrXml('ftr', m, ftrAlign));
+  zip.file('word/footer2.xml', buildHdrFtrXml('ftr', m, ftrAlign));
+  if (showHeader) zip.file('word/header1.xml', isTopCenter ? buildHdrFtrXml('ftr', m, 'center').replace(/<(\/?)w:ftr/g, '<$1w:hdr') : buildHdrFtrXml('hdr', m, ftrAlign, hdrText));
 
   const relEntries: Array<[string, string, string]> = [[rStyles, 'styles', 'styles.xml'], [rSettings, 'settings', 'settings.xml'], [rFtr1, 'footer', 'footer1.xml'], [rFtr2, 'footer', 'footer2.xml']];
   const ctParts: Array<[string, string]> = [['/word/document.xml', 'document.main'], ['/word/styles.xml', 'styles'], ['/word/settings.xml', 'settings'], ['/word/footer1.xml', 'footer'], ['/word/footer2.xml', 'footer']];

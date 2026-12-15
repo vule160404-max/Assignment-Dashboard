@@ -8,6 +8,7 @@ import {
   type CitationToolMode, type CoverHandlingMode, type FormattedWordOutput, type FrontMatterNumbering,
   type ReferenceStandard, type UniversityPresetId, type WordAuditReport, type WordFormatterConfig,
 } from '../../lib/wordFormatter/typesAndPresets';
+import { VN_UNIVERSITIES, type VnUniversityPreset } from '../../lib/wordFormatter/vnUniversities';
 import { analyzeRawWordDocument, formatWordDocument } from '../../lib/wordFormatter/wordFormatterEngine';
 
 interface ClientWordFormatterViewProps {
@@ -15,7 +16,7 @@ interface ClientWordFormatterViewProps {
   onToast: (msg: string) => void;
 }
 
-const PRESET_KEYS: Exclude<UniversityPresetId, 'custom'>[] = ['vn_moet', 'vn_thesis', 'apa7', 'harvard', 'ieee'];
+const PRESET_KEYS: Exclude<UniversityPresetId, 'custom'>[] = ['vn_moet', 'vn_thesis', 'apa7', 'harvard', 'ieee', 'nd30', 'exam', 'journal'];
 const INPUT_CLS = 'w-full rounded-lg border border-[#C8D8F0] bg-white px-2.5 py-1.5 text-xs text-[#0A162E] focus:border-[#12489B] focus:outline-none';
 const MARGIN_SIDES = [['top', 'Trên'], ['bottom', 'Dưới'], ['left', 'Trái'], ['right', 'Phải']] as const;
 const COVER_INPUTS = [
@@ -28,6 +29,8 @@ const ELEMENT_TOGGLES = [
   ['normalizeMathAndEquations', 'Căn chỉnh công thức (MathType / LaTeX)'],
   ['cleanWhitespaceAndOrphans', 'Dọn khoảng trắng thừa + chống tiêu đề mồ côi'],
   ['pageBreakMajorChapters', 'Ngắt trang trước mỗi Chương lớn'],
+  ['preserveLandscape', 'Giữ nguyên trang nằm ngang (bảng rộng)'],
+  ['layoutOnlyMode', 'Chỉ chỉnh bố cục & font (giữ nguyên cấu trúc)'],
 ] as const;
 
 function downloadBlob(blob: Blob | string, filename: string, mime?: string) {
@@ -96,9 +99,36 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
 
   const applyPreset = (id: Exclude<UniversityPresetId, 'custom'>) => {
     const p = UNIVERSITY_PRESETS[id];
-    setConfig((prev) => ({ ...prev, ...p.config, marginsCm: { ...p.config.marginsCm }, presetId: id }));
+    setConfig((prev) => ({
+      ...prev,
+      ...p.config,
+      marginsCm: { ...p.config.marginsCm },
+      headingSizesPt: { ...p.config.headingSizesPt },
+      universityId: undefined,
+      presetId: id,
+    }));
     setDetectedBadges([]);
     onToast(`Đã áp dụng chuẩn ${p.badge}`);
+  };
+
+  const applyVnUniversity = (u: VnUniversityPreset) => {
+    const base = UNIVERSITY_PRESETS.vn_thesis.config;
+    setConfig((prev) => ({
+      ...prev,
+      ...base,
+      presetId: 'custom',
+      universityId: u.id,
+      marginsCm: { ...u.marginsCm },
+      fontSizePt: u.fontSizePt,
+      headingSizesPt: { ...u.headingSizesPt },
+      lineSpacing: u.lineSpacing,
+      firstLineIndentCm: u.firstLineIndentCm,
+      pageNumberPosition: u.pageNumberPosition,
+      pageNumberAlign: u.pageNumberPosition === 'bottom_right' ? 'right' : 'center',
+      referenceStandard: u.referenceStandard,
+      maxHeadingDepth: u.maxHeadingDepth,
+    }));
+    onToast(`Đã áp dụng quy chuẩn ${u.shortName} (${u.badge})`);
   };
 
   const handleParseGuideline = () => {
@@ -133,6 +163,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
 
   const acceptFile = (file: File | undefined) => {
     if (!file) return;
+    if (file.size === 0) return onToast('File đang rỗng (0 byte) hoặc chưa tải xong từ iCloud/Google Drive về máy.');
     if (!/\.(docx|txt|md)$/i.test(file.name)) return onToast('Chỉ hỗ trợ file .docx, .txt hoặc .md.');
     setInputMode('file'); setPickedFile(file); void runPreScan(file);
   };
@@ -183,15 +214,29 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
             <div className="flex flex-wrap gap-1.5">
               {PRESET_KEYS.map((key) => (
                 <button key={key} type="button" onClick={() => applyPreset(key)} title={UNIVERSITY_PRESETS[key].desc}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${config.presetId === key ? 'bg-[#0B2559] text-white border-[#0B2559] shadow-sm' : 'bg-white text-[#1E3A6D] border-[#C8D8F0] hover:border-[#12489B]'}`}>
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${config.presetId === key && !config.universityId ? 'bg-[#0B2559] text-white border-[#0B2559] shadow-sm' : 'bg-white text-[#1E3A6D] border-[#C8D8F0] hover:border-[#12489B]'}`}>
                   {UNIVERSITY_PRESETS[key].badge}
                 </button>
               ))}
             </div>
+            <label className="block space-y-1 text-[11px] text-[#475874]">
+              <span>Hoặc chọn chuẩn theo Trường Đại học ({VN_UNIVERSITIES.length} trường VN)</span>
+              <select className={INPUT_CLS} value={config.universityId || ''} onChange={(e) => {
+                const hit = VN_UNIVERSITIES.find((u) => u.id === e.target.value);
+                if (hit) applyVnUniversity(hit);
+              }}>
+                <option value="">-- Chọn trường ĐH (HUST, NEU, FTU, UEH, VNU, HaUI...) --</option>
+                {VN_UNIVERSITIES.map((u) => (
+                  <option key={u.id} value={u.id}>{u.shortName} — {u.name} ({u.badge})</option>
+                ))}
+              </select>
+            </label>
             <p className="text-[11px] text-[#475874] leading-snug">
-              {config.presetId === 'custom'
-                ? `${config.paperSize}, ${config.fontFamily} ${config.fontSizePt}pt, giãn dòng ${config.lineSpacing}, lề ${config.marginsCm.top}/${config.marginsCm.bottom}/${config.marginsCm.left}/${config.marginsCm.right} cm`
-                : UNIVERSITY_PRESETS[config.presetId].desc}
+              {config.universityId
+                ? `${VN_UNIVERSITIES.find((u) => u.id === config.universityId)?.name}: ${config.fontSizePt}pt, giãn ${config.lineSpacing}, lề ${config.marginsCm.top}/${config.marginsCm.bottom}/${config.marginsCm.left}/${config.marginsCm.right} cm`
+                : config.presetId === 'custom'
+                  ? `${config.paperSize}, ${config.fontFamily} ${config.fontSizePt}pt, giãn dòng ${config.lineSpacing}, lề ${config.marginsCm.top}/${config.marginsCm.bottom}/${config.marginsCm.left}/${config.marginsCm.right} cm`
+                  : UNIVERSITY_PRESETS[config.presetId].desc}
             </p>
 
             <div className="rounded-xl border border-[#C8D8F0] bg-white p-3 space-y-2">
@@ -237,13 +282,23 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                 <SelectField label="Căn lề" value={config.alignment} onChange={(v) => patchConfig({ alignment: v as 'both' | 'left' })} options={[['both', 'Justify'], ['left', 'Left']]} />
                 <SelectField label="Thụt dòng" value={config.firstLineIndentCm} onChange={(v) => patchConfig({ firstLineIndentCm: Number(v) })} options={[[0, '0 cm'], [1, '1.0 cm'], [1.27, '1.27 cm']]} />
               </div>
+              <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-[#EEF3FB]">
+                {([['h1', 'H1 (pt)'], ['h2', 'H2 (pt)'], ['h3', 'H3 (pt)'], ['caption', 'Caption']] as const).map(([k, lbl]) => (
+                  <label key={k} className="space-y-1 text-[10.5px] text-[#475874]">
+                    <span>{lbl}</span>
+                    <input type="number" min="9" max="20" className={INPUT_CLS} value={config.headingSizesPt[k]}
+                      onChange={(e) => patchConfig({ headingSizesPt: { ...config.headingSizesPt, [k]: Number(e.target.value) || 12 } })} />
+                  </label>
+                ))}
+              </div>
             </SettingCard>
 
             <SettingCard icon={<Layers className="w-3.5 h-3.5" />} title="2. Phân vùng Trang & Mục lục" open={openCard === 'sections'} onToggle={() => setOpenCard('sections')}>
               <ToggleRow label="Tách Section Break (Bìa không số · Phần đầu i,ii · Chương 1 từ trang 1)" checked={config.enableSectionBreaks} onChange={(v) => patchConfig({ enableSectionBreaks: v })} />
-              <div className="grid grid-cols-2 gap-2">
-                <SelectField label="Số trang phần đầu" value={config.frontMatterNumbering} onChange={(v) => patchConfig({ frontMatterNumbering: v as FrontMatterNumbering })} options={[['roman', 'La Mã (i, ii, iii)'], ['none', 'Không đánh số']]} />
-                <SelectField label="Vị trí số trang" value={config.pageNumberAlign} onChange={(v) => patchConfig({ pageNumberAlign: v as 'center' | 'right' })} options={[['center', 'Giữa'], ['right', 'Phải']]} />
+              <div className="grid grid-cols-3 gap-2">
+                <SelectField label="Số trang đầu" value={config.frontMatterNumbering} onChange={(v) => patchConfig({ frontMatterNumbering: v as FrontMatterNumbering })} options={[['roman', 'La Mã (i, ii)'], ['none', 'Không số']]} />
+                <SelectField label="Vị trí số trang" value={config.pageNumberPosition} onChange={(v) => patchConfig({ pageNumberPosition: v as 'bottom_center' | 'bottom_right' | 'top_center', pageNumberAlign: v === 'bottom_right' ? 'right' : 'center' })} options={[['bottom_center', 'Dưới giữa'], ['bottom_right', 'Dưới phải'], ['top_center', 'Trên giữa (NĐ30)']]} />
+                <SelectField label="Độ sâu Mục lục" value={config.maxHeadingDepth} onChange={(v) => patchConfig({ maxHeadingDepth: Number(v) as 2 | 3 | 4 })} options={[[2, '2 cấp'], [3, '3 cấp (FTU)'], [4, '4 cấp']]} />
               </div>
               <label className="block space-y-1 text-[11px] text-[#475874]">
                 <span>Chữ Header đồng bộ (tùy chọn)</span>
@@ -314,6 +369,19 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                   <span>Chẩn đoán cấu trúc trước khi xử lý</span>
                   {scanning && <span className="inline-flex items-center gap-1 text-[#12489B]"><RefreshCw className="w-3 h-3 animate-spin" />Đang quét...</span>}
                 </div>
+                {audit?.detectedUniversityName && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#EBF2FE] border border-[#C8D8F0] px-2.5 py-1.5 text-[11px] text-[#0B2559]">
+                    <span>Phát hiện tự động: <strong>{audit.detectedUniversityName}</strong></span>
+                    <button type="button" onClick={() => {
+                      if (audit.detectedUniversityId) {
+                        const hit = VN_UNIVERSITIES.find((u) => u.id === audit.detectedUniversityId);
+                        if (hit) applyVnUniversity(hit);
+                      } else if (audit.detectedCategory === 'nd30' || audit.detectedCategory === 'exam') {
+                        applyPreset(audit.detectedCategory);
+                      }
+                    }} className="px-2 py-0.5 rounded bg-[#12489B] text-white font-semibold hover:bg-[#0B2559]">Áp dụng chuẩn này</button>
+                  </div>
+                )}
                 {audit && (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
                     {([

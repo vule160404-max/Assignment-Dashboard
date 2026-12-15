@@ -1,6 +1,15 @@
 import JSZip from 'jszip';
 
-export type UniversityPresetId = 'vn_moet' | 'vn_thesis' | 'apa7' | 'harvard' | 'ieee' | 'custom';
+export type UniversityPresetId =
+  | 'vn_moet'
+  | 'vn_thesis'
+  | 'apa7'
+  | 'harvard'
+  | 'ieee'
+  | 'nd30'
+  | 'exam'
+  | 'journal'
+  | 'custom';
 export type ReferenceStandard = 'moet_vn' | 'apa7' | 'ieee' | 'harvard' | 'keep';
 export type CitationToolMode = 'none' | 'zotero_mendeley' | 'word_endnote_xml';
 export type FrontMatterNumbering = 'roman' | 'none';
@@ -13,22 +22,27 @@ export interface CoverGeneratorFields {
 }
 
 export interface WordFormatterConfig {
-  presetId: UniversityPresetId; paperSize: 'A4' | 'Letter';
+  presetId: UniversityPresetId; universityId?: string; paperSize: 'A4' | 'Letter';
   marginsCm: { top: number; bottom: number; left: number; right: number };
-  fontFamily: 'Times New Roman' | 'Arial'; fontSizePt: number; lineSpacing: number;
+  fontFamily: 'Times New Roman' | 'Arial'; fontSizePt: number;
+  headingSizesPt: { h1: number; h2: number; h3: number; caption: number };
+  lineSpacing: number;
   spaceBeforePt: number; spaceAfterPt: number; alignment: 'both' | 'left'; firstLineIndentCm: number;
   enableSectionBreaks: boolean; frontMatterNumbering: FrontMatterNumbering;
-  pageNumberAlign: 'center' | 'right'; headerText: string; coverMode: CoverHandlingMode;
+  pageNumberAlign: 'center' | 'right'; pageNumberPosition: 'bottom_center' | 'bottom_right' | 'top_center';
+  headerText: string; coverMode: CoverHandlingMode;
   coverFields: CoverGeneratorFields; includeToc: boolean; includeListOfTables: boolean;
-  includeListOfFigures: boolean; pageBreakMajorChapters: boolean; autoFitTablesAndRepeatHeader: boolean;
+  includeListOfFigures: boolean; maxHeadingDepth: 2 | 3 | 4;
+  pageBreakMajorChapters: boolean; autoFitTablesAndRepeatHeader: boolean;
   autoCaptionTablesAndFigures: boolean; normalizeMathAndEquations: boolean;
-  cleanWhitespaceAndOrphans: boolean; referenceStandard: ReferenceStandard;
-  citationTool: CitationToolMode; language: 'vi' | 'en';
+  cleanWhitespaceAndOrphans: boolean; preserveLandscape: boolean; layoutOnlyMode: boolean;
+  referenceStandard: ReferenceStandard; citationTool: CitationToolMode; language: 'vi' | 'en';
 }
 export interface DetectedOutlineItem { level: 1 | 2 | 3; text: string; zone: 'front' | 'body'; estPage: number; }
 
 export interface WordAuditReport {
   fileName: string; wordCount: number; paragraphCount: number; hasDetectedCover: boolean;
+  detectedUniversityId?: string; detectedUniversityName?: string; detectedCategory?: 'academic' | 'nd30' | 'exam';
   frontMatterHeadings: number; headingsH1: number; headingsH2: number; headingsH3: number;
   tablesCount: number; uncaptionedTables: number; overflowingTables: number;
   figuresCount: number; uncaptionedFigures: number; equationsCount: number;
@@ -41,10 +55,12 @@ export interface FormattedWordOutput { docxFile: File; risContent: string; bibCo
 type PresetEntry = { label: string; badge: string; desc: string; config: Omit<WordFormatterConfig, 'coverFields' | 'headerText'> };
 
 const baseFlags = {
-  enableSectionBreaks: true, pageNumberAlign: 'center' as const, coverMode: 'keep_or_auto' as const,
-  includeToc: true, includeListOfTables: true, includeListOfFigures: true, pageBreakMajorChapters: true,
-  autoFitTablesAndRepeatHeader: true, autoCaptionTablesAndFigures: true,
-  normalizeMathAndEquations: true, cleanWhitespaceAndOrphans: true, citationTool: 'none' as const,
+  enableSectionBreaks: true, pageNumberAlign: 'center' as const, pageNumberPosition: 'bottom_center' as const,
+  coverMode: 'keep_or_auto' as const, includeToc: true, includeListOfTables: true, includeListOfFigures: true,
+  maxHeadingDepth: 4 as const, pageBreakMajorChapters: true, autoFitTablesAndRepeatHeader: true,
+  autoCaptionTablesAndFigures: true, normalizeMathAndEquations: true, cleanWhitespaceAndOrphans: true,
+  preserveLandscape: true, layoutOnlyMode: false, citationTool: 'none' as const,
+  headingSizesPt: { h1: 14, h2: 14, h3: 13, caption: 12 },
 };
 
 export const UNIVERSITY_PRESETS: Record<Exclude<UniversityPresetId, 'custom'>, PresetEntry> = {
@@ -76,9 +92,10 @@ export const UNIVERSITY_PRESETS: Record<Exclude<UniversityPresetId, 'custom'>, P
     config: {
       ...baseFlags, presetId: 'apa7', paperSize: 'A4',
       marginsCm: { top: 2.54, bottom: 2.54, left: 2.54, right: 2.54 },
-      fontFamily: 'Times New Roman', fontSizePt: 12, lineSpacing: 2.0, spaceBeforePt: 0,
-      spaceAfterPt: 0, alignment: 'left', firstLineIndentCm: 1.27,
-      frontMatterNumbering: 'roman', pageNumberAlign: 'right', referenceStandard: 'apa7', language: 'en',
+      fontFamily: 'Times New Roman', fontSizePt: 12, headingSizesPt: { h1: 12, h2: 12, h3: 12, caption: 11 },
+      lineSpacing: 2.0, spaceBeforePt: 0, spaceAfterPt: 0, alignment: 'left', firstLineIndentCm: 1.27,
+      frontMatterNumbering: 'roman', pageNumberAlign: 'right', pageNumberPosition: 'bottom_right',
+      referenceStandard: 'apa7', language: 'en',
     },
   },
   harvard: {
@@ -87,8 +104,8 @@ export const UNIVERSITY_PRESETS: Record<Exclude<UniversityPresetId, 'custom'>, P
     config: {
       ...baseFlags, presetId: 'harvard', paperSize: 'A4',
       marginsCm: { top: 2.54, bottom: 2.54, left: 2.54, right: 2.54 },
-      fontFamily: 'Arial', fontSizePt: 11, lineSpacing: 1.5, spaceBeforePt: 0,
-      spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 0,
+      fontFamily: 'Arial', fontSizePt: 11, headingSizesPt: { h1: 13, h2: 12, h3: 11, caption: 10 },
+      lineSpacing: 1.5, spaceBeforePt: 0, spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 0,
       frontMatterNumbering: 'roman', referenceStandard: 'harvard', language: 'en',
     },
   },
@@ -98,9 +115,48 @@ export const UNIVERSITY_PRESETS: Record<Exclude<UniversityPresetId, 'custom'>, P
     config: {
       ...baseFlags, presetId: 'ieee', paperSize: 'A4',
       marginsCm: { top: 1.9, bottom: 2.54, left: 1.6, right: 1.6 },
-      fontFamily: 'Times New Roman', fontSizePt: 12, lineSpacing: 1.3, spaceBeforePt: 0,
-      spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 0.63,
+      fontFamily: 'Times New Roman', fontSizePt: 12, headingSizesPt: { h1: 13, h2: 12, h3: 12, caption: 10 },
+      lineSpacing: 1.3, spaceBeforePt: 0, spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 0.63,
       frontMatterNumbering: 'roman', referenceStandard: 'ieee', language: 'en',
+    },
+  },
+  nd30: {
+    label: 'Nghị định 30/2020/NĐ-CP', badge: 'NĐ 30',
+    desc: 'Văn bản hành chính: TNR 13pt, giãn 1.2, lề 2/2/3/2 cm, số trang trên giữa',
+    config: {
+      ...baseFlags, presetId: 'nd30', paperSize: 'A4',
+      marginsCm: { top: 2.0, bottom: 2.0, left: 3.0, right: 2.0 },
+      fontFamily: 'Times New Roman', fontSizePt: 13, headingSizesPt: { h1: 14, h2: 13, h3: 13, caption: 11 },
+      lineSpacing: 1.2, spaceBeforePt: 0, spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 1.0,
+      enableSectionBreaks: false, frontMatterNumbering: 'none', pageNumberPosition: 'top_center',
+      coverMode: 'none', includeToc: false, includeListOfTables: false, includeListOfFigures: false,
+      pageBreakMajorChapters: false, autoCaptionTablesAndFigures: false, referenceStandard: 'keep', language: 'vi',
+    },
+  },
+  exam: {
+    label: 'Đề thi & Đề cương ôn tập', badge: 'Đề thi',
+    desc: 'Lề 2/1.5/2/1.5 cm, TNR 12pt, giãn 1.2 bảo vệ công thức & không chèn bìa/TOC',
+    config: {
+      ...baseFlags, presetId: 'exam', paperSize: 'A4',
+      marginsCm: { top: 2.0, bottom: 1.5, left: 2.0, right: 1.5 },
+      fontFamily: 'Times New Roman', fontSizePt: 12, headingSizesPt: { h1: 13, h2: 12, h3: 12, caption: 11 },
+      lineSpacing: 1.2, spaceBeforePt: 0, spaceAfterPt: 3, alignment: 'both', firstLineIndentCm: 0,
+      enableSectionBreaks: false, frontMatterNumbering: 'none', coverMode: 'none',
+      includeToc: false, includeListOfTables: false, includeListOfFigures: false,
+      pageBreakMajorChapters: false, autoCaptionTablesAndFigures: false, referenceStandard: 'keep', language: 'vi',
+    },
+  },
+  journal: {
+    label: 'Tạp chí / Nghiên cứu tự do', badge: 'Tạp chí',
+    desc: 'IMRaD / Pháp lý: lề 2.5/2.5/3/2 cm, 13pt, giãn 1.25, không bìa/TOC',
+    config: {
+      ...baseFlags, presetId: 'journal', paperSize: 'A4',
+      marginsCm: { top: 2.5, bottom: 2.5, left: 3.0, right: 2.0 },
+      fontFamily: 'Times New Roman', fontSizePt: 13, headingSizesPt: { h1: 14, h2: 13, h3: 13, caption: 11 },
+      lineSpacing: 1.25, spaceBeforePt: 0, spaceAfterPt: 6, alignment: 'both', firstLineIndentCm: 1.0,
+      enableSectionBreaks: false, frontMatterNumbering: 'none', coverMode: 'none',
+      includeToc: false, includeListOfTables: false, includeListOfFigures: false,
+      pageBreakMajorChapters: false, referenceStandard: 'apa7', language: 'vi',
     },
   },
 };
