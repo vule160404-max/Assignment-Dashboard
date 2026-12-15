@@ -363,9 +363,9 @@ const FAQS: FaqItemData[] = [
     proofSummary:
       'Chúng tôi đồng hành cùng bạn từ lúc lên dàn ý, gửi bản nháp cho đến khi hoàn tất bài nộp cuối cùng.',
     proofRows: [
-      { label: 'Chi phí chỉnh sửa theo đề', value: 'Miễn phí 0đ', accent: 'teal' },
-      { label: 'Thời gian hỗ trợ bảo hành', value: '7 ngày sau khi giao bài', accent: 'blue' },
-      { label: 'Người trực tiếp chỉnh sửa', value: 'Đúng Thạc sĩ đã viết bài', accent: 'blue' },
+      { label: 'Chi phí chỉnh sửa theo đề gốc', value: 'Miễn phí 0đ', accent: 'teal' },
+      { label: 'Thời hạn gửi yêu cầu nghiệm thu', value: 'Trong 72 giờ sau bàn giao', accent: 'blue' },
+      { label: 'Người trực tiếp chỉnh sửa', value: 'Đúng Thạc sĩ phụ trách', accent: 'blue' },
     ],
   },
   {
@@ -1006,7 +1006,7 @@ export function RoleSelectionGate({
                     </em>
                   </h2>
                   <p className="text-sm text-[#586882] leading-[1.6]">
-                    Mọi gói đều cam kết giao đúng hẹn, giữ kín thông tin và tặng kèm báo cáo kiểm tra Turnitin sạch.
+                    Khung độ sâu tài liệu tham khảo theo chuẩn Rubric · Giao đúng hẹn, ẩn danh 100% và tặng kèm báo cáo kiểm tra Turnitin sạch.
                   </p>
                 </div>
 
@@ -1504,7 +1504,7 @@ export function RoleSelectionGate({
             <div className="md:col-span-5 space-y-3.5">
               <BrandLogo size="sm" theme="dark" />
               <p className="text-xs sm:text-[13px] text-slate-300/80 max-w-sm leading-[1.65]">
-                Dịch vụ hỗ trợ viết Assignment, Tiểu luận &amp; Luận văn chuẩn Đại học Quốc tế · 100% Thạc sĩ viết tay, bảo mật thông tin và kiểm tra Turnitin sạch.
+                Nền tảng tư vấn học thuật, hướng dẫn nghiên cứu, xử lý dữ liệu &amp; biên soạn tài liệu tham khảo mẫu chuẩn Đại học Quốc tế · 100% Thạc sĩ chuyên ngành, bảo mật dữ liệu và kiểm tra Turnitin sạch.
               </p>
               <button
                 type="button"
@@ -1586,28 +1586,35 @@ export function RoleSelectionGate({
             </div>
 
             <div className="md:col-span-3 space-y-2.5 text-xs">
-              <div className="font-semibold text-white">Chính sách &amp; Hệ thống</div>
+              <div className="font-semibold text-white">Chính sách &amp; Pháp lý</div>
               <div className="flex flex-col items-start gap-2 text-slate-300/80">
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('terms')}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Điều khoản Dịch vụ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('commitment')}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Cam kết &amp; Quy chế Bảo hành
+                </button>
                 <button
                   type="button"
                   onClick={() => setActivePolicyTab('refund')}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Chính sách Hoàn tiền
+                  Chính sách Hoàn trả
                 </button>
                 <button
                   type="button"
                   onClick={() => setActivePolicyTab('privacy')}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Chính sách Bảo mật
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActivePolicyTab('terms')}
-                  className="hover:text-white transition-colors cursor-pointer"
-                >
-                  Điều khoản Sử dụng
+                  Bảo mật Dữ liệu (NĐ 13/2023)
                 </button>
                 <button
                   type="button"
@@ -1620,11 +1627,16 @@ export function RoleSelectionGate({
             </div>
           </div>
 
-          <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11.5px] text-slate-400">
-            <span>
-              © {new Date().getFullYear()} AssignMart Academic Support · Zalo tư vấn 24/7: 0916.045.202
-            </span>
-            <span>Bảo mật danh tính · Cam kết No AI &amp; No Plagiarism</span>
+          <div className="pt-6 border-t border-white/10 space-y-3 text-[11.5px] text-slate-400">
+            <p className="text-[11px] text-slate-400/90 leading-relaxed">
+              Tuyên bố tuân thủ pháp luật: Toàn bộ sản phẩm tư vấn, đề cương, số liệu và bản thảo tại AssignMart chỉ được cung cấp với mục đích làm tài liệu tham khảo mẫu và hướng dẫn nghiên cứu cá nhân theo pháp luật Việt Nam; nghiêm cấm hành vi nộp nguyên văn mạo danh tác giả hoặc vi phạm quy chế khảo thí của cơ sở đào tạo.
+            </p>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+              <span>
+                © {new Date().getFullYear()} AssignMart Academic Consulting · Zalo hỗ trợ: 0916.045.202
+              </span>
+              <span>Bảo mật dữ liệu NĐ 13/2023/NĐ-CP · Kiểm tra No AI &amp; Non-Repository</span>
+            </div>
           </div>
         </div>
       </footer>

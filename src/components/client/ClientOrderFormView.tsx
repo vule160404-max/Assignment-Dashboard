@@ -19,6 +19,7 @@ import {
   createOrderInquiry,
   uploadPublicInquiryFile,
 } from '../../services/firestoreService';
+import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
 import {
   AttachmentItem,
   CITATION_STYLES,
@@ -93,6 +94,7 @@ export function ClientOrderFormView({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [policyTab, setPolicyTab] = useState<PolicyTabKey | null>(null);
   const [submittedInquiry, setSubmittedInquiry] = useState<OrderInquiry | null>(
     null
   );
@@ -770,20 +772,53 @@ export function ClientOrderFormView({
           )}
         </div>
 
-        <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span className="text-[11px] text-zinc-500">
-            Gửi phiếu hoàn toàn miễn phí · Chốt giá rõ ràng trước khi làm.
-          </span>
-          <button
-            type="submit"
-            disabled={submitting || uploadingFiles}
-            className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EA580C] hover:from-[#D97706] hover:to-[#C2410C] disabled:opacity-60 text-white text-xs sm:text-sm font-bold shadow-md"
-          >
-            <Send className="w-4 h-4" />
-            <span>{submitting ? 'Đang gửi phiếu...' : 'Gửi phiếu đăng ký ngay'}</span>
-          </button>
+        <div className="pt-2 space-y-3">
+          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-[11px] text-slate-600 leading-relaxed">
+            Bằng việc bấm gửi phiếu yêu cầu, bạn xác nhận sử dụng tài liệu đúng mục đích{' '}
+            <strong className="text-slate-800">tư vấn &amp; tham khảo học tập cá nhân</strong> và đồng ý với{' '}
+            <button
+              type="button"
+              onClick={() => setPolicyTab('terms')}
+              className="font-semibold text-[#12489B] hover:underline cursor-pointer"
+            >
+              Điều khoản dịch vụ
+            </button>
+            ,{' '}
+            <button
+              type="button"
+              onClick={() => setPolicyTab('commitment')}
+              className="font-semibold text-[#12489B] hover:underline cursor-pointer"
+            >
+              Quy chế bảo hành (72h)
+            </button>
+            {' '}&amp;{' '}
+            <button
+              type="button"
+              onClick={() => setPolicyTab('refund')}
+              className="font-semibold text-[#12489B] hover:underline cursor-pointer"
+            >
+              Chính sách hoàn trả
+            </button>{' '}
+            của AssignMart.
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span className="text-[11px] text-zinc-500">
+              Gửi phiếu hoàn toàn miễn phí · Chốt phạm vi &amp; báo giá rõ ràng trước khi làm.
+            </span>
+            <button
+              type="submit"
+              disabled={submitting || uploadingFiles}
+              className="btn-press w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EA580C] hover:from-[#D97706] hover:to-[#C2410C] disabled:opacity-60 text-white text-xs sm:text-sm font-bold shadow-md cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span>{submitting ? 'Đang gửi phiếu...' : 'Gửi phiếu đăng ký ngay'}</span>
+            </button>
+          </div>
         </div>
       </form>
+
+      <PolicyModal initialTab={policyTab} onClose={() => setPolicyTab(null)} />
     </div>
   );
 }

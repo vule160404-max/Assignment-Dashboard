@@ -1641,30 +1641,42 @@ export function ClientPortalView({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-zinc-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[11.5px] text-zinc-500">
-            <span>© {new Date().getFullYear()} AssignMart Academic Support · Zalo: 0916.045.202</span>
-            <div className="flex flex-wrap items-center gap-4 font-semibold text-slate-600">
-              <button
-                type="button"
-                onClick={() => setActivePolicyTab('refund')}
-                className="hover:text-[#12489B] underline-offset-2 hover:underline"
-              >
-                Chính sách Hoàn tiền
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePolicyTab('privacy')}
-                className="hover:text-[#12489B] underline-offset-2 hover:underline"
-              >
-                Chính sách Bảo mật
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePolicyTab('terms')}
-                className="hover:text-[#12489B] underline-offset-2 hover:underline"
-              >
-                Điều khoản Sử dụng
-              </button>
+          <div className="pt-4 border-t border-zinc-100 space-y-2.5 text-[11.5px] text-zinc-500">
+            <p className="text-[11px] text-zinc-500 leading-relaxed">
+              Tài liệu tư vấn &amp; bản thảo trên hệ thống chỉ phục vụ mục đích tham khảo, hướng dẫn nghiên cứu học tập cá nhân theo quy định pháp luật Việt Nam.
+            </p>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <span>© {new Date().getFullYear()} AssignMart Academic Consulting · Zalo: 0916.045.202</span>
+              <div className="flex flex-wrap items-center gap-4 font-semibold text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('terms')}
+                  className="hover:text-[#12489B] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Điều khoản Dịch vụ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('commitment')}
+                  className="hover:text-[#12489B] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Cam kết &amp; Bảo hành
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('refund')}
+                  className="hover:text-[#12489B] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Chính sách Hoàn trả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePolicyTab('privacy')}
+                  className="hover:text-[#12489B] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Bảo mật Dữ liệu
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -65,6 +65,7 @@ interface DesktopNavItem {
   label: string;
   href: string;
   sectionId?: string;
+  matchSections?: string[];
   route?: RouteKey;
 }
 
@@ -72,31 +73,53 @@ interface DrawerNavItem {
   label: string;
   href: string;
   sectionId?: string;
+  matchSections?: string[];
   route?: RouteKey;
   home?: boolean;
 }
 
 const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
-  { label: 'Bản thảo mẫu', href: '/#ban-thao', sectionId: 'ban-thao' },
-  { label: 'Quy trình 4 bước', href: '/#quy-trinh', sectionId: 'quy-trinh' },
+  {
+    label: 'Quy trình',
+    href: '/#quy-trinh',
+    sectionId: 'quy-trinh',
+    matchSections: ['ban-thao', 'quy-trinh'],
+  },
+  {
+    label: 'Đội ngũ & Bảo mật',
+    href: '/#bao-chung',
+    sectionId: 'bao-chung',
+    matchSections: ['bao-chung'],
+  },
+  {
+    label: 'Gói & Dịch vụ',
+    href: '/#cam-ket',
+    sectionId: 'cam-ket',
+    matchSections: ['cam-ket', 'dich-vu', 'dich-vu-nhanh'],
+  },
   { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
-  { label: '73 Bài mẫu', href: '/samples', route: 'samples' },
-  { label: 'Dịch vụ & Cam kết', href: '/#dich-vu', sectionId: 'dich-vu' },
+  { label: 'Kho bài mẫu', href: '/samples', route: 'samples' },
+  {
+    label: 'Hỏi đáp',
+    href: '/#faq',
+    sectionId: 'faq',
+    matchSections: ['faq'],
+  },
 ];
 
 const DRAWER_PRIMARY_ITEMS: DrawerNavItem[] = [
   { label: 'Trang chủ', href: '/', home: true },
-  { label: 'Cổng tra cứu', href: '/tra-cuu', route: 'lookup' },
   { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
-  { label: '73 Bài mẫu', href: '/samples', route: 'samples' },
+  { label: 'Kho 73 Bài mẫu', href: '/samples', route: 'samples' },
+  { label: 'Tra cứu đơn hàng', href: '/tra-cuu', route: 'lookup' },
 ];
 
-// Keeps every label from the previous mobile menu, preserving its order and destinations.
 const DRAWER_SECTION_ITEMS: DrawerNavItem[] = [
-  { label: 'Quy trình 4 bước', href: '/#quy-trinh', sectionId: 'quy-trinh' },
-  { label: 'Bảo mật Non-Repo', href: '/#bao-chung', sectionId: 'bao-chung' },
-  { label: 'Dịch vụ & Cam kết', href: '/#dich-vu', sectionId: 'dich-vu' },
-  { label: 'Câu hỏi #FAQ', href: '/#faq', sectionId: 'faq' },
+  { label: 'Xem trước bài làm', href: '/#ban-thao', sectionId: 'ban-thao', matchSections: ['ban-thao'] },
+  { label: 'Quy trình 4 bước', href: '/#quy-trinh', sectionId: 'quy-trinh', matchSections: ['quy-trinh'] },
+  { label: 'Đội ngũ & Bảo mật', href: '/#bao-chung', sectionId: 'bao-chung', matchSections: ['bao-chung'] },
+  { label: 'Gói hỗ trợ & Dịch vụ', href: '/#cam-ket', sectionId: 'cam-ket', matchSections: ['cam-ket', 'dich-vu', 'dich-vu-nhanh'] },
+  { label: 'Hỏi đáp & Chính sách', href: '/#faq', sectionId: 'faq', matchSections: ['faq'] },
 ];
 
 function readSavedPasscodes(): string[] {
@@ -448,8 +471,13 @@ export function PublicTopNav({
     }
   };
 
-  const isSectionActive = (sectionId?: string) =>
-    Boolean(sectionId) && isHome && activeSectionId === sectionId;
+  const isSectionActive = (sectionId?: string, matchSections?: string[]) => {
+    if (!isHome || !activeSectionId) return false;
+    if (matchSections && matchSections.length > 0) {
+      return matchSections.includes(activeSectionId);
+    }
+    return Boolean(sectionId) && activeSectionId === sectionId;
+  };
 
   const isRouteActive = (route?: RouteKey) => {
     if (!route) return false;
@@ -501,7 +529,7 @@ export function PublicTopNav({
           >
             {DESKTOP_NAV_ITEMS.map((item) => {
               const active = item.sectionId
-                ? isSectionActive(item.sectionId)
+                ? isSectionActive(item.sectionId, item.matchSections)
                 : isRouteActive(item.route);
               return (
                 <a
@@ -781,7 +809,7 @@ export function PublicTopNav({
                   <div className="my-3 h-px bg-[#E8F0FB]" aria-hidden="true" />
 
                   {DRAWER_SECTION_ITEMS.map((item) => {
-                    const active = isSectionActive(item.sectionId);
+                    const active = isSectionActive(item.sectionId, item.matchSections);
                     return (
                       <a
                         key={item.label}
