@@ -4,7 +4,8 @@ import {
   HumanizeChunk,
   MIN_HIX_CHUNK_WORDS,
   ParsedWordDocument,
-  countHixWords,
+  analyzeParagraphChunkPlan,
+  splitChunkOutputForSegments,
 } from '../../../lib/wordHumanizer';
 import { HumanTypewriterText } from '../../shared/HumanTypewriterText';
 import { ChunkResult, PlaybackStatus } from './types';
@@ -51,6 +52,52 @@ export function WordPaperCanvas({
   }>({ chunkId: '', nonce: 0 });
   const excludedParaSet = new Set(excludedParaIndices);
   const activeChunk = chunks[currentChunkIdx] || null;
+
+  const { isolatedShortParaIndices } = analyzeParagraphChunkPlan(
+    wordDoc.paragraphs,
+    MIN_HIX_CHUNK_WORDS,
+    excludedParaSet
+  );
+
+  interface RenderedParaSlice {
+    chunk: HumanizeChunk;
+    segmentIdx: number;
+    totalSegments: number;
+    startOffset: number;
+    endOffset: number;
+    origText: string;
+  }
+
+  const slicesByPara = new Map<number, RenderedParaSlice[]>();
+  const pushParaSlice = (paraIdx: number, slice: RenderedParaSlice) => {
+    const list = slicesByPara.get(paraIdx) || [];
+    list.push(slice);
+    slicesByPara.set(paraIdx, list);
+  };
+
+  chunks.forEach((chk) => {
+    if (chk.segments && chk.segments.length > 0) {
+      chk.segments.forEach((seg, segIdx) => {
+        pushParaSlice(seg.paragraphIndex, {
+          chunk: chk,
+          segmentIdx: segIdx,
+          totalSegments: chk.segments!.length,
+          startOffset: seg.startOffset,
+          endOffset: seg.endOffset,
+          origText: seg.origText,
+        });
+      });
+    } else {
+      pushParaSlice(chk.paragraphIndex, {
+        chunk: chk,
+        segmentIdx: 0,
+        totalSegments: 1,
+        startOffset: chk.startOffset,
+        endOffset: chk.endOffset,
+        origText: chk.text,
+      });
+    }
+  });
 
   useEffect(() => {
     if (playbackStatus !== 'pasting') {
@@ -104,23 +151,28 @@ export function WordPaperCanvas({
             );
           }
 
-          const isExcluded = excludedParaSet.has(para.index) || Boolean(para.skipReason);
+          const isIsolatedShort = isolatedShortParaIndices.has(para.index);
+          const isExcluded =
+            excludedParaSet.has(para.index) || Boolean(para.skipReason) || isIsolatedShort;
           const canTogglePara =
             !para.skipReason &&
+            !para.isTocOrCaption &&
+            !isIsolatedShort &&
             !cleanPresentationMode &&
             !isRunning &&
             playbackStatus !== 'review_glitch' &&
-            completedCount === 0 &&
-            countHixWords(para.text) >= MIN_HIX_CHUNK_WORDS;
+            completedCount === 0;
 
-          const paraChunks = chunks.filter((c) => c.paragraphIndex === para.index);
-          if (paraChunks.length === 0) {
+          const paraSlices = (slicesByPara.get(para.index) || []).sort(
+            (a, b) => a.startOffset - b.startOffset
+          );
+          if (paraSlices.length === 0) {
             return (
               <div key={para.index} className="flex items-start gap-2.5 group">
                 {canTogglePara && (
                   <input
                     type="checkbox"
-                    checked={!isExcluded}
+                    checked={!excludedParaSet.has(para.index)}
                     onChange={() => onToggleParagraphInclusion(para.index)}
                     title="Chọn / bỏ chọn đoạn này để Humanize"
                     aria-label="Chọn đoạn văn để Humanize"
@@ -135,11 +187,13 @@ export function WordPaperCanvas({
                   }`}
                 >
                   {para.text}
-                  {para.skipReason && !cleanPresentationMode && (
+                  {(para.skipReason || isIsolatedShort) && !cleanPresentationMode && (
                     <span className="ml-2 inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 align-middle">
                       {para.skipReason === 'table'
                         ? 'Bảng biểu · Giữ nguyên'
-                        : 'Công thức · Giữ nguyên'}
+                        : para.skipReason === 'formula'
+                        ? 'Công thức · Giữ nguyên'
+                        : `Ngắn (<${MIN_HIX_CHUNK_WORDS}w) · Cô lập · Bỏ qua`}
                     </span>
                   )}
                 </p>
@@ -150,15 +204,18 @@ export function WordPaperCanvas({
           const nodes: ReactElement[] = [];
           let cursor = 0;
 
-          paraChunks.forEach((chk) => {
-            if (chk.startOffset > cursor) {
+          paraSlices.forEach((slice) => {
+            const chk = slice.chunk;
+            if (slice.startOffset > cursor) {
               nodes.push(
-                <span key={`pre_${chk.id}`}>
-                  {para.text.slice(cursor, chk.startOffset)}
+                <span key={`pre_${chk.id}_${slice.segmentIdx}`}>
+                  {para.text.slice(cursor, slice.startOffset)}
                 </span>
               );
             }
 
+            const isFirstSeg = slice.segmentIdx === 0;
+            const isLastSeg = slice.segmentIdx === slice.totalSegments - 1;
             const isCurrentActive =
               activeChunk?.id === chk.id &&
               (playbackStatus === 'highlighting' ||
@@ -168,6 +225,10 @@ export function WordPaperCanvas({
                 playbackStatus === 'paused');
 
             const doneResult = chunkResults[chk.id];
+            const splitParts = doneResult?.accepted
+              ? splitChunkOutputForSegments(chk, doneResult.outputText)
+              : null;
+            const segmentOutputText = splitParts ? (splitParts[slice.segmentIdx] ?? '') : '';
 
             if (isCurrentActive && playbackStatus === 'pasting' && doneResult?.accepted) {
               const isTypingAnimated = typingSpeed !== 'instant';
@@ -176,8 +237,8 @@ export function WordPaperCanvas({
 
               nodes.push(
                 <span
-                  key={chk.id}
-                  ref={activeSpanRef}
+                  key={`${chk.id}_${slice.segmentIdx}`}
+                  ref={isLastSeg ? activeSpanRef : undefined}
                   onClick={() => {
                     if (isTypingAnimated) {
                       setSkipTypingChunk((prev) => ({
@@ -201,20 +262,22 @@ export function WordPaperCanvas({
                         }`
                   }
                 >
-                  {!cleanPresentationMode && (
+                  {!cleanPresentationMode && isFirstSeg && (
                     <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#16A34A] text-white rounded align-middle select-none">
                       {isTypingAnimated ? 'Đang gõ lại...' : 'Đang dán đè'}
                     </span>
                   )}
                   <HumanTypewriterText
-                    text={doneResult.outputText}
-                    eraseFromText={isTypingAnimated ? chk.text : undefined}
+                    text={segmentOutputText}
+                    eraseFromText={isTypingAnimated ? slice.origText : undefined}
                     active={isTypingAnimated}
                     speed={typingSpeed}
                     caretTone={cleanPresentationMode ? 'ink' : 'emerald'}
-                    autoScroll
+                    autoScroll={isFirstSeg}
                     skipNonce={chunkSkipNonce}
-                    onComplete={() => onTypingChunkComplete?.(chk.id)}
+                    onComplete={
+                      isLastSeg ? () => onTypingChunkComplete?.(chk.id) : undefined
+                    }
                   />
                 </span>
               );
@@ -239,8 +302,8 @@ export function WordPaperCanvas({
 
               nodes.push(
                 <span
-                  key={chk.id}
-                  ref={activeSpanRef}
+                  key={`${chk.id}_${slice.segmentIdx}`}
+                  ref={isFirstSeg ? activeSpanRef : undefined}
                   className={`relative inline text-slate-900 px-1 py-0.5 rounded ${
                     cleanPresentationMode
                       ? 'bg-[#D6E6FF]/85'
@@ -249,13 +312,13 @@ export function WordPaperCanvas({
                     isProcessingHix ? 'human-processing-pulse' : ''
                   }`}
                 >
-                  {!cleanPresentationMode && (
+                  {!cleanPresentationMode && isFirstSeg && (
                     <span className="inline-flex items-center gap-1 mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-[#12489B] text-white rounded align-middle select-none">
                       {actionBadge}
                     </span>
                   )}
-                  {doneResult?.accepted ? doneResult.outputText : chk.text}
-                  {(isHighlighting || isProcessingHix) && (
+                  {doneResult?.accepted ? segmentOutputText : slice.origText}
+                  {(isHighlighting || isProcessingHix) && isLastSeg && (
                     <span
                       aria-hidden="true"
                       className="human-caret human-caret-sapphire human-caret-idle"
@@ -266,7 +329,7 @@ export function WordPaperCanvas({
             } else if (doneResult?.accepted) {
               nodes.push(
                 <span
-                  key={chk.id}
+                  key={`${chk.id}_${slice.segmentIdx}`}
                   role="button"
                   tabIndex={0}
                   onClick={() => onInspectChunk(chk.id)}
@@ -282,18 +345,18 @@ export function WordPaperCanvas({
                       : 'hover:bg-zinc-100'
                   }`}
                 >
-                  {doneResult.outputText}
+                  {segmentOutputText}
                 </span>
               );
             } else {
               nodes.push(
-                <span key={chk.id} className="text-slate-800">
-                  {chk.text}
+                <span key={`${chk.id}_${slice.segmentIdx}`} className="text-slate-800">
+                  {slice.origText}
                 </span>
               );
             }
 
-            cursor = chk.endOffset;
+            cursor = slice.endOffset;
           });
 
           if (cursor < para.text.length) {

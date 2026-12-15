@@ -5,6 +5,7 @@ import {
   HumanizeChunk,
   ParsedWordDocument,
   buildSentenceBoundaryChunks,
+  splitChunkOutputForSegments,
   MIN_HIX_CHUNK_WORDS,
 } from '../../../lib/wordHumanizer';
 
@@ -125,34 +126,63 @@ export function rebuildParagraphTextsForSession(
   chunkResults: Record<string, ChunkResult>
 ): Record<number, string> {
   const map: Record<number, string> = {};
-  const chunksByPara = new Map<number, HumanizeChunk[]>();
+  interface ParaSliceRef {
+    chunk: HumanizeChunk;
+    segmentIdx: number;
+    startOffset: number;
+    endOffset: number;
+  }
+  const slicesByPara = new Map<number, ParaSliceRef[]>();
+
+  const pushSlice = (paraIdx: number, ref: ParaSliceRef) => {
+    const list = slicesByPara.get(paraIdx) || [];
+    list.push(ref);
+    slicesByPara.set(paraIdx, list);
+  };
 
   chunks.forEach((c) => {
-    const list = chunksByPara.get(c.paragraphIndex) || [];
-    list.push(c);
-    chunksByPara.set(c.paragraphIndex, list);
+    if (c.segments && c.segments.length > 0) {
+      c.segments.forEach((seg, segIdx) => {
+        pushSlice(seg.paragraphIndex, {
+          chunk: c,
+          segmentIdx: segIdx,
+          startOffset: seg.startOffset,
+          endOffset: seg.endOffset,
+        });
+      });
+    } else {
+      pushSlice(c.paragraphIndex, {
+        chunk: c,
+        segmentIdx: 0,
+        startOffset: c.startOffset,
+        endOffset: c.endOffset,
+      });
+    }
   });
 
   for (const para of wordDoc.paragraphs) {
-    const paraChunks = chunksByPara.get(para.index);
-    if (!paraChunks || paraChunks.length === 0) continue;
+    const paraSlices = slicesByPara.get(para.index);
+    if (!paraSlices || paraSlices.length === 0) continue;
+
+    paraSlices.sort((a, b) => a.startOffset - b.startOffset);
 
     let rebuilt = '';
     let cursor = 0;
     let anyReplaced = false;
 
-    for (const chk of paraChunks) {
-      if (chk.startOffset > cursor) {
-        rebuilt += para.text.slice(cursor, chk.startOffset);
+    for (const slice of paraSlices) {
+      if (slice.startOffset > cursor) {
+        rebuilt += para.text.slice(cursor, slice.startOffset);
       }
-      const res = chunkResults[chk.id];
+      const res = chunkResults[slice.chunk.id];
       if (res?.accepted) {
-        rebuilt += res.outputText;
+        const parts = splitChunkOutputForSegments(slice.chunk, res.outputText);
+        rebuilt += parts[slice.segmentIdx] ?? '';
         anyReplaced = true;
       } else {
-        rebuilt += para.text.slice(chk.startOffset, chk.endOffset);
+        rebuilt += para.text.slice(slice.startOffset, slice.endOffset);
       }
-      cursor = chk.endOffset;
+      cursor = slice.endOffset;
     }
 
     if (cursor < para.text.length) {

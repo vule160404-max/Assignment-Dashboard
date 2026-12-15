@@ -16,6 +16,15 @@ export interface ParsedWordDocument {
   skippedShortCount?: number;
 }
 
+export interface ChunkParagraphSegment {
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+  origText: string;
+  wordCount: number;
+  sentenceCount: number;
+}
+
 export interface HumanizeChunk {
   id: string;
   paragraphIndex: number;
@@ -25,6 +34,8 @@ export interface HumanizeChunk {
   /** Exact character slice inside paragraph.text before modification */
   startOffset: number;
   endOffset: number;
+  /** Populated when sentences across 2+ adjacent body paragraphs are grouped into one HIX request */
+  segments?: ChunkParagraphSegment[];
 }
 
 export interface GlitchCheckResult {
@@ -309,15 +320,17 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
   });
 
   const refIdx = detectReferenceSectionStartIndex(paragraphs);
-  const skippedShortCount = paragraphs.filter(
-    (p) =>
-      !p.isEmpty &&
-      !p.isHeading &&
-      !p.skipReason &&
-      !p.isTocOrCaption &&
-      !(refIdx >= 0 && p.index >= refIdx) &&
-      countHixWords(p.text) < MIN_HUMANIZE_WORDS
-  ).length;
+  const excludedForRef = new Set<number>();
+  if (refIdx >= 0) {
+    paragraphs.forEach((p) => {
+      if (p.index >= refIdx) excludedForRef.add(p.index);
+    });
+  }
+  const skippedShortCount = analyzeParagraphChunkPlan(
+    paragraphs,
+    MIN_HUMANIZE_WORDS,
+    excludedForRef
+  ).isolatedShortParaIndices.size;
 
   return {
     fileName: file.name,
@@ -401,15 +414,17 @@ export async function createWordDocumentFromText(
   });
 
   const refIdx = detectReferenceSectionStartIndex(paragraphs);
-  const skippedShortCount = paragraphs.filter(
-    (p) =>
-      !p.isEmpty &&
-      !p.isHeading &&
-      !p.skipReason &&
-      !p.isTocOrCaption &&
-      !(refIdx >= 0 && p.index >= refIdx) &&
-      countHixWords(p.text) < MIN_HUMANIZE_WORDS
-  ).length;
+  const excludedForRef = new Set<number>();
+  if (refIdx >= 0) {
+    paragraphs.forEach((p) => {
+      if (p.index >= refIdx) excludedForRef.add(p.index);
+    });
+  }
+  const skippedShortCount = analyzeParagraphChunkPlan(
+    paragraphs,
+    MIN_HUMANIZE_WORDS,
+    excludedForRef
+  ).isolatedShortParaIndices.size;
 
   const safeTitle = title.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'assignment';
   return {
@@ -756,10 +771,10 @@ export function extractCompleteSentences(paragraphText: string): string[] {
     .map((s) => s.text);
 }
 
-// HIX Bypass strictly rejects inputs under 50 words (and its tokenizer may ignore
-// standalone symbols like "&" or numeric citation years). Using 55 real alphabetic words
-// guarantees every chunk clears HIX Bypass's 50-word floor cleanly with zero rejections.
-export const MIN_HIX_CHUNK_WORDS = 55;
+// HIX Bypass enforces a 50-word minimum per submission. Keep the floor at 50 real words
+// so 50–54 word academic paragraphs pass directly, while <50w paragraphs are automatically
+// merged with an adjacent body paragraph unless isolated between headings/boundaries.
+export const MIN_HIX_CHUNK_WORDS = 50;
 export const MIN_HUMANIZE_WORDS = MIN_HIX_CHUNK_WORDS;
 
 const REFERENCE_SECTION_HEADING_RE =
@@ -906,11 +921,128 @@ function findBalancedSentencePartition(
   return bestRanges;
 }
 
+interface EligibleBodyPara {
+  para: WordParagraph;
+  sentences: SentenceSpan[];
+  sentenceHixWords: number[];
+  totalHixWords: number;
+}
+
+interface UnitSentenceItem {
+  paragraphIndex: number;
+  span: SentenceSpan;
+  hixWords: number;
+}
+
+export interface ParagraphChunkPlan {
+  /** Contiguous units of eligible body paragraphs that meet `minWordsPerChunk` */
+  units: EligibleBodyPara[][];
+  /** Short (<minWords) body paragraphs isolated between headings / non-prose boundaries */
+  isolatedShortParaIndices: Set<number>;
+}
+
 /**
- * Group complete terminal-period sentences into balanced chunks between `minWordsPerChunk` (55)
+ * Groups consecutive eligible body paragraphs into contiguous prose runs (ignoring blank
+ * spacer lines, breaking at headings, tables, formulas, TOC/captions, or excluded sections).
+ * Any `< minWords` short paragraph merges forward with the following body paragraph first,
+ * or backward into the preceding body paragraph if followed by a heading/boundary. Only a
+ * `< minWords` paragraph isolated between two boundaries is skipped.
+ */
+export function analyzeParagraphChunkPlan(
+  paragraphs: WordParagraph[],
+  minWordsPerChunk: number = MIN_HIX_CHUNK_WORDS,
+  excludedParagraphIndices?: Set<number>
+): ParagraphChunkPlan {
+  const runs: EligibleBodyPara[][] = [];
+  let currentRun: EligibleBodyPara[] = [];
+
+  const flushRun = () => {
+    if (currentRun.length > 0) {
+      runs.push(currentRun);
+      currentRun = [];
+    }
+  };
+
+  for (const para of paragraphs) {
+    if (para.isEmpty) continue;
+
+    if (
+      para.isHeading ||
+      para.skipReason ||
+      para.isTocOrCaption ||
+      excludedParagraphIndices?.has(para.index)
+    ) {
+      flushRun();
+      continue;
+    }
+
+    const sentences = splitParagraphIntoTerminalPeriodSentences(para.text).filter(
+      (s) => s.endsWithPeriod && countWords(s.text) >= 3
+    );
+    if (sentences.length === 0) {
+      flushRun();
+      continue;
+    }
+
+    const sentenceHixWords = sentences.map((s) => countHixWords(s.text));
+    const totalHixWords = sentenceHixWords.reduce((sum, w) => sum + w, 0);
+    if (totalHixWords <= 0) {
+      flushRun();
+      continue;
+    }
+
+    currentRun.push({
+      para,
+      sentences,
+      sentenceHixWords,
+      totalHixWords,
+    });
+  }
+  flushRun();
+
+  const units: EligibleBodyPara[][] = [];
+  const isolatedShortParaIndices = new Set<number>();
+
+  for (const run of runs) {
+    const runUnits: EligibleBodyPara[][] = [];
+    let i = 0;
+
+    while (i < run.length) {
+      const grp: EligibleBodyPara[] = [run[i]];
+      let grpHix = run[i].totalHixWords;
+
+      // Prefer merging a short paragraph forward with the following body paragraph(s)
+      while (grpHix < minWordsPerChunk && i + 1 < run.length) {
+        i += 1;
+        grp.push(run[i]);
+        grpHix += run[i].totalHixWords;
+      }
+
+      if (grpHix >= minWordsPerChunk) {
+        runUnits.push(grp);
+      } else if (runUnits.length > 0) {
+        // Followed by a heading/boundary, so attach trailing short paragraph(s) to the preceding unit
+        runUnits[runUnits.length - 1].push(...grp);
+      } else {
+        // Isolated between two boundaries and total run < minWords
+        grp.forEach((item) => isolatedShortParaIndices.add(item.para.index));
+      }
+
+      i += 1;
+    }
+
+    units.push(...runUnits);
+  }
+
+  return { units, isolatedShortParaIndices };
+}
+
+/**
+ * Group complete terminal-period sentences into balanced chunks between `minWordsPerChunk` (50)
  * and `maxWordsPerChunk`. NEVER splits a sentence mid-way, NEVER includes sentences without
- * a terminal period `.`, and partitions evenly so HIX Bypass's 50-word minimum is always cleared
- * with zero tiny trailing fragments.
+ * a terminal period `.`, merges adjacent short (<50w) body paragraphs with their neighbor
+ * unless isolated between headings, and partitions evenly so HIX Bypass's 50-word floor
+ * is always cleared with zero tiny trailing fragments.
  */
 export function buildSentenceBoundaryChunks(
   paragraphs: WordParagraph[],
@@ -926,44 +1058,54 @@ export function buildSentenceBoundaryChunks(
   const chunks: HumanizeChunk[] = [];
   let globalOrder = 0;
 
-  for (const para of paragraphs) {
-    if (para.isEmpty || para.isHeading || para.skipReason || para.isTocOrCaption) continue;
-    if (excludedParagraphIndices && excludedParagraphIndices.has(para.index)) continue;
+  const { units } = analyzeParagraphChunkPlan(
+    paragraphs,
+    minWordsPerChunk,
+    excludedParagraphIndices
+  );
 
-    const sentences = splitParagraphIntoTerminalPeriodSentences(para.text).filter(
-      (s) => s.endsWithPeriod && countWords(s.text) >= 3
-    );
-    if (sentences.length === 0) continue;
+  for (const unit of units) {
+    const unitSentences: UnitSentenceItem[] = [];
+    for (const item of unit) {
+      item.sentences.forEach((span, sIdx) => {
+        unitSentences.push({
+          paragraphIndex: item.para.index,
+          span,
+          hixWords: item.sentenceHixWords[sIdx],
+        });
+      });
+    }
+    if (unitSentences.length === 0) continue;
 
-    const sentenceHixWords = sentences.map((s) => countHixWords(s.text));
-    const totalParaHixWords = sentenceHixWords.reduce((sum, w) => sum + w, 0);
-    if (totalParaHixWords < minWordsPerChunk) continue;
+    const unitSentenceHixWords = unitSentences.map((s) => s.hixWords);
+    const totalUnitHixWords = unitSentenceHixWords.reduce((sum, w) => sum + w, 0);
+    if (totalUnitHixWords < minWordsPerChunk) continue;
 
-    const groupWordCount = (grp: SentenceSpan[]): number =>
-      grp.reduce((sum, s) => sum + countHixWords(s.text), 0);
+    const groupWordCount = (grp: UnitSentenceItem[]): number =>
+      grp.reduce((sum, s) => sum + s.hixWords, 0);
 
-    let rawGroups: SentenceSpan[][] = [];
+    let rawGroups: UnitSentenceItem[][] = [];
 
-    if (totalParaHixWords <= effectiveMax) {
-      rawGroups = [sentences];
+    if (totalUnitHixWords <= effectiveMax) {
+      rawGroups = [unitSentences];
     } else {
       // 1. Optimal balanced DP split within [minWordsPerChunk, effectiveMax]
       const balanced =
-        findBalancedSentencePartition(sentenceHixWords, minWordsPerChunk, effectiveMax) ||
-        (totalParaHixWords <= mergeCap
-          ? ([[0, sentences.length]] as Array<[number, number]>)
-          : findBalancedSentencePartition(sentenceHixWords, minWordsPerChunk, mergeCap));
+        findBalancedSentencePartition(unitSentenceHixWords, minWordsPerChunk, effectiveMax) ||
+        (totalUnitHixWords <= mergeCap
+          ? ([[0, unitSentences.length]] as Array<[number, number]>)
+          : findBalancedSentencePartition(unitSentenceHixWords, minWordsPerChunk, mergeCap));
 
       if (balanced) {
-        rawGroups = balanced.map(([start, end]) => sentences.slice(start, end));
+        rawGroups = balanced.map(([start, end]) => unitSentences.slice(start, end));
       } else {
-        // 2. Fallback balanced-target greedy + bidirectional rebalancer for very long (>80-sentence) or unpartitionable paragraphs
-        const estimatedChunks = Math.max(1, Math.ceil(totalParaHixWords / effectiveMax));
+        // 2. Fallback balanced-target greedy + bidirectional rebalancer
+        const estimatedChunks = Math.max(1, Math.ceil(totalUnitHixWords / effectiveMax));
         const softTarget = Math.min(
           effectiveMax,
-          Math.max(minWordsPerChunk, Math.ceil(totalParaHixWords / estimatedChunks))
+          Math.max(minWordsPerChunk, Math.ceil(totalUnitHixWords / estimatedChunks))
         );
-        let currentGroup: SentenceSpan[] = [];
+        let currentGroup: UnitSentenceItem[] = [];
         let currentWords = 0;
 
         const flushCurrent = () => {
@@ -973,9 +1115,9 @@ export function buildSentenceBoundaryChunks(
           currentWords = 0;
         };
 
-        for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
-          const sent = sentences[sIdx];
-          const w = sentenceHixWords[sIdx];
+        for (let sIdx = 0; sIdx < unitSentences.length; sIdx += 1) {
+          const sent = unitSentences[sIdx];
+          const w = sent.hixWords;
           if (
             currentGroup.length > 0 &&
             (currentWords + w > effectiveMax ||
@@ -991,7 +1133,7 @@ export function buildSentenceBoundaryChunks(
         }
         flushCurrent();
 
-        // Rebalance any under-minimum groups (non-final and trailing) so complete sentences are never silently dropped
+        // Rebalance any under-minimum groups (preferring mergeCap first, then unconditional merge within unit)
         let idx = 0;
         while (idx < rawGroups.length && rawGroups.length >= 2) {
           const grp = rawGroups[idx];
@@ -1006,7 +1148,7 @@ export function buildSentenceBoundaryChunks(
             const nextGrp = rawGroups[idx + 1];
             if (nextGrp.length >= 2) {
               const cand = nextGrp[0];
-              const candW = countHixWords(cand.text);
+              const candW = cand.hixWords;
               if (
                 groupWordCount(nextGrp) - candW >= minWordsPerChunk &&
                 groupWordCount(grp) + candW <= effectiveMax
@@ -1038,6 +1180,17 @@ export function buildSentenceBoundaryChunks(
               rawGroups.splice(idx + 1, 1);
               continue;
             }
+
+            // Force merge into smaller neighbor so no sentence inside an eligible unit is ever dropped
+            if (prevGrp && groupWordCount(prevGrp) <= groupWordCount(nextGrp)) {
+              prevGrp.push(...grp);
+              rawGroups.splice(idx, 1);
+              idx = Math.max(0, idx - 1);
+            } else {
+              grp.push(...nextGrp);
+              rawGroups.splice(idx + 1, 1);
+            }
+            continue;
           } else {
             const prevGrp = rawGroups[idx - 1];
             while (
@@ -1045,7 +1198,7 @@ export function buildSentenceBoundaryChunks(
               prevGrp.length >= 2
             ) {
               const candidate = prevGrp[prevGrp.length - 1];
-              const candidateWords = countHixWords(candidate.text);
+              const candidateWords = candidate.hixWords;
               const nextPrevWords = groupWordCount(prevGrp) - candidateWords;
               const nextLastWords = groupWordCount(grp) + candidateWords;
               if (nextPrevWords >= minWordsPerChunk && nextLastWords <= effectiveMax) {
@@ -1056,10 +1209,7 @@ export function buildSentenceBoundaryChunks(
               }
             }
 
-            if (
-              groupWordCount(grp) < minWordsPerChunk &&
-              groupWordCount(prevGrp) + groupWordCount(grp) <= mergeCap
-            ) {
+            if (groupWordCount(grp) < minWordsPerChunk) {
               prevGrp.push(...grp);
               rawGroups.pop();
               idx = Math.max(0, rawGroups.length - 1);
@@ -1072,33 +1222,187 @@ export function buildSentenceBoundaryChunks(
       }
     }
 
+    const paraByIdx = new Map<number, WordParagraph>();
+    unit.forEach((item) => paraByIdx.set(item.para.index, item.para));
+
     for (const grp of rawGroups) {
       if (grp.length === 0) continue;
-      const first = grp[0];
-      const last = grp[grp.length - 1];
-      const joined = para.text.slice(first.startOffset, last.endOffset).trim();
+
+      const segments: ChunkParagraphSegment[] = [];
+      let segStart = 0;
+      while (segStart < grp.length) {
+        const targetParaIdx = grp[segStart].paragraphIndex;
+        let segEnd = segStart;
+        while (segEnd + 1 < grp.length && grp[segEnd + 1].paragraphIndex === targetParaIdx) {
+          segEnd += 1;
+        }
+        const paraObj = paraByIdx.get(targetParaIdx)!;
+        const firstSpan = grp[segStart].span;
+        const lastSpan = grp[segEnd].span;
+        const origText = paraObj.text.slice(firstSpan.startOffset, lastSpan.endOffset).trim();
+        segments.push({
+          paragraphIndex: targetParaIdx,
+          startOffset: firstSpan.startOffset,
+          endOffset: lastSpan.endOffset,
+          origText,
+          wordCount: countWords(origText),
+          sentenceCount: segEnd - segStart + 1,
+        });
+        segStart = segEnd + 1;
+      }
+
+      const joined = segments.map((seg) => seg.origText).join('\n\n');
       const hixWc = countHixWords(joined);
       const displayWc = countWords(joined);
 
-      // Strictly enforce HIX Bypass minimum real-word floor
-      if (hixWc < minWordsPerChunk) {
+      if (hixWc < minWordsPerChunk || segments.length === 0) {
         continue;
       }
 
+      const leadSeg = segments[0];
       globalOrder += 1;
       chunks.push({
-        id: `chk_${para.index}_${globalOrder}`,
-        paragraphIndex: para.index,
+        id: `chk_${leadSeg.paragraphIndex}_${globalOrder}`,
+        paragraphIndex: leadSeg.paragraphIndex,
         chunkOrder: globalOrder,
         text: joined,
         wordCount: displayWc,
-        startOffset: first.startOffset,
-        endOffset: last.endOffset,
+        startOffset: leadSeg.startOffset,
+        endOffset: leadSeg.endOffset,
+        ...(segments.length > 1 ? { segments } : {}),
       });
     }
   }
 
   return chunks;
+}
+
+/**
+ * Splits a HIX Bypass response back into per-paragraph output segments when a chunk merged
+ * 2+ adjacent body paragraphs. Uses exact newline blocks when preserved, otherwise partitions
+ * at complete sentence boundaries matching the original paragraph word & sentence proportions.
+ */
+export function splitChunkOutputForSegments(
+  chunk: HumanizeChunk,
+  outputText: string
+): string[] {
+  const segments = chunk.segments;
+  if (!segments || segments.length <= 1) {
+    return [outputText];
+  }
+
+  const trimmed = (outputText || '').trim();
+  const k = segments.length;
+  if (!trimmed) {
+    return segments.map(() => '');
+  }
+
+  // 1. Exact paragraph block match when newline breaks are preserved
+  const paraBlocks = trimmed
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (paraBlocks.length === k) {
+    return paraBlocks;
+  }
+
+  // 2. Partition complete sentences proportionally (never mid-sentence)
+  const outSents = splitParagraphIntoTerminalPeriodSentences(trimmed)
+    .map((s) => s.text.trim())
+    .filter(Boolean);
+
+  const totalOrigWords = Math.max(
+    1,
+    segments.reduce((s, seg) => s + seg.wordCount, 0)
+  );
+  const totalOrigSents = Math.max(
+    1,
+    segments.reduce((s, seg) => s + seg.sentenceCount, 0)
+  );
+
+  // If HIX returned fewer sentences than paragraphs, fall back to semicolon/comma clause split or proportional word split
+  if (outSents.length < k) {
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    const out: string[] = [];
+    let wCursor = 0;
+    for (let idx = 0; idx < k; idx += 1) {
+      if (idx === k - 1) {
+        out.push(words.slice(wCursor).join(' '));
+      } else {
+        const targetCount = Math.max(
+          1,
+          Math.round((segments[idx].wordCount / totalOrigWords) * words.length)
+        );
+        const endW = Math.min(words.length - (k - 1 - idx), wCursor + targetCount);
+        out.push(words.slice(wCursor, endW).join(' '));
+        wCursor = endW;
+      }
+    }
+    return out;
+  }
+
+  const m = outSents.length;
+  const sentWords = outSents.map((s) => countWords(s));
+  const totalOutWords = Math.max(
+    1,
+    sentWords.reduce((s, w) => s + w, 0)
+  );
+
+  const outWordPref = new Array<number>(m + 1).fill(0);
+  for (let i = 0; i < m; i += 1) {
+    outWordPref[i + 1] = outWordPref[i] + sentWords[i];
+  }
+
+  const origWordCumRatio: number[] = [];
+  const origSentCumRatio: number[] = [];
+  let accW = 0;
+  let accS = 0;
+  for (let idx = 0; idx < k; idx += 1) {
+    accW += segments[idx].wordCount;
+    accS += segments[idx].sentenceCount;
+    origWordCumRatio.push(accW / totalOrigWords);
+    origSentCumRatio.push(accS / totalOrigSents);
+  }
+
+  // Recursive search over cut positions (k is almost always 2 or 3, m is <= ~15)
+  const cuts = new Array<number>(k + 1).fill(0);
+  cuts[k] = m;
+  let bestCuts: number[] | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
+
+  const searchCuts = (segIdx: number, prevCut: number, accCost: number) => {
+    if (accCost >= bestCost) return;
+    if (segIdx === k - 1) {
+      // Last boundary is fixed at m
+      if (!bestCuts || accCost < bestCost) {
+        bestCost = accCost;
+        bestCuts = [...cuts];
+      }
+      return;
+    }
+
+    const minNext = prevCut + 1;
+    const maxNext = m - (k - 1 - segIdx);
+    const targetWR = origWordCumRatio[segIdx];
+    const targetSR = origSentCumRatio[segIdx];
+
+    for (let nextCut = minNext; nextCut <= maxNext; nextCut += 1) {
+      const actualWR = outWordPref[nextCut] / totalOutWords;
+      const actualSR = nextCut / m;
+      const stepCost =
+        Math.abs(actualWR - targetWR) + 0.18 * Math.abs(actualSR - targetSR);
+      cuts[segIdx + 1] = nextCut;
+      searchCuts(segIdx + 1, nextCut, accCost + stepCost);
+    }
+  };
+
+  searchCuts(0, 0, 0);
+  const chosen = bestCuts || cuts;
+  const parts: string[] = [];
+  for (let segIdx = 0; segIdx < k; segIdx += 1) {
+    parts.push(outSents.slice(chosen[segIdx], chosen[segIdx + 1]).join(' ').trim());
+  }
+  return parts;
 }
 
 // Common valid English words and tech/model identifiers containing digits to whitelist

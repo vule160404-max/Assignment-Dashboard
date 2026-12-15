@@ -14,7 +14,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { MIN_HUMANIZE_WORDS, countWords } from '../../lib/wordHumanizer';
+import {
+  MIN_HUMANIZE_WORDS,
+  analyzeParagraphChunkPlan,
+  countWords,
+} from '../../lib/wordHumanizer';
 import { OrderRecord } from '../../types/domain';
 import { ChunkDiffDrawer } from './humanizer/ChunkDiffDrawer';
 import { DocumentWorkspaceTabs } from './humanizer/DocumentWorkspaceTabs';
@@ -113,6 +117,15 @@ export function WordHumanizerView({
     () => chunks.reduce((sum, c) => sum + c.wordCount, 0),
     [chunks]
   );
+
+  const isolatedShortCount = useMemo(() => {
+    if (!activeSession) return 0;
+    return analyzeParagraphChunkPlan(
+      activeSession.wordDoc.paragraphs,
+      MIN_HUMANIZE_WORDS,
+      new Set(activeSession.excludedParaIndices)
+    ).isolatedShortParaIndices.size;
+  }, [activeSession]);
 
   const isRunning = activeSession
     ? isSessionRunning(activeSession.playbackStatus)
@@ -403,14 +416,14 @@ export function WordHumanizerView({
                   <span>
                     {chunks.length} lượt câu ({chunkedWordsTotal} từ)
                   </span>
-                  {(activeSession.wordDoc.skippedShortCount || 0) > 0 && (
+                  {isolatedShortCount > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span
-                        title={`Các đoạn thân bài dưới ${MIN_HUMANIZE_WORDS} từ được tự động bỏ qua`}
+                        title={`Các đoạn thân bài dưới ${MIN_HUMANIZE_WORDS} từ bị cô lập giữa các tiêu đề/bảng biểu (không có đoạn văn liền kề để gộp) nên được tự động bỏ qua`}
                         className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-sans text-[10.5px] font-semibold"
                       >
-                        Bỏ qua {activeSession.wordDoc.skippedShortCount} đoạn ngắn (&lt;{' '}
+                        Bỏ qua {isolatedShortCount} đoạn ngắn cô lập (&lt;{' '}
                         {MIN_HUMANIZE_WORDS}w)
                       </span>
                     </>

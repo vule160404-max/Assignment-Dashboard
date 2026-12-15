@@ -370,7 +370,7 @@
     return false;
   }
 
-  function cleanExtractedNodeText(node) {
+  function cleanExtractedNodeText(node, preserveNewlines = false) {
     if (!node) return '';
     const clone = node.cloneNode(true);
     clone
@@ -379,6 +379,7 @@
       )
       .forEach((n) => n.remove());
 
+    const joinSep = preserveNewlines ? '\n\n' : ' ';
     const pElements = Array.from(clone.querySelectorAll('p'));
     if (pElements.length > 0) {
       const pLines = pElements
@@ -390,7 +391,7 @@
           if (PLACEHOLDER_OR_LOADING_SNIPPETS.some((s) => ascii.includes(s))) return false;
           return true;
         });
-      const joinedP = pLines.join(' ').trim();
+      const joinedP = pLines.join(joinSep).trim();
       if (joinedP.length >= 12) {
         return joinedP;
       }
@@ -410,7 +411,7 @@
         return true;
       });
 
-    return cleanLines.join(' ').trim();
+    return cleanLines.join(joinSep).trim();
   }
 
   function findTwinOutputPanels(inputEl) {
@@ -446,7 +447,9 @@
   function readOutputText(inputEl) {
     if (!inputEl || !inputEl.isConnected) return '';
     const inputRect = inputEl.getBoundingClientRect();
-    const inputNorm = normText(readInputElementValue(inputEl));
+    const rawInputVal = readInputElementValue(inputEl);
+    const inputNorm = normText(rawInputVal);
+    const preserveNewlines = /\r?\n/.test(rawInputVal || '');
 
     // Strategy 1: Second visible textarea or readonly textbox/contenteditable (allowOpacity=true for background tabs)
     const textareas = Array.from(document.querySelectorAll('textarea')).filter((ta) =>
@@ -467,7 +470,7 @@
       return isVisible(el, 60, 40, true);
     });
     for (const ed of otherEditors) {
-      const txt = cleanExtractedNodeText(ed);
+      const txt = cleanExtractedNodeText(ed, preserveNewlines);
       if (txt && normText(txt) !== inputNorm && !isBoilerplateOrLoadingText(txt)) {
         return txt;
       }
@@ -483,13 +486,13 @@
       ).filter((n) => isVisible(n, 120, 40, true));
 
       for (const inner of innerCandidates) {
-        const txt = cleanExtractedNodeText(inner);
+        const txt = cleanExtractedNodeText(inner, preserveNewlines);
         if (txt && normText(txt) !== inputNorm && !isBoilerplateOrLoadingText(txt)) {
           return txt;
         }
       }
 
-      const panelText = cleanExtractedNodeText(panel);
+      const panelText = cleanExtractedNodeText(panel, preserveNewlines);
       if (panelText && normText(panelText) !== inputNorm && !isBoilerplateOrLoadingText(panelText)) {
         return panelText;
       }
@@ -523,7 +526,7 @@
         if (ancestor.contains(inputEl)) break;
         const rect = ancestor.getBoundingClientRect();
         if (rect.width >= 160 && rect.height >= 70) {
-          const txt = cleanExtractedNodeText(ancestor);
+          const txt = cleanExtractedNodeText(ancestor, preserveNewlines);
           if (
             txt &&
             txt.length >= 12 &&
@@ -558,7 +561,7 @@
           rect.left >= inputRect.left + 60 || rect.top >= inputRect.bottom - 20;
         if (!isRightOrBelow) continue;
 
-        const txt = cleanExtractedNodeText(node);
+        const txt = cleanExtractedNodeText(node, preserveNewlines);
         if (
           txt &&
           normText(txt) !== inputNorm &&
