@@ -5,7 +5,7 @@ import { XmlElement, XmlNode, el, txt, escXml, parseXml, serializeXml, findChild
 import { ParsedReference, parseReferenceLines, formatAndSortReferences, exportReferencesToRis, exportReferencesToBibtex, buildWordSourcesCustomXml, buildZoteroBiblWrapperNodes } from './referenceFormatter';
 
 const NS = { w: 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', m: 'http://schemas.openxmlformats.org/officeDocument/2006/math', wp: 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', a: 'http://schemas.openxmlformats.org/drawingml/2006/main', pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture' };
-const COVER_KW_RE = /\b(TRƯỜNG ĐẠI HỌC|HỌC VIỆN|BỘ GIÁO DỤC|TIỂU LUẬN|KHÓA LUẬN|BÁO CÁO|LUẬN VĂN|ASSIGNMENT|SINH VIÊN|GIẢNG VIÊN|STUDENT ID)\b/i;
+const COVER_KW_RE = /\b(TRƯỜNG ĐẠI HỌC|HỌC VIỆN|BỘ GIÁO DỤC|TIỂU LUẬN|KHÓA LUẬN|BÁO CÁO|LUẬN VĂN|ASSIGNMENT|SINH VIÊN|MÃ SINH VIÊN|MSSV|LỚP HÀNH CHÍNH|LỚP\s*:|GIẢNG VIÊN|STUDENT ID|HÀ NỘI|TP\.?\s*HCM|THÀNH PHỐ|THÁNG\s+\d+\s+NĂM|ĐỀ TÀI|MÔN HỌC|KHOA\s+\S)\b/i;
 const FRONT_H1_RE = /^(?:LỜI CẢM ƠN|LỜI CAM ĐOAN|NHẬN XÉT|TÓM TẮT|ABSTRACT|ACKNOWLEDGEMENTS?|DECLARATION|DANH MỤC.*VIẾT TẮT|LIST OF ABBREVIATIONS)\b/i;
 const BODY_H1_NAMED_RE = /^(?:LỜI MỞ ĐẦU|MỞ ĐẦU|ĐẶT VẤN ĐỀ|INTRODUCTION|KẾT LUẬN|CONCLUSION|TÀI LIỆU THAM KHẢO|DANH MỤC TÀI LIỆU THAM KHẢO|REFERENCES|BIBLIOGRAPHY|PHỤ LỤC|APPENDIX)\b/i;
 const CHAPTER_H1_RE = /^(?:CHƯƠNG|CHAPTER|PHẦN|PART)\s+(?:[IVXLCDM]+|\d+)\b/i;
@@ -15,7 +15,7 @@ const H3_RE = /^\d+\.\d+\.\d+(?:\.\d+)*\.?\s+\S/;
 const DECIMAL_STAT_RE = /^\d+\.\d+\s+(?:%|phần trăm|percent|million|billion|triệu|tỷ|nghìn|thousand|người|students|cases|kg|km|cm|mm|m|g|usd|vnd|đồng)\b/i;
 const REF_HEADING_RE = /^(?:(?:\d+|[IVXLCDM]+)\.\s+)?(?:TÀI LIỆU THAM KHẢO|DANH MỤC TÀI LIỆU THAM KHẢO|REFERENCES|BIBLIOGRAPHY)\b/i;
 const STALE_TOC_RE = /^(?:MỤC LỤC|TABLE OF CONTENTS|DANH MỤC BẢNG(?:\s+BIỂU)?|LIST OF TABLES|DANH MỤC HÌNH(?:\s+ẢNH)?|LIST OF FIGURES)\s*$/i;
-const DOTTED_TOC_RE = /\.\.{4,}\s*(?:[ivxlcdm]+|\d+)\s*$/i;
+const DOTTED_TOC_RE = /(?:\.{2,}|…+)\s*(?:[ivxlcdm]+|\d+)\s*$/i;
 const PIPE_ROW_RE = /^\|.+\|$/;
 const PIPE_SEP_RE = /^\|[\s:-]+(?:\|[\s:-]+)+\|?$/;
 const TABLE_CAP_RE = /^(?:Bảng|Table)\s+\d+(?:[.:]\d+)*\s*[:.\-–—]?\s*/i;
@@ -104,20 +104,28 @@ function buildPipeTable(rows: string[], m: Metrics): XmlElement {
 
 function cleanBodyPass1(bodyEl: XmlElement, cfg: WordFormatterConfig, m: Metrics) {
   const autoToc = cfg.includeToc || cfg.includeListOfTables || cfg.includeListOfFigures;
-  let emptyParagraphsRemoved = 0, whitespaceFixes = 0;
+  let emptyParagraphsRemoved = 0, whitespaceFixes = 0, inStaleToc = false;
   const stage1: XmlElement[] = [];
   for (const node of bodyEl.children) {
     if (!isEl(node) || node.tag === 'w:sectPr') continue;
     if (node.tag === 'w:p') {
       const pPr = findChild(node, 'w:pPr');
-      if (pPr) pPr.children = pPr.children.filter((c) => !(isEl(c) && c.tag === 'w:sectPr'));
+      const pStyle = pPr ? findChild(pPr, 'w:pStyle')?.attrs['w:val'] || '' : '';
+      if (pPr) pPr.children = pPr.children.filter((c) => !(isEl(c) && (c.tag === 'w:sectPr' || c.tag === 'w:pageBreakBefore' || c.tag === 'w:shd')));
+      for (const r of findAll(node, 'w:r')) r.children = r.children.filter((c) => !(isEl(c) && c.tag === 'w:br' && c.attrs['w:type'] === 'page'));
       const t = getParagraphPlainText(node).trim();
-      if (autoToc && (DOTTED_TOC_RE.test(t) || STALE_TOC_RE.test(t))) continue;
+      if (autoToc && STALE_TOC_RE.test(t)) { inStaleToc = true; continue; }
+      if (autoToc && (/^TOC\d$/i.test(pStyle) || DOTTED_TOC_RE.test(t))) { inStaleToc = true; continue; }
+      if (inStaleToc) {
+        if (!t) continue;
+        if (/\s+(?:[ivxlcdm]+|\d+)\s*$/i.test(t) && countWords(t) <= 28) continue;
+        inStaleToc = false;
+      }
       if (!t && !isProtectedPara(node)) { emptyParagraphsRemoved++; continue; }
     } else if (node.tag === 'w:sdt' && autoToc) {
       const blob = findAll(node, 'w:p').map((p) => getParagraphPlainText(p)).join(' ') + findAll(node, 'w:instrText').map((i) => i.children.map((c) => (c.kind === 'text' ? c.text : '')).join('')).join(' ') + findAll(node, 'w:docPartGallery').map((g) => g.attrs['w:val'] || '').join(' ');
       if (/Table of Contents|\bTOC\b|MỤC LỤC|DANH MỤC/i.test(blob)) continue;
-    }
+    } else inStaleToc = false;
     stage1.push(node);
   }
   const out: XmlElement[] = [];
@@ -141,7 +149,13 @@ function cleanBodyPass1(bodyEl: XmlElement, cfg: WordFormatterConfig, m: Metrics
       }
       if (node.tag === 'w:t' && !nextSkip && cfg.cleanWhitespaceAndOrphans) {
         for (const c of node.children) if (c.kind === 'text') {
-          let fixed = c.text.replace(/\u00A0/g, ' ').replace(/ {2,}/g, ' ').replace(/\s+([,.;:?!)])/g, '$1').replace(/\(\s+/g, '(');
+          let fixed = c.text
+            .replace(/[\u200B-\u200D\uFEFF]/g, '')
+            .replace(/\u00A0/g, ' ')
+            .replace(/ {2,}/g, ' ')
+            .replace(/\s+([,.;:?!)])/g, '$1')
+            .replace(/\(\s+/g, '(')
+            .replace(/([a-zà-ỹ]{2,})\.([A-ZÀ-Ỹ][a-zà-ỹ])/g, '$1. $2');
           if (firstT) { fixed = fixed.replace(/^[ \t]+/, ''); firstT = false; }
           if (fixed !== c.text) { c.text = fixed; whitespaceFixes++; }
           node.attrs['xml:space'] = 'preserve';
@@ -257,10 +271,14 @@ function wrapBookmark(p: XmlElement, id: number, name: string) {
 function detectCoverEnd(blocks: XmlElement[]): number {
   if (blocks[0] && isCoverTbl(blocks[0])) return 1;
   let coverEnd = 0;
-  for (let i = 0; i < Math.min(blocks.length, 16) && blocks[i].tag === 'w:p'; i++) {
+  for (let i = 0; i < Math.min(blocks.length, 24) && blocks[i].tag === 'w:p'; i++) {
     const t = getParagraphPlainText(blocks[i]).trim();
-    if (FRONT_H1_RE.test(t) || CHAPTER_H1_RE.test(t) || BODY_H1_NAMED_RE.test(t)) break;
-    if (COVER_KW_RE.test(t)) coverEnd = i + 1; else if (coverEnd > 0 && countWords(t) > 25) break;
+    if (FRONT_H1_RE.test(t) || CHAPTER_H1_RE.test(t) || BODY_H1_NAMED_RE.test(t) || STALE_TOC_RE.test(t)) break;
+    if (COVER_KW_RE.test(t)) coverEnd = i + 1;
+    else if (coverEnd > 0) {
+      if (countWords(t) > 28) break;
+      coverEnd = i + 1;
+    }
   }
   return coverEnd;
 }
@@ -290,9 +308,21 @@ function processCoverFrontMainPass3(blocks: XmlElement[], cfg: WordFormatterConf
         outline.push({ node: b, bookmark: bm, isMajorBreak: majorBreak, item: { level: lvl, text: raw, zone, estPage: 1 } });
       } else if (!isProtectedPara(b)) {
         const pPr = ensurePPr(b);
-        if (!findChild(pPr, 'w:pStyle')) setPPr(pPr, el('w:pStyle', { 'w:val': 'Normal' }));
-        if (!findChild(pPr, 'w:jc')) setPPr(pPr, el('w:jc', { 'w:val': m.align }));
-        if (!findChild(pPr, 'w:ind')) setPPr(pPr, el('w:ind', { 'w:firstLine': String(m.firstLineTwips) }));
+        const isBullet = !inRefs && /^[+\-*•◦▪▫]\s+\S/.test(raw);
+        if (isBullet) {
+          const firstT = findAll(b, 'w:t').find((tEl) => tEl.children.some((c) => c.kind === 'text' && c.text.trim().length > 0));
+          if (firstT) {
+            const tn = firstT.children.find((c) => c.kind === 'text');
+            if (tn && tn.kind === 'text') tn.text = tn.text.replace(/^\s*[+\-*•◦▪▫]\s+/, '- ');
+          }
+          setPPr(pPr, el('w:pStyle', { 'w:val': 'Normal' }));
+          setPPr(pPr, el('w:jc', { 'w:val': m.align }));
+          setPPr(pPr, el('w:ind', { 'w:left': '540', 'w:hanging': '240' }));
+        } else {
+          if (!findChild(pPr, 'w:pStyle')) setPPr(pPr, el('w:pStyle', { 'w:val': 'Normal' }));
+          if (!findChild(pPr, 'w:jc')) setPPr(pPr, el('w:jc', { 'w:val': m.align }));
+          if (!findChild(pPr, 'w:ind')) setPPr(pPr, el('w:ind', { 'w:firstLine': String(m.firstLineTwips) }));
+        }
         setPPr(pPr, el('w:spacing', { 'w:before': String(m.beforeTwips), 'w:after': String(m.afterTwips), 'w:line': String(m.lineTwips), 'w:lineRule': 'auto' }), true);
       }
       target.push(b);
@@ -304,14 +334,14 @@ function processCoverFrontMainPass3(blocks: XmlElement[], cfg: WordFormatterConf
 function processTablesAndFiguresPass4(blocks: XmlElement[], cfg: WordFormatterConfig, m: Metrics, startBmId: number) {
   const isVi = cfg.language === 'vi';
   let bmId = startBmId, tblIdx = 0, figIdx = 0, overflowFixed = 0, uncaptionedTables = 0, uncaptionedFigures = 0;
-  const tableCaptions: Array<{ text: string; bookmark: string; estPage: number }> = [], figureCaptions: Array<{ text: string; bookmark: string; estPage: number }> = [], out: XmlElement[] = [];
+  const tableCaptions: Array<{ node: XmlElement; text: string; bookmark: string; estPage: number }> = [], figureCaptions: Array<{ node: XmlElement; text: string; bookmark: string; estPage: number }> = [], out: XmlElement[] = [];
   const styleCap = (p: XmlElement, styleId: string, prefix: string, keepNext: boolean, italic: boolean) => {
     const id = bmId++, bm = `${prefix}${id}`, pPr = ensurePPr(p);
     setPPr(pPr, el('w:pStyle', { 'w:val': styleId })); if (keepNext) setPPr(pPr, el('w:keepNext'));
     setPPr(pPr, el('w:ind', { 'w:firstLine': '0' })); setPPr(pPr, el('w:jc', { 'w:val': 'center' }), true);
     if (italic) for (const r of findAll(p, 'w:r')) { const rPr = findChild(r, 'w:rPr'); if (rPr && !findChild(rPr, 'w:i')) rPr.children.push(el('w:i')); }
     wrapBookmark(p, id, bm);
-    return { text: getParagraphPlainText(p).trim(), bookmark: bm, estPage: 1 };
+    return { node: p, text: getParagraphPlainText(p).trim(), bookmark: bm, estPage: 1 };
   };
 
   for (let i = 0; i < blocks.length; i++) {
@@ -462,35 +492,39 @@ export async function analyzeRawWordDocument(input: File | string, virtualName?:
   const m = computeMetrics(createDefaultFormatterConfig()), { fileName, bodyEl } = await loadNormalizedZip(input, virtualName);
   const top = bodyEl.children.filter(isEl), coverEnd = detectCoverEnd(top), rest = top.slice(coverEnd), allP = findAll(bodyEl, 'w:p'), allTbl = rest.filter((b) => b.tag === 'w:tbl');
   const hasCh = rest.some((b) => b.tag === 'w:p' && CHAPTER_H1_RE.test(getParagraphPlainText(b).trim()));
-  let inRefs = false, seenBody = false, frontMatterHeadings = 0, headingsH1 = 0, headingsH2 = 0, headingsH3 = 0, uncaptionedTables = 0, uncaptionedFigures = 0, latexInlineConverted = 0, mdTables = 0, mdRun = 0;
+  let inRefs = false, inStaleToc = false, seenBody = false, frontMatterHeadings = 0, headingsH1 = 0, headingsH2 = 0, headingsH3 = 0, uncaptionedTables = 0, uncaptionedFigures = 0, latexInlineConverted = 0, mdTables = 0, mdRun = 0, referencesCount = 0;
   const outlinePreview: DetectedOutlineItem[] = [];
   const flushMd = (prevIdx: number) => { if (mdRun >= 2) { mdTables++; if (!(rest[prevIdx]?.tag === 'w:p' && TABLE_CAP_RE.test(getParagraphPlainText(rest[prevIdx]).trim()))) uncaptionedTables++; } mdRun = 0; };
   for (let i = 0; i < rest.length; i++) {
     const b = rest[i], raw = b.tag === 'w:p' ? getParagraphPlainText(b).trim() : '';
+    if (b.tag === 'w:p' && !isProtectedPara(b)) {
+      if (STALE_TOC_RE.test(raw) || DOTTED_TOC_RE.test(raw)) { inStaleToc = true; continue; }
+      if (inStaleToc) { if (!raw || (/\s+(?:[ivxlcdm]+|\d+)\s*$/i.test(raw) && countWords(raw) <= 28)) continue; inStaleToc = false; }
+    }
     if (b.tag === 'w:p' && !isProtectedPara(b) && PIPE_ROW_RE.test(raw)) { mdRun++; continue; }
     flushMd(i - mdRun - 1);
     if (b.tag === 'w:tbl') { if (!(rest[i - 1]?.tag === 'w:p' && TABLE_CAP_RE.test(getParagraphPlainText(rest[i - 1]).trim()))) uncaptionedTables++; continue; }
     if (b.tag !== 'w:p') continue;
     if (isMediaPara(b) && !(rest[i + 1]?.tag === 'w:p' && FIG_CAP_RE.test(getParagraphPlainText(rest[i + 1]).trim()))) uncaptionedFigures++;
     if (!hasLiveFieldCode(b)) { LATEX_SEG_RE.lastIndex = 0; latexInlineConverted += (raw.match(LATEX_SEG_RE) || []).length; }
-    if (REF_HEADING_RE.test(raw)) inRefs = true;
+    if (REF_HEADING_RE.test(raw)) { inRefs = true; }
+    else if (inRefs && raw.length > 10 && !CHAPTER_H1_RE.test(raw) && !BODY_H1_NAMED_RE.test(raw)) referencesCount++;
     const lvl = classifyHeading(b, hasCh, inRefs);
     if (lvl !== null) {
       const isFront = lvl === 1 && FRONT_H1_RE.test(raw) && !seenBody;
-      if (!isFront && lvl === 1) seenBody = true;
+      if (!isFront && lvl === 1) { seenBody = true; if (!REF_HEADING_RE.test(raw)) inRefs = false; }
       if (isFront) frontMatterHeadings++;
       if (lvl === 1) headingsH1++; else if (lvl === 2) headingsH2++; else headingsH3++;
       outlinePreview.push({ level: lvl, text: raw, zone: isFront ? 'front' : 'body', estPage: 1 });
     }
   }
   flushMd(rest.length - mdRun - 1);
-  const refIdx = allP.findIndex((p) => REF_HEADING_RE.test(getParagraphPlainText(p).trim()));
   return {
     fileName, wordCount: countWords(allP.map((p) => getParagraphPlainText(p)).join(' ')), paragraphCount: allP.length, hasDetectedCover: coverEnd > 0,
     frontMatterHeadings, headingsH1, headingsH2, headingsH3, tablesCount: allTbl.length + mdTables, uncaptionedTables,
     overflowingTables: allTbl.filter((t) => Number(findChild(findChild(t, 'w:tblPr') ?? el('x'), 'w:tblW')?.attrs['w:w'] || 0) > m.contentWidthTwips).length,
     figuresCount: allP.filter(isMediaPara).length, uncaptionedFigures, equationsCount: allP.filter((p) => findAll(p, 'm:oMath').length > 0 || findAll(p, 'w:object').length > 0).length,
-    latexInlineConverted, referencesCount: refIdx >= 0 ? allP.slice(refIdx + 1).filter((p) => getParagraphPlainText(p).trim().length > 10).length : 0,
+    latexInlineConverted, referencesCount,
     liveCitationFieldsDetected: allP.filter((p) => hasLiveFieldCode(p)).length, whitespaceFixes: 0, emptyParagraphsRemoved: 0, sectionBreaksCreated: findAll(bodyEl, 'w:sectPr').length, outlinePreview,
   };
 }
@@ -512,14 +546,20 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const p5 = processReferencesPass5(p4Main.blocks, config, m);
 
   onProgress?.(94, 'Đang tạo Mục lục tự động, Danh mục & tách Section Break');
+  const allTables = [...p4Front.tableCaptions, ...p4Main.tableCaptions], allFigs = [...p4Front.figureCaptions, ...p4Main.figureCaptions];
   let cumWords = 0;
   for (const b of p5.blocks) {
-    const hit = p3.outline.find((o) => o.node === b);
-    if (hit?.isMajorBreak && cumWords > 0) cumWords = Math.ceil(cumWords / 340) * 340;
-    if (hit) hit.item.estPage = 1 + Math.floor(cumWords / 340);
-    cumWords += countWords(getParagraphPlainText(b));
+    const hitH = p3.outline.find((o) => o.node === b);
+    if (hitH?.isMajorBreak && cumWords > 0) cumWords = Math.ceil(cumWords / 340) * 340;
+    const curPage = 1 + Math.floor(cumWords / 340);
+    if (hitH) hitH.item.estPage = curPage;
+    const hitT = allTables.find((t) => t.node === b);
+    if (hitT) hitT.estPage = curPage;
+    const hitF = allFigs.find((f) => f.node === b);
+    if (hitF) hitF.estPage = curPage;
+    cumWords += b.tag === 'w:tbl' ? 140 + countWords(getParagraphPlainText(b)) : isMediaPara(b) ? 140 : countWords(getParagraphPlainText(b));
   }
-  const allTables = [...p4Front.tableCaptions, ...p4Main.tableCaptions], allFigs = [...p4Front.figureCaptions, ...p4Main.figureCaptions], tocSdts: XmlElement[] = [];
+  const tocSdts: XmlElement[] = [];
   if (config.includeToc && p3.outline.length) tocSdts.push(buildSdtToc(isVi ? 'MỤC LỤC' : 'TABLE OF CONTENTS', 'TOC \\o "1-3" \\h \\z \\u', p3.outline.map((o) => ({ text: o.item.text, bookmark: o.bookmark, level: o.item.level, estPage: o.item.estPage })), m, p4Front.blocks.length > 0));
   if (config.includeListOfTables && allTables.length) tocSdts.push(buildSdtToc(isVi ? 'DANH MỤC BẢNG BIỂU' : 'LIST OF TABLES', 'TOC \\h \\z \\t "TableCaption,1"', allTables.map((t) => ({ ...t, level: 1 })), m, tocSdts.length > 0 || p4Front.blocks.length > 0));
   if (config.includeListOfFigures && allFigs.length) tocSdts.push(buildSdtToc(isVi ? 'DANH MỤC HÌNH ẢNH' : 'LIST OF FIGURES', 'TOC \\h \\z \\t "FigureCaption,1"', allFigs.map((f) => ({ ...f, level: 1 })), m, tocSdts.length > 0 || p4Front.blocks.length > 0));
@@ -534,11 +574,26 @@ export async function formatWordDocument(input: File | string, config: WordForma
 
   let sectionBreaksCreated = 0;
   const bodyChildren: XmlNode[] = [...p3.coverBlocks];
-  if (config.enableSectionBreaks && p3.coverBlocks.length) { bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [makeSectPr(m, { type: 'nextPage' })])])); sectionBreaksCreated++; }
+  if (config.enableSectionBreaks && p3.coverBlocks.length) {
+    const coverSect = makeSectPr(m, { type: 'nextPage' });
+    const lastCover = bodyChildren[bodyChildren.length - 1];
+    if (lastCover && isEl(lastCover) && lastCover.tag === 'w:p') {
+      setPPr(ensurePPr(lastCover), coverSect, true);
+    } else {
+      bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), coverSect])]));
+    }
+    sectionBreaksCreated++;
+  }
   bodyChildren.push(...frontWithToc);
   if (config.enableSectionBreaks && frontWithToc.length) {
     const romanFront = config.frontMatterNumbering === 'roman';
-    bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [makeSectPr(m, { type: 'nextPage', footerRef: romanFront ? rFtr1 : undefined, fmt: romanFront ? 'lowerRoman' : undefined, start: 1 })])]));
+    const frontSect = makeSectPr(m, { type: 'nextPage', footerRef: romanFront ? rFtr1 : undefined, fmt: romanFront ? 'lowerRoman' : undefined, start: 1 });
+    const lastFront = bodyChildren[bodyChildren.length - 1];
+    if (lastFront && isEl(lastFront) && lastFront.tag === 'w:p') {
+      setPPr(ensurePPr(lastFront), frontSect, true);
+    } else {
+      bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), frontSect])]));
+    }
     sectionBreaksCreated++;
   }
   bodyChildren.push(...p5.blocks, makeSectPr(m, { headerRef: showHeader ? rHdr1 : undefined, footerRef: rFtr2, fmt: 'decimal', start: 1 }));
