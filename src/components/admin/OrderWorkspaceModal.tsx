@@ -538,7 +538,7 @@ export function OrderWorkspaceModal({
         (clientId === editingOrder?.clientId || !clientId
           ? editingOrder?.clientDisplayName
           : '') ||
-        '';
+        'Khách hàng';
 
       if (!isStaffMode) {
         if (showNewClientInline) {
