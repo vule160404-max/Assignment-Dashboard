@@ -164,65 +164,69 @@ export function ClientWalletView({
         </div>
       )}
 
-      {/* VietQR Top-Up Card + History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white border border-zinc-200/90 rounded-2xl p-5 space-y-4">
+      {/* VietQR Top-Up Card (2x Large QR + Controls) */}
+      <div className="bg-white border border-[#DCE5FA] rounded-2xl p-5 sm:p-6 shadow-[0_6px_22px_-14px_rgba(11,37,89,0.12)] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3.5">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Nạp tiền vào Ví (VietQR tự động)</h3>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              Nạp tiền vào Ví (VietQR tự động 24/7)
+            </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Chuyển khoản đúng <strong>Nội dung CK</strong> bên dưới để hệ thống tự động cộng số dư trong 10–30 giây.
+              Quét mã QR hoặc chuyển khoản đúng <strong>Nội dung CK</strong> để hệ thống tự động cộng số dư trong 10–30 giây.
             </p>
           </div>
+        </div>
 
-          <div className="space-y-2">
-            <label className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 block">
-              Chọn mệnh giá nạp
-            </label>
-            <div className="grid grid-cols-4 gap-2">
-              {TOPUP_PRESETS.map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setSelectedAmount(amt)}
-                  className={`btn-press py-2 px-2 rounded-xl text-xs font-mono font-semibold border transition-colors ${
-                    selectedAmount === amt
-                      ? 'bg-[#12489B] text-white border-[#12489B]'
-                      : 'bg-zinc-50 text-slate-800 border-zinc-200 hover:border-blue-300'
-                  }`}
-                >
-                  {(amt / 1000).toLocaleString('vi-VN')}k
-                </button>
-              ))}
-            </div>
-            <input
-              type="number"
-              min={10000}
-              step={10000}
-              value={selectedAmount}
-              onChange={(e) => setSelectedAmount(Math.max(10000, Number(e.target.value) || 10000))}
-              className="w-full px-3 py-2 text-xs font-mono bg-white border border-zinc-200 rounded-xl"
-              placeholder="Hoặc nhập số tiền khác (tối thiểu 10.000đ)..."
-            />
-          </div>
-
-          {bankSettings && wallet ? (
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center pt-1">
-              {qrUrl && (
-                <div className="sm:col-span-5 flex flex-col items-center">
-                  <div className="p-2 bg-white border border-zinc-200 rounded-2xl shadow-2xs">
-                    <img
-                      src={qrUrl}
-                      alt="Mã VietQR nạp ví AssignMart"
-                      className="w-44 h-44 object-contain rounded-lg"
-                    />
-                  </div>
-                  <span className="text-[10.5px] text-zinc-500 mt-1.5">
-                    Quét bằng App Ngân hàng bất kỳ
-                  </span>
+        {bankSettings && wallet ? (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            {qrUrl && (
+              <div className="md:col-span-6 flex flex-col items-center justify-center">
+                <div className="p-3.5 bg-white border-2 border-[#DCE5FA] rounded-3xl shadow-[0_12px_32px_-14px_rgba(11,37,89,0.18)]">
+                  <img
+                    src={qrUrl}
+                    alt="Mã VietQR nạp ví AssignMart"
+                    className="w-72 h-72 sm:w-[336px] sm:h-[336px] object-contain rounded-xl"
+                  />
                 </div>
-              )}
+                <span className="text-[11px] font-medium text-slate-500 mt-2.5">
+                  Quét bằng App Ngân hàng bất kỳ · Đã điền sẵn số tiền &amp; mã nạp
+                </span>
+              </div>
+            )}
 
-              <div className={`${qrUrl ? 'sm:col-span-7' : 'sm:col-span-12'} space-y-2 text-xs`}>
+            <div className={`${qrUrl ? 'md:col-span-6' : 'md:col-span-12'} space-y-3.5`}>
+              <div className="space-y-2">
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 block">
+                  Chọn mệnh giá nạp
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {TOPUP_PRESETS.map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setSelectedAmount(amt)}
+                      className={`btn-press py-2 px-2 rounded-xl text-xs font-mono font-semibold border transition-colors cursor-pointer ${
+                        selectedAmount === amt
+                          ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
+                          : 'bg-zinc-50 text-slate-800 border-zinc-200 hover:border-blue-300'
+                      }`}
+                    >
+                      {(amt / 1000).toLocaleString('vi-VN')}k
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={10000}
+                  step={10000}
+                  value={selectedAmount}
+                  onChange={(e) => setSelectedAmount(Math.max(10000, Number(e.target.value) || 10000))}
+                  className="w-full px-3.5 py-2 text-xs font-mono font-semibold bg-white border border-zinc-200 rounded-xl focus:border-[#12489B] focus:outline-none"
+                  placeholder="Hoặc nhập số tiền khác (tối thiểu 10.000đ)..."
+                />
+              </div>
+
+              <div className="space-y-2 text-xs pt-1">
                 <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200/80 flex items-center justify-between gap-2">
                   <div>
                     <span className="text-[10.5px] text-zinc-500 block">Ngân hàng</span>
@@ -240,7 +244,7 @@ export function ClientWalletView({
                   <button
                     type="button"
                     onClick={() => void handleCopy('stk', bankSettings.accountNumber)}
-                    className="btn-press px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-[11px] font-semibold text-slate-700 hover:bg-zinc-100 inline-flex items-center gap-1"
+                    className="btn-press px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-[11px] font-semibold text-slate-700 hover:bg-zinc-100 inline-flex items-center gap-1 cursor-pointer"
                   >
                     {copiedField === 'stk' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedField === 'stk' ? 'Đã chép' : 'Chép'}</span>
@@ -254,7 +258,7 @@ export function ClientWalletView({
                   </span>
                 </div>
 
-                <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2">
+                <div className="p-3 rounded-xl bg-blue-50/85 border border-blue-200 flex items-center justify-between gap-2">
                   <div>
                     <span className="text-[10.5px] text-[#12489B] font-semibold block">
                       Nội dung CK bắt buộc (Mã nạp ví)
@@ -266,7 +270,7 @@ export function ClientWalletView({
                   <button
                     type="button"
                     onClick={() => void handleCopy('memo', wallet.topupCode)}
-                    className="btn-press px-2.5 py-1.5 rounded-lg bg-[#12489B] text-white text-[11px] font-semibold hover:bg-[#0B2559] inline-flex items-center gap-1"
+                    className="btn-press px-3 py-1.5 rounded-lg bg-[#12489B] text-white text-[11px] font-semibold hover:bg-[#0B2559] inline-flex items-center gap-1 cursor-pointer"
                   >
                     {copiedField === 'memo' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedField === 'memo' ? 'Đã chép' : 'Chép mã'}</span>
@@ -274,69 +278,69 @@ export function ClientWalletView({
                 </div>
               </div>
             </div>
-          ) : (
-            <p className="text-xs text-zinc-500 py-4">
-              Đang tải cấu hình ngân hàng VietQR...
-            </p>
-          )}
-        </div>
+          </div>
+        ) : (
+          <p className="text-xs text-zinc-500 py-4">
+            Đang tải cấu hình ngân hàng VietQR...
+          </p>
+        )}
+      </div>
 
-        {/* Transaction History */}
-        <div className="lg:col-span-5 bg-white border border-zinc-200/90 rounded-2xl p-5 flex flex-col">
-          <h3 className="text-sm font-bold text-slate-900 mb-3">Lịch sử giao dịch Ví</h3>
-          {!wallet || wallet.transactions.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-10 text-xs text-zinc-400">
-              <Wallet className="w-6 h-6 mb-2 opacity-50" />
-              Chưa có giao dịch nào trong Ví của bạn.
-            </div>
-          ) : (
-            <div className="divide-y divide-zinc-100 max-h-[380px] overflow-y-auto pr-1">
-              {wallet.transactions.map((tx) => {
-                const isCredit = tx.amount > 0;
-                return (
-                  <div key={tx.id} className="py-2.5 flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <div
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                          isCredit
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {isCredit ? (
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
-                        ) : (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-900 leading-snug break-words">
-                          {tx.description}
-                        </p>
-                        <p className="text-[10.5px] text-zinc-400 mt-0.5">
-                          {new Date(tx.createdAt).toLocaleString('vi-VN')}
-                        </p>
-                      </div>
+      {/* Transaction History (Full-Width Card Below) */}
+      <div className="bg-white border border-[#DCE5FA] rounded-2xl p-5 flex flex-col shadow-[0_6px_22px_-14px_rgba(11,37,89,0.08)]">
+        <h3 className="text-sm font-bold text-slate-900 mb-3">Lịch sử giao dịch Ví</h3>
+        {!wallet || wallet.transactions.length === 0 ? (
+          <div className="flex flex-col items-center justify-center text-center py-8 text-xs text-zinc-400">
+            <Wallet className="w-6 h-6 mb-2 opacity-50" />
+            Chưa có giao dịch nào trong Ví của bạn.
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-100 max-h-[280px] overflow-y-auto pr-1">
+            {wallet.transactions.map((tx) => {
+              const isCredit = tx.amount > 0;
+              return (
+                <div key={tx.id} className="py-2.5 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                        isCredit
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {isCredit ? (
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      )}
                     </div>
-                    <div className="text-right shrink-0">
-                      <span
-                        className={`text-xs font-mono font-bold ${
-                          isCredit ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
-                      >
-                        {isCredit ? '+' : ''}
-                        {formatVnd(tx.amount)}
-                      </span>
-                      <span className="block text-[10px] font-mono text-zinc-400">
-                        Còn {formatVnd(tx.balanceAfter)}
-                      </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 leading-snug break-words">
+                        {tx.description}
+                      </p>
+                      <p className="text-[10.5px] text-zinc-400 mt-0.5">
+                        {new Date(tx.createdAt).toLocaleString('vi-VN')}
+                      </p>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`text-xs font-mono font-bold ${
+                        isCredit ? 'text-emerald-700' : 'text-rose-600'
+                      }`}
+                    >
+                      {isCredit ? '+' : ''}
+                      {formatVnd(tx.amount)}
+                    </span>
+                    <span className="block text-[10px] font-mono text-zinc-400">
+                      Còn {formatVnd(tx.balanceAfter)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

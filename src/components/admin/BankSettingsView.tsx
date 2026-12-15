@@ -10,7 +10,10 @@ import {
   sendTelegramTestAlert,
 } from '../../services/firestoreService';
 import {
+  PayPersonalWebhookEventDto,
   fetchPayPersonalWebhookConfig,
+  fetchPayPersonalWebhookEvents,
+  fetchPayPersonalWebhookSecret,
   savePayPersonalWebhookConfig,
   testPayPersonalWebhookLive,
 } from '../../services/apiClient';
@@ -51,6 +54,8 @@ export function BankSettingsView({
   const [ppTestOrderCode, setPpTestOrderCode] = useState('');
   const [copiedField, setCopiedField] = useState('');
   const [showGasCode, setShowGasCode] = useState(false);
+  const [webhookEvents, setWebhookEvents] = useState<PayPersonalWebhookEventDto[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(false);
 
   // Admin Wallet Credit
   const [creditTarget, setCreditTarget] = useState('');
@@ -74,24 +79,36 @@ export function BankSettingsView({
   const [testingTg, setTestingTg] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/payments/pay-personal-webhook`
-      : '/api/payments/pay-personal-webhook';
+  const webhookUrl = (() => {
+    if (typeof window === 'undefined') {
+      return 'https://assignmart.forum/api/payments/pay-personal-webhook';
+    }
+    const host = window.location.hostname.toLowerCase();
+    // Always use canonical non-redirecting apex assignmart.forum in production so GAS UrlFetchApp POST never hits a 308 redirect
+    if (
+      host === 'assignmart.forum' ||
+      host === 'www.assignmart.forum' ||
+      host === 'assigntrack.site' ||
+      host === 'www.assigntrack.site'
+    ) {
+      return 'https://assignmart.forum/api/payments/pay-personal-webhook';
+    }
+    return `${window.location.origin}/api/payments/pay-personal-webhook`;
+  })();
 
-  const escapedSecretKey = (ppSecretKey || 'NHAP_SECRET_KEY_CUA_BAN').replace(
-    /['\\]/g,
-    '\\$&'
-  );
-
-  const generatedAppsScriptCode = `// Google Apps Script: Đọc Email biến động số dư Gmail & bắn thẳng về AssignMart
-// Cách cài (chỉ làm 1 lần): script.google.com -> Dự án mới -> Dán code -> Lưu -> Chạy setupTrigger()
+  const buildAppsScriptCode = (rawSecret: string) => {
+    const escaped = (rawSecret || 'NHAP_SECRET_KEY_CUA_BAN').replace(
+      /['\\]/g,
+      '\\$&'
+    );
+    return `// Google Apps Script v2: Đọc Email biến động số dư Gmail & bắn thẳng về AssignMart (Hỗ trợ cả mở khóa Đơn ASG & nạp Ví NAPxxxxxx)
+// Cách cập nhật: script.google.com -> Mở dự án -> Xóa code cũ -> Dán code mới này -> Lưu (Ctrl+S) -> Chọn hàm resetRecentProcessedEmails() bấm Chạy 1 lần (hoặc setupTrigger() nếu cài mới)
 
 const WEBHOOK_URL = '${webhookUrl}';
-const SECRET_KEY = '${escapedSecretKey}';
+const SECRET_KEY = '${escaped}';
 const PROCESSED_LABEL = 'AssignMart_Paid';
-const PROCESSED_IDS_PROP = 'ASSIGNTRACK_PROCESSED_MSG_IDS';
-const MAX_TRACKED_MSG_IDS = 200;
+const PROCESSED_IDS_PROP = 'ASSIGNMART_PROCESSED_MSG_IDS_V2';
+const MAX_TRACKED_MSG_IDS = 250;
 
 function getProcessedMsgIds_() {
   try {
@@ -110,116 +127,151 @@ function saveProcessedMsgIds_(ids) {
 
 const TRUSTED_BANK_DOMAINS = [
   'vietcombank.com.vn','mbbank.com.vn','techcombank.com.vn','acb.com.vn','bidv.com.vn',
-  'vietinbank.vn','vpbank.com.vn','tpb.vn','sacombank.com.vn','agribank.com.vn',
+  'vietinbank.vn','vpbank.com.vn','tpb.vn','tpbank.com.vn','sacombank.com.vn','agribank.com.vn',
   'vib.com.vn','hdbank.com.vn','ocb.com.vn','msb.com.vn','shb.com.vn','eximbank.com.vn',
-  'seabank.com.vn','cake.vn','timo.vn','lpbank.com.vn','namabank.com.vn','shinhan.com.vn'
+  'seabank.com.vn','cake.vn','timo.vn','bvbank.net.vn','vietcapitalbank.com.vn',
+  'lpbank.com.vn','namabank.com.vn','shinhan.com.vn','abbank.vn','abb.com.vn',
+  'kienlongbank.com','pvcombank.com.vn','bacabank.vn','vietbank.com.vn',
+  'ncb-bank.vn','vietabank.com.vn','baovietbank.vn','pgbank.com.vn','woori.com.vn'
 ];
 
 function isTrustedBankEmail_(msg) {
   const from = String(msg.getFrom() || '').toLowerCase();
-  const domainMatch = TRUSTED_BANK_DOMAINS.some(d => from.indexOf('@' + d) !== -1 || from.indexOf('.' + d) !== -1);
+  const domainMatch = TRUSTED_BANK_DOMAINS.some(function(d) {
+    return from.indexOf('@' + d) !== -1 || from.indexOf('.' + d) !== -1;
+  });
   if (!domainMatch) return false;
-  const raw = String(msg.getRawContent() || '').slice(0, 6000).toLowerCase();
-  return raw.indexOf('dkim=pass') !== -1 || raw.indexOf('spf=pass') !== -1;
+  // Scan up to 30KB of headers so long Gmail/Exchange Received chains never truncate Authentication-Results
+  const raw = String(msg.getRawContent() || '').slice(0, 30000).toLowerCase();
+  return (
+    raw.indexOf('dkim=pass') !== -1 ||
+    raw.indexOf('spf=pass') !== -1 ||
+    raw.indexOf('dmarc=pass') !== -1 ||
+    raw.indexOf('arc=pass') !== -1
+  );
 }
 
 function detectTransferDirection_(text) {
   const lower = String(text || '').toLowerCase();
-  if (/(?:ghi\\s*nợ|trừ\\s*tiền|thanh\\s*toán\\s*thành\\s*công|chuyển\\s*tiền\\s*đi|-\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ))/i.test(lower)) {
-    return 'out';
-  }
+  const hasCredit = /(?:\\+\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ)|ghi\\s*có|tiền\\s*vào|nhận\\s*được|cộng\\s*tiền)/i.test(lower);
+  if (hasCredit) return 'in';
+  const hasDebit = /(?:ghi\\s*nợ|trừ\\s*tiền|rút\\s*tiền|chuyển\\s*tiền\\s*đi|thanh\\s*toán\\s*ra|-\\s*\\d[\\d.,]{3,}\\s*(?:vnd|vnđ|đ))/i.test(lower);
+  if (hasDebit) return 'out';
   return 'in';
+}
+
+function toAsciiJson_(obj) {
+  // Escape non-ASCII Unicode to \\uXXXX so UrlFetchApp never corrupts Vietnamese UTF-8 bytes during HMAC verification
+  return JSON.stringify(obj).replace(/[\\u007F-\\uFFFF]/g, function(ch) {
+    return '\\\\u' + ('0000' + ch.charCodeAt(0).toString(16)).slice(-4);
+  });
+}
+
+function hmacHex_(message, key) {
+  const sigBytes = Utilities.computeHmacSha256Signature(
+    message,
+    key,
+    Utilities.Charset.UTF_8
+  );
+  return sigBytes.map(function(b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
 }
 
 function checkBankEmails() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return;
   try {
-  let label = GmailApp.getUserLabelByName(PROCESSED_LABEL);
-  if (!label) label = GmailApp.createLabel(PROCESSED_LABEL);
+    let label = GmailApp.getUserLabelByName(PROCESSED_LABEL);
+    if (!label) label = GmailApp.createLabel(PROCESSED_LABEL);
 
-  let processedIds = getProcessedMsgIds_();
-  const processedSet = new Set(processedIds);
+    let processedIds = getProcessedMsgIds_();
+    const processedSet = new Set(processedIds);
 
-  const domainFilter = 'from:(' + TRUSTED_BANK_DOMAINS.join(' OR ') + ')';
-  const query = 'newer_than:2d ' + domainFilter + ' (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "VND" OR "VNĐ")';
-  const threads = GmailApp.search(query, 0, 20);
+    const domainFilter = 'from:(' + TRUSTED_BANK_DOMAINS.join(' OR ') + ')';
+    const query = 'newer_than:2d ' + domainFilter + ' (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "ghi có" OR "VND" OR "VNĐ")';
+    const threads = GmailApp.search(query, 0, 25);
 
-  for (const thread of threads) {
-    const messages = thread.getMessages();
-    let allSucceededInThread = true;
+    for (const thread of threads) {
+      const messages = thread.getMessages();
+      let allSucceededInThread = true;
 
-    for (const msg of messages) {
-      const msgId = msg.getId();
-      if (processedSet.has(msgId)) continue;
-      if (!isTrustedBankEmail_(msg)) {
-        Logger.log('Skipped untrusted/unauthenticated sender: ' + msg.getFrom());
-        continue;
+      for (const msg of messages) {
+        const msgId = msg.getId();
+        if (processedSet.has(msgId)) continue;
+        if (!isTrustedBankEmail_(msg)) {
+          Logger.log('Skipped untrusted sender: ' + msg.getFrom());
+          continue;
+        }
+
+        const plainBody = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
+        const direction = detectTransferDirection_(msg.getSubject() + ' ' + plainBody);
+        if (direction === 'out') continue;
+
+        const payloadObj = {
+          source: 'google_apps_script_v2',
+          messageId: msgId,
+          transferType: direction,
+          from: msg.getFrom(),
+          subject: msg.getSubject(),
+          emailBody: plainBody,
+          transactionDate: msg.getDate().toISOString()
+        };
+        const serialized = toAsciiJson_(payloadObj);
+        const ts = String(Math.floor(Date.now() / 1000));
+        const sigHex = hmacHex_(ts + '.' + serialized, SECRET_KEY);
+        const msgSigHex = hmacHex_(ts + '.' + msgId, SECRET_KEY);
+
+        const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
+          method: 'post',
+          contentType: 'application/json; charset=utf-8',
+          headers: {
+            'X-SePay-Timestamp': ts,
+            'X-SePay-Signature': 'sha256=' + sigHex,
+            'X-AssignMart-Msg-Sig': 'sha256=' + msgSigHex
+          },
+          payload: serialized,
+          followRedirects: true,
+          muteHttpExceptions: true
+        });
+        const code = resp.getResponseCode();
+        Logger.log(msg.getSubject() + ' => ' + code + ' ' + resp.getContentText());
+
+        if (code >= 200 && code < 300) {
+          processedSet.add(msgId);
+          processedIds.push(msgId);
+          processedIds = processedIds.slice(-MAX_TRACKED_MSG_IDS);
+          saveProcessedMsgIds_(processedIds);
+          msg.star();
+        } else {
+          allSucceededInThread = false;
+        }
       }
 
-      const plainBody = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
-      const direction = detectTransferDirection_(msg.getSubject() + ' ' + plainBody);
-      if (direction === 'out') continue;
-
-      const payloadObj = {
-        source: 'google_apps_script',
-        messageId: msgId,
-        transferType: direction,
-        from: msg.getFrom(),
-        subject: msg.getSubject(),
-        emailBody: plainBody,
-        transactionDate: msg.getDate().toISOString()
-      };
-      const serialized = JSON.stringify(payloadObj);
-      const ts = String(Math.floor(Date.now() / 1000));
-      const sigBytes = Utilities.computeHmacSha256Signature(
-        ts + '.' + serialized,
-        SECRET_KEY,
-        Utilities.Charset.UTF_8
-      );
-      const sigHex = sigBytes.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
-
-      const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-SePay-Timestamp': ts,
-          'X-SePay-Signature': 'sha256=' + sigHex
-        },
-        payload: serialized,
-        muteHttpExceptions: true
-      });
-      const code = resp.getResponseCode();
-      Logger.log(msg.getSubject() + ' => ' + code + ' ' + resp.getContentText());
-
-      if (code >= 200 && code < 300) {
-        processedSet.add(msgId);
-        processedIds.push(msgId);
-        processedIds = processedIds.slice(-MAX_TRACKED_MSG_IDS);
-        saveProcessedMsgIds_(processedIds);
-        msg.star();
-      } else {
-        allSucceededInThread = false;
+      if (allSucceededInThread && messages.length > 0) {
+        thread.addLabel(label);
       }
     }
-
-    if (allSucceededInThread && messages.length > 0) {
-      thread.addLabel(label);
-    }
-  }
   } finally {
     lock.releaseLock();
   }
 }
 
+// Chạy hàm này 1 lần nếu muốn quét bù ngay toàn bộ giao dịch ngân hàng trong 2 ngày gần nhất
+function resetRecentProcessedEmails() {
+  PropertiesService.getScriptProperties().deleteProperty(PROCESSED_IDS_PROP);
+  PropertiesService.getScriptProperties().deleteProperty('ASSIGNTRACK_PROCESSED_MSG_IDS');
+  checkBankEmails();
+}
+
 function setupTrigger() {
-  ScriptApp.getProjectTriggers().forEach(t => {
+  ScriptApp.getProjectTriggers().forEach(function(t) {
     if (t.getHandlerFunction() === 'checkBankEmails') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('checkBankEmails').timeBased().everyMinutes(1).create();
   checkBankEmails();
 }`;
+  };
+
+  const generatedAppsScriptCode = buildAppsScriptCode(ppSecretKey);
 
   useEffect(() => {
     setBankName(bankSettings.bankName || '');
@@ -227,6 +279,16 @@ function setupTrigger() {
     setAccountName(bankSettings.accountName || '');
     setVietqrBankBin(bankSettings.vietqrBankBin || '');
   }, [bankSettings]);
+
+  const loadWebhookEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      const list = await fetchPayPersonalWebhookEvents();
+      setWebhookEvents(list);
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, []);
 
   useEffect(() => {
     void fetchPayPersonalWebhookConfig().then((cfg) => {
@@ -238,7 +300,8 @@ function setupTrigger() {
         setPpPrefixes(cfg.codePrefixes.join(', '));
       }
     });
-  }, []);
+    void loadWebhookEvents();
+  }, [loadWebhookEvents]);
 
   useEffect(() => {
     setTgNotifyRevision(notificationSettings.telegramNotifyRevision);
@@ -612,26 +675,58 @@ function setupTrigger() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(generatedAppsScriptCode);
-                  setCopiedField('gas');
-                  window.setTimeout(() => setCopiedField(''), 1500);
-                  if (!ppSecretKey.trim()) {
+                onClick={async () => {
+                  try {
+                    let activeSecret = ppSecretKey.trim();
+                    if (activeSecret) {
+                      await savePayPersonalWebhookConfig({
+                        enabled: ppEnabled,
+                        authType: 'hmac',
+                        secretKey: activeSecret,
+                        codePrefixes: ppPrefixes
+                          .split(',')
+                          .map((s) => s.trim().toUpperCase())
+                          .filter(Boolean),
+                      });
+                      setPpHasSavedSecret(true);
+                    } else {
+                      activeSecret = await fetchPayPersonalWebhookSecret();
+                      setPpSecretKey(activeSecret);
+                      setPpHasSavedSecret(true);
+                    }
+                    await navigator.clipboard.writeText(buildAppsScriptCode(activeSecret));
+                    setCopiedField('gas');
+                    window.setTimeout(() => setCopiedField(''), 1800);
                     onToast(
-                      'Đã copy code GAS — lưu ý thay NHAP_SECRET_KEY_CUA_BAN bằng Secret Key thật trước khi chạy!'
+                      'Đã copy Code Google Apps Script v2 (đã gắn sẵn Secret Key thật & domain assignmart.forum)!'
                     );
-                  } else {
-                    onToast('Đã copy toàn bộ code Google Apps Script!');
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : 'Không thể lấy Secret Key để tạo code GAS.'
+                    );
                   }
                 }}
                 className="btn-press px-3 py-1.5 font-bold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg inline-flex items-center gap-1.5"
               >
                 {copiedField === 'gas' ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>Copy Code Google Apps Script</span>
+                <span>Copy Code Google Apps Script (Tự nhúng Key)</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowGasCode((v) => !v)}
+                onClick={async () => {
+                  if (!showGasCode && !ppSecretKey.trim()) {
+                    try {
+                      const s = await fetchPayPersonalWebhookSecret();
+                      setPpSecretKey(s);
+                      setPpHasSavedSecret(true);
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  setShowGasCode((v) => !v);
+                }}
                 className="btn-press px-2.5 py-1.5 font-semibold bg-zinc-100 hover:bg-zinc-200 text-slate-700 rounded-lg"
               >
                 {showGasCode ? 'Ẩn code' : 'Xem code'}
@@ -664,6 +759,7 @@ function setupTrigger() {
                         ? `Test dry-run thành công mã #${targetCode} (không ghi sổ cái thật)!`
                         : `Test thành công đơn #${targetCode}! (${res.paidConfirmed ? 'Đã mở khóa tự động' : 'Đã ghi nhận'})`
                     );
+                    void loadWebhookEvents();
                   } catch (err) {
                     onToast(err instanceof Error ? err.message : 'Lỗi test webhook.');
                   } finally {
@@ -682,6 +778,64 @@ function setupTrigger() {
               {generatedAppsScriptCode}
             </pre>
           )}
+
+          {/* Live Webhook Event Diagnostics */}
+          <div className="pt-2.5 border-t border-zinc-100 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                Nhật ký Tín hiệu Webhook Gần đây ({webhookEvents.length})
+              </span>
+              <button
+                type="button"
+                disabled={loadingEvents}
+                onClick={() => void loadWebhookEvents()}
+                className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-100 hover:bg-zinc-200 text-[11px] font-medium text-slate-700"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingEvents ? 'animate-spin' : ''}`} />
+                <span>Làm mới log</span>
+              </button>
+            </div>
+            {webhookEvents.length === 0 ? (
+              <p className="text-[11px] text-zinc-500">
+                Chưa có tín hiệu nào được ghi nhận. Hãy bấm &ldquo;Copy Code Google Apps Script (Tự nhúng Key)&rdquo; rồi dán cập nhật lên script.google.com và chạy hàm <code className="font-mono">resetRecentProcessedEmails()</code>.
+              </p>
+            ) : (
+              <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 text-[11px]">
+                {webhookEvents.slice(0, 12).map((ev) => (
+                  <div key={ev.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] ${
+                          ev.httpStatus === 200 &&
+                          (ev.outcome === 'wallet_topup' ||
+                            ev.outcome === 'order_unlocked' ||
+                            ev.outcome === 'dry_run')
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : ev.httpStatus >= 400
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {ev.httpStatus} · {ev.outcome}
+                      </span>
+                      {ev.code && (
+                        <span className="font-mono font-bold text-[#0B2559]">#{ev.code}</span>
+                      )}
+                      {typeof ev.amount === 'number' && ev.amount > 0 && (
+                        <span className="font-mono text-emerald-700 font-semibold">
+                          +{ev.amount.toLocaleString('vi-VN')}đ
+                        </span>
+                      )}
+                      <span className="text-zinc-600 truncate">{ev.detail}</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-zinc-400 shrink-0">
+                      {formatDateTime(Date.parse(ev.at) || Date.now())}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

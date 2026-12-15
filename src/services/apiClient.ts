@@ -378,6 +378,54 @@ export async function savePayPersonalWebhookConfig(
   return json.config;
 }
 
+export interface PayPersonalWebhookEventDto {
+  id: string;
+  at: string;
+  httpStatus: number;
+  outcome:
+    | 'wallet_topup'
+    | 'order_unlocked'
+    | 'order_partial'
+    | 'unmatched'
+    | 'debit_ignored'
+    | 'dry_run'
+    | 'auth_failed'
+    | 'bad_amount';
+  code?: string;
+  amount?: number;
+  gateway?: string;
+  detail?: string;
+}
+
+export async function fetchPayPersonalWebhookSecret(): Promise<string> {
+  const headers = await getAdminAuthHeaders();
+  const res = await fetch('/api/payments/webhook-secret', { headers });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    secretKey?: string;
+    error?: string;
+  };
+  if (!res.ok || !json.secretKey) {
+    throw new Error(json.error || 'Không thể lấy Secret Key từ máy chủ.');
+  }
+  return json.secretKey;
+}
+
+export async function fetchPayPersonalWebhookEvents(): Promise<PayPersonalWebhookEventDto[]> {
+  try {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/payments/webhook-events', { headers });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      ok?: boolean;
+      events?: PayPersonalWebhookEventDto[];
+    };
+    return Array.isArray(json.events) ? json.events : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchPayPersonalLedger(): Promise<
   Record<
     string,

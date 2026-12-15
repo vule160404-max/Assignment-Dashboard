@@ -314,6 +314,93 @@ export interface OrderPaymentLedgerEntry {
   updatedAt: string;
 }
 
+export interface PayPersonalWebhookEventLog {
+  id: string;
+  at: string;
+  httpStatus: number;
+  outcome:
+    | 'wallet_topup'
+    | 'order_unlocked'
+    | 'order_partial'
+    | 'unmatched'
+    | 'debit_ignored'
+    | 'dry_run'
+    | 'auth_failed'
+    | 'bad_amount';
+  code?: string;
+  amount?: number;
+  gateway?: string;
+  detail?: string;
+}
+
+const PAY_PERSONAL_EVENTS_FILE = path.join(UPLOADS_DIR, '.pay-personal-events.json');
+
+async function getPayPersonalWebhookEvents(): Promise<PayPersonalWebhookEventLog[]> {
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_pay-personal-events.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return Array.isArray(parsed) ? (parsed as PayPersonalWebhookEventLog[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(PAY_PERSONAL_EVENTS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PayPersonalWebhookEventLog[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function appendPayPersonalWebhookEvent(
+  ev: Omit<PayPersonalWebhookEventLog, 'id' | 'at'>
+): Promise<void> {
+  try {
+    const list = await getPayPersonalWebhookEvents();
+    const item: PayPersonalWebhookEventLog = {
+      id: `wev_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      at: new Date().toISOString(),
+      ...ev,
+    };
+    const next = [item, ...list].slice(0, 30);
+    const payload = JSON.stringify(next, null, 2);
+    const r2 = getR2();
+    if (r2) {
+      await r2.client.send(
+        new PutObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_pay-personal-events.json',
+          Body: payload,
+          ContentType: 'application/json',
+        })
+      );
+      return;
+    }
+    ensureLocalUploadsDir();
+    await fs.promises.writeFile(PAY_PERSONAL_EVENTS_FILE, payload, 'utf8');
+  } catch {
+    // non-fatal diagnostics log
+  }
+}
+
+function parseVndAmountToken(rawToken: string): number {
+  let s = String(rawToken || '').trim();
+  // Strip trailing decimal .00 or ,00 (e.g. "50,000.00" or "50.000,00") so it never inflates 100x
+  s = s.replace(/[.,]\d{1,2}$/, '');
+  const digits = s.replace(/[.,\s]/g, '');
+  const n = Number(digits);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
 const DEFAULT_PAY_PERSONAL_CONFIG: PayPersonalWebhookConfig = {
   enabled: true,
   authType: 'hmac',
@@ -535,11 +622,25 @@ export function reconstructPortalCodeCandidates(rawCode: string): string[] {
   const candidates = new Set<string>();
   candidates.add(trimmedUpper);
   if (canonical) {
-    const m4 = canonical.match(
+    // 5+5 standard cryptographic code: ASG-2026-XXXXX-XXXXX
+    const m55 = canonical.match(
       /^([A-Z]{2,5})(\d{4})([A-Z0-9]{5})([A-Z0-9]{5})$/
     );
-    if (m4) {
-      candidates.add(`${m4[1]}-${m4[2]}-${m4[3]}-${m4[4]}`);
+    if (m55) {
+      candidates.add(`${m55[1]}-${m55[2]}-${m55[3]}-${m55[4]}`);
+    }
+    // 3+4 or 3+5 or 4+4 or 4+5 or 5+4 codes: e.g. ASG-2026-002-K6PB or ASG-2026-ABCD-EFGH
+    const mSeqRand = canonical.match(
+      /^([A-Z]{2,5})(\d{4})(\d{3,4})([A-Z0-9]{3,6})$/
+    );
+    if (mSeqRand) {
+      candidates.add(`${mSeqRand[1]}-${mSeqRand[2]}-${mSeqRand[3]}-${mSeqRand[4]}`);
+    }
+    const m44 = canonical.match(
+      /^([A-Z]{2,5})(\d{4})([A-Z0-9]{4})([A-Z0-9]{4})$/
+    );
+    if (m44) {
+      candidates.add(`${m44[1]}-${m44[2]}-${m44[3]}-${m44[4]}`);
     }
     const m3 = canonical.match(/^([A-Z]{2,5})(\d{4})([A-Z0-9]{3,8})$/);
     if (m3) {
@@ -4108,24 +4209,36 @@ export function createApiApp(): express.Express {
     const xApiKey = String(req.headers['x-api-key'] || '').trim();
     const sepaySig = String(req.headers['x-sepay-signature'] || '').trim();
     const sepayTs = String(req.headers['x-sepay-timestamp'] || '').trim();
+    const msgSig = String(req.headers['x-assignmart-msg-sig'] || '').trim();
     const rawSig = String(req.headers['x-signature'] || '').trim();
 
     let authorized = false;
     let isAdminTestCall = false;
 
-    if (cfg.secretKey && (sepaySig || rawSig)) {
+    if (cfg.secretKey && (sepaySig || rawSig || msgSig)) {
       const tsNum = Number(sepayTs);
       const nowSec = Math.floor(Date.now() / 1000);
       const tsFresh =
         Boolean(sepayTs) &&
         Number.isFinite(tsNum) &&
-        Math.abs(nowSec - tsNum) <= 300;
+        Math.abs(nowSec - tsNum) <= 600;
 
       const expectedSepay =
         tsFresh &&
         `sha256=${crypto
           .createHmac('sha256', cfg.secretKey)
           .update(`${sepayTs}.${rawBody}`)
+          .digest('hex')}`;
+      const bodyMsgId =
+        req.body && typeof req.body === 'object' && typeof (req.body as Record<string, unknown>).messageId === 'string'
+          ? String((req.body as Record<string, unknown>).messageId).trim()
+          : '';
+      const expectedMsgSig =
+        tsFresh &&
+        bodyMsgId.length >= 8 &&
+        `sha256=${crypto
+          .createHmac('sha256', cfg.secretKey)
+          .update(`${sepayTs}.${bodyMsgId}`)
           .digest('hex')}`;
       const expectedRaw =
         !sepayTs &&
@@ -4135,6 +4248,7 @@ export function createApiApp(): express.Express {
           .digest('hex')}`;
       if (
         (expectedSepay && sepaySig && timingSafeEqualUtf8(sepaySig, expectedSepay)) ||
+        (expectedMsgSig && msgSig && timingSafeEqualUtf8(msgSig, expectedMsgSig)) ||
         (expectedRaw && rawSig && timingSafeEqualUtf8(rawSig, expectedRaw))
       ) {
         authorized = true;
@@ -4158,12 +4272,18 @@ export function createApiApp(): express.Express {
     }
 
     if (!authorized) {
+      const errReason =
+        !cfg.secretKey && !cfg.apiKey
+          ? 'Webhook Secret Key chưa được cấu hình.'
+          : 'Invalid or expired Pay Personal webhook signature or API key.';
+      void appendPayPersonalWebhookEvent({
+        httpStatus: 401,
+        outcome: 'auth_failed',
+        detail: errReason,
+      });
       res.status(401).json({
         success: false,
-        error:
-          !cfg.secretKey && !cfg.apiKey
-            ? 'Webhook Secret Key chưa được cấu hình.'
-            : 'Invalid or expired Pay Personal webhook signature or API key.',
+        error: errReason,
       });
       return;
     }
@@ -4193,24 +4313,27 @@ export function createApiApp(): express.Express {
       const emailBody = String(body.emailBody || body.body || '');
       const emailFrom = String(body.from || '');
       const combinedEmail = `${emailSubject}\n${emailBody}`;
-      content = combinedEmail.slice(0, 1200);
+      // Keep up to 15,000 chars so long HTML bank notification emails never truncate the transfer memo
+      content = combinedEmail.slice(0, 15000);
 
       // Detect debit vs credit in Vietnamese bank notification emails
-      if (/(?:-\s*[\d.,]+\s*(?:vnd|đ|vnđ)|rút tiền|trừ tiền|ghi nợ|thanh toán ra)/i.test(combinedEmail) && !/\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)/i.test(combinedEmail)) {
+      const hasCreditMarker = /(?:\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)|ghi\s*có|tiền\s*vào|nhận\s*được|cộng\s*tiền)/i.test(combinedEmail);
+      const hasDebitMarker = /(?:-\s*\d[\d.,]{3,}\s*(?:vnd|đ|vnđ)|rút\s*tiền|trừ\s*tiền|ghi\s*nợ|thanh\s*toán\s*ra|chuyển\s*tiền\s*đi)/i.test(combinedEmail);
+      if (hasDebitMarker && !hasCreditMarker) {
         transferType = 'out';
       } else {
         transferType = 'in';
       }
 
-      // Extract amount from common VN bank formats: +500,000 VND / 500.000đ / Số tiền: 1,200,000 VNĐ
+      // Extract amount from common VN bank formats: +50,000.00 VND / +50.000đ / Số tiền: 1,200,000 VNĐ
       const amtMatch =
-        combinedEmail.match(/(?:\+|số tiền(?:\s*giao dịch)?[:\s]*|biến động[:\s]*\+?|nhận được[:\s]*\+?|amount[:\s]*\+?)([\d.,]{4,18})\s*(?:vnd|vnđ|đ|d)?/i) ||
-        combinedEmail.match(/([\d.,]{4,18})\s*(?:vnd|vnđ|đ)\b/i);
+        combinedEmail.match(/(?:\+\s*|số\s*tiền(?:\s*giao\s*dịch|\s*ghi\s*có|\s*chuyển)?[:\s]*\+?|biến\s*động(?:\s*số\s*dư)?[:\s]*\+?|ghi\s*có[:\s]*\+?|nhận\s*được[:\s]*\+?|amount[:\s]*\+?)(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)\b/i) ||
+        combinedEmail.match(/\+\s*(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)?\b/i) ||
+        combinedEmail.match(/(\d[\d.,]{3,18})\s*(?:vnd|vnđ|đ)\b/i);
       if (amtMatch) {
-        const digitsOnly = amtMatch[1].replace(/[.,\s]/g, '');
-        const parsedAmt = Number(digitsOnly);
-        if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
-          amount = Math.round(parsedAmt);
+        const parsedAmt = parseVndAmountToken(amtMatch[1]);
+        if (parsedAmt > 0) {
+          amount = parsedAmt;
         }
       }
 
@@ -4223,15 +4346,21 @@ export function createApiApp(): express.Express {
           [/vpbank/i, 'VPBank'],
           [/acb/i, 'ACB'],
           [/timo/i, 'Timo'],
-          [/tpbank/i, 'TPBank'],
+          [/tpbank|tpb\.vn/i, 'TPBank'],
           [/bidv/i, 'BIDV'],
           [/vietinbank/i, 'VietinBank'],
           [/sacombank/i, 'Sacombank'],
+          [/agribank/i, 'Agribank'],
           [/vib\b/i, 'VIB'],
           [/msb\b/i, 'MSB'],
           [/hdbank/i, 'HDBank'],
+          [/ocb\b/i, 'OCB'],
+          [/shb\b/i, 'SHB'],
+          [/seabank/i, 'SeABank'],
+          [/lpbank/i, 'LPBank'],
+          [/bvbank|vietcapital/i, 'BVBank'],
         ];
-        const hay = `${emailFrom} ${emailSubject} ${emailBody.slice(0, 300)}`;
+        const hay = `${emailFrom} ${emailSubject} ${emailBody.slice(0, 600)}`;
         gateway = bankHits.find(([re]) => re.test(hay))?.[1] || 'Gmail-Bank';
       }
     }
@@ -4244,6 +4373,12 @@ export function createApiApp(): express.Express {
     const cleanedMemoForOrder = content
       .replace(/\b(?:MBVCB|BFTVG)\.\d+\b/gi, ' ')
       .replace(/\bFT\d{8,}\b/gi, ' ');
+    const rawHyphenMatch = cleanedMemoForOrder
+      .toUpperCase()
+      .match(/\b(ASG[-_]\d{4}[-_][A-Z0-9]{3,12}(?:[-_][A-Z0-9]{3,12})?)\b/);
+    const preservedHyphenCode = rawHyphenMatch
+      ? rawHyphenMatch[1].replace(/_/g, '-')
+      : '';
     const canonicalCode =
       explicitCanonical.length >= 4
         ? explicitCanonical
@@ -4272,6 +4407,14 @@ export function createApiApp(): express.Express {
           }),
         }).catch(() => {});
       }
+      void appendPayPersonalWebhookEvent({
+        httpStatus: 200,
+        outcome: 'dry_run',
+        code: displayCode,
+        amount,
+        gateway,
+        detail: 'Tín hiệu kiểm thử dry-run thành công',
+      });
       res.json({
         success: true,
         dryRun: true,
@@ -4283,11 +4426,25 @@ export function createApiApp(): express.Express {
     }
 
     if (transferType === 'out' || transferType === 'debit') {
+      void appendPayPersonalWebhookEvent({
+        httpStatus: 200,
+        outcome: 'debit_ignored',
+        amount,
+        gateway,
+        detail: 'Giao dịch chiều trừ tiền (debit)',
+      });
       res.json({ success: true, ignored: 'debit' });
       return;
     }
 
     if (!Number.isFinite(amount) || amount < 1000) {
+      void appendPayPersonalWebhookEvent({
+        httpStatus: 400,
+        outcome: 'bad_amount',
+        amount,
+        gateway,
+        detail: 'Không tách được số tiền VNĐ hợp lệ (>= 1.000đ)',
+      });
       res.status(400).json({ success: false, error: 'Invalid or below-minimum transferAmount (>= 1000).' });
       return;
     }
@@ -4345,6 +4502,34 @@ export function createApiApp(): express.Express {
       });
 
       if (walletResult.matched) {
+        void appendPayPersonalWebhookEvent({
+          httpStatus: 200,
+          outcome: 'wallet_topup',
+          code: walletTopupCode,
+          amount,
+          gateway,
+          detail: walletResult.alreadySeen
+            ? `Đã ghi nhận trước đó (${walletResult.email})`
+            : `Đã cộng Ví khách ${walletResult.email} · Số dư: ${walletResult.balance.toLocaleString('vi-VN')}đ`,
+        });
+        const tg = resolveTelegramConfig();
+        if (tg && !walletResult.alreadySeen) {
+          const wMsg = [
+            `💳 <b>NẠP VÍ KHÁCH HÀNG TỰ ĐỘNG</b>`,
+            `• Mã nạp: <b>#${escapeTelegramHtml(walletTopupCode)}</b> (${escapeTelegramHtml(walletResult.email)})`,
+            `• Số tiền vừa nhận: <b>+${amount.toLocaleString('vi-VN')} VNĐ</b> (${escapeTelegramHtml(gateway)})`,
+            `• Số dư Ví mới: <b>${walletResult.balance.toLocaleString('vi-VN')} VNĐ</b>`,
+          ].join('\n');
+          void fetch(`https://api.telegram.org/bot${encodeURIComponent(tg.botToken)}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: tg.chatId,
+              text: wMsg,
+              parse_mode: 'HTML',
+            }),
+          }).catch(() => {});
+        }
         res.json({
           success: true,
           matched: true,
@@ -4359,6 +4544,16 @@ export function createApiApp(): express.Express {
 
     const orderCode = canonicalCode;
     if (!orderCode) {
+      void appendPayPersonalWebhookEvent({
+        httpStatus: 200,
+        outcome: 'unmatched',
+        code: walletTopupCode || undefined,
+        amount,
+        gateway,
+        detail: walletTopupCode
+          ? `Có mã ${walletTopupCode} nhưng chưa có Ví khách tương ứng`
+          : 'Không tìm thấy mã đơn ASG hay mã nạp NAPxxxxxx trong nội dung CK',
+      });
       res.json({
         success: true,
         matched: false,
@@ -4367,7 +4562,9 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const portalAmounts = await fetchPortalExpectedRemainingVnd(explicitCode || orderCode);
+    const portalAmounts = await fetchPortalExpectedRemainingVnd(
+      explicitCode || preservedHyphenCode || orderCode
+    );
     const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
 
     const { existing, alreadyRecorded, isNowFullyPaid } = await withLedgerLock(
@@ -4446,6 +4643,19 @@ export function createApiApp(): express.Express {
       }).catch(() => {});
     }
 
+    void appendPayPersonalWebhookEvent({
+      httpStatus: 200,
+      outcome: existing.paidConfirmed ? 'order_unlocked' : 'order_partial',
+      code: preservedHyphenCode || orderCode,
+      amount,
+      gateway,
+      detail: existing.paidConfirmed
+        ? `Đã mở khóa đơn tự động (Tổng nhận: ${existing.totalReceived.toLocaleString('vi-VN')}đ)`
+        : portalAmounts.found
+        ? `Đã ghi nhận 1 phần (${existing.totalReceived.toLocaleString('vi-VN')}/${remainingNeeded.toLocaleString('vi-VN')}đ)`
+        : `Đã ghi nhận ${amount.toLocaleString('vi-VN')}đ nhưng chưa tìm thấy mã đơn trên Firestore`,
+    });
+
     res.json({
       success: true,
       ok: true,
@@ -4507,6 +4717,25 @@ export function createApiApp(): express.Express {
         hasApiKey: Boolean(cfg.apiKey),
       },
     });
+  });
+
+  app.get('/api/payments/webhook-secret', requireAdminAuth, async (_req, res) => {
+    const cfg = await getPayPersonalConfig();
+    let secretKey = cfg.secretKey;
+    if (!secretKey) {
+      secretKey = crypto.randomBytes(20).toString('hex');
+      await savePayPersonalConfig({
+        ...cfg,
+        secretKey,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    res.json({ ok: true, secretKey });
+  });
+
+  app.get('/api/payments/webhook-events', requireAdminAuth, async (_req, res) => {
+    const events = await getPayPersonalWebhookEvents();
+    res.json({ ok: true, events });
   });
 
   app.post('/api/payments/webhook-config', requireAdminAuth, async (req, res) => {
