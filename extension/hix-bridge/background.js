@@ -8,8 +8,11 @@ const HIX_URL_PATTERNS = [
 const APP_URL_PATTERNS = [
   'http://localhost/*',
   'http://127.0.0.1/*',
+  'https://assignmart.forum/*',
+  'https://*.assignmart.forum/*',
   'https://assigntrack.site/*',
   'https://*.assigntrack.site/*',
+  'https://*.netlify.app/*',
   'https://*.run.app/*',
   'https://*.vercel.app/*',
   'https://*.pages.dev/*',
@@ -30,8 +33,11 @@ function isAllowedOriginUrl(rawUrl) {
     }
     if (parsed.protocol !== 'https:') return false;
     return (
+      host === 'assignmart.forum' ||
+      host.endsWith('.assignmart.forum') ||
       host === 'assigntrack.site' ||
       host.endsWith('.assigntrack.site') ||
+      host.endsWith('.netlify.app') ||
       host.endsWith('.run.app') ||
       host.endsWith('.vercel.app') ||
       host.endsWith('.pages.dev') ||
@@ -163,39 +169,47 @@ function handleBridgeMessage(message, sender, sendResponse) {
   }
   const senderUrl = sender?.url || sender?.tab?.url || '';
   if (senderUrl && !isAllowedOriginUrl(senderUrl)) {
-    sendResponse({ ok: false, error: 'Origin không được phép kết nối AssignTrack HIX Bridge.' });
+    sendResponse({ ok: false, error: 'Origin không được phép kết nối AssignMart HIX Bridge.' });
     return false;
   }
 
   if (message.type === 'PING' || message.type === 'CHECK_HIX_TAB') {
-    queryHixTabsSorted()
-      .then((tabs) => {
-        const primary = tabs.find((t) => t.active) || tabs[0] || null;
-        sendResponse({
-          ok: true,
-          extensionReady: true,
-          hixTabOpen: tabs.length > 0,
-          hixTabTitle: primary?.title || '',
-          hixTabUrl: primary?.url || '',
-          hixTabs: tabs
-            .filter((t) => typeof t.id === 'number')
-            .map((t) => ({
-              tabId: t.id,
-              title: t.title || 'HIX Bypass',
-              url: t.url || '',
-              active: Boolean(t.active),
-            })),
-        });
-      })
-      .catch((err) => {
-        sendResponse({
-          ok: false,
-          extensionReady: true,
-          hixTabOpen: false,
-          hixTabs: [],
-          error: err instanceof Error ? err.message : 'Lỗi kiểm tra tab HIX Bypass.',
-        });
+    (async () => {
+      if (message.reinject) {
+        await autoInjectExistingTabs();
+      }
+      const [tabs, appTabs] = await Promise.all([
+        queryHixTabsSorted(),
+        chrome.tabs.query({ url: APP_URL_PATTERNS }).catch(() => []),
+      ]);
+      const primary = tabs.find((t) => t.active) || tabs[0] || null;
+      sendResponse({
+        ok: true,
+        extensionReady: true,
+        extensionVersion: chrome.runtime.getManifest?.().version || '1.5.0',
+        appTabOpen: (appTabs || []).length > 0,
+        appTabCount: (appTabs || []).length,
+        hixTabOpen: tabs.length > 0,
+        hixTabTitle: primary?.title || '',
+        hixTabUrl: primary?.url || '',
+        hixTabs: tabs
+          .filter((t) => typeof t.id === 'number')
+          .map((t) => ({
+            tabId: t.id,
+            title: t.title || 'HIX Bypass',
+            url: t.url || '',
+            active: Boolean(t.active),
+          })),
       });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        extensionReady: true,
+        hixTabOpen: false,
+        hixTabs: [],
+        error: err instanceof Error ? err.message : 'Lỗi kiểm tra tab HIX Bypass.',
+      });
+    });
     return true;
   }
 

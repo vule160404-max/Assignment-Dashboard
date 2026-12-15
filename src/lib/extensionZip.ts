@@ -7,7 +7,7 @@ import popupHtmlRaw from '../../extension/hix-bridge/popup.html?raw';
 import popupJsRaw from '../../extension/hix-bridge/popup.js?raw';
 
 /**
- * Packages the AssignTrack HIX Bridge Chrome Extension directly in the browser.
+ * Packages the AssignMart HIX Bridge Chrome Extension directly in the browser.
  * Guarantees 100% download availability even on static CDNs or before backend APIs spin up.
  */
 export async function buildExtensionZipBlob(): Promise<Blob> {

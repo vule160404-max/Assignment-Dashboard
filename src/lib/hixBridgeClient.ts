@@ -1,6 +1,6 @@
 export type HixBypassMode = 'Fast' | 'Balanced' | 'Aggressive';
 
-export const EXPECTED_EXTENSION_VERSION = '1.3.1';
+export const EXPECTED_EXTENSION_VERSION = '1.5.0';
 
 export interface HixTabInfo {
   tabId: number;
@@ -48,7 +48,11 @@ interface ExtensionMessageResponse {
 
 export function getExtensionBridgeVersion(): string {
   if (typeof document === 'undefined') return '';
-  return document.documentElement.getAttribute('data-assigntrack-hix-bridge') || '';
+  return (
+    document.documentElement.getAttribute('data-assignmart-hix-bridge') ||
+    document.documentElement.getAttribute('data-assigntrack-hix-bridge') ||
+    ''
+  );
 }
 
 export function isExtensionBridgeFlagPresent(): boolean {

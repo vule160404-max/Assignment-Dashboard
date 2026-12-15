@@ -1436,29 +1436,29 @@ export function useHumanizerSessions(params: {
     try {
       let zipBlob: Blob | null = null;
       try {
+        zipBlob = await buildExtensionZipBlob();
+      } catch {
         const res = await fetch('/api/extension/hix-bridge.zip');
         const ctype = (res.headers.get('content-type') || '').toLowerCase();
         if (res.ok && ctype.includes('zip')) {
           zipBlob = await res.blob();
         }
-      } catch {
-        // Fallback to client JSZip
       }
 
       if (!zipBlob) {
-        zipBlob = await buildExtensionZipBlob();
+        throw new Error('ZIP_UNAVAILABLE');
       }
 
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'assigntrack-hix-bridge.zip';
+      a.download = 'assignmart-hix-bridge-v1.5.0.zip';
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       onToast(
-        'Đã tải xuống "assigntrack-hix-bridge.zip". Giải nén & Reload Extension để cập nhật bản đa tab chống khựng.'
+        'Đã tải "assignmart-hix-bridge-v1.5.0.zip". Giải nén ghi đè thư mục cũ rồi bấm Reload ↻ trong chrome://extensions.'
       );
     } catch {
       onToast('Không thể đóng gói file Extension. Vui lòng thử lại.');

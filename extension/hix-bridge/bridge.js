@@ -1,6 +1,7 @@
 (() => {
-  const FLAG_ATTR = 'data-assigntrack-hix-bridge';
-  document.documentElement.setAttribute(FLAG_ATTR, '1.3.1');
+  const EXT_VERSION = '1.5.0';
+  document.documentElement.setAttribute('data-assigntrack-hix-bridge', EXT_VERSION);
+  document.documentElement.setAttribute('data-assignmart-hix-bridge', EXT_VERSION);
 
   if (window.__assigntrackHixBridgeInitialized) {
     return;
@@ -9,8 +10,13 @@
 
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
+    if (!chrome?.runtime?.id) return;
     const payload = event.data;
-    if (!payload || payload.source !== 'assigntrack-app' || !payload.type) {
+    if (
+      !payload ||
+      (payload.source !== 'assigntrack-app' && payload.source !== 'assignmart-app') ||
+      !payload.type
+    ) {
       return;
     }
 
@@ -62,7 +68,7 @@
           error:
             err instanceof Error
               ? err.message
-              : 'Extension vừa được cập nhật. Vui lòng tải lại trang AssignTrack (F5).',
+              : 'Extension vừa được cập nhật. Vui lòng tải lại trang AssignMart (F5).',
         },
         window.location.origin
       );

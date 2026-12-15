@@ -1732,7 +1732,7 @@ export function createApiApp(): express.Express {
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader(
         'Content-Disposition',
-        'attachment; filename="assigntrack-hix-bridge.zip"'
+        'attachment; filename="assignmart-hix-bridge-v1.5.0.zip"'
       );
       res.send(buffer);
     } catch {

@@ -2,51 +2,86 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <title>AssignTrack HIX Bridge</title>
+    <title>AssignMart HIX Bridge</title>
     <style>
+      * { box-sizing: border-box; }
       body {
         margin: 0;
-        padding: 14px 16px;
-        width: 280px;
-        font-family: system-ui, -apple-system, sans-serif;
-        background: #fafafa;
-        color: #0f172a;
+        width: 316px;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        background: #f5f8fe;
+        color: #0a162e;
       }
-      h1 {
-        margin: 0 0 6px;
-        font-size: 14px;
+      .hdr {
+        background: linear-gradient(135deg, #0b2559 0%, #12489b 100%);
+        color: #fff;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .hdr h1 { margin: 0; font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; }
+      .hdr small { display: block; font-size: 10.5px; color: #bfdbfe; margin-top: 2px; }
+      .ver {
+        font-size: 10px;
         font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.16);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        font-family: ui-monospace, monospace;
       }
-      p {
-        margin: 0 0 10px;
+      .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+      .card {
+        background: #fff;
+        border: 1px solid #dce5fa;
+        border-radius: 10px;
+        padding: 9px 11px;
         font-size: 12px;
-        color: #52525b;
-        line-height: 1.5;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        line-height: 1.45;
       }
-      .status {
-        padding: 8px 10px;
+      .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; background: #94a3b8; }
+      .ok { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+      .ok .dot { background: #16a34a; }
+      .warn { border-color: #fde68a; background: #fffbeb; color: #92400e; }
+      .warn .dot { background: #d97706; }
+      .lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; opacity: 0.8; display: block; }
+      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 4px; }
+      button {
+        border: 0;
         border-radius: 8px;
-        font-size: 12px;
+        padding: 8px 10px;
+        font-size: 11.5px;
         font-weight: 600;
-        border: 1px solid #e4e4e7;
-        background: #ffffff;
+        cursor: pointer;
+        transition: opacity 0.15s;
       }
-      .ok {
-        color: #16a34a;
-        border-color: #bbf7d0;
-        background: #f0fdf4;
-      }
-      .warn {
-        color: #d97706;
-        border-color: #fde68a;
-        background: #fffbeb;
-      }
+      button:hover { opacity: 0.92; }
+      .btn-pri { background: #0b2559; color: #fff; }
+      .btn-sec { background: #e8f0fe; color: #12489b; border: 1px solid #c7d9fa; }
+      .btn-full { grid-column: 1 / -1; background: #fff; color: #0b2559; border: 1px solid #dce5fa; }
     </style>
   </head>
   <body>
-    <h1>AssignTrack HIX Bridge</h1>
-    <p>Tiện ích kết nối trực tiếp tab AssignTrack với tab hixbypass.com đã đăng nhập sẵn.</p>
-    <div id="status" class="status">Đang kiểm tra tab HIX Bypass...</div>
+    <div class="hdr">
+      <div>
+        <h1>AssignMart HIX Bridge</h1>
+        <small>assignmart.forum ↔ hixbypass.com</small>
+      </div>
+      <span id="ver" class="ver">v1.5.0</span>
+    </div>
+    <div class="body">
+      <div id="appStatus" class="card"><span class="dot"></span><div><span class="lbl">Web AssignMart</span><span id="appText">Đang kiểm tra kết nối...</span></div></div>
+      <div id="hixStatus" class="card"><span class="dot"></span><div><span class="lbl">Tab HIX Bypass</span><span id="hixText">Đang kiểm tra tab...</span></div></div>
+      <div class="actions">
+        <button id="btnReconnect" class="btn-pri" type="button">Kết nối lại Tab</button>
+        <button id="btnOpenHix" class="btn-sec" type="button">+ Mở HIX Bypass</button>
+        <button id="btnOpenApp" class="btn-full" type="button">Mở AssignMart Admin</button>
+      </div>
+    </div>
     <script src="popup.js"></script>
   </body>
 </html>
