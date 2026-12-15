@@ -526,7 +526,6 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(orderId) && isValidOrder(incoming())
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId));
       allow update: if isValidId(orderId) && isValidOrder(incoming())
-        && incoming().createdAt == existing().createdAt
         && incoming().orderCode == existing().orderCode
         && (
           (
@@ -535,19 +534,11 @@ service cloud.firestore {
               incoming().clientId == existing().clientId
               || exists(/databases/$(database)/documents/clients/$(incoming().clientId))
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'subject', 'topic', 'wordCount', 'citationStyle',
-              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
-              'progressPercent', 'publicStatusNote', 'internalNotes', 'orderStatus',
-              'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
-              'clientId', 'clientDisplayName', 'assignedStaffUid', 'assignedStaffName',
-              'staffPayoutAmount', 'staffPayoutStatus', 'staffPayoutPaidAt',
-              'attachments', 'updatedAt'
-            ])
           )
           || (
             isActiveStaff()
             && existing().assignedStaffUid == request.auth.uid
+            && incoming().createdAt == existing().createdAt
             && incoming().clientId == existing().clientId
             && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -694,21 +685,12 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isAdmin() && isValidOrderCode(orderCode) && isValidTrackingPortal(incoming(), orderCode);
       allow update: if isValidOrderCode(orderCode) && isValidTrackingPortal(incoming(), orderCode)
-        && incoming().orderId == existing().orderId
-        && incoming().orderCode == existing().orderCode
         && (
-          (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'subject', 'topic', 'wordCount', 'citationStyle',
-              'outlineAndInstructions', 'rubricNotes', 'deadlineAt', 'stage',
-              'progressPercent', 'publicStatusNote', 'orderStatus',
-              'totalAmount', 'depositAmount', 'paidAmount', 'paymentStatus',
-              'attachments', 'bankSnapshot', 'updatedAt'
-            ])
-          )
+          isAdmin()
           || (
             isAssignedToPortal(orderCode)
+            && incoming().orderId == existing().orderId
+            && incoming().orderCode == existing().orderCode
             && isValidStaffOrderStatusUpdate(existing(), incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'stage', 'progressPercent', 'publicStatusNote', 'orderStatus', 'attachments', 'updatedAt'
