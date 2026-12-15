@@ -153,9 +153,9 @@ function isTrustedBankEmail_(msg) {
 
 function detectTransferDirection_(text) {
   const lower = String(text || '').toLowerCase();
-  const hasCredit = /(?:\\+\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ)|ghi\\s*có|tiền\\s*vào|nhận\\s*được|cộng\\s*tiền)/i.test(lower);
+  const hasCredit = /(?:\\+\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ)|ghi\\s*có|tiền\\s*vào|nhận\\s*tiền|nhận\\s*được|cộng\\s*tiền)/i.test(lower);
   if (hasCredit) return 'in';
-  const hasDebit = /(?:ghi\\s*nợ|trừ\\s*tiền|rút\\s*tiền|chuyển\\s*tiền\\s*đi|thanh\\s*toán\\s*ra|-\\s*\\d[\\d.,]{3,}\\s*(?:vnd|vnđ|đ))/i.test(lower);
+  const hasDebit = /(?:ghi\\s*nợ|trừ\\s*tiền|rút\\s*tiền|chuyển\\s*tiền\\s*(?:nhanh\\s*)?(?:đến|đi|tới|ra\\s*ngoài)|thanh\\s*toán\\s*ra|-\\s*\\d[\\d.,]{3,}\\s*(?:vnd|vnđ|đ))/i.test(lower);
   if (hasDebit) return 'out';
   return 'in';
 }
@@ -186,8 +186,8 @@ function checkBankEmails() {
     let processedIds = getProcessedMsgIds_();
     const processedSet = new Set(processedIds);
 
-    const domainFilter = 'from:(' + TRUSTED_BANK_DOMAINS.join(' OR ') + ')';
-    const query = 'newer_than:2d ' + domainFilter + ' (biến động OR "số dư" OR "giao dịch" OR "chuyển khoản" OR "ghi có" OR "VND" OR "VNĐ")';
+    // Keep Gmail search query concise (avoid 35-domain OR overflow in Gmail search parser); domain auth runs in isTrustedBankEmail_
+    const query = 'newer_than:3d (VND OR VNĐ OR "số dư" OR "giao dịch" OR "biến động" OR "chuyển khoản" OR "ghi có" OR "nhận tiền" OR "Cake" OR "VietQR")';
     const threads = GmailApp.search(query, 0, 25);
 
     for (const thread of threads) {
@@ -198,13 +198,19 @@ function checkBankEmails() {
         const msgId = msg.getId();
         if (processedSet.has(msgId)) continue;
         if (!isTrustedBankEmail_(msg)) {
-          Logger.log('Skipped untrusted sender: ' + msg.getFrom());
+          processedSet.add(msgId);
+          processedIds.push(msgId);
           continue;
         }
 
         const plainBody = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
         const direction = detectTransferDirection_(msg.getSubject() + ' ' + plainBody);
-        if (direction === 'out') continue;
+        if (direction === 'out') {
+          processedSet.add(msgId);
+          processedIds.push(msgId);
+          saveProcessedMsgIds_(processedIds);
+          continue;
+        }
 
         const payloadObj = {
           source: 'google_apps_script_v2',

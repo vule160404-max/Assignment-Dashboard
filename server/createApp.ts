@@ -4317,8 +4317,8 @@ export function createApiApp(): express.Express {
       content = combinedEmail.slice(0, 15000);
 
       // Detect debit vs credit in Vietnamese bank notification emails
-      const hasCreditMarker = /(?:\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)|ghi\s*có|tiền\s*vào|nhận\s*được|cộng\s*tiền)/i.test(combinedEmail);
-      const hasDebitMarker = /(?:-\s*\d[\d.,]{3,}\s*(?:vnd|đ|vnđ)|rút\s*tiền|trừ\s*tiền|ghi\s*nợ|thanh\s*toán\s*ra|chuyển\s*tiền\s*đi)/i.test(combinedEmail);
+      const hasCreditMarker = /(?:\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)|ghi\s*có|tiền\s*vào|nhận\s*tiền|nhận\s*được|cộng\s*tiền)/i.test(combinedEmail);
+      const hasDebitMarker = /(?:-\s*\d[\d.,]{3,}\s*(?:vnd|đ|vnđ)|rút\s*tiền|trừ\s*tiền|ghi\s*nợ|thanh\s*toán\s*ra|chuyển\s*tiền\s*(?:nhanh\s*)?(?:đến|đi|tới|ra\s*ngoài))/i.test(combinedEmail);
       if (hasDebitMarker && !hasCreditMarker) {
         transferType = 'out';
       } else {
