@@ -316,6 +316,11 @@ export function ClientIntegrityCheckerView({
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [walletInternalFree, setWalletInternalFree] = useState(false);
   const [insufficientBalance, setInsufficientBalance] = useState(false);
+  const isInternalFree =
+    walletInternalFree ||
+    userProfile?.role === 'owner' ||
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'staff';
 
   useEffect(() => {
     try {
@@ -653,13 +658,21 @@ export function ClientIntegrityCheckerView({
         setErrorMsg('Vui lòng chọn tệp (.docx, .pdf, .txt hoặc .md) trước khi kiểm tra.');
         return;
       }
-      setPendingScanSpec({
+      const fileSpec = {
         text: pickedFileInfo.text,
         filename: pickedFileInfo.file.name,
-        inputSource: 'file',
+        inputSource: 'file' as const,
         fullMode: true,
         richBlocks: pickedFileInfo.richBlocks,
         fileSizeBytes: pickedFileInfo.fileSizeBytes ?? pickedFileInfo.file.size,
+      };
+      if (isInternalFree) {
+        scanLockRef.current = true;
+        await runFullScan(fileSpec);
+        return;
+      }
+      setPendingScanSpec({
+        ...fileSpec,
         wordCount: pickedFileInfo.wordCount,
       });
       return;
@@ -667,6 +680,17 @@ export function ClientIntegrityCheckerView({
 
     if (pastedWordCount < 15) {
       setErrorMsg('Vui lòng dán hoặc nhập tối thiểu 15 từ để hệ thống phân tích.');
+      return;
+    }
+
+    if (isInternalFree) {
+      scanLockRef.current = true;
+      await runFullScan({
+        text: pastedText.trim(),
+        filename: pastedIsVietnamese ? 'Van_Ban_Noi_Bo_Full.txt' : 'English_Essay_Full.txt',
+        inputSource: 'paste',
+        fullMode: true,
+      });
       return;
     }
 
@@ -825,11 +849,11 @@ export function ClientIntegrityCheckerView({
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11.5px] font-semibold text-[#0B2559]">
                     <Wallet className="h-3.5 w-3.5 text-[#12489B]" />
                     <span>
-                      {walletInternalFree
+                      {isInternalFree
                         ? 'Nội bộ (Miễn phí)'
                         : `Ví: ${walletBalance !== null ? walletBalance.toLocaleString('vi-VN') : '...'}đ`}
                     </span>
-                    {!walletInternalFree && onOpenWallet && (
+                    {!isInternalFree && onOpenWallet && (
                       <button
                         type="button"
                         onClick={onOpenWallet}
@@ -1106,22 +1130,50 @@ export function ClientIntegrityCheckerView({
                           <p className="text-xs font-semibold text-[#111827] tabular-nums">
                             Đã ẩn {result.hiddenWordCount.toLocaleString('vi-VN')} từ còn lại của bài viết
                           </p>
-                          <p className="mt-1 max-w-sm text-xs text-[#6B7280]">
-                            Đăng nhập miễn phí để mở khóa tải tệp toàn bài (.docx, .pdf) và xuất 2
-                            báo cáo PDF chuẩn Turnitin.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenAuth?.(
-                                'Đăng nhập để mở khóa quét toàn bài và xuất 2 file PDF chuẩn Turnitin.'
-                              )
-                            }
-                            className="ts-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#12489B]"
-                          >
-                            <Lock className="h-3.5 w-3.5" />
-                            <span>Đăng nhập kiểm tra toàn bài</span>
-                          </button>
+                          {isAuthenticated ? (
+                            <>
+                              <p className="mt-1 max-w-sm text-xs text-[#6B7280]">
+                                Đang ở chế độ xem thử nhanh 250 từ cho văn bản dán tiếng Việt. Chuyển sang{' '}
+                                <strong>Tải tệp xuất PDF</strong> hoặc bấm bên dưới để quét trùng lặp toàn bài.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (scanLockRef.current || checking || confirmingCharge) return;
+                                  setPendingScanSpec({
+                                    text: pastedText.trim(),
+                                    filename: 'Van_Ban_Toan_Bai.txt',
+                                    inputSource: 'file',
+                                    fullMode: true,
+                                    wordCount: pastedWordCount,
+                                  });
+                                }}
+                                className="ts-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#12489B]"
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                <span>Mở khóa quét toàn bài ({pastedWordCount.toLocaleString('vi-VN')} từ)</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <p className="mt-1 max-w-sm text-xs text-[#6B7280]">
+                                Đăng nhập miễn phí để mở khóa tải tệp toàn bài (.docx, .pdf) và xuất 2
+                                báo cáo PDF chuẩn Turnitin.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenAuth?.(
+                                    'Đăng nhập để mở khóa quét toàn bài và xuất 2 file PDF chuẩn Turnitin.'
+                                  )
+                                }
+                                className="ts-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#12489B]"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                <span>Đăng nhập kiểm tra toàn bài</span>
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     )}
@@ -1838,12 +1890,12 @@ export function ClientIntegrityCheckerView({
                   <div className="pt-2 border-t border-[#E5ECF9] flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-700">Phí kiểm tra (kèm 2 PDF)</span>
                     <span className="font-mono text-sm font-bold text-[#12489B]">
-                      {walletInternalFree
+                      {isInternalFree
                         ? '0 đ (Nội bộ)'
                         : `${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')} đ`}
                     </span>
                   </div>
-                  {!walletInternalFree && (
+                  {!isInternalFree && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-500">Số dư Ví hiện tại</span>
                       <span
@@ -1861,7 +1913,7 @@ export function ClientIntegrityCheckerView({
                   )}
                 </div>
 
-                {!walletInternalFree &&
+                {!isInternalFree &&
                   walletBalance !== null &&
                   walletBalance < TURNITIN_CHECK_PRICE_VND && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11.5px] text-amber-900 space-y-2">
@@ -1906,7 +1958,7 @@ export function ClientIntegrityCheckerView({
                     type="button"
                     disabled={
                       confirmingCharge ||
-                      (!walletInternalFree &&
+                      (!isInternalFree &&
                         walletBalance !== null &&
                         walletBalance < TURNITIN_CHECK_PRICE_VND)
                     }
@@ -1921,7 +1973,7 @@ export function ClientIntegrityCheckerView({
                     ) : (
                       <>
                         <span>
-                          {walletInternalFree
+                          {isInternalFree
                             ? 'Đồng ý & Bắt đầu kiểm tra'
                             : `Đồng ý thanh toán ${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ & Kiểm tra`}
                         </span>
