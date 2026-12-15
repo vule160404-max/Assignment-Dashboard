@@ -81,6 +81,14 @@
       "destination": "/"
     },
     {
+      "source": "/format-word",
+      "destination": "/"
+    },
+    {
+      "source": "/chuan-hoa-word",
+      "destination": "/"
+    },
+    {
       "source": "/((?!api/|assets/|workers/|fonts/|report-assets/|sitemap\\.xml|robots\\.txt|google[^/]*\\.html).*)",
       "destination": "/"
     }

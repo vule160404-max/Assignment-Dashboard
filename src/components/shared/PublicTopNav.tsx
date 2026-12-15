@@ -18,7 +18,7 @@ import {
 } from './AcademicIcons';
 import { BrandLogo } from './BrandLogo';
 
-export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'samples';
+export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'formatter' | 'samples';
 
 interface PublicTopNavProps {
   activeNav: PublicNavKey;
@@ -31,6 +31,7 @@ interface PublicTopNavProps {
   onOpenOrder: () => void;
   onOpenLookup: (orderCode?: string) => void;
   onOpenChecker: () => void;
+  onOpenFormatter?: () => void;
   onOpenSamples: () => void;
   onOpenClientPortal?: () => void;
   onOpenAuth?: () => void;
@@ -59,7 +60,7 @@ const SECTION_TO_FEATURE_IDX: Record<string, number> = {
 const FOCUSABLE_SELECTOR =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-type RouteKey = 'lookup' | 'checker' | 'samples';
+type RouteKey = 'lookup' | 'checker' | 'formatter' | 'samples';
 
 interface DesktopNavItem {
   label: string;
@@ -98,6 +99,7 @@ const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
     matchSections: ['cam-ket', 'dich-vu', 'dich-vu-nhanh'],
   },
   { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
+  { label: 'Chuẩn hóa Word Free', href: '/format-word', route: 'formatter' },
   { label: 'Kho bài mẫu', href: '/samples', route: 'samples' },
   {
     label: 'Hỏi đáp',
@@ -110,6 +112,7 @@ const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
 const DRAWER_PRIMARY_ITEMS: DrawerNavItem[] = [
   { label: 'Trang chủ', href: '/', home: true },
   { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
+  { label: 'Chuẩn hóa Word Miễn phí', href: '/format-word', route: 'formatter' },
   { label: 'Kho 73 Bài mẫu', href: '/samples', route: 'samples' },
   { label: 'Tra cứu đơn hàng', href: '/tra-cuu', route: 'lookup' },
 ];
@@ -178,6 +181,7 @@ export function PublicTopNav({
   onOpenOrder,
   onOpenLookup,
   onOpenChecker,
+  onOpenFormatter,
   onOpenSamples,
   onOpenClientPortal,
   onOpenAuth,
@@ -456,6 +460,7 @@ export function PublicTopNav({
     closeOverlays();
     if (route === 'lookup') onOpenLookup();
     else if (route === 'checker') onOpenChecker();
+    else if (route === 'formatter') onOpenFormatter?.();
     else onOpenSamples();
   };
 
@@ -483,6 +488,7 @@ export function PublicTopNav({
     if (!route) return false;
     if (route === 'lookup') return activeNav === 'lookup';
     if (route === 'checker') return activeNav === 'checker';
+    if (route === 'formatter') return activeNav === 'formatter';
     return activeNav === 'samples';
   };
 

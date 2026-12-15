@@ -367,9 +367,24 @@ async function main() {
       h1: 'Kiểm tra Đạo văn &amp; Dấu vết AI chuẩn Turnitin',
       lead: 'Tải lên tệp Word (.docx), PDF hoặc dán đoạn văn bản để rà soát trùng lặp trên kho học thuật và phân tích chỉ số ngôn ngữ AI từng câu kèm báo cáo PDF chuẩn Turnitin.',
       links: [
+        { href: '/format-word', label: 'Chuẩn hóa cấu trúc file Word miễn phí' },
         { href: '/dat-bai', label: 'Đặt sửa giảm AI & Đạo văn thủ công' },
         { href: '/samples', label: `Xem ${uniqueItems.length} bài mẫu điểm cao` },
         { href: '/tra-cuu', label: 'Tra cứu đơn hàng' },
+      ],
+    },
+    {
+      slug: 'format-word',
+      title: 'Chuẩn hóa Cấu trúc & Định dạng File Word Tự động Miễn phí | AssignMart',
+      description:
+        'Tự động căn lề A4 chuẩn từng trường, tách Section Break (i, ii -> 1, 2, 3), tạo Mục lục & Danh mục tự động, xử lý bảng/hình/công thức và sắp xếp TLTK chuẩn APA, IEEE, Bộ GD&ĐT hoàn toàn miễn phí.',
+      ogType: 'website',
+      h1: 'Chuẩn hóa Cấu trúc &amp; Định dạng File Word Tự động Miễn phí',
+      lead: 'Tải lên file Word thô (.docx) hoặc dán bản nháp bất kỳ để tự động căn chỉnh bố cục, tách phân vùng số trang, gắn Heading 1-3 & Mục lục tự động, chống tràn bảng và chuẩn hóa tài liệu tham khảo ngay trên trình duyệt.',
+      links: [
+        { href: '/check-ai', label: 'Kiểm tra Đạo văn & AI chuẩn Turnitin' },
+        { href: '/samples', label: `Xem ${uniqueItems.length} bài mẫu điểm cao` },
+        { href: '/dat-bai', label: 'Đặt bài & Nhận báo giá 15 phút' },
       ],
     },
   ];

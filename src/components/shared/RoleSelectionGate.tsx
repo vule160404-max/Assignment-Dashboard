@@ -35,7 +35,7 @@ import { SampleLibraryView } from './SampleLibraryView';
 
 export interface ClientPortalLaunchOptions {
   code?: string;
-  tab?: 'lookup' | 'order' | 'checker';
+  tab?: 'lookup' | 'order' | 'checker' | 'formatter';
   serviceType?: string;
   orderPrefill?: OrderPrefillData;
 }
@@ -572,6 +572,7 @@ export function RoleSelectionGate({
         onOpenOrder={handleOrderNow}
         onOpenLookup={(code) => onSelectClient({ code, tab: 'lookup' })}
         onOpenChecker={() => onSelectClient({ tab: 'checker' })}
+        onOpenFormatter={() => onSelectClient({ tab: 'formatter' })}
         onOpenSamples={openSampleLibrary}
         onOpenClientPortal={onOpenClientPortal}
         onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
@@ -632,6 +633,14 @@ export function RoleSelectionGate({
                       className="pill-cta-secondary min-h-[44px] px-5 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
                       <span>Kiểm tra AI &amp; Đạo văn miễn phí</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectClient({ tab: 'formatter' })}
+                      className="pill-cta-secondary min-h-[44px] px-5 py-2.5 text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Chuẩn hóa Word miễn phí</span>
                     </button>
                   </div>
 

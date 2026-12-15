@@ -62,6 +62,7 @@ import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
 import { PublicTopNav } from '../shared/PublicTopNav';
 import { ClientIntegrityCheckerView } from './ClientIntegrityCheckerView';
 import { ClientOrderFormView } from './ClientOrderFormView';
+import { ClientWordFormatterView } from './ClientWordFormatterView';
 import {
   ClientLandingSections,
   ClientValuePropCard,
@@ -116,7 +117,7 @@ const CELEBRATION_CONFETTI = [
   { left: '91%', color: '#16A34A', x: '20px', y: '160px', rot: '-160deg', delay: '70ms', dur: '1620ms' },
 ];
 
-export type ClientPortalTab = 'order' | 'lookup' | 'checker';
+export type ClientPortalTab = 'order' | 'lookup' | 'checker' | 'formatter';
 
 interface ClientPortalViewProps {
   initialOrderCode?: string;
@@ -253,6 +254,13 @@ export function ClientPortalView({
         description:
           'Công cụ quét tỷ lệ trùng lặp và văn phong AI chuẩn Turnitin miễn phí kiểm tra nhanh · không lưu bài viết lên kho trường.',
         canonicalUrl: getCanonicalClientUrl('checker'),
+      });
+    } else if (homeTab === 'formatter') {
+      syncDocumentSeoMeta({
+        title: 'Chuẩn hóa Cấu trúc & Định dạng File Word Tự động Miễn phí | AssignMart',
+        description:
+          'Công cụ format bài Word tiểu luận, khóa luận miễn phí: căn lề chuẩn từng trường, tách Section Break (i, ii -> 1, 2, 3), tạo Mục lục tự động, căn bảng/hình/công thức và sắp xếp tài liệu tham khảo APA/IEEE/Bộ GD&ĐT.',
+        canonicalUrl: getCanonicalClientUrl('formatter'),
       });
     } else if (homeTab === 'order') {
       syncDocumentSeoMeta({
@@ -600,6 +608,18 @@ export function ClientPortalView({
         'Không lưu bài lên kho trường',
       ],
     },
+    formatter: {
+      eyebrow: 'Công cụ chuẩn hóa cấu trúc Word miễn phí 100%',
+      titlePrefix: 'Chuẩn hóa File Word',
+      titleHighlight: 'Tiểu luận & Khóa luận Tự động',
+      subtitle:
+        'Căn lề chuẩn trường, tách Section Break số trang La Mã/Ả Rập, tạo Mục lục & Danh mục tự động, xử lý bảng biểu/công thức và sắp xếp TLTK.',
+      badges: [
+        'Miễn phí 100% · Không lưu bài',
+        'Section Break & Mục lục tự động',
+        'Chuẩn Bộ GD&ĐT / APA 7 / IEEE',
+      ],
+    },
   };
 
   const currentHero = tabHeroMeta[homeTab];
@@ -630,7 +650,11 @@ export function ClientPortalView({
   }, [syncWorkspaceSlider]);
 
   const showHeroBanner =
-    !isWorkspaceSession && !portal && !(activeCode && loading) && homeTab !== 'checker';
+    !isWorkspaceSession &&
+    !portal &&
+    !(activeCode && loading) &&
+    homeTab !== 'checker' &&
+    homeTab !== 'formatter';
 
   return (
     <div className="min-h-screen bg-[#F5F8FE] text-[#0A162E] flex flex-col">
@@ -670,6 +694,7 @@ export function ClientPortalView({
                   { key: 'lookup', label: 'Đơn hàng của tôi' },
                   { key: 'order', label: 'Đặt đơn mới' },
                   { key: 'checker', label: 'Check AI & Turnitin' },
+                  { key: 'formatter', label: 'Chuẩn hóa Word' },
                 ] as const
               ).map((item) => {
                 const isActive = activeWorkspaceTab === item.key;
@@ -697,7 +722,19 @@ export function ClientPortalView({
                         }`}
                       />
                     )}
+                    {item.key === 'formatter' && (
+                      <Sparkles
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isActive ? 'text-[#1D4ED8]' : 'text-emerald-600'
+                        }`}
+                      />
+                    )}
                     <span>{item.label}</span>
+                    {item.key === 'formatter' && (
+                      <span className="px-1.5 py-0.5 text-[9.5px] font-bold uppercase rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80 leading-none">
+                        Free
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -720,13 +757,14 @@ export function ClientPortalView({
 
           {/* Mobile workspace tab bar */}
           <div className="md:hidden max-w-6xl mx-auto mt-2 rounded-xl border border-[#DCE5FA] bg-white p-1 flex items-center gap-1 overflow-x-auto shadow-2xs">
-            {(
-              [
-                { key: 'lookup', label: 'Đơn hàng của tôi' },
-                { key: 'order', label: 'Đặt đơn mới' },
-                { key: 'checker', label: 'Check AI & Turnitin' },
-              ] as const
-            ).map((item) => {
+              {(
+                [
+                  { key: 'lookup', label: 'Đơn hàng của tôi' },
+                  { key: 'order', label: 'Đặt đơn mới' },
+                  { key: 'checker', label: 'Check AI & Turnitin' },
+                  { key: 'formatter', label: 'Format Word Free' },
+                ] as const
+              ).map((item) => {
               const isActive = activeWorkspaceTab === item.key;
               return (
                 <button
@@ -785,6 +823,11 @@ export function ClientPortalView({
             setHomeTab('checker');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onOpenFormatter={() => {
+            handleResetLookup();
+            setHomeTab('formatter');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           onOpenSamples={() => {
             if (onOpenSamples) {
               onOpenSamples();
@@ -841,7 +884,11 @@ export function ClientPortalView({
 
       <main
         className={`flex-1 w-full ${
-          !portal && (homeTab === 'order' || homeTab === 'checker' || homeTab === 'lookup')
+          !portal &&
+          (homeTab === 'order' ||
+            homeTab === 'checker' ||
+            homeTab === 'formatter' ||
+            homeTab === 'lookup')
             ? 'max-w-6xl'
             : 'max-w-5xl'
         } mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10`}
@@ -880,6 +927,20 @@ export function ClientPortalView({
                   onOpenWallet={onOpenWalletSettings}
                   onToast={onToast}
                 />
+              );
+            }
+
+            if (homeTab === 'formatter') {
+              return (
+                <div className="surface-enter">
+                  <ClientWordFormatterView
+                    onOpenChecker={() => {
+                      setHomeTab('checker');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onToast={onToast}
+                  />
+                </div>
               );
             }
 
@@ -1630,6 +1691,17 @@ export function ClientPortalView({
                 className="hover:text-[#12489B]"
               >
                 Kiểm tra Đạo văn &amp; AI
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleResetLookup();
+                  setHomeTab('formatter');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="hover:text-[#12489B]"
+              >
+                Chuẩn hóa Word Miễn phí
               </button>
               <button
                 type="button"
