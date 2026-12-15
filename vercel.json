@@ -58,31 +58,31 @@
     },
     {
       "source": "/admin",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/admin/(.*)",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/portal",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/dashboard",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/vi",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/wallet",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/((?!api/|assets/|workers/|fonts/|report-assets/|sitemap\\.xml|robots\\.txt|google[^/]*\\.html).*)",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ]
 }

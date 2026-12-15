@@ -177,7 +177,7 @@ export function ClientWalletView({
           </div>
         </div>
 
-        {bankSettings && wallet ? (
+        {bankSettings && bankSettings.bankName.trim() && bankSettings.accountNumber.trim() && wallet ? (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
             {qrUrl && (
               <div className="md:col-span-6 flex flex-col items-center justify-center">

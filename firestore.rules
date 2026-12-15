@@ -571,6 +571,7 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && (
         isAdmin()
         || (isTeamMember() && settingId in ['aiWriterSettings', 'aiWriterSkills'])
+        || (isSignedIn() && settingId == 'bankConfig')
       );
       allow list: if isAdmin();
       allow create: if isValidId(settingId) && (
