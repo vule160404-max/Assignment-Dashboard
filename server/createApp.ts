@@ -80,9 +80,11 @@ function computeWalletTopupCode(uid: string): string {
   return `NAP${hash.slice(0, 6)}`;
 }
 
-function extractWalletTopupCode(rawText: string): string {
+export function extractWalletTopupCode(rawText: string): string {
   const cleaned = String(rawText || '').toUpperCase().replace(/[^A-Z0-9\s\-]/g, ' ');
-  const m = cleaned.match(/\bNAP[\s\-]?([A-F0-9]{6})\b/);
+  const m = cleaned.match(
+    /(?:^|[^A-Z0-9]|THANH\s*TOAN|NAP\s*TIEN|NAP\s*VI|CHUYEN\s*KHOAN|CK|IBFT)NAP[\s\-]?([A-F0-9]{6})(?=$|[^A-F0-9])/
+  );
   return m ? `NAP${m[1]}` : '';
 }
 
@@ -189,6 +191,8 @@ async function runWalletMutationWithRetry<T>(
   });
 }
 const PAY_PERSONAL_LEDGER_FILE = path.join(UPLOADS_DIR, '.pay-personal-ledger.json');
+const ORDER_CODE_INDEX_FILE = path.join(UPLOADS_DIR, '.order-code-index.json');
+const PROTECTED_ORDER_LINKS_FILE = path.join(UPLOADS_DIR, '.protected-order-links.json');
 
 function getR2() {
   return getSharedR2Client();
@@ -435,6 +439,68 @@ function parseVndAmountToken(rawToken: string): number {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
+const VND_UNIT_BOUNDARY = '(?=$|[^a-zA-Z0-9_\\u00C0-\\u024F\\u1E00-\\u1EFF])';
+
+export function detectEmailTransferDirection(combinedEmail: string): 'in' | 'out' {
+  const text = String(combinedEmail || '');
+  const hasCreditMarker = new RegExp(
+    `(?:\\+\\s*(?:(?:vn[đd]|đ)\\s*)?\\d[\\d.,]{2,}|ghi\\s*có|tiền\\s*vào|nhận\\s*tiền|nhận\\s*được|cộng\\s*tiền)`,
+    'i'
+  ).test(text);
+  const hasDebitMarker = new RegExp(
+    `(?:-\\s*(?:(?:vn[đd]|đ)\\s*)?\\d[\\d.,]{2,}|rút\\s*tiền|trừ\\s*tiền|ghi\\s*nợ|trích\\s*nợ|thu\\s*phí|nạp\\s*thẻ|mua\\s*(?:mã\\s*)?thẻ|thanh\\s*toán\\s*(?:ra|hóa\\s*đơn|dịch\\s*vụ|thẻ|khoản\\s*vay)|chuyển\\s*tiền\\s*(?:nhanh\\s*)?(?:đến|đi|tới|ra\\s*ngoài|liên\\s*ngân\\s*hàng))`,
+    'i'
+  ).test(text);
+  if (hasDebitMarker && !hasCreditMarker) return 'out';
+  return 'in';
+}
+
+export function extractVndAmountFromEmailText(combinedEmail: string): number {
+  const text = String(combinedEmail || '');
+  if (!text.trim()) return 0;
+
+  // Strip balance lines before fallback regex so remaining account balance is never parsed as transfer amount
+  const emailWithoutBalance = text.replace(
+    /(?:số\s*dư(?:\s*(?:hiện\s*tại|khả\s*dụng|sau\s*giao\s*dịch|mới))?|sd\s*hiện\s*tại|balance|còn\s*lại)[^\n\r]*/gi,
+    ' '
+  );
+
+  // Use Unicode-safe lookahead instead of \b after đ/VNĐ (since đ is \W in JS RegExp)
+  const labelPattern = new RegExp(
+    `(?:số\\s*tiền(?:\\s*giao\\s*dịch|\\s*ghi\\s*có|\\s*chuyển|\\s*nhận)?|biến\\s*động(?:\\s*số\\s*dư)?|ghi\\s*có|nhận\\s*được|nhận\\s*tiền|cộng\\s*tiền|amount)(?:\\s*\\(\\s*(?:vn[đd]|đ)\\s*\\))?[:\\s]*\\+?\\s*(?:(?:vn[đd]|đ)\\s*)?\\+?\\s*(\\d(?:[\\d.,]*\\d))(?:\\s*(?:vn[đd]|đ|d\\b)${VND_UNIT_BOUNDARY})?`,
+    'i'
+  );
+  const plusUnitFirstPattern = /\+\s*(?:vn[đd]|đ)\s*(\d(?:[\d.,]*\d))/i;
+  const plusAmountPattern = new RegExp(
+    `\\+\\s*(\\d(?:[\\d.,]*\\d))(?:\\s*(?:vn[đd]|đ|d\\b)${VND_UNIT_BOUNDARY})?`,
+    'i'
+  );
+  const unitFirstNoBalPattern = new RegExp(
+    `(?:^|[^a-zA-Z0-9_\\u00C0-\\u024F\\u1E00-\\u1EFF])(?:vn[đd]|đ)\\s*(\\d(?:[\\d.,]{2,17}\\d))`,
+    'i'
+  );
+  const unitAfterNoBalPattern = new RegExp(
+    `(\\d(?:[\\d.,]{2,17}\\d))\\s*(?:vn[đd]|đ|d\\b)${VND_UNIT_BOUNDARY}`,
+    'i'
+  );
+
+  const candidates = [
+    emailWithoutBalance.match(labelPattern)?.[1],
+    text.match(labelPattern)?.[1],
+    text.match(plusUnitFirstPattern)?.[1],
+    text.match(plusAmountPattern)?.[1],
+    emailWithoutBalance.match(unitFirstNoBalPattern)?.[1],
+    emailWithoutBalance.match(unitAfterNoBalPattern)?.[1],
+  ];
+
+  for (const token of candidates) {
+    if (!token) continue;
+    const parsed = parseVndAmountToken(token);
+    if (parsed >= 1000) return parsed;
+  }
+  return 0;
+}
+
 const DEFAULT_PAY_PERSONAL_CONFIG: PayPersonalWebhookConfig = {
   enabled: true,
   authType: 'hmac',
@@ -560,6 +626,142 @@ async function savePayPersonalLedger(
   await fs.promises.rename(tmpPath, PAY_PERSONAL_LEDGER_FILE);
 }
 
+async function getOrderCodeIndex(): Promise<Record<string, string>> {
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_order-code-index.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, string>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(ORDER_CODE_INDEX_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function registerOrderCodeInIndex(exactOrderCode?: string): Promise<void> {
+  const exact = String(exactOrderCode || '').trim().toUpperCase();
+  if (!exact || exact === 'INQUIRY' || exact.startsWith('REQ-')) return;
+  const canonical = canonicalizePaymentOrderCode(exact);
+  if (canonical.length < 4) return;
+  try {
+    const index = await getOrderCodeIndex();
+    if (index[canonical] === exact) return;
+    index[canonical] = exact;
+    const payload = JSON.stringify(index, null, 2);
+    const r2 = getR2();
+    if (r2) {
+      await r2.client.send(
+        new PutObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_order-code-index.json',
+          Body: payload,
+          ContentType: 'application/json',
+        })
+      );
+      return;
+    }
+    ensureLocalUploadsDir();
+    const tmpPath = `${ORDER_CODE_INDEX_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmpPath, payload, 'utf8');
+    await fs.promises.rename(tmpPath, ORDER_CODE_INDEX_FILE);
+  } catch {
+    // non-fatal index update
+  }
+}
+
+async function getProtectedOrderLinks(): Promise<
+  Record<string, Record<string, string>>
+> {
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_order-protected-links.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, Record<string, string>>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(PROTECTED_ORDER_LINKS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, Record<string, string>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveProtectedOrderLinksForOrder(
+  orderCode: string,
+  links: Record<string, string>
+): Promise<void> {
+  const canonical = canonicalizePaymentOrderCode(orderCode);
+  if (canonical.length < 4) return;
+  const sanitized: Record<string, string> = {};
+  for (const [attId, url] of Object.entries(links || {})) {
+    if (
+      typeof attId === 'string' &&
+      attId.trim() &&
+      typeof url === 'string' &&
+      /^https?:\/\//i.test(url.trim())
+    ) {
+      sanitized[attId.trim().slice(0, 128)] = url.trim().slice(0, 1000);
+    }
+  }
+  const store = await getProtectedOrderLinks();
+  if (Object.keys(sanitized).length === 0) {
+    if (!(canonical in store)) return;
+    delete store[canonical];
+  } else {
+    store[canonical] = sanitized;
+  }
+  const payload = JSON.stringify(store, null, 2);
+  const r2 = getR2();
+  if (r2) {
+    await r2.client.send(
+      new PutObjectCommand({
+        Bucket: r2.config.bucket,
+        Key: 'meta/_order-protected-links.json',
+        Body: payload,
+        ContentType: 'application/json',
+      })
+    );
+    return;
+  }
+  ensureLocalUploadsDir();
+  const tmpPath = `${PROTECTED_ORDER_LINKS_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, payload, 'utf8');
+  await fs.promises.rename(tmpPath, PROTECTED_ORDER_LINKS_FILE);
+}
+
 export function canonicalizePaymentOrderCode(raw: string): string {
   return String(raw || '')
     .trim()
@@ -569,12 +771,60 @@ export function canonicalizePaymentOrderCode(raw: string): string {
 
 const DEFAULT_PAYMENT_CODE_PREFIXES = ['ASG', 'AS', 'DH', 'ORD', 'PAY', 'TT'];
 
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function extractOrderCodeFromPayment(
   text: string,
-  prefix?: string | string[]
+  prefix?: string | string[],
+  registeredIndex?: Record<string, string>
 ): string {
-  const upperContent = String(text || '').toUpperCase();
+  const upperContent = String(text || '')
+    .toUpperCase()
+    .replace(/\b(?:MBVCB|BFTVG)\.\d+\b/gi, ' ')
+    .replace(/\bFT\d{8,}\b/gi, ' ');
   if (!upperContent.trim()) return '';
+
+  // Priority A: Exact lookup against known registered order codes (handles glued NAPAS memos & custom codes like VVVV)
+  if (registeredIndex && typeof registeredIndex === 'object') {
+    const knownCanonicals = Object.keys(registeredIndex)
+      .map((k) => canonicalizePaymentOrderCode(k))
+      .filter((k) => k.length >= 4)
+      .sort((a, b) => b.length - a.length);
+    const collapsed = upperContent.replace(/[^A-Z0-9]/g, '');
+    for (const known of knownCanonicals) {
+      if (known.length >= 8) {
+        if (collapsed.includes(known)) {
+          return known;
+        }
+      } else {
+        const re = new RegExp(
+          `(?:^|[^A-Z0-9]|THANH\\s*TOAN|DAT\\s*COC|COC|CK|IBFT|CHUYEN\\s*KHOAN)(${escapeRegexLiteral(
+            known
+          )})(?=$|[^A-Z0-9])`,
+          'i'
+        );
+        if (re.test(upperContent)) {
+          return known;
+        }
+      }
+    }
+  }
+
+  // Priority B: Standard AssignMart ASG + 20XX cryptographic 5+5 or 3+4/4+4 codes (tolerates glued prefixes & trailing bank suffixes)
+  const gluedAsg55 = upperContent.match(
+    /(?:^|[^A-Z0-9]|THANH\s*TOAN|DAT\s*COC|COC|CK|IBFT|CHUYEN\s*KHOAN|TT)(ASG[\s_-]*20\d{2}[\s_-]*[A-Z0-9]{5}[\s_-]*[A-Z0-9]{5})/i
+  );
+  if (gluedAsg55) {
+    return canonicalizePaymentOrderCode(gluedAsg55[1]);
+  }
+  const gluedAsgShort = upperContent.match(
+    /(?:^|[^A-Z0-9]|THANH\s*TOAN|DAT\s*COC|COC|CK|IBFT|CHUYEN\s*KHOAN)(ASG[\s_-]*20\d{2}(?:[\s_-]*[A-Z0-9]{3,6}){1,2})(?=$|[^A-Z0-9])/i
+  );
+  if (gluedAsgShort) {
+    return canonicalizePaymentOrderCode(gluedAsgShort[1]);
+  }
 
   const rawPrefixes = Array.isArray(prefix)
     ? prefix
@@ -582,30 +832,35 @@ export function extractOrderCodeFromPayment(
     ? [prefix]
     : DEFAULT_PAYMENT_CODE_PREFIXES;
 
-  const cleanPrefixes = rawPrefixes
-    .map((p) =>
-      String(p || '')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
+  // Prioritize 'ASG' first, then 3+ char prefixes, then 2-char prefixes (so TT/AS bank refs never shadow ASG)
+  const cleanPrefixes = Array.from(
+    new Set(
+      rawPrefixes
+        .map((p) =>
+          String(p || '')
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, '')
+        )
+        .filter(Boolean)
     )
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
+  ).sort((a, b) => {
+    if (a === 'ASG' && b !== 'ASG') return -1;
+    if (b === 'ASG' && a !== 'ASG') return 1;
+    return b.length - a.length;
+  });
 
-  // Pass 1: Hyphen/underscore/compact tokens (stops cleanly at spaces)
+  // Priority C: Per-prefix full pass (compact -> spaced year+segments -> numeric) before moving to weaker prefixes
   for (const cleanPref of cleanPrefixes) {
     const compactRe = new RegExp(
-      `(?:^|[^A-Z0-9])(${cleanPref}(?:[_-]*[A-Z0-9]{2,12})+)(?=$|[^A-Z0-9])`,
+      `(?:^|[^A-Z0-9]|THANH\\s*TOAN|DAT\\s*COC|COC|CK|IBFT)(${cleanPref}(?:[_-]*[A-Z0-9]{2,12})+)(?=$|[^A-Z0-9])`,
       'i'
     );
-    const m = upperContent.match(compactRe);
-    if (m && (/\d/.test(m[1]) || /[_-]/.test(m[1]))) {
-      return canonicalizePaymentOrderCode(m[1]);
+    const mCompact = upperContent.match(compactRe);
+    if (mCompact && (/\d/.test(mCompact[1]) || /[_-]/.test(mCompact[1]))) {
+      return canonicalizePaymentOrderCode(mCompact[1]);
     }
-  }
 
-  // Pass 2: Space-tolerant match for year + segments (e.g. "ASG 2026 K9P2M 4T8QX")
-  for (const cleanPref of cleanPrefixes) {
     const spacedDigitSegRe = new RegExp(
       `\\b(${cleanPref}[\\s_-]*\\d{4}(?:[\\s_-]*(?=[A-Z0-9]*\\d)[A-Z0-9]{3,12})+)\\b`,
       'i'
@@ -614,6 +869,7 @@ export function extractOrderCodeFromPayment(
     if (mDigit) {
       return canonicalizePaymentOrderCode(mDigit[1]);
     }
+
     const spacedAnyRe = new RegExp(
       `\\b(${cleanPref}[\\s_-]*\\d{4}(?:[\\s_-]*[A-Z0-9]{3,12}){1,2})\\b`,
       'i'
@@ -622,10 +878,7 @@ export function extractOrderCodeFromPayment(
     if (mAny) {
       return canonicalizePaymentOrderCode(mAny[1]);
     }
-  }
 
-  // Pass 3: Space-separated prefix + numeric id
-  for (const cleanPref of cleanPrefixes) {
     const numRe = new RegExp(`\\b(${cleanPref}[\\s_-]+\\d{3,12})\\b`, 'i');
     const mNum = upperContent.match(numRe);
     if (mNum) {
@@ -633,7 +886,7 @@ export function extractOrderCodeFromPayment(
     }
   }
 
-  // Pass 4: Generic ASG fallback & compact alphanumeric fallback
+  // Fallback: Generic ASG or compact alphanumeric code
   const asgFallback =
     upperContent.match(
       /\b(ASG[\s_-]*\d{4}(?:[\s_-]*(?=[A-Z0-9]*\d)[A-Z0-9]{3,12})+)\b/i
@@ -649,36 +902,51 @@ export function extractOrderCodeFromPayment(
   return generic ? canonicalizePaymentOrderCode(generic[1]) : '';
 }
 
-export function reconstructPortalCodeCandidates(rawCode: string): string[] {
-  const trimmedUpper = String(rawCode || '').trim().toUpperCase();
-  if (!trimmedUpper) return [];
-  const canonical = canonicalizePaymentOrderCode(trimmedUpper);
+export function reconstructPortalCodeCandidates(
+  rawCode: string,
+  knownExactCode?: string
+): string[] {
   const candidates = new Set<string>();
-  candidates.add(trimmedUpper);
+  const cleanKnown = String(knownExactCode || '').trim().toUpperCase();
+  if (cleanKnown) {
+    candidates.add(cleanKnown);
+  }
+  const trimmedUpper = String(rawCode || '').trim().toUpperCase();
+  if (!trimmedUpper && !cleanKnown) return [];
+  if (trimmedUpper) {
+    candidates.add(trimmedUpper);
+  }
+  const canonical = canonicalizePaymentOrderCode(trimmedUpper || cleanKnown);
   if (canonical) {
-    // 5+5 standard cryptographic code: ASG-2026-XXXXX-XXXXX
-    const m55 = canonical.match(
-      /^([A-Z]{2,5})(\d{4})([A-Z0-9]{5})([A-Z0-9]{5})$/
-    );
-    if (m55) {
-      candidates.add(`${m55[1]}-${m55[2]}-${m55[3]}-${m55[4]}`);
-    }
-    // 3+4 or 3+5 or 4+4 or 4+5 or 5+4 codes: e.g. ASG-2026-002-K6PB or ASG-2026-ABCD-EFGH
-    const mSeqRand = canonical.match(
-      /^([A-Z]{2,5})(\d{4})(\d{3,4})([A-Z0-9]{3,6})$/
-    );
-    if (mSeqRand) {
-      candidates.add(`${mSeqRand[1]}-${mSeqRand[2]}-${mSeqRand[3]}-${mSeqRand[4]}`);
-    }
-    const m44 = canonical.match(
-      /^([A-Z]{2,5})(\d{4})([A-Z0-9]{4})([A-Z0-9]{4})$/
-    );
-    if (m44) {
-      candidates.add(`${m44[1]}-${m44[2]}-${m44[3]}-${m44[4]}`);
-    }
-    const m3 = canonical.match(/^([A-Z]{2,5})(\d{4})([A-Z0-9]{3,8})$/);
-    if (m3) {
-      candidates.add(`${m3[1]}-${m3[2]}-${m3[3]}`);
+    const mYear = canonical.match(/^([A-Z]{2,5})(20\d{2})([A-Z0-9]{3,14})$/);
+    if (mYear) {
+      const [, pref, yr, rem] = mYear;
+      if (rem.length === 10) {
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 5)}-${rem.slice(5)}`);
+      } else if (rem.length === 9) {
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 4)}-${rem.slice(4)}`);
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 5)}-${rem.slice(5)}`);
+      } else if (rem.length === 8) {
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 4)}-${rem.slice(4)}`);
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 3)}-${rem.slice(3)}`);
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 5)}-${rem.slice(5)}`);
+        candidates.add(`${pref}-${yr}-${rem}`);
+      } else if (rem.length === 7) {
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 3)}-${rem.slice(3)}`);
+        candidates.add(`${pref}-${yr}-${rem.slice(0, 4)}-${rem.slice(4)}`);
+        candidates.add(`${pref}-${yr}-${rem}`);
+      } else if (rem.length >= 3 && rem.length <= 6) {
+        candidates.add(`${pref}-${yr}-${rem}`);
+        if (rem.length === 6) {
+          candidates.add(`${pref}-${yr}-${rem.slice(0, 2)}-${rem.slice(2)}`);
+          candidates.add(`${pref}-${yr}-${rem.slice(0, 3)}-${rem.slice(3)}`);
+        }
+      }
+    } else {
+      const mNoYear = canonical.match(/^([A-Z]{2,5})([A-Z0-9]{2,12})$/);
+      if (mNoYear && /\d/.test(mNoYear[2])) {
+        candidates.add(`${mNoYear[1]}-${mNoYear[2]}`);
+      }
     }
     candidates.add(canonical);
   }
@@ -749,12 +1017,30 @@ function normalizeLedgerEntries(
   return normalized;
 }
 
-async function isOrderPaymentConfirmed(orderCode?: string): Promise<boolean> {
-  const clean = canonicalizePaymentOrderCode(orderCode || '');
-  if (!clean) return false;
-  const ledger = await getPayPersonalLedger();
-  const hit = findLedgerEntry(ledger, clean);
-  return Boolean(hit?.entry?.paidConfirmed);
+interface PortalPaymentSnapshot {
+  found: boolean;
+  exactOrderCode: string;
+  paymentStatus: string;
+  totalAmount: number;
+  paidAmount: number;
+  remaining: number;
+  attachmentUrls: string[];
+}
+
+interface ResolvedOrderPaymentState {
+  canonical: string;
+  exactOrderCode: string;
+  paidConfirmed: boolean;
+  totalReceived: number;
+  confirmedAt: string | null;
+  latestTx: {
+    amount: number;
+    gateway: string;
+    referenceCode: string;
+    transactionDate: string;
+  } | null;
+  portal: PortalPaymentSnapshot | null;
+  unlockedLinks: Record<string, string>;
 }
 
 function timingSafeEqualUtf8(a: string, b: string): boolean {
@@ -764,16 +1050,22 @@ function timingSafeEqualUtf8(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-async function fetchPortalExpectedRemainingVnd(orderCode: string): Promise<{
-  found: boolean;
-  totalAmount: number;
-  paidAmount: number;
-  remaining: number;
-}> {
+async function fetchPortalPaymentSnapshot(
+  orderCode: string,
+  knownExactCode?: string
+): Promise<PortalPaymentSnapshot> {
   const { projectId, databaseId } = getFirebaseConfig();
-  const candidates = reconstructPortalCodeCandidates(orderCode);
+  const candidates = reconstructPortalCodeCandidates(orderCode, knownExactCode);
   if (!projectId || candidates.length === 0) {
-    return { found: false, totalAmount: 0, paidAmount: 0, remaining: 0 };
+    return {
+      found: false,
+      exactOrderCode: '',
+      paymentStatus: '',
+      totalAmount: 0,
+      paidAmount: 0,
+      remaining: 0,
+      attachmentUrls: [],
+    };
   }
   for (const candidate of candidates) {
     try {
@@ -785,7 +1077,21 @@ async function fetchPortalExpectedRemainingVnd(orderCode: string): Promise<{
       const resp = await fetch(docUrl, { signal: AbortSignal.timeout(5000) });
       if (!resp.ok) continue;
       const json = (await resp.json()) as {
-        fields?: Record<string, { integerValue?: string; doubleValue?: number }>;
+        fields?: Record<
+          string,
+          {
+            integerValue?: string;
+            doubleValue?: number;
+            stringValue?: string;
+            arrayValue?: {
+              values?: Array<{
+                mapValue?: {
+                  fields?: Record<string, { stringValue?: string }>;
+                };
+              }>;
+            };
+          }
+        >;
       };
       const readNum = (f?: { integerValue?: string; doubleValue?: number }) =>
         f?.integerValue
@@ -795,17 +1101,174 @@ async function fetchPortalExpectedRemainingVnd(orderCode: string): Promise<{
           : 0;
       const totalAmount = readNum(json.fields?.totalAmount);
       const paidAmount = readNum(json.fields?.paidAmount);
+      const paymentStatus = String(json.fields?.paymentStatus?.stringValue || '');
+      const rawAtts = json.fields?.attachments?.arrayValue?.values || [];
+      const attachmentUrls: string[] = [];
+      for (const item of rawAtts) {
+        const u = item?.mapValue?.fields?.fileIdOrUrl?.stringValue;
+        if (typeof u === 'string' && u.trim()) {
+          attachmentUrls.push(u.trim());
+        }
+      }
       return {
         found: true,
+        exactOrderCode: String(json.fields?.orderCode?.stringValue || candidate),
+        paymentStatus,
         totalAmount,
         paidAmount,
         remaining: Math.max(0, totalAmount - paidAmount),
+        attachmentUrls,
       };
     } catch {
       // try next candidate
     }
   }
-  return { found: false, totalAmount: 0, paidAmount: 0, remaining: 0 };
+  return {
+    found: false,
+    exactOrderCode: '',
+    paymentStatus: '',
+    totalAmount: 0,
+    paidAmount: 0,
+    remaining: 0,
+    attachmentUrls: [],
+  };
+}
+
+async function resolveOrderPaymentState(
+  rawOrderCode?: string,
+  options?: { skipFirestoreIfConfirmed?: boolean }
+): Promise<ResolvedOrderPaymentState> {
+  const canonical = canonicalizePaymentOrderCode(rawOrderCode || '');
+  if (!canonical) {
+    return {
+      canonical: '',
+      exactOrderCode: '',
+      paidConfirmed: false,
+      totalReceived: 0,
+      confirmedAt: null,
+      latestTx: null,
+      portal: null,
+      unlockedLinks: {},
+    };
+  }
+
+  const [codeIndex, ledger] = await Promise.all([
+    getOrderCodeIndex(),
+    getPayPersonalLedger(),
+  ]);
+  const knownExact = codeIndex[canonical] || '';
+  const hit = findLedgerEntry(ledger, rawOrderCode || knownExact);
+  let entry = hit?.entry || null;
+  let paidConfirmed = Boolean(entry?.paidConfirmed);
+  let portal: PortalPaymentSnapshot | null = null;
+
+  if (!paidConfirmed || !options?.skipFirestoreIfConfirmed) {
+    portal = await fetchPortalPaymentSnapshot(rawOrderCode || canonical, knownExact);
+    if (portal.found && portal.exactOrderCode) {
+      void registerOrderCodeInIndex(portal.exactOrderCode);
+    }
+    if (!paidConfirmed && portal.found) {
+      const ledgerReceived = entry?.totalReceived || 0;
+      const shouldConfirm =
+        portal.paymentStatus === 'fully_paid' ||
+        (portal.totalAmount > 0 && portal.remaining <= 0) ||
+        (portal.totalAmount > 0 && ledgerReceived >= portal.totalAmount);
+      if (shouldConfirm) {
+        paidConfirmed = true;
+        if (entry && !entry.paidConfirmed) {
+          const promotedAt = new Date().toISOString();
+          await withLedgerLock(async () => {
+            const freshLedger = await getPayPersonalLedger();
+            const freshHit = findLedgerEntry(freshLedger, canonical);
+            if (freshHit && !freshHit.entry.paidConfirmed) {
+              freshHit.entry.paidConfirmed = true;
+              freshHit.entry.confirmedAt = freshHit.entry.confirmedAt || promotedAt;
+              freshHit.entry.updatedAt = promotedAt;
+              freshLedger[freshHit.key] = freshHit.entry;
+              await savePayPersonalLedger(freshLedger);
+              entry = freshHit.entry;
+            }
+          }).catch(() => undefined);
+        }
+      }
+    }
+  }
+
+  let unlockedLinks: Record<string, string> = {};
+  if (paidConfirmed) {
+    const protectedLinksMap = await getProtectedOrderLinks();
+    unlockedLinks = protectedLinksMap[canonical] || {};
+  }
+
+  const latest = entry?.transactions?.[0];
+  return {
+    canonical,
+    exactOrderCode: portal?.exactOrderCode || knownExact || String(rawOrderCode || '').trim().toUpperCase(),
+    paidConfirmed,
+    totalReceived: entry?.totalReceived || 0,
+    confirmedAt: entry?.confirmedAt || null,
+    latestTx: latest
+      ? {
+          amount: latest.amount,
+          gateway: latest.gateway,
+          referenceCode: latest.referenceCode,
+          transactionDate: latest.transactionDate,
+        }
+      : null,
+    portal,
+    unlockedLinks,
+  };
+}
+
+async function isFileUnlockedByPayment(
+  meta: StoredFileMeta,
+  queryOrderCode?: string
+): Promise<boolean> {
+  const cleanMetaCode = String(meta.orderCode || '').trim().toUpperCase();
+  const hasRealMetaCode =
+    Boolean(cleanMetaCode) &&
+    cleanMetaCode !== 'INQUIRY' &&
+    !cleanMetaCode.startsWith('REQ-');
+
+  if (hasRealMetaCode) {
+    const state = await resolveOrderPaymentState(cleanMetaCode, {
+      skipFirestoreIfConfirmed: true,
+    });
+    if (state.paidConfirmed) {
+      if (meta.isLocked) {
+        void saveFileMeta({ ...meta, isLocked: false }).catch(() => undefined);
+      }
+      return true;
+    }
+  }
+
+  const cleanQueryCode = String(queryOrderCode || '').trim().toUpperCase();
+  if (
+    cleanQueryCode &&
+    cleanQueryCode.length >= 4 &&
+    cleanQueryCode !== cleanMetaCode
+  ) {
+    const state = await resolveOrderPaymentState(cleanQueryCode, {
+      skipFirestoreIfConfirmed: false,
+    });
+    const expectedPath = `/api/files/${meta.fileId}`;
+    const belongsToOrder = Boolean(
+      state.portal?.found &&
+        state.portal.attachmentUrls.some((u) => u.split('?')[0] === expectedPath)
+    );
+    if (state.paidConfirmed && belongsToOrder) {
+      if (meta.isLocked || !hasRealMetaCode) {
+        void saveFileMeta({
+          ...meta,
+          isLocked: false,
+          orderCode: sanitizeOrderCodeForR2(state.exactOrderCode || cleanQueryCode) || meta.orderCode,
+        }).catch(() => undefined);
+      }
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function resolveServerAiProviderKey(
@@ -1866,6 +2329,9 @@ export function createApiApp(): express.Express {
       try {
         await saveFileBinary(storedName, req.file.buffer, mimeType, targetR2Key);
         await saveFileMeta(meta);
+        if (orderCode) {
+          void registerOrderCodeInIndex(orderCode);
+        }
       } catch (err) {
         console.error('File upload storage error:', err);
         const s3Err = err as {
@@ -2084,6 +2550,9 @@ export function createApiApp(): express.Express {
       };
 
       await saveFileMeta(meta);
+      if (orderCode) {
+        void registerOrderCodeInIndex(orderCode);
+      }
       res.json({
         fileId,
         fileName,
@@ -2506,6 +2975,7 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const incomingOrderCode = sanitizeOrderCodeForR2(req.body?.orderCode);
     const updated: StoredFileMeta = {
       ...meta,
       isLocked: nextLocked,
@@ -2520,9 +2990,15 @@ export function createApiApp(): express.Express {
         typeof req.body?.turnitinScorePage === 'number'
           ? Math.max(1, req.body.turnitinScorePage)
           : meta.turnitinScorePage,
+      ...(incomingOrderCode && incomingOrderCode !== 'INQUIRY'
+        ? { orderCode: incomingOrderCode }
+        : {}),
     };
 
     await saveFileMeta(updated);
+    if (incomingOrderCode && incomingOrderCode !== 'INQUIRY') {
+      void registerOrderCodeInIndex(incomingOrderCode);
+    }
     res.json({ ok: true, fileId, isLocked: updated.isLocked });
   });
 
@@ -2558,7 +3034,9 @@ export function createApiApp(): express.Express {
     const isTeamAuthorized = teamAuth.ok;
 
     try {
-      const paymentConfirmed = await isOrderPaymentConfirmed(meta.orderCode);
+      const queryOrderCode =
+        typeof req.query.orderCode === 'string' ? req.query.orderCode : undefined;
+      const paymentConfirmed = await isFileUnlockedByPayment(meta, queryOrderCode);
       const isLockedForViewer =
         !isTeamAuthorized && meta.isLocked && !paymentConfirmed;
       const rawPreviewLimit =
@@ -2624,7 +3102,9 @@ export function createApiApp(): express.Express {
     const safeName = encodeURIComponent(meta.originalName);
 
     if (!isTeamAuthorized) {
-      const paymentConfirmed = await isOrderPaymentConfirmed(meta.orderCode);
+      const queryOrderCode =
+        typeof req.query.orderCode === 'string' ? req.query.orderCode : undefined;
+      const paymentConfirmed = await isFileUnlockedByPayment(meta, queryOrderCode);
       const effectiveLocked =
         !paymentConfirmed &&
         (Boolean(meta.isLocked) ||
@@ -4128,7 +4608,12 @@ export function createApiApp(): express.Express {
     const explicitCode = String(body.code || body.order_id || '').trim();
     let gateway = String(body.gateway || body.bank_name || body.bank_code || '');
 
-    if ((!amount || amount <= 0) && (typeof body.emailBody === 'string' || typeof body.body === 'string' || typeof body.subject === 'string')) {
+    const isEmailForwardedPayload =
+      typeof body.emailBody === 'string' ||
+      typeof body.body === 'string' ||
+      typeof body.subject === 'string';
+
+    if ((!amount || amount <= 0) && isEmailForwardedPayload) {
       const emailSubject = String(body.subject || '');
       const emailBody = String(body.emailBody || body.body || '');
       const emailFrom = String(body.from || '');
@@ -4137,29 +4622,12 @@ export function createApiApp(): express.Express {
       content = combinedEmail.slice(0, 15000);
 
       // Detect debit vs credit in Vietnamese bank notification emails
-      const hasCreditMarker = /(?:\+\s*[\d.,]+\s*(?:vnd|đ|vnđ)|ghi\s*có|tiền\s*vào|nhận\s*tiền|nhận\s*được|cộng\s*tiền)/i.test(combinedEmail);
-      const hasDebitMarker = /(?:-\s*\d[\d.,]{3,}\s*(?:vnd|đ|vnđ)|rút\s*tiền|trừ\s*tiền|ghi\s*nợ|thanh\s*toán\s*ra|chuyển\s*tiền\s*(?:nhanh\s*)?(?:đến|đi|tới|ra\s*ngoài))/i.test(combinedEmail);
-      if (hasDebitMarker && !hasCreditMarker) {
-        transferType = 'out';
-      } else {
-        transferType = 'in';
-      }
+      transferType = detectEmailTransferDirection(combinedEmail);
 
-      // Extract amount from common VN bank formats: +50,000.00 VND / +50.000đ / Số tiền: 1,200,000 VNĐ
-      // Strip balance lines before fallback regex so remaining account balance is never parsed as transfer amount
-      const emailWithoutBalance = combinedEmail.replace(
-        /(?:số\s*dư(?:\s*(?:hiện\s*tại|khả\s*dụng|sau\s*giao\s*dịch|mới))?|sd\s*hiện\s*tại|balance|còn\s*lại)[^\n\r]*/gi,
-        ' '
-      );
-      const amtMatch =
-        combinedEmail.match(/(?:\+\s*|số\s*tiền(?:\s*giao\s*dịch|\s*ghi\s*có|\s*chuyển)?[:\s]*\+?|biến\s*động(?:\s*số\s*dư)?[:\s]*\+?|ghi\s*có[:\s]*\+?|nhận\s*được[:\s]*\+?|amount[:\s]*\+?)(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)\b/i) ||
-        combinedEmail.match(/\+\s*(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)?\b/i) ||
-        emailWithoutBalance.match(/(\d[\d.,]{3,18})\s*(?:vnd|vnđ|đ)\b/i);
-      if (amtMatch) {
-        const parsedAmt = parseVndAmountToken(amtMatch[1]);
-        if (parsedAmt > 0) {
-          amount = parsedAmt;
-        }
+      // Extract VND amount with Unicode-safe currency boundaries (fixes VNĐ/đ \b bug & VND-first formats)
+      const parsedAmt = extractVndAmountFromEmailText(combinedEmail);
+      if (parsedAmt > 0) {
+        amount = parsedAmt;
       }
 
       if (!gateway) {
@@ -4184,6 +4652,8 @@ export function createApiApp(): express.Express {
           [/seabank/i, 'SeABank'],
           [/lpbank/i, 'LPBank'],
           [/bvbank|vietcapital/i, 'BVBank'],
+          [/momo/i, 'MoMo'],
+          [/zalopay/i, 'ZaloPay'],
         ];
         const hay = `${emailFrom} ${emailSubject} ${emailBody.slice(0, 600)}`;
         gateway = bankHits.find(([re]) => re.test(hay))?.[1] || 'Gmail-Bank';
@@ -4193,6 +4663,7 @@ export function createApiApp(): express.Express {
     if (!transferType) transferType = 'in';
     if (!gateway) gateway = 'Bank';
 
+    const codeIndex = await getOrderCodeIndex();
     const rawCode = explicitCode.trim().toUpperCase();
     const explicitCanonical = canonicalizePaymentOrderCode(rawCode);
     const cleanedMemoForOrder = content
@@ -4207,7 +4678,8 @@ export function createApiApp(): express.Express {
     const canonicalCode =
       explicitCanonical.length >= 4
         ? explicitCanonical
-        : extractOrderCodeFromPayment(cleanedMemoForOrder, cfg.codePrefixes);
+        : extractOrderCodeFromPayment(cleanedMemoForOrder, cfg.codePrefixes, codeIndex);
+    const walletTopupCodePrecheck = extractWalletTopupCode(`${explicitCode} ${content}`);
 
     if (isDryRunFlag || canonicalCode === 'ASGTESTDEMO') {
       const displayCode =
@@ -4263,9 +4735,19 @@ export function createApiApp(): express.Express {
     }
 
     if (!Number.isFinite(amount) || amount < 1000) {
+      // Non-payment bank notification emails with no order/wallet code return 200 cleanly without spamming 400 logs
+      if (isEmailForwardedPayload && !canonicalCode && !walletTopupCodePrecheck) {
+        res.json({
+          success: true,
+          matched: false,
+          ignored: 'non_payment_email',
+        });
+        return;
+      }
       void appendPayPersonalWebhookEvent({
         httpStatus: 400,
         outcome: 'bad_amount',
+        code: walletTopupCodePrecheck || canonicalCode || undefined,
         amount,
         gateway,
         detail: 'Không tách được số tiền VNĐ hợp lệ (>= 1.000đ)',
@@ -4288,7 +4770,7 @@ export function createApiApp(): express.Express {
     const referenceCode = String(body.referenceCode || body.reference_code || body.messageId || txKey);
 
     // Check if transfer is a Customer Wallet Top-Up (NAPxxxxxx)
-    const walletTopupCode = extractWalletTopupCode(`${explicitCode} ${content}`);
+    const walletTopupCode = walletTopupCodePrecheck;
     if (walletTopupCode) {
       const walletResult = await withWalletLock(async () => {
         const wLedger = await getWalletLedger();
@@ -4387,8 +4869,9 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const portalAmounts = await fetchPortalExpectedRemainingVnd(
-      explicitCode || preservedHyphenCode || orderCode
+    const portalAmounts = await fetchPortalPaymentSnapshot(
+      explicitCode || preservedHyphenCode || orderCode,
+      codeIndex[orderCode]
     );
     const remainingNeeded = portalAmounts.found ? portalAmounts.remaining : 0;
 
@@ -4436,6 +4919,7 @@ export function createApiApp(): express.Express {
           current.paidConfirmed ||
           (portalAmounts.found &&
             ((isAdminTestCall && isDryRunFlag) ||
+              portalAmounts.paymentStatus === 'fully_paid' ||
               remainingNeeded <= 0 ||
               (portalAmounts.totalAmount > 0 && effectiveCumulativePaid >= portalAmounts.totalAmount)));
 
@@ -4453,9 +4937,12 @@ export function createApiApp(): express.Express {
 
     // Notify Admin via Telegram if configured (awaited with tight timeout so serverless does not drop it)
     const sideEffects: Promise<unknown>[] = [];
+    if (portalAmounts.found && portalAmounts.exactOrderCode) {
+      sideEffects.push(registerOrderCodeInIndex(portalAmounts.exactOrderCode));
+    }
     const tg = resolveTelegramConfig();
     if (tg && !alreadyRecorded) {
-      const safeOrderCode = escapeTelegramHtml(orderCode);
+      const safeOrderCode = escapeTelegramHtml(portalAmounts.exactOrderCode || orderCode);
       const safeGateway = escapeTelegramHtml(gateway || 'Ngân hàng');
       const remainingAfter = Math.max(
         0,
@@ -4490,7 +4977,7 @@ export function createApiApp(): express.Express {
       appendPayPersonalWebhookEvent({
         httpStatus: 200,
         outcome: existing.paidConfirmed ? 'order_unlocked' : 'order_partial',
-        code: preservedHyphenCode || orderCode,
+        code: portalAmounts.exactOrderCode || preservedHyphenCode || orderCode,
         amount,
         gateway,
         detail: existing.paidConfirmed
@@ -4506,7 +4993,7 @@ export function createApiApp(): express.Express {
     res.json({
       success: true,
       ok: true,
-      orderCode,
+      orderCode: portalAmounts.exactOrderCode || orderCode,
       amount,
       totalReceived: existing.totalReceived,
       paidConfirmed: existing.paidConfirmed,
@@ -4514,6 +5001,7 @@ export function createApiApp(): express.Express {
   });
 
   app.get('/api/payments/order-status', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
     const rawOrderCode =
       typeof req.query.orderCode === 'string' ? req.query.orderCode.trim() : '';
     const orderCode = canonicalizePaymentOrderCode(rawOrderCode);
@@ -4521,34 +5009,137 @@ export function createApiApp(): express.Express {
       res.status(400).json({ ok: false, error: 'Missing orderCode' });
       return;
     }
-    const ledger = await getPayPersonalLedger();
-    const hit = findLedgerEntry(ledger, rawOrderCode);
-    if (!hit) {
-      res.json({
-        ok: true,
-        orderCode,
-        paidConfirmed: false,
-        totalReceived: 0,
-        transactions: [],
-      });
-      return;
-    }
-    const entry = hit.entry;
-    const latest = entry.transactions[0];
+    const state = await resolveOrderPaymentState(rawOrderCode, {
+      skipFirestoreIfConfirmed: true,
+    });
     res.json({
       ok: true,
-      orderCode,
-      paidConfirmed: entry.paidConfirmed,
-      totalReceived: entry.totalReceived,
-      confirmedAt: entry.confirmedAt || null,
-      latestTx: latest
-        ? {
-            amount: latest.amount,
-            gateway: latest.gateway,
-            referenceCode: latest.referenceCode,
-            transactionDate: latest.transactionDate,
-          }
-        : null,
+      orderCode: state.canonical,
+      paidConfirmed: state.paidConfirmed,
+      totalReceived: state.totalReceived,
+      confirmedAt: state.confirmedAt,
+      latestTx: state.latestTx,
+      ...(state.paidConfirmed && Object.keys(state.unlockedLinks).length > 0
+        ? { unlockedLinks: state.unlockedLinks }
+        : {}),
+    });
+  });
+
+  app.post('/api/payments/sync-order-meta', requireTeamAuth, async (req, res) => {
+    const rawOrderCode =
+      typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim().toUpperCase() : '';
+    const canonical = canonicalizePaymentOrderCode(rawOrderCode);
+    if (canonical.length < 4) {
+      res.status(400).json({ ok: false, error: 'orderCode không hợp lệ.' });
+      return;
+    }
+
+    await registerOrderCodeInIndex(rawOrderCode);
+
+    if (req.body?.protectedLinks && typeof req.body.protectedLinks === 'object') {
+      await saveProtectedOrderLinksForOrder(
+        rawOrderCode,
+        req.body.protectedLinks as Record<string, string>
+      );
+    }
+
+    const teamAuth = res.locals.teamAuth as VerifyTeamBearerResult | undefined;
+    if (req.body?.isFullyPaid === true && teamAuth?.ok && teamAuth.isAdmin) {
+      const nowIso = new Date().toISOString();
+      await withLedgerLock(async () => {
+        const ledger = await getPayPersonalLedger();
+        const hit = findLedgerEntry(ledger, canonical);
+        const current: OrderPaymentLedgerEntry = hit
+          ? { ...hit.entry, orderCode: canonical }
+          : {
+              orderCode: canonical,
+              totalReceived: Math.max(0, Math.round(Number(req.body?.paidAmount || req.body?.totalAmount || 0))),
+              paidConfirmed: true,
+              confirmedAt: nowIso,
+              transactions: [],
+              updatedAt: nowIso,
+            };
+        if (hit && hit.key !== canonical) {
+          delete ledger[hit.key];
+        }
+        current.paidConfirmed = true;
+        if (!current.confirmedAt) current.confirmedAt = nowIso;
+        current.updatedAt = nowIso;
+        ledger[canonical] = current;
+        await savePayPersonalLedger(ledger);
+      });
+    }
+
+    res.json({ ok: true, orderCode: rawOrderCode });
+  });
+
+  app.post('/api/payments/admin-confirm-order', requireAdminAuth, async (req, res) => {
+    const rawOrderCode =
+      typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim().toUpperCase() : '';
+    const canonical = canonicalizePaymentOrderCode(rawOrderCode);
+    if (canonical.length < 4) {
+      res.status(400).json({ ok: false, error: 'Vui lòng nhập mã đơn hàng hợp lệ.' });
+      return;
+    }
+    const amount = Math.max(0, Math.round(Number(req.body?.amount || 0)));
+    const note =
+      typeof req.body?.note === 'string' && req.body.note.trim()
+        ? req.body.note.trim().slice(0, 180)
+        : 'Admin xác nhận mở khóa thủ công';
+
+    await registerOrderCodeInIndex(rawOrderCode);
+    const nowIso = new Date().toISOString();
+
+    const updatedEntry = await withLedgerLock(async () => {
+      const ledger = await getPayPersonalLedger();
+      const hit = findLedgerEntry(ledger, canonical);
+      const current: OrderPaymentLedgerEntry = hit
+        ? { ...hit.entry, orderCode: canonical }
+        : {
+            orderCode: canonical,
+            totalReceived: 0,
+            paidConfirmed: false,
+            transactions: [],
+            updatedAt: nowIso,
+          };
+      if (hit && hit.key !== canonical) {
+        delete ledger[hit.key];
+      }
+      if (amount > 0) {
+        current.totalReceived = Math.max(current.totalReceived, amount);
+        current.transactions.unshift({
+          txKey: `admin_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+          amount,
+          gateway: 'Admin-Confirm',
+          referenceCode: `ADMIN_${Date.now()}`,
+          transactionDate: nowIso,
+          content: note,
+          receivedAt: nowIso,
+        });
+        current.transactions = current.transactions.slice(0, 50);
+      }
+      current.paidConfirmed = true;
+      current.confirmedAt = current.confirmedAt || nowIso;
+      current.updatedAt = nowIso;
+      ledger[canonical] = current;
+      await savePayPersonalLedger(ledger);
+      return current;
+    });
+
+    await appendPayPersonalWebhookEvent({
+      httpStatus: 200,
+      outcome: 'order_unlocked',
+      code: rawOrderCode,
+      amount: amount > 0 ? amount : undefined,
+      gateway: 'Admin-Confirm',
+      detail: note,
+    });
+
+    res.json({
+      ok: true,
+      orderCode: rawOrderCode,
+      paidConfirmed: updatedEntry.paidConfirmed,
+      confirmedAt: updatedEntry.confirmedAt,
     });
   });
 

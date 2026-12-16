@@ -32,8 +32,10 @@ import {
   PayPersonalOrderStatusDto,
 } from '../../services/apiClient';
 import {
+  computePaymentStatus,
   formatBytes,
   formatDateTime,
+  formatVnd,
   getSafeExternalUrl,
   getStageMeta,
   isValidOrderCode,
@@ -298,8 +300,18 @@ export function ClientPortalView({
   const [revisionMsg, setRevisionMsg] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
   const [showCelebrationBurst, setShowCelebrationBurst] = useState(false);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [manualCheckFeedback, setManualCheckFeedback] = useState<{
+    tone: 'info' | 'partial';
+    text: string;
+  } | null>(null);
   const [workspaceWalletBalance, setWorkspaceWalletBalance] = useState<number | null>(null);
-  const prevFullyPaidRef = useRef<{ code: string; paid: boolean } | null>(null);
+  const prevPaymentSnapRef = useRef<{
+    code: string;
+    paid: boolean;
+    paidAmount: number;
+  } | null>(null);
+  const manualPollAbortRef = useRef<number>(0);
   const wsListRef = useRef<HTMLDivElement | null>(null);
   const wsLinkRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [wsSlider, setWsSlider] = useState<{
@@ -344,7 +356,10 @@ export function ClientPortalView({
       setRevisions([]);
       setServerPaymentStatus(null);
       setShowCelebrationBurst(false);
-      prevFullyPaidRef.current = null;
+      setManualCheckFeedback(null);
+      setCheckingPayment(false);
+      manualPollAbortRef.current += 1;
+      prevPaymentSnapRef.current = null;
       return;
     }
 
@@ -527,12 +542,24 @@ export function ClientPortalView({
     isFullyPaid && isAlreadyDelivered
       ? 'completed'
       : portal?.orderStatus || 'active';
+  const effectivePaidAmount = isFullyPaid
+    ? Math.max(
+        portal?.paidAmount || 0,
+        portal?.totalAmount || 0,
+        serverPaymentStatus?.totalReceived || 0
+      )
+    : Math.max(portal?.paidAmount || 0, serverPaymentStatus?.totalReceived || 0);
   const effectivePaymentStatus = isFullyPaid
     ? 'fully_paid'
-    : portal?.paymentStatus || 'unpaid';
-  const effectivePaidAmount = isFullyPaid
-    ? Math.max(portal?.paidAmount || 0, portal?.totalAmount || 0)
-    : Math.max(portal?.paidAmount || 0, serverPaymentStatus?.totalReceived || 0);
+    : computePaymentStatus(portal?.totalAmount || 0, effectivePaidAmount);
+  const hasLockedDeliverables = Boolean(
+    portal?.attachments?.some((a) => !a.isBackup && a.isPaymentLocked)
+  );
+  const isHandoverReady =
+    hasLockedDeliverables ||
+    portal?.stage === 'turnitin_check' ||
+    portal?.stage === 'awaiting_final_payment' ||
+    portal?.stage === 'delivered_revision';
   const currentStageMeta = portal ? getStageMeta(effectiveStage) : null;
 
   useEffect(() => {
@@ -554,28 +581,152 @@ export function ClientPortalView({
 
     const timer = window.setInterval(() => {
       void poll();
-    }, 6000);
+    }, 5000);
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void poll();
+      }
+    };
+    const onFocus = () => {
+      void poll();
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onFocus);
     };
   }, [portal?.orderCode, portal?.paymentStatus, serverPaymentStatus?.paidConfirmed]);
 
-  // Trigger celebration confetti & toast when payment transitions to fully_paid live
+  const handleCheckPaymentNow = useCallback(async () => {
+    if (!portal?.orderCode || checkingPayment) return;
+    const runId = ++manualPollAbortRef.current;
+    setCheckingPayment(true);
+    setManualCheckFeedback(null);
+
+    const maxAttempts = 6;
+    let lastRes: PayPersonalOrderStatusDto | null = null;
+    try {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (manualPollAbortRef.current !== runId) return;
+        const res = await fetchOrderPayPersonalStatus(portal.orderCode);
+        if (manualPollAbortRef.current !== runId) return;
+        if (res) {
+          lastRes = res;
+          setServerPaymentStatus(res);
+          if (res.paidConfirmed) {
+            setManualCheckFeedback(null);
+            window.setTimeout(() => {
+              document
+                .getElementById('order-attachments-section')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 350);
+            return;
+          }
+        }
+        if (attempt < maxAttempts - 1) {
+          await new Promise((r) => window.setTimeout(r, 3000));
+        }
+      }
+
+      const receivedNow = Math.max(
+        portal.paidAmount || 0,
+        lastRes?.totalReceived || 0
+      );
+      const remainingNow = Math.max(0, (portal.totalAmount || 0) - receivedNow);
+      if (receivedNow > 0 && remainingNow > 0) {
+        setManualCheckFeedback({
+          tone: 'partial',
+          text: `Hệ thống đã ghi nhận ${formatVnd(receivedNow)} cho đơn #${portal.orderCode}, nhưng vẫn còn thiếu ${formatVnd(remainingNow)} để đủ 100% và mở khóa toàn bộ tài liệu.`,
+        });
+      } else {
+        setManualCheckFeedback({
+          tone: 'info',
+          text: 'Chưa nhận được tín hiệu báo có từ ngân hàng. Ngân hàng thường mất 15–60 giây để gửi xác nhận — trang này vẫn đang tự động canh mở khóa mỗi 5 giây.',
+        });
+      }
+    } finally {
+      if (manualPollAbortRef.current === runId) {
+        setCheckingPayment(false);
+      }
+    }
+  }, [portal, checkingPayment]);
+
+  // Trigger celebration confetti & live notifications for both full unlock and partial/deposit payments
   useEffect(() => {
     if (!portal?.orderCode) return;
-    const prev = prevFullyPaidRef.current;
-    if (prev && prev.code === portal.orderCode && !prev.paid && isFullyPaid) {
-      onToast(
-        'Thanh toán thành công! Toàn bộ bài làm đã được mở khóa.'
-      );
+    const prev = prevPaymentSnapRef.current;
+    const celebKey = `assignmart_celebrated_${portal.orderCode}`;
+    const triggerCelebration = () => {
+      setManualCheckFeedback(null);
+      setCheckingPayment(false);
+      onToast('Thanh toán thành công 100%! Toàn bộ bài làm đã được mở khóa.');
       setShowCelebrationBurst(true);
-      const timer = window.setTimeout(() => setShowCelebrationBurst(false), 2400);
-      prevFullyPaidRef.current = { code: portal.orderCode, paid: isFullyPaid };
-      return () => window.clearTimeout(timer);
+      try {
+        sessionStorage.setItem(celebKey, '1');
+      } catch {
+        // ignore storage errors
+      }
+      return window.setTimeout(() => setShowCelebrationBurst(false), 2600);
+    };
+
+    if (prev && prev.code === portal.orderCode) {
+      if (!prev.paid && isFullyPaid) {
+        const timer = triggerCelebration();
+        prevPaymentSnapRef.current = {
+          code: portal.orderCode,
+          paid: isFullyPaid,
+          paidAmount: effectivePaidAmount,
+        };
+        return () => window.clearTimeout(timer);
+      }
+      if (!isFullyPaid && effectivePaidAmount > prev.paidAmount) {
+        const delta = effectivePaidAmount - prev.paidAmount;
+        const remaining = Math.max(0, (portal.totalAmount || 0) - effectivePaidAmount);
+        onToast(
+          remaining > 0
+            ? `Đã ghi nhận chuyển khoản +${formatVnd(delta)}! Còn thiếu ${formatVnd(remaining)} để mở khóa toàn bộ tài liệu.`
+            : `Đã ghi nhận chuyển khoản +${formatVnd(delta)} thành công!`
+        );
+      }
+    } else if (isFullyPaid && serverPaymentStatus?.confirmedAt) {
+      const confirmedMs = Date.parse(serverPaymentStatus.confirmedAt);
+      let alreadyCelebrated = false;
+      try {
+        alreadyCelebrated = sessionStorage.getItem(celebKey) === '1';
+      } catch {
+        alreadyCelebrated = false;
+      }
+      if (
+        !alreadyCelebrated &&
+        Number.isFinite(confirmedMs) &&
+        Date.now() - confirmedMs <= 15 * 60 * 1000
+      ) {
+        const timer = triggerCelebration();
+        prevPaymentSnapRef.current = {
+          code: portal.orderCode,
+          paid: isFullyPaid,
+          paidAmount: effectivePaidAmount,
+        };
+        return () => window.clearTimeout(timer);
+      }
     }
-    prevFullyPaidRef.current = { code: portal.orderCode, paid: isFullyPaid };
-  }, [portal?.orderCode, isFullyPaid]);
+
+    prevPaymentSnapRef.current = {
+      code: portal.orderCode,
+      paid: isFullyPaid,
+      paidAmount: effectivePaidAmount,
+    };
+  }, [
+    portal?.orderCode,
+    portal?.totalAmount,
+    isFullyPaid,
+    effectivePaidAmount,
+    serverPaymentStatus?.confirmedAt,
+    onToast,
+  ]);
 
   const displayName = portal ? `Khách đơn #${portal.orderCode}` : 'Khách hàng';
 
@@ -1400,13 +1551,24 @@ export function ClientPortalView({
                         const locked = att.isPaymentLocked && !isFullyPaid;
                         const isDeliverable =
                           att.category === 'draft' || att.category === 'final';
-                        const safeUrl =
-                          att.sourceType === 'upload'
-                            ? getSafeExternalUrl(att.fileIdOrUrl)
-                            : getSafeExternalUrl(att.fileIdOrUrl);
+                        const unlockedExternalUrl =
+                          isFullyPaid && att.sourceType === 'url'
+                            ? serverPaymentStatus?.unlockedLinks?.[att.id] || ''
+                            : '';
+                        const effectiveFileIdOrUrl =
+                          att.fileIdOrUrl || unlockedExternalUrl;
+                        const resolvedAtt =
+                          effectiveFileIdOrUrl !== att.fileIdOrUrl
+                            ? { ...att, fileIdOrUrl: effectiveFileIdOrUrl }
+                            : att;
+                        const safeUrl = getSafeExternalUrl(effectiveFileIdOrUrl);
                         const downloadHref =
                           att.sourceType === 'upload' && safeUrl
-                            ? `${safeUrl}${safeUrl.includes('?') ? '&' : '?'}download=1`
+                            ? `${safeUrl}${
+                                safeUrl.includes('?') ? '&' : '?'
+                              }download=1&orderCode=${encodeURIComponent(
+                                portal.orderCode
+                              )}`
                             : safeUrl;
                         const downloadTarget =
                           att.sourceType === 'url' ? '_blank' : undefined;
@@ -1466,7 +1628,7 @@ export function ClientPortalView({
                               <div className="flex items-center gap-2 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => setPreviewAttachment(att)}
+                                  onClick={() => setPreviewAttachment(resolvedAtt)}
                                   className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg whitespace-nowrap"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
@@ -1632,6 +1794,10 @@ export function ClientPortalView({
                   paidAmount={effectivePaidAmount}
                   paymentStatus={effectivePaymentStatus}
                   bankSnapshot={portal.bankSnapshot}
+                  isHandoverReady={isHandoverReady}
+                  checkingPayment={checkingPayment}
+                  manualCheckFeedback={manualCheckFeedback}
+                  onCheckPaymentNow={handleCheckPaymentNow}
                   confirmedAt={serverPaymentStatus?.confirmedAt}
                   latestTx={serverPaymentStatus?.latestTx}
                   onToast={onToast}
@@ -1778,6 +1944,7 @@ export function ClientPortalView({
 
       <PdfPreviewModal
         attachment={previewAttachment}
+        orderCode={portal?.orderCode}
         isFullyPaid={isFullyPaid}
         isAdmin={false}
         onClose={() => setPreviewAttachment(null)}

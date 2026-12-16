@@ -168,6 +168,7 @@ export async function syncServerFileLock(
     category?: AttachmentCategory;
     previewMaxPages?: number;
     turnitinScorePage?: number;
+    orderCode?: string;
   }
 ): Promise<void> {
   if (!fileIdOrUrl.startsWith('/api/files/')) return;
@@ -324,6 +325,7 @@ export interface PayPersonalOrderStatusDto {
     referenceCode: string;
     transactionDate: string;
   } | null;
+  unlockedLinks?: Record<string, string>;
 }
 
 export async function fetchOrderPayPersonalStatus(
@@ -331,13 +333,67 @@ export async function fetchOrderPayPersonalStatus(
 ): Promise<PayPersonalOrderStatusDto | null> {
   try {
     const res = await fetch(
-      `/api/payments/order-status?orderCode=${encodeURIComponent(orderCode)}`
+      `/api/payments/order-status?orderCode=${encodeURIComponent(orderCode)}`,
+      { cache: 'no-store' }
     );
     if (!res.ok) return null;
     return (await res.json()) as PayPersonalOrderStatusDto;
   } catch {
     return null;
   }
+}
+
+export async function syncOrderPaymentMetaToServer(params: {
+  orderCode: string;
+  isFullyPaid: boolean;
+  paidAmount?: number;
+  totalAmount?: number;
+  protectedLinks: Record<string, string>;
+}): Promise<void> {
+  if (!params.orderCode) return;
+  try {
+    const headers = await getAdminAuthHeaders();
+    await fetch('/api/payments/sync-order-meta', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function adminConfirmOrderPayment(params: {
+  orderCode: string;
+  amount?: number;
+  note?: string;
+}): Promise<{ ok: boolean; orderCode?: string; paidConfirmed?: boolean; error?: string }> {
+  const headers = await getAdminAuthHeaders();
+  const res = await fetch('/api/payments/admin-confirm-order', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    orderCode?: string;
+    paidConfirmed?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || `Không thể xác nhận mở khóa đơn (HTTP ${res.status}).`);
+  }
+  return {
+    ok: true,
+    orderCode: json.orderCode,
+    paidConfirmed: json.paidConfirmed,
+  };
 }
 
 export async function fetchPayPersonalWebhookConfig(): Promise<PayPersonalWebhookConfigDto | null> {

@@ -32,6 +32,7 @@ import {
 } from '../types/domain';
 import {
   deleteServerFile,
+  syncOrderPaymentMetaToServer,
   syncServerFileLock,
   triggerClientTelegramNotification,
   triggerNewOrderInquiryTelegramNotification,
@@ -174,16 +175,29 @@ function stripUndefinedDeep<T>(value: T): T {
       handleFirestoreError(error, OperationType.UPDATE, `orders/${id}`);
     }
 
-    await Promise.all(
-      trimmedAttachments.map((att) =>
+    const protectedLinks: Record<string, string> = {};
+    for (const att of trimmedAttachments) {
+      if (!att.isBackup && att.sourceType === 'url' && /^https?:\/\//i.test(att.fileIdOrUrl)) {
+        protectedLinks[att.id] = att.fileIdOrUrl;
+      }
+    }
+
+    await Promise.all([
+      ...trimmedAttachments.map((att) =>
         syncServerFileLock(att.fileIdOrUrl, {
           isLocked: att.sourceType === 'upload' && att.isPaymentLocked && !isFullyPaid,
           category: att.category,
           previewMaxPages: att.previewMaxPages,
           turnitinScorePage: att.turnitinScorePage,
+          orderCode: normalizedCode,
         })
-      )
-    );
+      ),
+      syncOrderPaymentMetaToServer({
+        orderCode: normalizedCode,
+        isFullyPaid: false,
+        protectedLinks,
+      }),
+    ]);
     return id;
   }
 
@@ -232,16 +246,31 @@ function stripUndefinedDeep<T>(value: T): T {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `orders/${id}`);
   }
 
-  await Promise.all(
-    trimmedAttachments.map((att) =>
+  const protectedLinks: Record<string, string> = {};
+  for (const att of trimmedAttachments) {
+    if (!att.isBackup && att.sourceType === 'url' && /^https?:\/\//i.test(att.fileIdOrUrl)) {
+      protectedLinks[att.id] = att.fileIdOrUrl;
+    }
+  }
+
+  await Promise.all([
+    ...trimmedAttachments.map((att) =>
       syncServerFileLock(att.fileIdOrUrl, {
         isLocked: att.sourceType === 'upload' && att.isPaymentLocked && !isFullyPaid,
         category: att.category,
         previewMaxPages: att.previewMaxPages,
         turnitinScorePage: att.turnitinScorePage,
+        orderCode: normalizedCode,
       })
-    )
-  );
+    ),
+    syncOrderPaymentMetaToServer({
+      orderCode: normalizedCode,
+      isFullyPaid,
+      paidAmount: payload.paidAmount,
+      totalAmount: payload.totalAmount,
+      protectedLinks,
+    }),
+  ]);
   return id;
 }
 

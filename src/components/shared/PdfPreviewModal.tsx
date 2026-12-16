@@ -13,6 +13,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 
 interface PdfPreviewModalProps {
   attachment: AttachmentItem | null;
+  orderCode?: string;
   isFullyPaid: boolean;
   isAdmin: boolean;
   onClose: () => void;
@@ -127,6 +128,7 @@ function resolveGoogleEmbedPreviewUrl(rawUrl: string): string | null {
 
 export function PdfPreviewModal({
   attachment,
+  orderCode,
   isFullyPaid,
   isAdmin,
   onClose,
@@ -216,7 +218,13 @@ export function PdfPreviewModal({
         setLoading(true);
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
-          const resp = await fetch(attachment.fileIdOrUrl, { headers });
+          const pdfFetchUrl =
+            orderCode && attachment.fileIdOrUrl.startsWith('/api/files/')
+              ? `${attachment.fileIdOrUrl}${
+                  attachment.fileIdOrUrl.includes('?') ? '&' : '?'
+                }orderCode=${encodeURIComponent(orderCode)}`
+              : attachment.fileIdOrUrl;
+          const resp = await fetch(pdfFetchUrl, { headers });
           if (!resp.ok) {
             const errJson = await resp.json().catch(() => null);
             throw new Error(errJson?.error || 'Không thể tải bản xem trước PDF.');
@@ -398,7 +406,10 @@ export function PdfPreviewModal({
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
           const cleanUrl = attachment.fileIdOrUrl.split('?')[0];
-          const resp = await fetch(`${cleanUrl}/docx-preview`, { headers });
+          const docxPreviewUrl = orderCode
+            ? `${cleanUrl}/docx-preview?orderCode=${encodeURIComponent(orderCode)}`
+            : `${cleanUrl}/docx-preview`;
+          const resp = await fetch(docxPreviewUrl, { headers });
           if (!resp.ok) {
             const errJson = await resp.json().catch(() => null);
             throw new Error(
@@ -429,10 +440,19 @@ export function PdfPreviewModal({
         setLoading(true);
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
-          const imgUrl =
-            isPaymentLockedForViewer && attachment.fileIdOrUrl.startsWith('/api/files/')
-              ? `${attachment.fileIdOrUrl}${attachment.fileIdOrUrl.includes('?') ? '&' : '?'}preview=1`
-              : attachment.fileIdOrUrl;
+          const imgParams = new URLSearchParams();
+          if (isPaymentLockedForViewer && attachment.fileIdOrUrl.startsWith('/api/files/')) {
+            imgParams.set('preview', '1');
+          }
+          if (orderCode && attachment.fileIdOrUrl.startsWith('/api/files/')) {
+            imgParams.set('orderCode', orderCode);
+          }
+          const imgQs = imgParams.toString();
+          const imgUrl = imgQs
+            ? `${attachment.fileIdOrUrl}${
+                attachment.fileIdOrUrl.includes('?') ? '&' : '?'
+              }${imgQs}`
+            : attachment.fileIdOrUrl;
           const resp = await fetch(imgUrl, { headers });
           if (!resp.ok) {
             const errJson = await resp.json().catch(() => null);
@@ -526,7 +546,7 @@ export function PdfPreviewModal({
         URL.revokeObjectURL(u);
       }
     };
-  }, [attachment, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isClearPreviewUnlocked, isTurnitinCappedForViewer]);
+  }, [attachment, orderCode, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isClearPreviewUnlocked, isTurnitinCappedForViewer]);
 
   if (!attachment) return null;
 
@@ -544,9 +564,13 @@ export function PdfPreviewModal({
       return;
     }
 
+    const downloadParams = new URLSearchParams({ download: '1' });
+    if (orderCode && attachment.fileIdOrUrl.startsWith('/api/files/')) {
+      downloadParams.set('orderCode', orderCode);
+    }
     const downloadUrl = `${attachment.fileIdOrUrl}${
       attachment.fileIdOrUrl.includes('?') ? '&' : '?'
-    }download=1`;
+    }${downloadParams.toString()}`;
 
     if (isAdmin) {
       try {

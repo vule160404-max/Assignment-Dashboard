@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Check, Copy, QrCode, RefreshCw, Send, ShieldCheck, Wallet } from 'lucide-react';
+import { Bell, Check, Copy, QrCode, RefreshCw, Send, ShieldCheck, Unlock, Wallet } from 'lucide-react';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   TelegramServerStatus,
   fetchTelegramServerStatus,
   saveBankSettings,
   saveNotificationSettings,
+  saveOrder,
   sendTelegramAdminAlert,
   sendTelegramTestAlert,
 } from '../../services/firestoreService';
 import {
   PayPersonalWebhookEventDto,
+  adminConfirmOrderPayment,
   fetchPayPersonalWebhookConfig,
   fetchPayPersonalWebhookEvents,
   fetchPayPersonalWebhookSecret,
@@ -61,6 +63,11 @@ export function BankSettingsView({
   const [webhookEvents, setWebhookEvents] = useState<PayPersonalWebhookEventDto[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
 
+  // Admin Emergency Order Unlock (1-click)
+  const [unlockOrderCode, setUnlockOrderCode] = useState('');
+  const [unlockNote, setUnlockNote] = useState('Admin xác nhận thanh toán & mở khóa trực tiếp');
+  const [unlockingOrder, setUnlockingOrder] = useState(false);
+
   // Admin Wallet Credit
   const [creditTarget, setCreditTarget] = useState('');
   const [creditAmount, setCreditAmount] = useState('50000');
@@ -105,14 +112,29 @@ export function BankSettingsView({
       /['\\]/g,
       '\\$&'
     );
-    return `// Google Apps Script v2: Đọc Email biến động số dư Gmail & bắn thẳng về AssignMart (Hỗ trợ cả mở khóa Đơn ASG & nạp Ví NAPxxxxxx)
-// Cách cập nhật: script.google.com -> Mở dự án -> Xóa code cũ -> Dán code mới này -> Lưu (Ctrl+S) -> Chọn hàm resetRecentProcessedEmails() bấm Chạy 1 lần (hoặc setupTrigger() nếu cài mới)
+    return `// Google Apps Script v3 (Zero-Quota-Waste): Đọc Email biến động số dư qua Gmail REST API v1 (hoặc GmailApp fallback) & bắn thẳng về AssignMart
+// Cách cài/cập nhật: script.google.com -> Mở dự án -> Bật "Dịch vụ (+)" -> chọn "Gmail API" (Gmail v1) -> Dán code này vào Mã.gs -> Lưu (Ctrl+S) -> Chạy resetRecentProcessedEmails() 1 lần
 
 const WEBHOOK_URL = '${webhookUrl}';
 const SECRET_KEY = '${escaped}';
 const PROCESSED_LABEL = 'AssignMart_Paid';
 const PROCESSED_IDS_PROP = 'ASSIGNMART_PROCESSED_MSG_IDS_V2';
-const MAX_TRACKED_MSG_IDS = 250;
+const LAST_SCAN_EPOCH_PROP = 'ASSIGNMART_LAST_SCAN_EPOCH_V3';
+const QUOTA_COOLDOWN_PROP = 'ASSIGNMART_QUOTA_COOLDOWN_UNTIL_V3';
+const MAX_TRACKED_MSG_IDS = 300;
+const OVERLAP_WINDOW_SEC = 300; // 5 phút gối đầu an toàn
+
+const TRUSTED_BANK_DOMAINS = [
+  'vietcombank.com.vn','mbbank.com.vn','techcombank.com.vn','acb.com.vn','bidv.com.vn',
+  'vietinbank.vn','icb.com.vn','vpbank.com.vn','tpb.vn','tpbank.com.vn','sacombank.com.vn',
+  'agribank.com.vn','vib.com.vn','hdbank.com.vn','ocb.com.vn','msb.com.vn','shb.com.vn',
+  'eximbank.com.vn','seabank.com.vn','cake.vn','timo.vn','bvbank.net.vn',
+  'vietcapitalbank.com.vn','lpbank.com.vn','lienvietpostbank.com.vn','namabank.com.vn',
+  'shinhan.com.vn','abbank.vn','abb.com.vn','kienlongbank.com','pvcombank.com.vn',
+  'bacabank.vn','vietbank.com.vn','ncb-bank.vn','vietabank.com.vn','baovietbank.vn',
+  'pgbank.com.vn','woori.com.vn','hsbc.com.vn','uobgroup.com','cimb.com','sc.com',
+  'momo.vn','zalopay.vn','vnpay.vn'
+];
 
 function getProcessedMsgIds_() {
   try {
@@ -129,39 +151,88 @@ function saveProcessedMsgIds_(ids) {
   PropertiesService.getScriptProperties().setProperty(PROCESSED_IDS_PROP, JSON.stringify(trimmed));
 }
 
-const TRUSTED_BANK_DOMAINS = [
-  'vietcombank.com.vn','mbbank.com.vn','techcombank.com.vn','acb.com.vn','bidv.com.vn',
-  'vietinbank.vn','vpbank.com.vn','tpb.vn','tpbank.com.vn','sacombank.com.vn','agribank.com.vn',
-  'vib.com.vn','hdbank.com.vn','ocb.com.vn','msb.com.vn','shb.com.vn','eximbank.com.vn',
-  'seabank.com.vn','cake.vn','timo.vn','bvbank.net.vn','vietcapitalbank.com.vn',
-  'lpbank.com.vn','namabank.com.vn','shinhan.com.vn','abbank.vn','abb.com.vn',
-  'kienlongbank.com','pvcombank.com.vn','bacabank.vn','vietbank.com.vn',
-  'ncb-bank.vn','vietabank.com.vn','baovietbank.vn','pgbank.com.vn','woori.com.vn'
-];
-
-function isTrustedBankEmail_(msg) {
-  const from = String(msg.getFrom() || '').toLowerCase();
+function isTrustedBankSender_(fromStr, authHeaderBlob) {
+  const from = String(fromStr || '').toLowerCase();
   const domainMatch = TRUSTED_BANK_DOMAINS.some(function(d) {
     return from.indexOf('@' + d) !== -1 || from.indexOf('.' + d) !== -1;
   });
   if (!domainMatch) return false;
-  // Scan up to 30KB of headers so long Gmail/Exchange Received chains never truncate Authentication-Results
-  const raw = String(msg.getRawContent() || '').slice(0, 30000).toLowerCase();
+  const auth = String(authHeaderBlob || '').toLowerCase();
+  if (!auth) return true;
   return (
-    raw.indexOf('dkim=pass') !== -1 ||
-    raw.indexOf('spf=pass') !== -1 ||
-    raw.indexOf('dmarc=pass') !== -1 ||
-    raw.indexOf('arc=pass') !== -1
+    auth.indexOf('dkim=pass') !== -1 ||
+    auth.indexOf('spf=pass') !== -1 ||
+    auth.indexOf('dmarc=pass') !== -1 ||
+    auth.indexOf('arc=pass') !== -1
   );
 }
 
 function detectTransferDirection_(text) {
   const lower = String(text || '').toLowerCase();
-  const hasCredit = /(?:\\+\\s*\\d[\\d.,]*\\s*(?:vnd|vnđ|đ)|ghi\\s*có|tiền\\s*vào|nhận\\s*tiền|nhận\\s*được|cộng\\s*tiền)/i.test(lower);
+  const hasCredit = /(?:\\+\\s*(?:(?:vn[đd]|đ)\\s*)?\\d[\\d.,]{2,}|ghi\\s*có|tiền\\s*vào|nhận\\s*tiền|nhận\\s*được|cộng\\s*tiền)/i.test(lower);
   if (hasCredit) return 'in';
-  const hasDebit = /(?:ghi\\s*nợ|trừ\\s*tiền|rút\\s*tiền|chuyển\\s*tiền\\s*(?:nhanh\\s*)?(?:đến|đi|tới|ra\\s*ngoài)|thanh\\s*toán\\s*ra|-\\s*\\d[\\d.,]{3,}\\s*(?:vnd|vnđ|đ))/i.test(lower);
+  const hasDebit = /(?:ghi\\s*nợ|trích\\s*nợ|trừ\\s*tiền|rút\\s*tiền|thu\\s*phí|nạp\\s*thẻ|mua\\s*(?:mã\\s*)?thẻ|thanh\\s*toán\\s*(?:ra|hóa\\s*đơn|dịch\\s*vụ|thẻ|khoản\\s*vay)|chuyển\\s*tiền\\s*(?:nhanh\\s*)?(?:đến|đi|tới|ra\\s*ngoài|liên\\s*ngân\\s*hàng)|-\\s*(?:(?:vn[đd]|đ)\\s*)?\\d[\\d.,]{2,})/i.test(lower);
   if (hasDebit) return 'out';
   return 'in';
+}
+
+function stripHtmlToText_(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')
+    .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')
+    .replace(/<br\\s*\\/?>/gi, '\\n')
+    .replace(/<\\/(?:p|div|tr|li|td|th|h[1-6])>/gi, '\\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#43;|&#x2b;/gi, '+')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \\t]+/g, ' ')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+}
+
+function decodeBase64UrlUtf8_(data) {
+  if (!data) return '';
+  try {
+    const normalized = String(data).replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Utilities.base64Decode(normalized);
+    return Utilities.newBlob(bytes).getDataAsString('UTF-8');
+  } catch (err) {
+    return '';
+  }
+}
+
+function extractRestPayloadBody_(payload) {
+  const plainParts = [];
+  const htmlParts = [];
+  function walk(part) {
+    if (!part) return;
+    const mime = String(part.mimeType || '').toLowerCase();
+    if (part.body && part.body.data) {
+      if (mime === 'text/plain') {
+        plainParts.push(decodeBase64UrlUtf8_(part.body.data));
+      } else if (mime === 'text/html') {
+        htmlParts.push(stripHtmlToText_(decodeBase64UrlUtf8_(part.body.data)));
+      }
+    }
+    if (Array.isArray(part.parts)) {
+      for (let i = 0; i < part.parts.length; i++) {
+        walk(part.parts[i]);
+      }
+    }
+  }
+  walk(payload);
+  const plain = plainParts.join('\\n').trim();
+  const htmlText = htmlParts.join('\\n').trim();
+  if (plain && htmlText && htmlText.length > plain.length + 40) {
+    return plain + '\\n' + htmlText;
+  }
+  return plain || htmlText;
 }
 
 function toAsciiJson_(obj) {
@@ -180,95 +251,226 @@ function hmacHex_(message, key) {
   return sigBytes.map(function(b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
 }
 
-function checkBankEmails() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return;
-  try {
-    let label = GmailApp.getUserLabelByName(PROCESSED_LABEL);
-    if (!label) label = GmailApp.createLabel(PROCESSED_LABEL);
+function listCandidateMessagesViaRest_(query, maxResults) {
+  // 1) Advanced Gmail Service (uses Gmail REST API 1B/day quota, NOT GmailApp built-in quota)
+  if (typeof Gmail !== 'undefined' && Gmail.Users && Gmail.Users.Messages) {
+    const res = Gmail.Users.Messages.list('me', { q: query, maxResults: maxResults });
+    return { mode: 'advanced_gmail', ids: (res && res.messages ? res.messages.map(function(m) { return m.id; }) : []) };
+  }
+  // 2) Direct Gmail REST API via UrlFetchApp + OAuth token
+  const url = 'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=' + maxResults + '&q=' + encodeURIComponent(query);
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  if (resp.getResponseCode() === 200) {
+    const json = JSON.parse(resp.getContentText() || '{}');
+    return { mode: 'rest_urlfetch', ids: (json.messages || []).map(function(m) { return m.id; }) };
+  }
+  return null;
+}
 
+function fetchMessageDetailViaRest_(mode, msgId) {
+  let msg = null;
+  if (mode === 'advanced_gmail') {
+    msg = Gmail.Users.Messages.get('me', msgId, { format: 'full' });
+  } else {
+    const url = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(msgId) + '?format=full';
+    const resp = UrlFetchApp.fetch(url, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() !== 200) return null;
+    msg = JSON.parse(resp.getContentText() || '{}');
+  }
+  if (!msg || !msg.payload) return null;
+  const headers = msg.payload.headers || [];
+  let from = '';
+  let subject = '';
+  let dateStr = '';
+  const authHeaders = [];
+  for (let i = 0; i < headers.length; i++) {
+    const h = headers[i];
+    const name = String(h.name || '').toLowerCase();
+    if (name === 'from') from = h.value || '';
+    else if (name === 'subject') subject = h.value || '';
+    else if (name === 'date') dateStr = h.value || '';
+    else if (name === 'authentication-results' || name === 'arc-authentication-results') {
+      authHeaders.push(h.value || '');
+    }
+  }
+  const tsMs = Number(msg.internalDate) || Date.parse(dateStr) || Date.now();
+  return {
+    id: msgId,
+    from: from,
+    subject: subject,
+    authBlob: authHeaders.join('\\n'),
+    body: extractRestPayloadBody_(msg.payload),
+    dateIso: new Date(tsMs).toISOString()
+  };
+}
+
+function sendMessageToWebhook_(item) {
+  const payloadObj = {
+    source: 'google_apps_script_v3',
+    messageId: item.id,
+    transferType: 'in',
+    from: item.from,
+    subject: item.subject,
+    emailBody: item.body,
+    transactionDate: item.dateIso
+  };
+  const serialized = toAsciiJson_(payloadObj);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sigHex = hmacHex_(ts + '.' + serialized, SECRET_KEY);
+  const msgSigHex = hmacHex_(ts + '.' + item.id, SECRET_KEY);
+
+  const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
+    method: 'post',
+    contentType: 'application/json; charset=utf-8',
+    headers: {
+      'X-SePay-Timestamp': ts,
+      'X-SePay-Signature': 'sha256=' + sigHex,
+      'X-AssignMart-Msg-Sig': 'sha256=' + msgSigHex
+    },
+    payload: serialized,
+    followRedirects: true,
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  Logger.log(item.subject + ' => ' + code + ' ' + resp.getContentText());
+  return code;
+}
+
+function checkBankEmails() {
+  const props = PropertiesService.getScriptProperties();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cooldownUntil = Number(props.getProperty(QUOTA_COOLDOWN_PROP) || 0);
+  if (cooldownUntil > nowSec) {
+    return;
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+  try {
     let processedIds = getProcessedMsgIds_();
     const processedSet = new Set(processedIds);
+    const markProcessed = function(id) {
+      if (!processedSet.has(id)) {
+        processedSet.add(id);
+        processedIds.push(id);
+        processedIds = processedIds.slice(-MAX_TRACKED_MSG_IDS);
+        saveProcessedMsgIds_(processedIds);
+      }
+    };
 
-    // Keep Gmail search query concise (avoid 35-domain OR overflow in Gmail search parser); domain auth runs in isTrustedBankEmail_
-    const query = 'newer_than:3d (VND OR VNĐ OR "số dư" OR "giao dịch" OR "biến động" OR "chuyển khoản" OR "ghi có" OR "nhận tiền" OR "Cake" OR "VietQR")';
-    const threads = GmailApp.search(query, 0, 25);
+    const lastScanSec = Number(props.getProperty(LAST_SCAN_EPOCH_PROP) || 0);
+    const afterSec = lastScanSec > 0 ? Math.max(0, lastScanSec - OVERLAP_WINDOW_SEC) : (nowSec - 2 * 86400);
+    const query = 'after:' + afterSec + ' -from:me (VND OR VNĐ OR "số dư" OR "giao dịch" OR "biến động" OR "chuyển khoản" OR "ghi có" OR "nhận tiền" OR "Cake" OR "VietQR")';
 
-    for (const thread of threads) {
-      const messages = thread.getMessages();
-      let allSucceededInThread = true;
+    let restListed = null;
+    try {
+      restListed = listCandidateMessagesViaRest_(query, 20);
+    } catch (restErr) {
+      Logger.log('REST Gmail path unavailable, falling back: ' + restErr);
+    }
 
-      for (const msg of messages) {
+    if (restListed) {
+      let hadTransientError = false;
+      for (let i = 0; i < restListed.ids.length; i++) {
+        const msgId = restListed.ids[i];
+        if (processedSet.has(msgId)) continue;
+        const item = fetchMessageDetailViaRest_(restListed.mode, msgId);
+        if (!item) {
+          hadTransientError = true;
+          continue;
+        }
+        if (!isTrustedBankSender_(item.from, item.authBlob)) {
+          markProcessed(msgId);
+          continue;
+        }
+        const direction = detectTransferDirection_(item.subject + '\\n' + item.body);
+        if (direction === 'out') {
+          markProcessed(msgId);
+          continue;
+        }
+        const code = sendMessageToWebhook_(item);
+        // Mark processed on 2xx AND terminal 400/422 so non-payment bank emails never loop every minute
+        if ((code >= 200 && code < 300) || code === 400 || code === 422) {
+          markProcessed(msgId);
+        } else {
+          hadTransientError = true;
+        }
+      }
+      if (!hadTransientError) {
+        props.setProperty(LAST_SCAN_EPOCH_PROP, String(nowSec));
+      }
+      return;
+    }
+
+    // Minimal GmailApp fallback (1 search call when idle; never touches labels when 0 results)
+    const threads = GmailApp.search(query + ' -label:' + PROCESSED_LABEL, 0, 10);
+    if (threads.length === 0) {
+      props.setProperty(LAST_SCAN_EPOCH_PROP, String(nowSec));
+      return;
+    }
+    let hadTransientFallbackErr = false;
+    for (let t = 0; t < threads.length; t++) {
+      const messages = threads[t].getMessages();
+      for (let m = 0; m < messages.length; m++) {
+        const msg = messages[m];
         const msgId = msg.getId();
         if (processedSet.has(msgId)) continue;
-        if (!isTrustedBankEmail_(msg)) {
-          processedSet.add(msgId);
-          processedIds.push(msgId);
+        const rawHead = String(msg.getRawContent() || '').slice(0, 30000);
+        if (!isTrustedBankSender_(msg.getFrom(), rawHead)) {
+          markProcessed(msgId);
           continue;
         }
-
-        const plainBody = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
-        const direction = detectTransferDirection_(msg.getSubject() + ' ' + plainBody);
+        const plain = msg.getPlainBody() || '';
+        const htmlText = stripHtmlToText_(msg.getBody() || '');
+        const body = (plain && htmlText && htmlText.length > plain.length + 40) ? (plain + '\\n' + htmlText) : (plain || htmlText);
+        const direction = detectTransferDirection_(msg.getSubject() + '\\n' + body);
         if (direction === 'out') {
-          processedSet.add(msgId);
-          processedIds.push(msgId);
-          saveProcessedMsgIds_(processedIds);
+          markProcessed(msgId);
           continue;
         }
-
-        const payloadObj = {
-          source: 'google_apps_script_v2',
-          messageId: msgId,
-          transferType: direction,
+        const code = sendMessageToWebhook_({
+          id: msgId,
           from: msg.getFrom(),
           subject: msg.getSubject(),
-          emailBody: plainBody,
-          transactionDate: msg.getDate().toISOString()
-        };
-        const serialized = toAsciiJson_(payloadObj);
-        const ts = String(Math.floor(Date.now() / 1000));
-        const sigHex = hmacHex_(ts + '.' + serialized, SECRET_KEY);
-        const msgSigHex = hmacHex_(ts + '.' + msgId, SECRET_KEY);
-
-        const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
-          method: 'post',
-          contentType: 'application/json; charset=utf-8',
-          headers: {
-            'X-SePay-Timestamp': ts,
-            'X-SePay-Signature': 'sha256=' + sigHex,
-            'X-AssignMart-Msg-Sig': 'sha256=' + msgSigHex
-          },
-          payload: serialized,
-          followRedirects: true,
-          muteHttpExceptions: true
+          body: body,
+          dateIso: msg.getDate().toISOString()
         });
-        const code = resp.getResponseCode();
-        Logger.log(msg.getSubject() + ' => ' + code + ' ' + resp.getContentText());
-
-        if (code >= 200 && code < 300) {
-          processedSet.add(msgId);
-          processedIds.push(msgId);
-          processedIds = processedIds.slice(-MAX_TRACKED_MSG_IDS);
-          saveProcessedMsgIds_(processedIds);
-          msg.star();
+        if ((code >= 200 && code < 300) || code === 400 || code === 422) {
+          markProcessed(msgId);
         } else {
-          allSucceededInThread = false;
+          hadTransientFallbackErr = true;
         }
       }
-
-      if (allSucceededInThread && messages.length > 0) {
-        thread.addLabel(label);
-      }
+    }
+    if (!hadTransientFallbackErr) {
+      props.setProperty(LAST_SCAN_EPOCH_PROP, String(nowSec));
+    }
+  } catch (err) {
+    const msg = String(err || '');
+    Logger.log('checkBankEmails error: ' + msg);
+    if (msg.indexOf('quá nhiều lần') !== -1 || msg.indexOf('too many times') !== -1) {
+      props.setProperty(QUOTA_COOLDOWN_PROP, String(nowSec + 1800));
     }
   } finally {
     lock.releaseLock();
   }
 }
 
-// Chạy hàm này 1 lần nếu muốn quét bù ngay toàn bộ giao dịch ngân hàng trong 2 ngày gần nhất
+// Chạy hàm này 1 lần nếu muốn quét bù ngay toàn bộ giao dịch ngân hàng trong 48 giờ gần nhất
 function resetRecentProcessedEmails() {
-  PropertiesService.getScriptProperties().deleteProperty(PROCESSED_IDS_PROP);
-  PropertiesService.getScriptProperties().deleteProperty('ASSIGNTRACK_PROCESSED_MSG_IDS');
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(PROCESSED_IDS_PROP);
+  props.deleteProperty('ASSIGNTRACK_PROCESSED_MSG_IDS');
+  props.deleteProperty(LAST_SCAN_EPOCH_PROP);
+  props.deleteProperty(QUOTA_COOLDOWN_PROP);
   checkBankEmails();
 }
 
@@ -783,7 +985,7 @@ function setupTrigger() {
                     setCopiedField('gas');
                     window.setTimeout(() => setCopiedField(''), 1800);
                     onToast(
-                      'Đã copy Code Google Apps Script v2 (đã gắn sẵn Secret Key thật & domain assignmart.forum)!'
+                      'Đã copy Code Google Apps Script v3 (Gmail REST API + chống hết quota + đã gắn sẵn Secret Key thật)!'
                     );
                   } catch (err) {
                     onToast(
@@ -932,6 +1134,118 @@ function setupTrigger() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* 2.4 Admin 1-Click Emergency Order Unlock */}
+      <div className="bg-white border border-emerald-200 rounded-xl p-5 space-y-3.5">
+        <div className="flex items-center gap-2">
+          <Unlock className="w-4 h-4 text-[#16A34A]" />
+          <h3 className="text-sm font-semibold text-slate-900">
+            Mở khóa Đơn hàng Khẩn cấp (1 chạm)
+          </h3>
+        </div>
+        <p className="text-xs text-zinc-500">
+          Dùng khi khách chuyển khoản ghi sai/thiếu mã đơn hoặc cần mở khóa tải bài ngay lập tức trên Cổng Tra Cứu (đồng bộ cả sổ cái Server, Cloudflare R2 và Firestore).
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <select
+            value={unlockOrderCode}
+            onChange={(e) => setUnlockOrderCode(e.target.value)}
+            className="px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+          >
+            <option value="">-- Chọn đơn chưa thanh toán đủ --</option>
+            {orders
+              .filter((o) => o.orderStatus !== 'cancelled' && o.paymentStatus !== 'fully_paid')
+              .map((o) => {
+                const rem = Math.max(0, (o.totalAmount || 0) - (o.paidAmount || 0));
+                return (
+                  <option key={o.id} value={o.orderCode}>
+                    #{o.orderCode} · {o.clientDisplayName} (Thiếu {rem.toLocaleString('vi-VN')}đ)
+                  </option>
+                );
+              })}
+          </select>
+          <input
+            type="text"
+            value={unlockOrderCode}
+            onChange={(e) => setUnlockOrderCode(e.target.value.toUpperCase())}
+            placeholder="Hoặc nhập mã đơn (VD: ASG-2026-...)"
+            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-zinc-200 rounded-lg"
+          />
+          <input
+            type="text"
+            value={unlockNote}
+            onChange={(e) => setUnlockNote(e.target.value)}
+            placeholder="Ghi chú xác nhận..."
+            className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg"
+          />
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={unlockingOrder || unlockOrderCode.trim().length < 4}
+            onClick={async () => {
+              const targetCode = unlockOrderCode.trim().toUpperCase();
+              setUnlockingOrder(true);
+              try {
+                const matchedOrder = orders.find(
+                  (o) =>
+                    o.orderCode.toUpperCase() === targetCode ||
+                    o.orderCode.replace(/[^A-Z0-9]/gi, '').toUpperCase() ===
+                      targetCode.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+                );
+                const resolvedCode = matchedOrder?.orderCode || targetCode;
+                const remaining = matchedOrder
+                  ? Math.max(0, (matchedOrder.totalAmount || 0) - (matchedOrder.paidAmount || 0))
+                  : 0;
+                await adminConfirmOrderPayment({
+                  orderCode: resolvedCode,
+                  amount: remaining,
+                  note: unlockNote.trim() || 'Admin xác nhận mở khóa trực tiếp',
+                });
+                if (matchedOrder) {
+                  const alreadyDelivered =
+                    matchedOrder.stage === 'delivered_revision' &&
+                    matchedOrder.progressPercent >= 100;
+                  await saveOrder(
+                    {
+                      ...matchedOrder,
+                      paymentStatus: 'fully_paid',
+                      paidAmount: Math.max(
+                        matchedOrder.paidAmount || 0,
+                        matchedOrder.totalAmount || 0
+                      ),
+                      ...(alreadyDelivered ? { orderStatus: 'completed' as const } : {}),
+                      attachments: (matchedOrder.attachments || []).map((att) => ({
+                        ...att,
+                        isPaymentLocked: false,
+                      })),
+                    },
+                    bankSettings,
+                    matchedOrder.id,
+                    matchedOrder.createdAt,
+                    'admin'
+                  );
+                }
+                onToast(
+                  `Đã xác nhận thanh toán đủ & mở khóa tải bài ngay cho đơn #${resolvedCode}!`
+                );
+                setUnlockOrderCode('');
+                void loadWebhookEvents();
+              } catch (err) {
+                onToast(
+                  err instanceof Error ? err.message : 'Không thể mở khóa đơn hàng.'
+                );
+              } finally {
+                setUnlockingOrder(false);
+              }
+            }}
+            className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-lg disabled:opacity-45"
+          >
+            <Unlock className="w-3.5 h-3.5" />
+            <span>{unlockingOrder ? 'Đang mở khóa...' : 'Xác nhận Đã thanh toán & Mở khóa ngay'}</span>
+          </button>
+        </div>
       </div>
 
       {/* 2.5 Admin Wallet Credit */}

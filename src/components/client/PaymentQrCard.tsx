@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Copy, QrCode, ShieldCheck, Unlock } from 'lucide-react';
+import { Check, CheckCircle2, Copy, QrCode, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
 import { buildVietQrUrl, copyTextToClipboard, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
 import { PaymentStatus, TrackingPortalRecord } from '../../types/domain';
 
@@ -10,6 +10,10 @@ interface PaymentQrCardProps {
   paidAmount: number;
   paymentStatus: PaymentStatus;
   bankSnapshot: TrackingPortalRecord['bankSnapshot'];
+  isHandoverReady?: boolean;
+  checkingPayment?: boolean;
+  manualCheckFeedback?: { tone: 'info' | 'partial'; text: string } | null;
+  onCheckPaymentNow?: () => void;
   confirmedAt?: string | null;
   latestTx?: {
     amount: number;
@@ -26,6 +30,10 @@ export function PaymentQrCard({
   paidAmount,
   paymentStatus,
   bankSnapshot,
+  isHandoverReady = false,
+  checkingPayment = false,
+  manualCheckFeedback = null,
+  onCheckPaymentNow,
   confirmedAt,
   latestTx,
   onToast,
@@ -36,13 +44,26 @@ export function PaymentQrCard({
 
   const remainingTotal = Math.max(0, totalAmount - paidAmount);
   const depositRemaining = Math.max(0, depositAmount - paidAmount);
-  const amountToPayNow =
-    paymentStatus === 'unpaid' && depositAmount > 0
-      ? depositRemaining
-      : remainingTotal;
+  const canOfferDeposit =
+    !isHandoverReady &&
+    paymentStatus === 'unpaid' &&
+    depositAmount > 0 &&
+    depositAmount < totalAmount &&
+    depositRemaining > 0;
+  const [payMode, setPayMode] = useState<'deposit' | 'full'>(() =>
+    canOfferDeposit ? 'deposit' : 'full'
+  );
 
-  const memoPrefix =
-    paymentStatus === 'unpaid' && depositAmount > 0 ? 'COC' : 'THANH TOAN';
+  useEffect(() => {
+    if (!canOfferDeposit) {
+      setPayMode('full');
+    }
+  }, [canOfferDeposit]);
+
+  const isDepositMode = canOfferDeposit && payMode === 'deposit';
+  const amountToPayNow = isDepositMode ? depositRemaining : remainingTotal;
+
+  const memoPrefix = isDepositMode ? 'COC' : 'THANH TOAN';
   const transferMemo = `${memoPrefix} ${orderCode.replace(/-/g, '')}`;
 
   const resolvedBin = resolveVietQrBankBin(
@@ -209,6 +230,40 @@ export function PaymentQrCard({
         </div>
       ) : (
         <div className="bg-zinc-50/90 border border-zinc-200/80 rounded-xl p-4 flex flex-col items-center gap-4">
+          {canOfferDeposit && (
+            <div className="w-full grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-zinc-200/70 text-[11.5px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setPayMode('deposit')}
+                className={`py-1.5 px-2 rounded-lg transition-colors ${
+                  payMode === 'deposit'
+                    ? 'bg-white text-[#12489B] shadow-2xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
+              >
+                Đặt cọc ({formatVnd(depositRemaining)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayMode('full')}
+                className={`py-1.5 px-2 rounded-lg transition-colors ${
+                  payMode === 'full'
+                    ? 'bg-white text-[#16A34A] shadow-2xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
+              >
+                Tất toán 100% ({formatVnd(remainingTotal)})
+              </button>
+            </div>
+          )}
+
+          {paidAmount > 0 && remainingTotal > 0 && (
+            <div className="w-full rounded-lg bg-amber-50 border border-amber-200/90 px-3 py-2 text-[11.5px] text-amber-900 leading-relaxed">
+              Đã ghi nhận <strong>{formatVnd(paidAmount)}</strong>. Vui lòng chuyển nốt{' '}
+              <strong>{formatVnd(remainingTotal)}</strong> theo mã QR bên dưới để hệ thống tự động mở khóa tải bài.
+            </div>
+          )}
+
           <div className="flex flex-col items-center gap-2 text-center">
             <div className="w-56 h-56 sm:w-64 sm:h-64 bg-white border border-zinc-200 rounded-xl flex items-center justify-center overflow-hidden shadow-2xs">
               {qrImageSrc && !imgError ? (
@@ -294,6 +349,55 @@ export function PaymentQrCard({
               </button>
             </div>
           </div>
+
+          {onCheckPaymentNow && (
+            <div className="w-full pt-3 border-t border-zinc-200/80 space-y-2.5">
+              <button
+                type="button"
+                disabled={checkingPayment}
+                onClick={onCheckPaymentNow}
+                className="btn-press w-full py-2.5 px-3.5 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-60 transition-colors shadow-2xs"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${checkingPayment ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {checkingPayment
+                    ? 'Đang đối soát giao dịch ngân hàng...'
+                    : 'Tôi đã chuyển khoản · Kiểm tra mở khóa ngay'}
+                </span>
+              </button>
+
+              <p className="text-[11px] text-zinc-500 text-center leading-snug">
+                Hệ thống tự động mở khóa sau 15–60 giây khi nhận chuyển khoản đúng Nội dung CK.
+              </p>
+
+              {manualCheckFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-xl px-3 py-2.5 text-[11.5px] leading-relaxed border ${
+                    manualCheckFeedback.tone === 'partial'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-blue-50/90 border-blue-200 text-slate-800'
+                  }`}
+                >
+                  <p>{manualCheckFeedback.text}</p>
+                  <p className="mt-1.5 text-[11px] text-zinc-600">
+                    Cần hỗ trợ mở khóa gấp? Nhắn Zalo{' '}
+                    <a
+                      href="https://zalo.me/0916045202"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#12489B] hover:underline"
+                    >
+                      0916.045.202
+                    </a>{' '}
+                    kèm ảnh biên lai và mã đơn <strong>#{orderCode}</strong>.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>
