@@ -19,7 +19,7 @@ import {
 } from '../../services/apiClient';
 import { adminCreditCustomerWallet } from '../../services/walletClient';
 import { NAPAS_BANKS } from '../../lib/napasBanks';
-import { buildVietQrUrl, evaluateDeadline, formatDateTime, resolveVietQrBankBin } from '../../lib/utils';
+import { buildVietQrUrl, copyTextToClipboard, evaluateDeadline, formatDateTime, resolveVietQrBankBin } from '../../lib/utils';
 import {
   BankSettings,
   NotificationSettings,
@@ -39,6 +39,10 @@ export function BankSettingsView({
   orders,
   onToast,
 }: BankSettingsViewProps) {
+  const [qrMode, setQrMode] = useState<'vietqr_dynamic' | 'uploaded_default'>(
+    bankSettings.qrMode === 'uploaded_default' ? 'uploaded_default' : 'vietqr_dynamic'
+  );
+  const [uploadedQrUrl, setUploadedQrUrl] = useState(bankSettings.uploadedQrUrl || '');
   const [bankName, setBankName] = useState(bankSettings.bankName || '');
   const [accountNumber, setAccountNumber] = useState(bankSettings.accountNumber || '');
   const [accountName, setAccountName] = useState(bankSettings.accountName || '');
@@ -280,6 +284,10 @@ function setupTrigger() {
   const generatedAppsScriptCode = buildAppsScriptCode(ppSecretKey);
 
   useEffect(() => {
+    setQrMode(
+      bankSettings.qrMode === 'uploaded_default' ? 'uploaded_default' : 'vietqr_dynamic'
+    );
+    setUploadedQrUrl(bankSettings.uploadedQrUrl || '');
     setBankName(bankSettings.bankName || '');
     setAccountNumber(bankSettings.accountNumber || '');
     setAccountName(bankSettings.accountName || '');
@@ -340,7 +348,13 @@ function setupTrigger() {
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingAll(true);
-    const resolvedBin = resolveVietQrBankBin(vietqrBankBin || bankName);
+    const binFromName = resolveVietQrBankBin(bankName);
+    const binFromInput = resolveVietQrBankBin(vietqrBankBin);
+    const savedOldBin = resolveVietQrBankBin(bankSettings.bankName || '');
+    const resolvedBin =
+      binFromName && (!binFromInput || (bankName.trim() !== (bankSettings.bankName || '').trim() && binFromInput === savedOldBin))
+        ? binFromName
+        : binFromInput || binFromName;
     if (resolvedBin && resolvedBin !== vietqrBankBin) {
       setVietqrBankBin(resolvedBin);
     }
@@ -348,8 +362,8 @@ function setupTrigger() {
       await Promise.all([
         saveBankSettings(
           {
-            qrMode: bankSettings?.qrMode || 'vietqr_dynamic',
-            uploadedQrUrl: bankSettings?.uploadedQrUrl || '',
+            qrMode,
+            uploadedQrUrl: uploadedQrUrl.trim(),
             bankName,
             accountNumber: accountNumber.trim().replace(/\s+/g, ''),
             accountName,
@@ -381,6 +395,11 @@ function setupTrigger() {
     field: 'revision' | 'message' | 'deadline',
     value: boolean
   ) => {
+    const prev = {
+      telegramNotifyRevision: tgNotifyRevision,
+      telegramNotifyMessage: tgNotifyMessage,
+      telegramNotifyDeadline: tgNotifyDeadline,
+    };
     const next = {
       telegramNotifyRevision: field === 'revision' ? value : tgNotifyRevision,
       telegramNotifyMessage: field === 'message' ? value : tgNotifyMessage,
@@ -393,6 +412,9 @@ function setupTrigger() {
       await saveNotificationSettings(next);
       onToast('Đã lưu tùy chọn thông báo Telegram.');
     } catch (err) {
+      setTgNotifyRevision(prev.telegramNotifyRevision);
+      setTgNotifyMessage(prev.telegramNotifyMessage);
+      setTgNotifyDeadline(prev.telegramNotifyDeadline);
       onToast(err instanceof Error ? err.message : 'Không thể lưu tùy chọn Telegram.');
     }
   };
@@ -462,7 +484,7 @@ function setupTrigger() {
       : '';
 
   return (
-    <form onSubmit={handleSaveAll} className="max-w-3xl space-y-5">
+    <div className="max-w-3xl space-y-5">
       <div>
         <h2 className="text-lg font-bold text-slate-900">
           Cài đặt Thanh toán Tự động (VietQR · Pay Personal · Telegram)
@@ -472,14 +494,56 @@ function setupTrigger() {
         </p>
       </div>
 
-      {/* 1. Tài khoản ngân hàng & VietQR tự động */}
-      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-2 pb-2.5 border-b border-zinc-100">
-          <QrCode className="w-4 h-4 text-[#12489B]" />
-          <h3 className="text-sm font-semibold text-slate-900">
-            1. Tài khoản nhận tiền (VietQR Động tự động theo đơn)
-          </h3>
-        </div>
+      <form onSubmit={handleSaveAll} className="space-y-5">
+        {/* 1. Tài khoản ngân hàng & VietQR tự động */}
+        <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
+            <div className="flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-[#12489B]" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                1. Tài khoản nhận tiền (VietQR Động tự động theo đơn)
+              </h3>
+            </div>
+            <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setQrMode('vietqr_dynamic')}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  qrMode === 'vietqr_dynamic'
+                    ? 'bg-white text-[#12489B] shadow-xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
+              >
+                VietQR động
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrMode('uploaded_default')}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  qrMode === 'uploaded_default'
+                    ? 'bg-white text-[#12489B] shadow-xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
+              >
+                Ảnh QR tĩnh
+              </button>
+            </div>
+          </div>
+
+          {qrMode === 'uploaded_default' && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                URL ảnh mã QR tĩnh (fallback nếu không dùng VietQR động)
+              </label>
+              <input
+                type="url"
+                value={uploadedQrUrl}
+                onChange={(e) => setUploadedQrUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              />
+            </div>
+          )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="sm:col-span-2">
@@ -518,7 +582,14 @@ function setupTrigger() {
             <input
               type="text"
               value={bankName}
-              onChange={(e) => setBankName(e.target.value)}
+              onChange={(e) => {
+                const nextName = e.target.value;
+                setBankName(nextName);
+                const autoBin = resolveVietQrBankBin(nextName);
+                if (autoBin) {
+                  setVietqrBankBin(autoBin);
+                }
+              }}
               placeholder="VD: MBBank / Vietcombank / ACB"
               className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
@@ -610,8 +681,12 @@ function setupTrigger() {
               />
               <button
                 type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(webhookUrl);
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(webhookUrl);
+                  if (!ok) {
+                    onToast('Không thể sao chép Webhook URL.');
+                    return;
+                  }
                   setCopiedField('url');
                   window.setTimeout(() => setCopiedField(''), 1500);
                   onToast('Đã copy Webhook URL!');
@@ -700,7 +775,11 @@ function setupTrigger() {
                       setPpSecretKey(activeSecret);
                       setPpHasSavedSecret(true);
                     }
-                    await navigator.clipboard.writeText(buildAppsScriptCode(activeSecret));
+                    const copied = await copyTextToClipboard(buildAppsScriptCode(activeSecret));
+                    if (!copied) {
+                      onToast('Không thể sao chép code Google Apps Script vào clipboard.');
+                      return;
+                    }
                     setCopiedField('gas');
                     window.setTimeout(() => setCopiedField(''), 1800);
                     onToast(
@@ -738,45 +817,6 @@ function setupTrigger() {
                 {showGasCode ? 'Ẩn code' : 'Xem code'}
               </button>
             </div>
-
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={ppTestOrderCode}
-                onChange={(e) => setPpTestOrderCode(e.target.value)}
-                placeholder="Mã đơn test..."
-                className="px-2.5 py-1.5 font-mono bg-zinc-50 border border-zinc-200 rounded-lg w-36"
-              />
-              <button
-                type="button"
-                disabled={testingPp}
-                onClick={async () => {
-                  const targetCode = ppTestOrderCode.trim() || 'ASG-TEST-DEMO';
-                  setTestingPp(true);
-                  try {
-                    const res = await testPayPersonalWebhookLive({
-                      orderCode: targetCode,
-                      amount: 500000,
-                      dryRun: true,
-                    });
-                    if (!res.ok) throw new Error(res.error || 'Test webhook thất bại.');
-                    onToast(
-                      res.dryRun
-                        ? `Test dry-run thành công mã #${targetCode} (không ghi sổ cái thật)!`
-                        : `Test thành công đơn #${targetCode}! (${res.paidConfirmed ? 'Đã mở khóa tự động' : 'Đã ghi nhận'})`
-                    );
-                    void loadWebhookEvents();
-                  } catch (err) {
-                    onToast(err instanceof Error ? err.message : 'Lỗi test webhook.');
-                  } finally {
-                    setTestingPp(false);
-                  }
-                }}
-                className="btn-press px-3 py-1.5 font-semibold bg-slate-800 hover:bg-slate-900 text-white rounded-lg disabled:opacity-50"
-              >
-                {testingPp ? 'Đang bắn...' : 'Bắn tín hiệu Test'}
-              </button>
-            </div>
           </div>
 
           {showGasCode && (
@@ -784,65 +824,114 @@ function setupTrigger() {
               {generatedAppsScriptCode}
             </pre>
           )}
+        </div>
+      </div>
 
-          {/* Live Webhook Event Diagnostics */}
-          <div className="pt-2.5 border-t border-zinc-100 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-800">
-                Nhật ký Tín hiệu Webhook Gần đây ({webhookEvents.length})
-              </span>
-              <button
-                type="button"
-                disabled={loadingEvents}
-                onClick={() => void loadWebhookEvents()}
-                className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-100 hover:bg-zinc-200 text-[11px] font-medium text-slate-700"
-              >
-                <RefreshCw className={`w-3 h-3 ${loadingEvents ? 'animate-spin' : ''}`} />
-                <span>Làm mới log</span>
-              </button>
-            </div>
-            {webhookEvents.length === 0 ? (
-              <p className="text-[11px] text-zinc-500">
-                Chưa có tín hiệu nào được ghi nhận. Hãy bấm &ldquo;Copy Code Google Apps Script (Tự nhúng Key)&rdquo; rồi dán cập nhật lên script.google.com và chạy hàm <code className="font-mono">resetRecentProcessedEmails()</code>.
-              </p>
-            ) : (
-              <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 text-[11px]">
-                {webhookEvents.slice(0, 12).map((ev) => (
-                  <div key={ev.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] ${
-                          ev.httpStatus === 200 &&
-                          (ev.outcome === 'wallet_topup' ||
-                            ev.outcome === 'order_unlocked' ||
-                            ev.outcome === 'dry_run')
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : ev.httpStatus >= 400
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {ev.httpStatus} · {ev.outcome}
-                      </span>
-                      {ev.code && (
-                        <span className="font-mono font-bold text-[#0B2559]">#{ev.code}</span>
-                      )}
-                      {typeof ev.amount === 'number' && ev.amount > 0 && (
-                        <span className="font-mono text-emerald-700 font-semibold">
-                          +{ev.amount.toLocaleString('vi-VN')}đ
-                        </span>
-                      )}
-                      <span className="text-zinc-600 truncate">{ev.detail}</span>
-                    </div>
-                    <span className="font-mono text-[10px] text-zinc-400 shrink-0">
-                      {formatDateTime(Date.parse(ev.at) || Date.now())}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          disabled={savingAll}
+          className="btn-press px-6 py-2.5 text-sm font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
+        >
+          {savingAll ? 'Đang lưu...' : 'Lưu cài đặt Ngân hàng & Webhook'}
+        </button>
+      </div>
+      </form>
+
+      {/* 2.2 Live Webhook Test & Diagnostics (Outside Settings Form) */}
+      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-3.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
+          <span className="text-sm font-semibold text-slate-900">
+            Kiểm tra &amp; Nhật ký Tín hiệu Webhook ({webhookEvents.length})
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              value={ppTestOrderCode}
+              onChange={(e) => setPpTestOrderCode(e.target.value)}
+              placeholder="Mã đơn test..."
+              className="px-2.5 py-1.5 font-mono bg-zinc-50 border border-zinc-200 rounded-lg w-36"
+            />
+            <button
+              type="button"
+              disabled={testingPp}
+              onClick={async () => {
+                const targetCode = ppTestOrderCode.trim() || 'ASG-TEST-DEMO';
+                setTestingPp(true);
+                try {
+                  const res = await testPayPersonalWebhookLive({
+                    orderCode: targetCode,
+                    amount: 500000,
+                    dryRun: true,
+                  });
+                  if (!res.ok) throw new Error(res.error || 'Test webhook thất bại.');
+                  onToast(
+                    res.dryRun
+                      ? `Test dry-run thành công mã #${targetCode} (không ghi sổ cái thật)!`
+                      : `Test thành công đơn #${targetCode}! (${res.paidConfirmed ? 'Đã mở khóa tự động' : 'Đã ghi nhận'})`
+                  );
+                  void loadWebhookEvents();
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Lỗi test webhook.');
+                } finally {
+                  setTestingPp(false);
+                }
+              }}
+              className="btn-press px-3 py-1.5 font-semibold bg-slate-800 hover:bg-slate-900 text-white rounded-lg disabled:opacity-50"
+            >
+              {testingPp ? 'Đang bắn...' : 'Bắn tín hiệu Test'}
+            </button>
+            <button
+              type="button"
+              disabled={loadingEvents}
+              onClick={() => void loadWebhookEvents()}
+              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-[11px] font-medium text-slate-700"
+            >
+              <RefreshCw className={`w-3 h-3 ${loadingEvents ? 'animate-spin' : ''}`} />
+              <span>Làm mới log</span>
+            </button>
           </div>
         </div>
+        {webhookEvents.length === 0 ? (
+          <p className="text-[11px] text-zinc-500">
+            Chưa có tín hiệu nào được ghi nhận. Hãy bấm &ldquo;Copy Code Google Apps Script (Tự nhúng Key)&rdquo; rồi dán cập nhật lên script.google.com và chạy hàm <code className="font-mono">resetRecentProcessedEmails()</code>.
+          </p>
+        ) : (
+          <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 text-[11px]">
+            {webhookEvents.slice(0, 12).map((ev) => (
+              <div key={ev.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] ${
+                      ev.httpStatus === 200 &&
+                      (ev.outcome === 'wallet_topup' ||
+                        ev.outcome === 'order_unlocked' ||
+                        ev.outcome === 'dry_run')
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : ev.httpStatus >= 400
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {ev.httpStatus} · {ev.outcome}
+                  </span>
+                  {ev.code && (
+                    <span className="font-mono font-bold text-[#0B2559]">#{ev.code}</span>
+                  )}
+                  {typeof ev.amount === 'number' && ev.amount > 0 && (
+                    <span className="font-mono text-emerald-700 font-semibold">
+                      +{ev.amount.toLocaleString('vi-VN')}đ
+                    </span>
+                  )}
+                  <span className="text-zinc-600 truncate">{ev.detail}</span>
+                </div>
+                <span className="font-mono text-[10px] text-zinc-400 shrink-0">
+                  {formatDateTime(Date.parse(ev.at) || Date.now())}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 2.5 Admin Wallet Credit */}
@@ -973,16 +1062,6 @@ function setupTrigger() {
           </button>
         </div>
       </div>
-
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={savingAll}
-          className="btn-press px-6 py-2.5 text-sm font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
-        >
-          {savingAll ? 'Đang lưu...' : 'Lưu toàn bộ cài đặt (1 lần)'}
-        </button>
-      </div>
-    </form>
+    </div>
   );
 }

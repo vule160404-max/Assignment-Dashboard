@@ -1128,11 +1128,16 @@ export async function buildFormattedDocxFromSession(
       const figTag = parseFigureMarkerTag(trimmed);
       if (figTag) {
         const matchedImg = findSessionImageByTag(session.contextImages, figTag);
-        if (matchedImg) {
+        if (!matchedImg) {
+          // Drop orphan [FIGURE: IMG_X] tags when no matching image exists in session
+          continue;
+        }
+        {
           const decoded = decodeBase64DataUrl(matchedImg.dataUrl);
           if (decoded) {
             figureCounter += 1;
-            const rId = `rId${4 + embeddedImages.length}`;
+            const firstImageRidNum = format.runningHeader?.trim() ? 5 : 4;
+            const rId = `rId${firstImageRidNum + embeddedImages.length}`;
             const fileName = `image${embeddedImages.length + 1}.${decoded.ext}`;
             embeddedImages.push({
               rId,
@@ -1222,7 +1227,12 @@ export async function buildFormattedDocxFromSession(
       const currentPage =
         startPageOffset + Math.floor(cumulativeWords / wordsPerPage);
 
-      const cleanLine = trimmed.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim();
+      const cleanLine = trimmed
+        .replace(/^[ \t]*#{1,6}[ \t]*/, '')
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/__([^_\n]+)__/g, '$1')
+        .replace(/\*([^*\n]+)\*/g, '$1')
+        .trim();
       const hasMarkdownH3 = /^#{3,6}[ \t]+/.test(trimmed);
       const hasMarkdownH2 = /^##[ \t]+/.test(trimmed);
       const hasMarkdownH1 = /^#[ \t]+/.test(trimmed);
@@ -1439,11 +1449,15 @@ export async function buildFormattedDocxFromSession(
   const baseHalfPt = Math.round(format.fontSizePt * 2);
   const lineTwips = Math.round(format.lineSpacing * 240);
 
+  const runningHeaderText = (format.runningHeader || '').trim();
+  const hasRunningHeader = runningHeaderText.length > 0;
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:body>
     ${allParagraphsXml.join('\n    ')}
     <w:sectPr>
+      ${hasRunningHeader ? '<w:headerReference w:type="default" r:id="rId4"/>' : ''}
       ${format.includePageNumbers ? '<w:footerReference w:type="default" r:id="rId3"/>' : ''}
       ${hasCoverPage ? '<w:titlePg/>' : ''}
       <w:pgSz w:w="11906" w:h="16838"/>
@@ -1563,6 +1577,26 @@ export async function buildFormattedDocxFromSession(
   ${tocXml ? '<w:updateFields w:val="true"/>' : ''}
 </w:settings>`;
 
+  const headerXml = hasRunningHeader
+    ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr>
+      <w:jc w:val="right"/>
+    </w:pPr>
+    <w:r>
+      <w:rPr>
+        <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
+        <w:color w:val="595959"/>
+        <w:sz w:val="${Math.max(18, baseHalfPt - 4)}"/>
+        <w:szCs w:val="${Math.max(18, baseHalfPt - 4)}"/>
+      </w:rPr>
+      <w:t xml:space="preserve">${escapeXml(runningHeaderText)}</w:t>
+    </w:r>
+  </w:p>
+</w:hdr>`
+    : '';
+
   const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:p>
@@ -1584,6 +1618,22 @@ export async function buildFormattedDocxFromSession(
         <w:szCs w:val="${Math.max(18, baseHalfPt - 2)}"/>
       </w:rPr>
       <w:instrText xml:space="preserve"> PAGE </w:instrText>
+    </w:r>
+    <w:r>
+      <w:rPr>
+        <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
+        <w:sz w:val="${Math.max(18, baseHalfPt - 2)}"/>
+        <w:szCs w:val="${Math.max(18, baseHalfPt - 2)}"/>
+      </w:rPr>
+      <w:fldChar w:fldCharType="separate"/>
+    </w:r>
+    <w:r>
+      <w:rPr>
+        <w:rFonts w:ascii="${escapedFont}" w:hAnsi="${escapedFont}" w:cs="${escapedFont}"/>
+        <w:sz w:val="${Math.max(18, baseHalfPt - 2)}"/>
+        <w:szCs w:val="${Math.max(18, baseHalfPt - 2)}"/>
+      </w:rPr>
+      <w:t>1</w:t>
     </w:r>
     <w:r>
       <w:rPr>
@@ -1687,6 +1737,7 @@ export async function buildFormattedDocxFromSession(
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
+  ${hasRunningHeader ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}
   <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
   <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
 </Types>`;
@@ -1710,7 +1761,7 @@ export async function buildFormattedDocxFromSession(
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
-${imageRelsLines}
+${hasRunningHeader ? '  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>\n' : ''}${imageRelsLines}
 </Relationships>`;
 
   const zip = new JSZip();
@@ -1722,6 +1773,9 @@ ${imageRelsLines}
   zip.file('word/styles.xml', stylesXml);
   zip.file('word/settings.xml', settingsXml);
   zip.file('word/footer1.xml', footerXml);
+  if (hasRunningHeader) {
+    zip.file('word/header1.xml', headerXml);
+  }
   zip.file('word/_rels/document.xml.rels', docRelsXml);
   for (const img of embeddedImages) {
     zip.file(`word/media/${img.fileName}`, img.bytes);
@@ -1733,11 +1787,18 @@ ${imageRelsLines}
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
 
+  const normalizedTopicSlug = (session.topic || 'Paper')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+
   const safeBaseName =
     customFileName ||
-    `${session.linkedOrderCode || 'Research'}_${(session.topic || 'Paper')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_')
-      .slice(0, 40)}.docx`;
+    `${session.linkedOrderCode || 'Research'}_${normalizedTopicSlug || 'Paper'}.docx`;
 
   const finalName = safeBaseName.toLowerCase().endsWith('.docx')
     ? safeBaseName

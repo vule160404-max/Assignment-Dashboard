@@ -30,6 +30,7 @@ export interface ConsumeTurnitinResponse {
   charged?: number;
   balance?: number;
   topupCode?: string;
+  txId?: string;
   isInternalFree?: boolean;
   code?: string;
   error?: string;
@@ -56,7 +57,8 @@ export async function fetchMyWallet(): Promise<WalletMeResponse> {
 }
 
 export async function consumeTurnitinCheckFromWallet(
-  documentName?: string
+  documentName?: string,
+  requestId?: string
 ): Promise<ConsumeTurnitinResponse> {
   const headers = await getUserBearerHeader();
   const res = await fetch('/api/wallet/consume-turnitin', {
@@ -65,7 +67,7 @@ export async function consumeTurnitinCheckFromWallet(
       'Content-Type': 'application/json',
       ...headers,
     },
-    body: JSON.stringify({ documentName }),
+    body: JSON.stringify({ documentName, requestId }),
   });
   const data = (await res.json().catch(() => ({}))) as ConsumeTurnitinResponse;
   if (res.status === 402) {
@@ -84,6 +86,27 @@ export async function consumeTurnitinCheckFromWallet(
     throw new Error(data.error || 'Không thể thanh toán lượt kiểm tra từ Ví.');
   }
   return data;
+}
+
+export async function refundTurnitinCheckToWallet(
+  txId: string,
+  reason?: string
+): Promise<{ ok: boolean; balance?: number }> {
+  try {
+    const headers = await getUserBearerHeader();
+    const res = await fetch('/api/wallet/refund-turnitin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify({ txId, reason }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; balance?: number };
+    return { ok: Boolean(res.ok && data.ok), balance: data.balance };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function adminCreditCustomerWallet(payload: {

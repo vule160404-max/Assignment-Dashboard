@@ -83,7 +83,7 @@ export interface CronbachItemRow {
   mean: number;
   sd: number;
   correctedItemTotal: number;
-  alphaIfDeleted: number;
+  alphaIfDeleted: number | null;
   flagged: boolean;
 }
 

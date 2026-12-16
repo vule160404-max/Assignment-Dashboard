@@ -197,9 +197,20 @@ export function WriterCohortSimilarityModal({
         let extracted = orderTextCacheRef.current.get(cacheKey);
         if (extracted === undefined) {
           try {
+            const isSameOrigin = (() => {
+              if (cand.downloadUrl.startsWith('/')) return true;
+              try {
+                return (
+                  new URL(cand.downloadUrl, window.location.origin).origin ===
+                  window.location.origin
+                );
+              } catch {
+                return false;
+              }
+            })();
             const resp = await fetch(cand.downloadUrl, {
-              credentials: 'same-origin',
-              headers: await getAdminAuthHeaders(),
+              credentials: isSameOrigin ? 'same-origin' : 'omit',
+              headers: isSameOrigin ? await getAdminAuthHeaders() : undefined,
             });
             if (!resp.ok) continue;
             const blob = await resp.blob();

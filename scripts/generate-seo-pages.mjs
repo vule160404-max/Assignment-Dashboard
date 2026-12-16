@@ -222,6 +222,7 @@ async function main() {
     { loc: `${SITE_ORIGIN}/dat-bai`, priority: '0.92', changefreq: 'weekly' },
     { loc: `${SITE_ORIGIN}/tra-cuu`, priority: '0.85', changefreq: 'weekly' },
     { loc: `${SITE_ORIGIN}/check-ai`, priority: '0.90', changefreq: 'weekly' },
+    { loc: `${SITE_ORIGIN}/format-word`, priority: '0.88', changefreq: 'weekly' },
     { loc: `${SITE_ORIGIN}/samples`, priority: '0.95', changefreq: 'daily' },
   ];
 

@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { TypingSpeedPreset } from '../../../lib/humanTypewriter';
 import {
   HumanizeChunk,
@@ -46,12 +46,41 @@ export function WordPaperCanvas({
   onInspectChunk,
 }: WordPaperCanvasProps) {
   const activeSpanRef = useRef<HTMLSpanElement | null>(null);
+  const completedSegsRef = useRef<{ chunkId: string; done: Set<number> }>({
+    chunkId: '',
+    done: new Set(),
+  });
   const [skipTypingChunk, setSkipTypingChunk] = useState<{
     chunkId: string;
     nonce: number;
   }>({ chunkId: '', nonce: 0 });
-  const excludedParaSet = new Set(excludedParaIndices);
+  const excludedParaSet = useMemo(() => new Set(excludedParaIndices), [excludedParaIndices]);
   const activeChunk = chunks[currentChunkIdx] || null;
+
+  const splitOutputsByChunkId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    chunks.forEach((chk) => {
+      const res = chunkResults[chk.id];
+      if (res?.accepted) {
+        map.set(chk.id, splitChunkOutputForSegments(chk, res.outputText));
+      }
+    });
+    return map;
+  }, [chunks, chunkResults]);
+
+  const handleSegmentTypingComplete = (chunkId: string, segIdx: number, totalSegs: number) => {
+    if (totalSegs <= 1) {
+      onTypingChunkComplete?.(chunkId);
+      return;
+    }
+    if (completedSegsRef.current.chunkId !== chunkId) {
+      completedSegsRef.current = { chunkId, done: new Set() };
+    }
+    completedSegsRef.current.done.add(segIdx);
+    if (completedSegsRef.current.done.size >= totalSegs) {
+      onTypingChunkComplete?.(chunkId);
+    }
+  };
 
   const { isolatedShortParaIndices } = analyzeParagraphChunkPlan(
     wordDoc.paragraphs,
@@ -100,12 +129,13 @@ export function WordPaperCanvas({
   });
 
   useEffect(() => {
+    completedSegsRef.current = { chunkId: activeChunk?.id || '', done: new Set() };
     if (playbackStatus !== 'pasting') {
       setSkipTypingChunk((prev) =>
         prev.nonce === 0 ? prev : { chunkId: '', nonce: 0 }
       );
     }
-  }, [playbackStatus, currentChunkIdx]);
+  }, [playbackStatus, currentChunkIdx, activeChunk?.id]);
 
   useEffect(() => {
     if (
@@ -226,7 +256,7 @@ export function WordPaperCanvas({
 
             const doneResult = chunkResults[chk.id];
             const splitParts = doneResult?.accepted
-              ? splitChunkOutputForSegments(chk, doneResult.outputText)
+              ? splitOutputsByChunkId.get(chk.id) || null
               : null;
             const segmentOutputText = splitParts ? (splitParts[slice.segmentIdx] ?? '') : '';
 
@@ -275,8 +305,12 @@ export function WordPaperCanvas({
                     caretTone={cleanPresentationMode ? 'ink' : 'emerald'}
                     autoScroll={isFirstSeg}
                     skipNonce={chunkSkipNonce}
-                    onComplete={
-                      isLastSeg ? () => onTypingChunkComplete?.(chk.id) : undefined
+                    onComplete={() =>
+                      handleSegmentTypingComplete(
+                        chk.id,
+                        slice.segmentIdx,
+                        slice.totalSegments
+                      )
                     }
                   />
                 </span>

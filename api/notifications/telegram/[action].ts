@@ -294,7 +294,7 @@ export default async function handler(
   if (action === 'test') {
     const result = await dispatchTelegramHtml(
       [
-        '<b>AssignTrack · Kiểm tra kết nối Telegram Bot</b>',
+        '<b>AssignMart · Kiểm tra kết nối Telegram Bot</b>',
         `Thời gian: ${new Date().toLocaleString('vi-VN')}`,
         'Hệ thống thông báo Deadline, Yêu cầu chỉnh sửa và Tin nhắn khách hàng đã sẵn sàng.',
       ].join('\n')
@@ -329,7 +329,7 @@ export default async function handler(
     }
 
     const html = [
-      `<b>${escapeTelegramHtml(title || 'AssignTrack Thông báo')}</b>`,
+      `<b>${escapeTelegramHtml(title || 'AssignMart Thông báo')}</b>`,
       ...lines,
     ].join('\n');
     const result = await dispatchTelegramHtml(html);
@@ -541,7 +541,7 @@ export default async function handler(
         : 'Chưa xác định';
 
     const lines = [
-      `🆕 <b>AssignTrack · ĐƠN ĐĂNG KÝ MỚI (#${escapeTelegramHtml(inquiryCode)})</b>`,
+      `🆕 <b>AssignMart · ĐƠN ĐĂNG KÝ MỚI (#${escapeTelegramHtml(inquiryCode)})</b>`,
       `👤 <b>Khách hàng:</b> ${escapeTelegramHtml(customerName)}`,
       `📱 <b>Liên hệ (Zalo/FB):</b> <code>${escapeTelegramHtml(contactInfo)}</code>`,
       `📌 <b>Dịch vụ:</b> ${escapeTelegramHtml(serviceType || 'Hỗ trợ học thuật')}`,

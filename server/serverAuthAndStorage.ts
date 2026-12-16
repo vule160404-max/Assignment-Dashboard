@@ -217,6 +217,8 @@ export function sendJson(
   res.end(JSON.stringify(payload));
 }
 
+const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
+
 export async function readJsonBody(
   req: IncomingMessage & { body?: unknown }
 ): Promise<Record<string, unknown>> {
@@ -225,15 +227,117 @@ export async function readJsonBody(
     return req.body as Record<string, unknown>;
   }
   if (typeof req.body === 'string' && req.body.trim()) {
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_JSON_BODY_BYTES) {
+      throw new Error('Request body exceeds 16MB limit');
+    }
     return JSON.parse(req.body) as Record<string, unknown>;
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_JSON_BODY_BYTES) {
+      throw new Error('Request body exceeds 16MB limit');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
   return JSON.parse(raw) as Record<string, unknown>;
+}
+
+const TRUSTED_AI_BASE_HOSTS = new Set([
+  'api.perplexity.ai',
+  'api.openai.com',
+  'api.anthropic.com',
+  'generativelanguage.googleapis.com',
+  'integrate.api.nvidia.com',
+  'openrouter.ai',
+  'api.groq.com',
+  'api.deepseek.com',
+  'api.mistral.ai',
+  'api.together.xyz',
+  'api.fireworks.ai',
+  'api.x.ai',
+]);
+
+function isPrivateOrBlockedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('fe80:')
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates custom AI baseUrl against SSRF and Server Vault key exfiltration.
+ * Server Vault / env keys are NEVER sent to untrusted caller-provided hosts.
+ */
+export function validateSafeAiBaseUrl(
+  rawBaseUrl: string,
+  provider: string,
+  hasCallerSuppliedKey: boolean
+): { ok: true; baseUrl: string } | { ok: false; error: string } {
+  const trimmed = String(rawBaseUrl || '').trim();
+  if (!trimmed) return { ok: true, baseUrl: '' };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Địa chỉ Base URL AI không hợp lệ.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Base URL AI bắt buộc dùng giao thức HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Base URL AI không được chứa thông tin xác thực trong URL.' };
+  }
+  if (isPrivateOrBlockedHost(parsed.hostname)) {
+    return { ok: false, error: 'Base URL AI không được trỏ tới địa chỉ mạng nội bộ.' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isTrustedHost = TRUSTED_AI_BASE_HOSTS.has(host);
+
+  // Never allow caller to redirect a server-stored vault/env key for standard providers to an arbitrary host
+  if (!isTrustedHost && !hasCallerSuppliedKey && provider !== 'custom_openai') {
+    return {
+      ok: false,
+      error: `Không cho phép gửi API Key máy chủ tới host lạ (${host}). Hãy nhập API Key riêng hoặc dùng Base URL chính thức.`,
+    };
+  }
+
+  return { ok: true, baseUrl: trimmed };
 }
 
 // --- Cryptographic Firebase ID Token & Team RBAC Verification ---
@@ -567,16 +671,20 @@ export function getClientIp(
         socket?: { remoteAddress?: string };
       }
 ): string {
+  const vercelIp = req.headers?.['x-vercel-forwarded-for'];
+  if (typeof vercelIp === 'string' && vercelIp.trim()) {
+    return vercelIp.split(',')[0].trim() || 'unknown';
+  }
+  const realIp = req.headers?.['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
   const xff = req.headers?.['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
     return xff.split(',')[0].trim() || 'unknown';
   }
   if (Array.isArray(xff) && xff[0]) {
     return xff[0].split(',')[0].trim() || 'unknown';
-  }
-  const realIp = req.headers?.['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) {
-    return realIp.trim();
   }
   return req.socket?.remoteAddress || 'unknown';
 }

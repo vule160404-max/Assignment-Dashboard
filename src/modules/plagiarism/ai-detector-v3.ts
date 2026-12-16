@@ -568,6 +568,8 @@ const VI_AI_STRONG_MARKERS = [
   "vị thế cạnh tranh",
   "không chỉ",
   "mà còn",
+  "thay vì",
+  "chứ không chỉ",
   "giải pháp đồng bộ",
   "phối hợp đồng bộ",
   "mang lại giá trị",
@@ -582,9 +584,49 @@ const VI_AI_STRONG_MARKERS = [
   "đối tác chiến lược",
   "trong dài hạn",
   "về lâu dài",
+  // Cross-discipline modern Vietnamese LLM (GPT-4o / Claude / Gemini) structural & epistemic cues
+  "qua đó",
+  "từ góc độ",
+  "đáng chú ý là",
+  "có thể nhận thấy",
+  "có thể thấy",
+  "trên cơ sở",
+  "cùng với đó",
+  "đồng thời",
+  "trước hết",
+  "một yếu tố khác",
+  "một điểm thuận lợi",
+  "một khó khăn khác",
+  "đặt ra yêu cầu",
+  "kéo theo yêu cầu",
+  "chưa đồng nghĩa",
+  "không tự suy đoán",
+  "không tự sửa",
+  "chưa đủ căn cứ",
+  "chưa đủ để đánh giá",
+  "chưa thể xác định",
+  "cần xác nhận rõ",
+  "nêu rõ giới hạn",
+  "trong phạm vi tài liệu",
+  "giữ nguyên số liệu",
+  "không thay thế cho",
+  "điều cần quan tâm là",
+  "cách tiếp cận này",
+  "tạo điều kiện",
+  "phát huy vai trò",
+  "đáp ứng yêu cầu",
+  "cơ chế phối hợp",
+  "tổ chức thực hiện",
+  "nhận thức đúng đắn",
+  "gắn với thực tiễn",
+  "đồng bộ và hiệu quả",
+  "một là,",
+  "hai là,",
+  "ba là,",
+  "bốn là,",
 ];
 
-// Vietnamese abstract Sino-Vietnamese corporate/academic compounds heavily favored by stealth LLMs
+// Vietnamese abstract Sino-Vietnamese academic/institutional compounds heavily favored by stealth LLMs
 const VI_ABSTRACT_STEALTH_COMPOUNDS = [
   "chuyển đổi số",
   "quy trình vận hành",
@@ -652,6 +694,9 @@ const VI_ABSTRACT_STEALTH_COMPOUNDS = [
   "tính minh bạch",
   "tính linh hoạt",
   "tính bền vững",
+  "tính liên tục",
+  "tính hệ thống",
+  "tính thực chất",
   "hiệu quả hoạt động",
   "khả năng cạnh tranh",
   "năng lực cạnh tranh",
@@ -669,6 +714,27 @@ const VI_ABSTRACT_STEALTH_COMPOUNDS = [
   "giảm thiểu tác động",
   "hướng tới mục tiêu",
   "gắn liền với",
+  "quá trình thực hiện",
+  "hiệu quả công tác",
+  "nâng cao chất lượng",
+  "xây dựng kế hoạch",
+  "phân công trách nhiệm",
+  "kiểm tra, giám sát",
+  "tuyên truyền, giáo dục",
+  "định hướng phát triển",
+  "điều kiện thực tế",
+  "yêu cầu đặt ra",
+  "đánh giá toàn diện",
+  "phạm vi thống kê",
+  "thời điểm thống kê",
+  "cơ sở thực tiễn",
+  "cơ sở lý luận",
+  "tác động qua lại",
+  "môi trường làm việc",
+  "đội ngũ cán bộ",
+  "quản lý dữ liệu",
+  "cập nhật thông tin",
+  "đối chiếu số liệu",
 ];
 
 // Vietnamese stealth LLM verb-frame predicates (abstract subject + formal Sino-VN transitive verb)
@@ -730,8 +796,9 @@ const EN_ABSTRACT_NOUN_ENDINGS = /(?:tion|sion|ment|ity|ance|ence|ship|ism|ness|
 const HUMAN_VOICE_EN_RE =
   /(?:^|[\s,.;:!?("'])((?:i think|i feel|i found|i spent|i noticed|i realized|i tried|i asked|i had|i was|i'm|i've|i'd|i'll|we found|we ran|we tested|we collected|we interviewed|we measured|we observed|we built|we noticed|we saw|honestly|personally|frankly|actually|basically|literally|kinda|sorta|gonna|wanna|imo|tbh|my professor|my advisor|in my class|our team|our lab|last week|last tuesday|yesterday|crazy|weird|annoying|messy|tricky|honest|guess what|wait—|no clue))(?=$|[\s,.;:!?)"'—-])/giu;
 
+// Exclude bare "em" (standard formal Vietnamese report pronoun generated heavily by LLMs)
 const HUMAN_VOICE_VI_RE =
-  /(?:^|[\s,.;:!?("'])((?:em|mình|tớ|tụi em|tụi mình|chúng em|nhóm em|bọn mình|thật ra|thật sự|thiệt sự|nói thật|kiểu như|ai dè|trời ơi|chắc chắn là|hồi trước|hồi kỳ trước|hôm bữa|hôm qua|tuần trước|nhớ lại|mừng muốn xỉu|ngán lắm|lọc tay|quán cà phê|bài học xương máu|rối tung|cho lẹ|đợt này|lúc đầu|tới hôm|vậy mà|thế mà|hóa ra|bất ngờ là|đáng tiếc là|cá nhân tôi|cá nhân em|theo trải nghiệm|chúng tôi đã|nhóm nghiên cứu đã|tôi nhận thấy|chúng tôi thu thập|khảo sát trực tiếp|phỏng vấn trực tiếp))(?=$|[\s,.;:!?)"'—-])/giu;
+  /(?:^|[\s,.;:!?("'])((?:mình|tớ|tụi em|tụi mình|nhóm em|bọn mình|thật ra|thật sự|thiệt sự|nói thật|kiểu như|ai dè|trời ơi|chắc chắn là|hồi trước|hồi kỳ trước|hôm bữa|hôm qua|tuần trước|nhớ lại|mừng muốn xỉu|ngán lắm|lọc tay|quán cà phê|bài học xương máu|rối tung|cho lẹ|đợt này|lúc đầu|tới hôm|vậy mà|thế mà|hóa ra|bất ngờ là|đáng tiếc là|cá nhân tôi|theo trải nghiệm thực tế|nhóm nghiên cứu đã phỏng vấn|khảo sát trực tiếp|phỏng vấn trực tiếp))(?=$|[\s,.;:!?)"'—-])/giu;
 
 const CONTRACTION_EN_RE =
   /\b(?:don't|doesn't|didn't|won't|wouldn't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't|haven't|hasn't|hadn't|it's|that's|there's|here's|what's|who's|let's|we're|they're|you're|i'm|i've|i'd|i'll|we've|we'll|they've)\b/gi;
@@ -741,6 +808,10 @@ const CITATION_INLINE_RE =
 
 const EMPIRICAL_DATA_RE =
   /(?:\b(?:n|N)\s*=\s*\d+)|(?:\bp\s*[<>=]\s*0?\.\d+)|(?:\b(?:r|R)\s*[²2]?\s*=\s*0?\.\d+)|(?:\b(?:t|F|z|χ2|chi-square)\s*\(\d+(?:,\s*\d+)?\)\s*=\s*-?\d+(?:\.\d+)?)|(?:(?:Cronbach|alpha|α|β|SD|SE|IQR|OR|HR|CI|RMSE|MAE|AUC|F1|BLEU)\s*[=:]?\s*\d+(?:\.\d+)?)|(?:\$\s?\d[\d,]*(?:\.\d+)?)|(?:\d[\d.,]*\s?(?:%|₫|VND|USD|EUR|mg|kg|km|ms|Hz|GHz|MB|GB|kWh|°C|nm|μm|mL|mmol|ppm|dS\/m|kg\/ha|W\/m²|days|hours|weeks|months|giờ|phút|ngày|tuần|tháng|phiếu|mẫu|bệnh nhân|sinh viên|người))|(?:\b(?:Table|Figure|Fig\.|Eq\.|Bảng|Hình|Biểu đồ)\s+\d+)/gu;
+
+// Strict scientific/statistical empirical regex for Vietnamese (excludes everyday counts like "3 tháng", "Bảng 1", "%")
+const EMPIRICAL_DATA_VI_STRICT_RE =
+  /(?:\b(?:n|N)\s*=\s*\d+)|(?:\bp\s*[<>=]\s*0?\.\d+)|(?:\b(?:r|R)\s*[²2]?\s*=\s*0?\.\d+)|(?:\b(?:t|F|z|χ2|chi-square)\s*\(\d+(?:,\s*\d+)?\)\s*=\s*-?\d+(?:\.\d+)?)|(?:(?:Cronbach|alpha|α|β|SD|SE|IQR|OR|HR|CI|RMSE|MAE|AUC|F1|BLEU|VIF|KMO|AVE)\s*[=:]?\s*\d+(?:\.\d+)?)|(?:\d[\d.,]*\s?(?:mg|kg|mL|mmol|ppm|°C|Hz|GHz|kWh|dS\/m|kg\/ha|W\/m²))/gu;
 
 // Participial tail / balanced-clause AI syntax cues
 const EN_PARTICIPIAL_TAIL_RE =
@@ -987,18 +1058,28 @@ export function extractAiFeaturesV3(rawText: string): AiFeatureVector {
   let singleLexHits = 0;
   let paraphraserHits = 0;
 
+  const countPhraseOccurrences = (haystack: string, needle: string, maxCap = 3): number => {
+    let idx = haystack.indexOf(needle);
+    let count = 0;
+    while (idx !== -1 && count < maxCap) {
+      count += 1;
+      idx = haystack.indexOf(needle, idx + needle.length);
+    }
+    return count;
+  };
+
   if (isVietnamese) {
     for (const m of VI_AI_STRONG_MARKERS) {
-      if (lower.includes(m)) strongHits += 1;
+      strongHits += countPhraseOccurrences(lower, m, 3);
     }
     let viCompoundHits = 0;
     for (const c of VI_ABSTRACT_STEALTH_COMPOUNDS) {
-      if (lower.includes(c)) viCompoundHits += 1;
+      viCompoundHits += countPhraseOccurrences(lower, c, 2);
     }
     abstractCount = viCompoundHits * 2;
     let viPredHits = 0;
     for (const v of VI_STEALTH_PREDICATES) {
-      if (lower.includes(v)) viPredHits += 1;
+      viPredHits += countPhraseOccurrences(lower, v, 3);
     }
     stealthVerbCount = viPredHits;
   } else {
@@ -1060,15 +1141,27 @@ export function extractAiFeaturesV3(rawText: string): AiFeatureVector {
     ? 0
     : (text.match(CONTRACTION_EN_RE) ?? []).length / per100;
   const citationDensity = (text.match(CITATION_INLINE_RE) ?? []).length / per100;
-  const empiricalDataDensity = (text.match(EMPIRICAL_DATA_RE) ?? []).length / per100;
+  const empiricalDataDensity = isVietnamese
+    ? (text.match(EMPIRICAL_DATA_VI_STRICT_RE) ?? []).length / per100
+    : (text.match(EMPIRICAL_DATA_RE) ?? []).length / per100;
 
-  // Mid-sentence proper nouns (exclude sentence-initial token)
+  // Mid-sentence proper nouns (exclude sentence-initial token; collapse multi-syllable VN proper names to 1 entity)
   let properNouns = 0;
   for (const r of sentRanges) {
+    let inProperSpan = false;
     for (let i = r.ws + 1; i < r.we; i += 1) {
       const tok = rawTokens[i].replace(/^["“'(\[]+|["”')\].,;:!?]+$/g, "");
-      if (tok.length >= 2 && /^[A-ZÀ-Ỹ][a-zà-ỹA-ZÀ-Ỹ0-9-]+$/u.test(tok) && !/^(I|AI|IT)$/.test(tok)) {
-        properNouns += 1;
+      const isCap =
+        tok.length >= 2 &&
+        /^[A-ZÀ-Ỹ][a-zà-ỹA-ZÀ-Ỹ0-9-]+$/u.test(tok) &&
+        !/^(I|AI|IT)$/.test(tok);
+      if (isCap) {
+        if (!isVietnamese || !inProperSpan) {
+          properNouns += 1;
+        }
+        inProperSpan = true;
+      } else {
+        inProperSpan = false;
       }
     }
   }
@@ -1166,34 +1259,49 @@ export function scoreLinguisticAiV3(rawText: string): LinguisticAiScore {
   let stealthSignal = 0;
 
   if (f.isVietnamese) {
-    // Vietnamese LLM vs Human calibration
-    const strongVi = Math.min(3.6, f.strongMarkerDensity * 1.15);
-    const compoundVi = Math.min(2.6, Math.max(0, f.abstractNominalRatio - 0.05) * 14.5);
-    const predVi = Math.min(1.4, Math.max(0, f.stealthVerbRatio - 0.45) * 1.15);
+    // Vietnamese LLM vs Human calibration (cross-discipline + modern epistemic/antithesis cues)
+    const strongVi = Math.min(4.2, f.strongMarkerDensity * 1.15);
+    const compoundVi = Math.min(2.8, Math.max(0, f.abstractNominalRatio - 0.03) * 14.0);
+    const predVi = Math.min(1.8, Math.max(0, f.stealthVerbRatio - 0.35) * 1.1);
     const bulletVi = Math.min(2.4, f.markdownBulletCue * 1.55);
 
-    // Stealth VI prose: no cliché markers, but dense Sino-VN corporate compounds + uniform declarative sentences + zero concrete data/voice
+    // Calibrated Vietnamese human shield (avoid over-penalizing formal Vietnamese essays with citations/org names)
+    const viEmpiricalShield =
+      Math.min(1.4, f.empiricalDataDensity * 0.55) +
+      Math.min(0.45, f.citationDensity * 0.22) +
+      Math.min(0.35, Math.max(0, f.properNounRate - 0.06) * 5.0);
+    const viVoiceShield =
+      Math.min(2.4, f.humanVoiceHits * 0.95) +
+      Math.min(1.0, f.expressivePunctRate * 0.8);
+    const viBurstyShield =
+      f.sentCount >= 3 && f.sentLenCv >= 0.48
+        ? Math.min(1.0, (f.sentLenCv - 0.44) * 3.0)
+        : 0;
+    const viHumanShield = viEmpiricalShield + viVoiceShield + viBurstyShield;
+
+    // Stealth VI prose: uniform declarative sentences + abstract institutional compounds/predicates + no colloquial human voice
     const isStealthVi =
-      f.abstractNominalRatio >= 0.14 &&
-      f.stealthVerbRatio >= 0.7 &&
-      f.declarativeRatio >= 0.9 &&
+      (f.abstractNominalRatio >= 0.09 || f.strongMarkerDensity >= 1.5) &&
+      f.stealthVerbRatio >= 0.65 &&
+      f.declarativeRatio >= 0.85 &&
       f.humanVoiceHits === 0 &&
-      f.empiricalDataDensity < 1.2;
+      f.empiricalDataDensity < 0.8;
 
     stealthSignal = isStealthVi
-      ? Math.min(1, 0.35 + (f.abstractNominalRatio - 0.12) * 2.4 + cadenceFlatness * 0.45)
+      ? Math.min(1, 0.38 + Math.max(0, f.abstractNominalRatio - 0.07) * 2.5 + cadenceFlatness * 0.45)
       : 0;
 
     logitScore =
-      -1.85 +
+      -1.45 +
       strongVi +
       compoundVi +
       predVi +
       bulletVi +
-      cadenceFlatness * 1.65 +
-      (f.declarativeRatio >= 0.95 && f.sentCount >= 3 ? 0.45 : 0) +
-      stealthSignal * 1.85 -
-      humanShield * 1.55;
+      cadenceFlatness * 1.55 +
+      (f.declarativeRatio >= 0.9 && f.sentCount >= 3 ? 0.45 : 0) +
+      (f.wordCount >= 70 && f.wordCount <= 170 && f.sentCount >= 3 && f.sentCount <= 5 && f.humanVoiceHits === 0 ? 0.35 : 0) +
+      stealthSignal * 1.65 -
+      viHumanShield * 1.35;
   } else {
     // English LLM vs Human calibration
     const strongEn = Math.min(4.0, f.strongMarkerDensity * 1.35);
@@ -1320,11 +1428,10 @@ export function fuseNeuralAndLinguisticProb(params: {
 
 type AiState = 0 | 1 | 2; // 0 = HUMAN, 1 = AI_REVISED, 2 = AI_ONLY
 
-const TRANSITION_LOG_PROB: number[][] = [
-  // to:   H      REV    AI
-  /* H  */ [-0.15, -2.15, -2.05],
-  /* R  */ [-1.85, -0.30, -1.35],
-  /* A  */ [-1.95, -1.45, -0.18],
+const BINARY_TRANSITION_LOG_PROB: number[][] = [
+  // to:   H      AI
+  /* H  */ [-0.18, -1.75],
+  /* AI */ [-1.75, -0.18],
 ];
 
 export function viterbiDecodeAiStates(
@@ -1334,70 +1441,51 @@ export function viterbiDecodeAiStates(
   const n = probs.length;
   if (n === 0) return [];
 
-  const emitLog = (i: number): [number, number, number] => {
-    const p = Math.max(0.005, Math.min(0.995, probs[i]));
-    const paraSig = paraphraseSignals[i] ?? 0;
-
-    const pHuman = Math.max(0.005, 1 - p);
-    // Split AI probability mass between AI_REVISED (moderate prob or paraphraser cue) and AI_ONLY (high prob)
-    let revShare = 0.25;
-    if (paraSig >= 0.35 && p < 0.88) {
-      revShare = 0.78;
-    } else if (p >= 0.48 && p < 0.67) {
-      revShare = 0.68;
-    } else if (p >= 0.67) {
-      revShare = 0.16;
-    }
-    const pRev = Math.max(0.005, p * revShare);
-    const pAiOnly = Math.max(0.005, p * (1 - revShare));
-    return [Math.log(pHuman), Math.log(pRev), Math.log(pAiOnly)];
-  };
+  const classifyAiSubtype = (p: number, paraSig: number): AiState =>
+    paraSig >= 0.35 && p < 0.86 ? 1 : p >= 0.65 ? 2 : 1;
 
   if (n === 1) {
     const p = probs[0];
     if (p < 0.50) return [0];
-    const paraSig = paraphraseSignals[0] ?? 0;
-    return [paraSig >= 0.35 && p < 0.86 ? 1 : p >= 0.66 ? 2 : 1];
+    return [classifyAiSubtype(p, paraphraseSignals[0] ?? 0)];
   }
 
-  const dp: number[][] = Array.from({ length: n }, () => [0, 0, 0]);
-  const back: number[][] = Array.from({ length: n }, () => [0, 0, 0]);
+  // Decode binary HUMAN (0) vs AI (1) first without splitting AI probability mass across two AI states
+  const dp: number[][] = Array.from({ length: n }, () => [0, 0]);
+  const back: number[][] = Array.from({ length: n }, () => [0, 0]);
 
-  const e0 = emitLog(0);
-  dp[0] = [e0[0], e0[1] - 0.1, e0[2] - 0.1];
+  const emitBinary = (i: number): [number, number] => {
+    const p = Math.max(0.005, Math.min(0.995, probs[i]));
+    return [Math.log(1 - p), Math.log(p)];
+  };
+
+  const e0 = emitBinary(0);
+  dp[0] = [e0[0], e0[1] - 0.08];
 
   for (let t = 1; t < n; t += 1) {
-    const et = emitLog(t);
-    for (let s = 0; s < 3; s += 1) {
-      let bestPrev = 0;
-      let bestScore = -Infinity;
-      for (let prev = 0; prev < 3; prev += 1) {
-        const sc = dp[t - 1][prev] + TRANSITION_LOG_PROB[prev][s] + et[s];
-        if (sc > bestScore) {
-          bestScore = sc;
-          bestPrev = prev;
-        }
+    const et = emitBinary(t);
+    for (let s = 0; s < 2; s += 1) {
+      const stayOrSwitch0 = dp[t - 1][0] + BINARY_TRANSITION_LOG_PROB[0][s] + et[s];
+      const stayOrSwitch1 = dp[t - 1][1] + BINARY_TRANSITION_LOG_PROB[1][s] + et[s];
+      if (stayOrSwitch1 > stayOrSwitch0) {
+        dp[t][s] = stayOrSwitch1;
+        back[t][s] = 1;
+      } else {
+        dp[t][s] = stayOrSwitch0;
+        back[t][s] = 0;
       }
-      dp[t][s] = bestScore;
-      back[t][s] = bestPrev;
     }
   }
 
-  const states = new Array<AiState>(n).fill(0);
-  let bestLast: AiState = 0;
-  let bestLastScore = dp[n - 1][0];
-  for (let s = 1; s < 3; s += 1) {
-    if (dp[n - 1][s] > bestLastScore) {
-      bestLastScore = dp[n - 1][s];
-      bestLast = s as AiState;
-    }
-  }
-  states[n - 1] = bestLast;
+  const binStates = new Array<number>(n).fill(0);
+  binStates[n - 1] = dp[n - 1][1] > dp[n - 1][0] ? 1 : 0;
   for (let t = n - 2; t >= 0; t -= 1) {
-    states[t] = back[t + 1][states[t + 1]] as AiState;
+    binStates[t] = back[t + 1][binStates[t + 1]];
   }
 
-  return states;
+  return binStates.map((b, i) =>
+    b === 0 ? 0 : classifyAiSubtype(probs[i], paraphraseSignals[i] ?? 0)
+  );
 }
 
 // ============================================================================
@@ -1648,7 +1736,7 @@ export async function analyzeDocumentAiV3(params: {
     }
 
     if (blk.words.length < 15) {
-      if (blkIsVi && !fullMode) {
+      if (blkIsVi) {
         pendingShortVi.push(blk);
         pendingShortViWords += blk.words.length;
         if (pendingShortViWords >= 28) flushShortVi();

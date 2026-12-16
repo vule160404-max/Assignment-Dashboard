@@ -92,6 +92,14 @@ export function clearAllSensitiveBrowserStorage(): void {
   } catch {
     // ignore storage restrictions
   }
+  // Also purge sensitive Word Humanizer IndexedDB cache so client drafts do not persist post-logout
+  try {
+    if (typeof window.indexedDB !== 'undefined') {
+      window.indexedDB.deleteDatabase('assigntrack_humanizer_idb_v1');
+    }
+  } catch {
+    // ignore indexedDB restrictions
+  }
 }
 
 export async function testConnection(): Promise<boolean> {
@@ -99,11 +107,11 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (client offline).');
-      return false;
-    }
-    return true;
+    const code = (error as { code?: string })?.code || '';
+    // permission-denied means we DID reach Firestore server cleanly
+    if (code === 'permission-denied') return true;
+    console.warn('Firestore connection check failed:', error);
+    return false;
   }
 }
 

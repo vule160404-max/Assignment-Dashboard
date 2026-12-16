@@ -15,11 +15,21 @@ export function escXml(s: string): string {
 }
 
 export function unescXml(s: string): string {
-  return s.replace(ILLEGAL_XML_RE, '')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
-    .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return s.replace(ILLEGAL_XML_RE, '').replace(
+    /&(?:#x([0-9a-fA-F]+)|#(\d+)|(quot|apos|lt|gt|amp));/g,
+    (_, hex, dec, named) => {
+      if (hex) return String.fromCodePoint(parseInt(hex, 16));
+      if (dec) return String.fromCodePoint(parseInt(dec, 10));
+      switch (named) {
+        case 'quot': return '"';
+        case 'apos': return "'";
+        case 'lt': return '<';
+        case 'gt': return '>';
+        case 'amp': return '&';
+        default: return '';
+      }
+    }
+  );
 }
 
 export function el(tag: string, attrs: Record<string, string> = {}, children: XmlNode[] = []): XmlElement {
@@ -66,7 +76,17 @@ export function parseXml(xml: string): { prolog: string; root: XmlElement } {
     const rawTag = src.slice(lt + 1, gt).trim();
     pos = gt + 1;
     if (rawTag.startsWith('/')) {
-      const closed = stack.pop(); if (closed && stack.length === 0) root = closed; continue;
+      const closeName = rawTag.slice(1).trim();
+      let matchIdx = -1;
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === closeName) { matchIdx = i; break; }
+      }
+      if (matchIdx >= 0) {
+        const closed = stack[matchIdx];
+        stack.length = matchIdx;
+        if (stack.length === 0) root = closed;
+      }
+      continue;
     }
     const selfClosing = rawTag.endsWith('/');
     const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;

@@ -178,6 +178,7 @@ function stripCellMarkdownDisplay(text: string): string {
 function AutoGrowWordTextarea({
   value,
   onChange,
+  onFocus,
   onBlur,
   onPaste,
   className,
@@ -186,6 +187,7 @@ function AutoGrowWordTextarea({
 }: {
   value: string;
   onChange: (nextVal: string) => void;
+  onFocus?: (el: HTMLTextAreaElement) => void;
   onBlur?: () => void;
   onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   className?: string;
@@ -220,6 +222,7 @@ function AutoGrowWordTextarea({
       aria-label={ariaLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onFocus={(e) => onFocus?.(e.currentTarget)}
       onBlur={onBlur}
       onPaste={onPaste}
       className={className}
@@ -237,6 +240,7 @@ interface WordSectionBlockEditorProps {
   textAlign: TextAlignmentOption;
   firstLineIndent: boolean;
   onContentChange: (nextContent: string) => void;
+  onFocusTextarea?: (el: HTMLTextAreaElement) => void;
   onBlur?: () => void;
   onPasteImage?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
 }
@@ -257,6 +261,7 @@ export function WordSectionBlockEditor({
   textAlign,
   firstLineIndent,
   onContentChange,
+  onFocusTextarea,
   onBlur,
   onPasteImage,
 }: WordSectionBlockEditorProps) {
@@ -339,6 +344,7 @@ export function WordSectionBlockEditor({
               ariaLabel={`Đoạn văn ${bIdx + 1}`}
               value={block.text}
               onChange={(nextVal) => updateProseBlock(bIdx, nextVal)}
+              onFocus={onFocusTextarea}
               onBlur={handleFieldBlur}
               onPaste={onPasteImage}
               className="block w-full bg-transparent text-slate-900 focus:outline-none resize-none border border-transparent focus:border-blue-200/80 rounded p-0.5"
@@ -541,6 +547,8 @@ export function WordSectionLiveTypingBlocks({
   );
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
   const [visibleTableRows, setVisibleTableRows] = useState(0);
+  const lastTableBlockIdxRef = useRef(-1);
+  const shownRowsRef = useRef(0);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -550,7 +558,7 @@ export function WordSectionLiveTypingBlocks({
     ((Math.max(9.5, fontSizePt - 1) * zoomPercent) / 100).toFixed(2)
   );
 
-  // Reveal active table block smoothly row-by-row, or complete once all blocks finish
+  // Reveal active table block smoothly row-by-row without resetting on streaming updates
   useEffect(() => {
     const curBlock = blocks[activeBlockIdx];
     if (!curBlock) {
@@ -563,25 +571,52 @@ export function WordSectionLiveTypingBlocks({
     if (curBlock.kind !== 'table') return;
 
     const totalRows = curBlock.rows.length;
-    setVisibleTableRows(0);
+    const isNewTableBlock = lastTableBlockIdxRef.current !== activeBlockIdx;
+    if (isNewTableBlock) {
+      lastTableBlockIdxRef.current = activeBlockIdx;
+      shownRowsRef.current = 0;
+      setVisibleTableRows(0);
+    }
+
+    const canAdvancePastTable =
+      !isStreaming || activeBlockIdx < blocks.length - 1;
 
     if (speed === 'instant' || prefersReducedMotion()) {
+      shownRowsRef.current = totalRows;
       setVisibleTableRows(totalRows);
-      setActiveBlockIdx((i) => i + 1);
+      if (canAdvancePastTable) {
+        setActiveBlockIdx((i) => i + 1);
+      }
       return;
     }
 
     const rowStepMs = speed === 'cinematic' ? 380 : speed === 'fast' ? 130 : 240;
-    let shown = 0;
+    let shown = Math.min(shownRowsRef.current, totalRows);
     let advanceTimer: number | null = null;
-    const timer = window.setInterval(() => {
-      shown += 1;
-      setVisibleTableRows(shown);
-      if (shown >= totalRows) {
-        window.clearInterval(timer);
+
+    if (shown >= totalRows) {
+      setVisibleTableRows(totalRows);
+      if (canAdvancePastTable) {
         advanceTimer = window.setTimeout(() => {
           setActiveBlockIdx((i) => i + 1);
         }, Math.round(rowStepMs * 0.65));
+      }
+      return () => {
+        if (advanceTimer !== null) window.clearTimeout(advanceTimer);
+      };
+    }
+
+    const timer = window.setInterval(() => {
+      shown += 1;
+      shownRowsRef.current = shown;
+      setVisibleTableRows(shown);
+      if (shown >= totalRows) {
+        window.clearInterval(timer);
+        if (canAdvancePastTable) {
+          advanceTimer = window.setTimeout(() => {
+            setActiveBlockIdx((i) => i + 1);
+          }, Math.round(rowStepMs * 0.65));
+        }
       }
     }, rowStepMs);
 

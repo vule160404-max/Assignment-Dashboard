@@ -29,6 +29,7 @@ interface WriterAuditModalProps {
   isAutoFixing: boolean;
   auditStatusLabel: string;
   onRunAudit: () => void;
+  onStopAudit?: () => void;
   onAutoFixAll: (report: PaperAuditReport, selectedIssueIds?: string[]) => void;
   onJumpToSection: (sectionId: string, issueId?: string) => void;
   onClose: () => void;
@@ -48,6 +49,7 @@ export function WriterAuditModal({
   isAutoFixing,
   auditStatusLabel,
   onRunAudit,
+  onStopAudit,
   onAutoFixAll,
   onJumpToSection,
   onClose,
@@ -61,6 +63,17 @@ export function WriterAuditModal({
     }
     setSelectedIds(report.issues.filter((i) => i.autoFixable).map((i) => i.id));
   }, [report]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isAuditing && !isAutoFixing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isAuditing, isAutoFixing, onClose]);
 
   if (!isOpen) return null;
 
@@ -151,19 +164,30 @@ export function WriterAuditModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {(isAuditing || isAutoFixing) && (
-            <div className="p-4 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center gap-3">
-              <Loader2 className="w-5 h-5 text-[#12489B] animate-spin shrink-0" />
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-[#0B2559]">
-                  {isAutoFixing
-                    ? 'Đang tự động sửa các lỗi và cập nhật nhật ký...'
-                    : 'Đang kiểm duyệt toàn bộ bài viết...'}
+            <div className="p-4 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Loader2 className="w-5 h-5 text-[#12489B] animate-spin shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#0B2559]">
+                    {isAutoFixing
+                      ? 'Đang tự động sửa các lỗi và cập nhật nhật ký...'
+                      : 'Đang kiểm duyệt toàn bộ bài viết...'}
+                  </div>
+                  <p className="text-xs text-[#12489B] mt-0.5">
+                    {auditStatusLabel ||
+                      'Đang đối chiếu Crossref DOI, trích dẫn In-text và nội dung các chương...'}
+                  </p>
                 </div>
-                <p className="text-xs text-[#12489B] mt-0.5">
-                  {auditStatusLabel ||
-                    'Đang đối chiếu Crossref DOI, trích dẫn In-text và nội dung các chương...'}
-                </p>
               </div>
+              {onStopAudit && (
+                <button
+                  type="button"
+                  onClick={onStopAudit}
+                  className="btn-press shrink-0 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                >
+                  Dừng
+                </button>
+              )}
             </div>
           )}
 

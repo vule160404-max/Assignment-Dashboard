@@ -62,6 +62,8 @@ export function AccountSettingsModal({
   const [displayName, setDisplayName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [showUnsavedPrompt, setShowUnsavedPrompt] = useState(false);
   const [removingCode, setRemovingCode] = useState<string | null>(null);
 
   const initialDisplayName = profile?.displayName || user?.displayName || '';
@@ -71,16 +73,26 @@ export function AccountSettingsModal({
     phoneNumber.trim() !== initialPhoneNumber.trim();
 
   const requestClose = useCallback(() => {
-    if (activeTab === 'profile' && isProfileDirty && !saving) {
-      const ok = window.confirm('Bạn có thay đổi chưa lưu trong hồ sơ. Vẫn muốn đóng?');
-      if (!ok) return;
+    if (saving || loggingOut) return;
+    if (isProfileDirty) {
+      setShowUnsavedPrompt(true);
+      return;
     }
+    setShowUnsavedPrompt(false);
     onClose();
-  }, [activeTab, isProfileDirty, saving, onClose]);
+  }, [isProfileDirty, saving, loggingOut, onClose]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setShowUnsavedPrompt(false);
+      return;
+    }
     setActiveTab(initialTab);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
   }, [isOpen, initialTab]);
 
   useEffect(() => {
@@ -158,9 +170,18 @@ export function AccountSettingsModal({
   };
 
   const handleLogout = async () => {
-    await signOut(auth);
-    onToast('Đã đăng xuất tài khoản.');
-    onClose();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await signOut(auth);
+      onToast('Đã đăng xuất tài khoản.');
+      setShowUnsavedPrompt(false);
+      onClose();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Không thể đăng xuất lúc này.');
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return createPortal(
@@ -191,11 +212,41 @@ export function AccountSettingsModal({
             type="button"
             onClick={requestClose}
             aria-label="Đóng"
-            className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 shrink-0"
+            className="btn-press p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {showUnsavedPrompt && (
+          <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 shrink-0">
+            <span className="font-medium">
+              Bạn có thay đổi chưa lưu trong tab Hồ sơ. Bạn vẫn muốn đóng?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUnsavedPrompt(false);
+                  setActiveTab('profile');
+                }}
+                className="btn-press px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100"
+              >
+                Quay lại lưu
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUnsavedPrompt(false);
+                  onClose();
+                }}
+                className="btn-press px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700"
+              >
+                Bỏ thay đổi &amp; đóng
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Fixed-size 2-column body: Left Sidebar + Right Scrollable Content */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
@@ -350,11 +401,12 @@ export function AccountSettingsModal({
 
                 <button
                   type="button"
+                  disabled={loggingOut}
                   onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Đăng xuất</span>
+                  <span>{loggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}</span>
                 </button>
               </div>
 

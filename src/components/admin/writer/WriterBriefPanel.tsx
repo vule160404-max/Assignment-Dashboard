@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -116,6 +116,11 @@ export function WriterBriefPanel({
     loadSubjectSourceBank()
   );
   const [showSubjectBankList, setShowSubjectBankList] = useState(false);
+
+  useEffect(() => {
+    setSubjectBank(loadSubjectSourceBank());
+  }, [session.subject, session.researchedSources]);
+
   const matchedSubjectBank = findSubjectSourceEntry(session.subject || '');
 
   const contextImages = session.contextImages || [];
@@ -215,7 +220,23 @@ export function WriterBriefPanel({
   };
 
   return (
-    <div className="tab-panel-enter p-3 space-y-2.5">
+    <div
+      className="tab-panel-enter p-3 space-y-2.5"
+      onPaste={(e) => {
+        const items = Array.from(e.clipboardData?.items || []);
+        const pastedImages: File[] = [];
+        for (const item of items) {
+          if (item.type.startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) pastedImages.push(f);
+          }
+        }
+        if (pastedImages.length > 0) {
+          e.preventDefault();
+          void handleAddContextImages(pastedImages);
+        }
+      }}
+    >
       {/* Cohort badge */}
       {session.cohortMeta && (
         <div className="rounded-xl bg-slate-900 text-white p-2.5 space-y-1">
@@ -463,20 +484,7 @@ export function WriterBriefPanel({
         )}
 
         {contextImages.length > 0 && (
-          <div
-            className="space-y-2"
-            onPaste={(e) => {
-              const items = Array.from(e.clipboardData?.items || []);
-              const pastedImages: File[] = [];
-              for (const item of items) {
-                if (item.type.startsWith('image/')) {
-                  const f = item.getAsFile();
-                  if (f) pastedImages.push(f);
-                }
-              }
-              if (pastedImages.length > 0) { e.preventDefault(); void handleAddContextImages(pastedImages); }
-            }}
-          >
+          <div className="space-y-2">
             {contextImages.map((img) => (
               <div
                 key={img.id}

@@ -47,6 +47,14 @@ export function CalendarView({
       });
     }
 
+    while (cells.length % 7 !== 0) {
+      cells.push({
+        day: null,
+        dateKey: `empty-end-${cells.length}`,
+        dayOrders: [],
+      });
+    }
+
     return cells;
   }, [orders, year, month]);
 
@@ -96,85 +104,90 @@ export function CalendarView({
         </div>
       </div>
 
-      <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50/80">
-          {WEEKDAYS.map((w) => (
-            <div
-              key={w}
-              className="py-2.5 text-center text-xs font-semibold text-zinc-600"
-            >
-              {w}
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-7 divide-x divide-y divide-zinc-100">
-          {calendarCells.map((cell) => {
-            const isToday =
-              cell.day !== null &&
-              today.getFullYear() === year &&
-              today.getMonth() === month &&
-              today.getDate() === cell.day;
-            const overloaded = cell.dayOrders.filter((o) => o.orderStatus === 'active').length >= 2;
-
-            let cellBgClass = 'bg-white';
-            if (cell.day === null) {
-              cellBgClass = 'bg-zinc-50/60';
-            } else if (overloaded) {
-              cellBgClass = 'bg-amber-50/40';
-            }
-
-            return (
+      <div className="bg-white border border-zinc-200 rounded-xl overflow-x-auto">
+        <div className="min-w-[680px]">
+          <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50/80">
+            {WEEKDAYS.map((w) => (
               <div
-                key={cell.dateKey}
-                className={`min-h-[115px] p-2 flex flex-col gap-1.5 ${cellBgClass}`}
+                key={w}
+                className="py-2.5 text-center text-xs font-semibold text-zinc-600"
               >
-                {cell.day !== null && (
-                  <>
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`text-xs font-mono tabular-nums px-1.5 py-0.5 rounded ${
-                          isToday
-                            ? 'bg-[#12489B] text-white font-semibold'
-                            : 'text-zinc-600'
-                        }`}
-                      >
-                        {cell.day}
-                      </span>
-                      {overloaded && (
-                        <span className="text-[10px] font-medium text-[#D97706]">
-                          Dày bài ({cell.dayOrders.length})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="space-y-1">
-                      {cell.dayOrders.map((ord) => {
-                        const badge = evaluateDeadline(
-                          ord.deadlineAt,
-                          nowMs,
-                          ord.orderStatus
-                        );
-                        return (
-                          <button
-                            key={ord.id}
-                            type="button"
-                            onClick={() => onSelectOrder(ord)}
-                            className={`btn-press w-full text-left px-2 py-1 text-[11px] border rounded-md truncate hover:opacity-90 ${badge.surfaceClass}`}
-                          >
-                            <span className="font-mono font-semibold">
-                              {ord.orderCode}
-                            </span>{' '}
-                            <span className="opacity-85">· {ord.subject}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
+                {w}
               </div>
-            );
-          })}
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 divide-x divide-y divide-zinc-100">
+            {calendarCells.map((cell) => {
+              const isToday =
+                cell.day !== null &&
+                today.getFullYear() === year &&
+                today.getMonth() === month &&
+                today.getDate() === cell.day;
+              const activeDayCount = cell.dayOrders.filter(
+                (o) => o.orderStatus === 'active'
+              ).length;
+              const overloaded = activeDayCount >= 2;
+
+              let cellBgClass = 'bg-white';
+              if (cell.day === null) {
+                cellBgClass = 'bg-zinc-50/60';
+              } else if (overloaded) {
+                cellBgClass = 'bg-amber-50/40';
+              }
+
+              return (
+                <div
+                  key={cell.dateKey}
+                  className={`min-h-[115px] p-2 flex flex-col gap-1.5 ${cellBgClass}`}
+                >
+                  {cell.day !== null && (
+                    <>
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-xs font-mono tabular-nums px-1.5 py-0.5 rounded ${
+                            isToday
+                              ? 'bg-[#12489B] text-white font-semibold'
+                              : 'text-zinc-600'
+                          }`}
+                        >
+                          {cell.day}
+                        </span>
+                        {overloaded && (
+                          <span className="text-[10px] font-medium text-[#D97706]">
+                            Dày bài ({activeDayCount})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        {cell.dayOrders.map((ord) => {
+                          const badge = evaluateDeadline(
+                            ord.deadlineAt,
+                            nowMs,
+                            ord.orderStatus
+                          );
+                          return (
+                            <button
+                              key={ord.id}
+                              type="button"
+                              onClick={() => onSelectOrder(ord)}
+                              className={`btn-press w-full text-left px-2 py-1 text-[11px] border rounded-md truncate hover:opacity-90 ${badge.surfaceClass}`}
+                            >
+                              <span className="font-mono font-semibold">
+                                {ord.orderCode}
+                              </span>{' '}
+                              <span className="opacity-85">· {ord.subject}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

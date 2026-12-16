@@ -34,6 +34,7 @@ import {
   saveAiProviderKeysUnified,
   saveNotificationPrefsUnified,
   streamToBuffer,
+  validateSafeAiBaseUrl,
   verifyFirebaseIdToken,
   verifyFirestoreClientEventRecord,
   verifyTeamBearerToken,
@@ -56,6 +57,7 @@ interface WalletTransactionRecord {
   description: string;
   gateway?: string;
   referenceCode?: string;
+  refunded?: boolean;
   createdAt: string;
 }
 
@@ -111,6 +113,8 @@ function withWalletLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+let lastWalletLedgerEtag: string | undefined;
+
 async function getWalletLedger(): Promise<Record<string, WalletAccountRecord>> {
   const r2 = getR2();
   if (r2) {
@@ -121,9 +125,11 @@ async function getWalletLedger(): Promise<Record<string, WalletAccountRecord>> {
           Key: '_meta/wallet_ledger.json',
         })
       );
+      lastWalletLedgerEtag = resp.ETag;
       const buf = await streamToBuffer(resp.Body);
       return JSON.parse(buf.toString('utf8')) as Record<string, WalletAccountRecord>;
     } catch {
+      lastWalletLedgerEtag = undefined;
       return {};
     }
   }
@@ -141,18 +147,45 @@ async function saveWalletLedger(
   const payload = JSON.stringify(ledger, null, 2);
   const r2 = getR2();
   if (r2) {
-    await r2.client.send(
+    const putResp = await r2.client.send(
       new PutObjectCommand({
         Bucket: r2.config.bucket,
         Key: '_meta/wallet_ledger.json',
         Body: Buffer.from(payload, 'utf8'),
         ContentType: 'application/json',
+        ...(lastWalletLedgerEtag ? { IfMatch: lastWalletLedgerEtag } : {}),
       })
     );
+    lastWalletLedgerEtag = putResp.ETag;
     return;
   }
   ensureLocalUploadsDir();
-  await fs.promises.writeFile(WALLET_LEDGER_FILE, payload, 'utf8');
+  const tmpPath = `${WALLET_LEDGER_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, payload, 'utf8');
+  await fs.promises.rename(tmpPath, WALLET_LEDGER_FILE);
+}
+
+async function runWalletMutationWithRetry<T>(
+  mutator: (ledger: Record<string, WalletAccountRecord>) => Promise<T> | T
+): Promise<T> {
+  return withWalletLock(async () => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const ledger = await getWalletLedger();
+      try {
+        return await mutator(ledger);
+      } catch (err) {
+        const status = (err as { $metadata?: { httpStatusCode?: number }; name?: string })?.$metadata?.httpStatusCode;
+        const code = (err as { name?: string; Code?: string })?.Code || (err as { name?: string })?.name || '';
+        if (status === 412 || code === 'PreconditionFailed') {
+          lastErr = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error('Xung đột cập nhật ví đồng thời, vui lòng thử lại.');
+  });
 }
 const PAY_PERSONAL_LEDGER_FILE = path.join(UPLOADS_DIR, '.pay-personal-ledger.json');
 
@@ -1035,6 +1068,14 @@ const ALLOWED_EXTENSIONS = new Set([
   '.csv',
   '.zip',
   '.rar',
+  '.7z',
+  '.sav',
+  '.dta',
+  '.sps',
+  '.do',
+  '.r',
+  '.py',
+  '.ipynb',
   '.png',
   '.jpg',
   '.jpeg',
@@ -1834,15 +1875,12 @@ export function createApiApp(): express.Express {
         };
         const errCode = s3Err?.Code || s3Err?.name || '';
         const httpCode = s3Err?.$metadata?.httpStatusCode;
-        const r2Diag = r2
-          ? ` | Host: ${r2.config.endpoint.replace(/^https?:\/\//i, '')} | Bucket: ${r2.config.bucket} | AccessKey: ${r2.config.accessKeyId.length} ký tự (chuẩn 32) | SecretKey: ${r2.config.secretAccessKey.length} ký tự (chuẩn 64)`
-          : '';
         const safeDetail = errCode
-          ? ` (${errCode}${httpCode ? ` / HTTP ${httpCode}` : ''}${r2Diag})`
+          ? ` (${errCode}${httpCode ? ` / HTTP ${httpCode}` : ''})`
           : '';
         res.status(500).json({
           error: r2
-            ? `Không thể lưu tệp lên Cloudflare R2${safeDetail}. Vui lòng kiểm tra cấu hình Bucket/Key.`
+            ? `Không thể lưu tệp lên bộ nhớ đám mây${safeDetail}. Vui lòng kiểm tra cấu hình máy chủ.`
             : 'Không thể lưu tệp lên máy chủ.',
         });
         return;
@@ -1917,6 +1955,7 @@ export function createApiApp(): express.Express {
         Bucket: r2.config.bucket,
         Key: targetR2Key,
         ContentType: mimeType,
+        ContentLength: sizeBytes,
       });
       const uploadUrl = await getSignedUrl(r2.client, command, {
         expiresIn: 300,
@@ -2228,14 +2267,41 @@ export function createApiApp(): express.Express {
     const storedName = `${fileId}${ext}`;
     const targetR2Key = `inquiries/${inquiryTag}/${storedName}`;
 
+    const signPublicInquiryConfirmToken = (payload: {
+      fileId: string;
+      storedName: string;
+      r2Key: string;
+      fileName: string;
+      mimeType: string;
+      exp: number;
+    }): string => {
+      const secret =
+        cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY) ||
+        cleanEnvValue(process.env.PAY_PERSONAL_SECRET) ||
+        'assignmart-inquiry-confirm-v1';
+      const bodyStr = `${payload.fileId}|${payload.storedName}|${payload.r2Key}|${payload.fileName}|${payload.mimeType}|${payload.exp}`;
+      const sig = crypto.createHmac('sha256', secret).update(bodyStr).digest('hex');
+      return `${payload.exp}.${sig}`;
+    };
+
     try {
       const command = new PutObjectCommand({
         Bucket: r2.config.bucket,
         Key: targetR2Key,
         ContentType: mimeType,
+        ContentLength: sizeBytes,
       });
       const uploadUrl = await getSignedUrl(r2.client, command, {
         expiresIn: 300,
+      });
+      const confirmExp = Math.floor(Date.now() / 1000) + 600;
+      const confirmToken = signPublicInquiryConfirmToken({
+        fileId,
+        storedName,
+        r2Key: targetR2Key,
+        fileName,
+        mimeType,
+        exp: confirmExp,
       });
       res.json({
         uploadUrl,
@@ -2245,6 +2311,7 @@ export function createApiApp(): express.Express {
         mimeType,
         sizeBytes,
         r2Key: targetR2Key,
+        confirmToken,
         url: `/api/files/${fileId}`,
       });
     } catch (err) {
@@ -2255,7 +2322,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.post('/api/files/public-inquiry-confirm', async (req, res) => {
+  app.post('/api/files/public-inquiry-confirm', enforcePublicUploadRateLimit, async (req, res) => {
     const r2 = getR2();
     if (!r2) {
       res.status(501).json({ error: 'Cloudflare R2 chưa được cấu hình.' });
@@ -2280,6 +2347,8 @@ export function createApiApp(): express.Express {
     const expectedR2Key = `inquiries/${inquiryTag}/${storedName}`;
     const providedR2Key =
       typeof req.body?.r2Key === 'string' ? req.body.r2Key.trim() : '';
+    const confirmToken =
+      typeof req.body?.confirmToken === 'string' ? req.body.confirmToken.trim() : '';
 
     if (
       !/^[a-zA-Z0-9_]+$/.test(fileId) ||
@@ -2288,9 +2357,31 @@ export function createApiApp(): express.Express {
       storedName.includes('..') ||
       storedName.startsWith('.') ||
       /[\/\\]/.test(storedName) ||
-      !fileName
+      !storedName.startsWith(`${fileId}.`) ||
+      !fileName ||
+      !isAllowedUpload(fileName, mimeType)
     ) {
       res.status(400).json({ error: 'Thông tin tệp xác nhận không hợp lệ.' });
+      return;
+    }
+
+    // Verify cryptographic confirmToken issued by /api/files/public-inquiry-presign
+    const tokenParts = confirmToken.split('.');
+    const tokenExp = Number(tokenParts[0] || 0);
+    const tokenSig = tokenParts[1] || '';
+    const secret =
+      cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY) ||
+      cleanEnvValue(process.env.PAY_PERSONAL_SECRET) ||
+      'assignmart-inquiry-confirm-v1';
+    const expectedBody = `${fileId}|${storedName}|${expectedR2Key}|${fileName}|${mimeType}|${tokenExp}`;
+    const expectedSig = crypto.createHmac('sha256', secret).update(expectedBody).digest('hex');
+    if (
+      !tokenSig ||
+      !Number.isFinite(tokenExp) ||
+      tokenExp < Math.floor(Date.now() / 1000) ||
+      !timingSafeEqualUtf8(tokenSig, expectedSig)
+    ) {
+      res.status(403).json({ error: 'Mã xác thực phiên tải tệp không hợp lệ hoặc đã hết hạn.' });
       return;
     }
 
@@ -2307,6 +2398,13 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    // Never allow overwriting existing metadata for any fileId
+    const existingMeta = await getFileMeta(fileId);
+    if (existingMeta) {
+      res.status(409).json({ error: 'Mã tệp đã tồn tại, không thể ghi đè.' });
+      return;
+    }
+
     try {
       const headResp = await r2.client.send(
         new HeadObjectCommand({
@@ -2317,18 +2415,23 @@ export function createApiApp(): express.Express {
 
       if (
         typeof headResp.ContentLength === 'number' &&
-        headResp.ContentLength <= 0
+        (headResp.ContentLength <= 0 || headResp.ContentLength > 20 * 1024 * 1024)
       ) {
-        res.status(400).json({ error: 'Tệp tải lên đang bị trống (0 bytes).' });
+        res.status(400).json({ error: 'Kích thước tệp tải lên không hợp lệ (1B - 20MB).' });
         return;
       }
+
+      const verifiedSize =
+        typeof headResp.ContentLength === 'number' && headResp.ContentLength > 0
+          ? headResp.ContentLength
+          : sizeBytes;
 
       const meta: StoredFileMeta = {
         fileId,
         storedName,
         originalName: fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: verifiedSize,
         isLocked: false,
         category: 'brief',
         previewMaxPages: 999,
@@ -2345,7 +2448,7 @@ export function createApiApp(): express.Express {
         fileId,
         fileName,
         mimeType,
-        sizeBytes,
+        sizeBytes: verifiedSize,
         url: `/api/files/${fileId}`,
         r2Key: expectedR2Key,
         storageProvider: 'cloudflare-r2',
@@ -3003,18 +3106,10 @@ export function createApiApp(): express.Express {
   app.delete('/api/ai/keys', requireAdminAuth, handleSaveAiKeys);
 
   // Perplexity Orchestrator API: Tier-Aware Model Catalog & Allowlist (GET /orchestrator/v1/models)
+  // Note: read-only catalog query; never silently overwrites Server Vault keys on transient/keystroke calls.
   const handlePerplexityModelsCatalog = async (req: Request, res: Response) => {
     const rawKey =
       typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    const teamAuth = res.locals.teamAuth as VerifyTeamBearerResult | undefined;
-    if (rawKey && teamAuth?.ok && teamAuth.isAdmin) {
-      const current = await loadAiProviderKeysUnified(req.headers.cookie);
-      const saved = await saveAiProviderKeysUnified({
-        ...current,
-        perplexity: rawKey,
-      });
-      res.setHeader('Set-Cookie', saved.cookieHeader);
-    }
     const apiKey = await resolveServerAiProviderKey('perplexity', rawKey, req);
     const serverKeyConfigured = Boolean(apiKey);
 
@@ -3426,15 +3521,6 @@ export function createApiApp(): express.Express {
       typeof req.body?.provider === 'string' ? req.body.provider.trim() : 'perplexity';
     const rawApiKey =
       typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-    const teamAuth = res.locals.teamAuth as VerifyTeamBearerResult | undefined;
-    if (rawApiKey && teamAuth?.ok && teamAuth.isAdmin && ALLOWED_AI_PROVIDERS.includes(provider as AiProviderKeyName)) {
-      const current = await loadAiProviderKeysUnified(req.headers.cookie);
-      const saved = await saveAiProviderKeysUnified({
-        ...current,
-        [provider as AiProviderKeyName]: rawApiKey,
-      });
-      res.setHeader('Set-Cookie', saved.cookieHeader);
-    }
     const apiKey = await resolveServerAiProviderKey(provider, rawApiKey, req);
     const model =
       typeof req.body?.model === 'string' && req.body.model.trim()
@@ -3446,8 +3532,14 @@ export function createApiApp(): express.Express {
         : provider === 'anthropic'
         ? 'claude-3-5-sonnet-latest'
         : 'gemini-2.5-flash';
-    const baseUrl =
+    const rawBaseUrl =
       typeof req.body?.baseUrl === 'string' ? req.body.baseUrl.trim() : '';
+    const baseUrlCheck = validateSafeAiBaseUrl(rawBaseUrl, provider, Boolean(rawApiKey));
+    if (!baseUrlCheck.ok) {
+      res.status(400).json({ error: baseUrlCheck.error });
+      return;
+    }
+    const baseUrl = baseUrlCheck.baseUrl;
     const schema =
       typeof req.body?.schema === 'string' ? req.body.schema.trim() : '';
     const systemPrompt =
@@ -4012,7 +4104,7 @@ export function createApiApp(): express.Express {
 
         if (isNvidiaNim && (resp.status === 401 || resp.status === 403)) {
           res.status(resp.status).json({
-            error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Lưu ý: Một API Key NVIDIA NIM tiêu chuẩn có 70 ký tự (bắt đầu bằng "nvapi-" theo sau là 64 ký tự). Key bạn đang nhập có ${apiKey.length} ký tự — hãy kiểm tra xem khi Copy trên build.nvidia.com có bị thiếu vài ký tự ở cuối hoặc Key đã hết hạn không.`,
+            error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Vui lòng kiểm tra lại API Key NVIDIA NIM (bắt đầu bằng "nvapi-") trong Cài đặt AI.`,
           });
           return;
         }
@@ -4326,10 +4418,15 @@ export function createApiApp(): express.Express {
       }
 
       // Extract amount from common VN bank formats: +50,000.00 VND / +50.000đ / Số tiền: 1,200,000 VNĐ
+      // Strip balance lines before fallback regex so remaining account balance is never parsed as transfer amount
+      const emailWithoutBalance = combinedEmail.replace(
+        /(?:số\s*dư(?:\s*(?:hiện\s*tại|khả\s*dụng|sau\s*giao\s*dịch|mới))?|sd\s*hiện\s*tại|balance|còn\s*lại)[^\n\r]*/gi,
+        ' '
+      );
       const amtMatch =
         combinedEmail.match(/(?:\+\s*|số\s*tiền(?:\s*giao\s*dịch|\s*ghi\s*có|\s*chuyển)?[:\s]*\+?|biến\s*động(?:\s*số\s*dư)?[:\s]*\+?|ghi\s*có[:\s]*\+?|nhận\s*được[:\s]*\+?|amount[:\s]*\+?)(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)\b/i) ||
         combinedEmail.match(/\+\s*(\d[\d.,]{2,18})\s*(?:vnd|vnđ|đ)?\b/i) ||
-        combinedEmail.match(/(\d[\d.,]{3,18})\s*(?:vnd|vnđ|đ)\b/i);
+        emailWithoutBalance.match(/(\d[\d.,]{3,18})\s*(?:vnd|vnđ|đ)\b/i);
       if (amtMatch) {
         const parsedAmt = parseVndAmountToken(amtMatch[1]);
         if (parsedAmt > 0) {
@@ -4585,6 +4682,7 @@ export function createApiApp(): express.Express {
           delete ledger[hit.key];
         }
 
+        const previousTotalReceived = current.totalReceived;
         const seen = current.transactions.some((t) => t.txKey === txKey);
         if (!seen) {
           current.transactions.unshift({
@@ -4600,13 +4698,18 @@ export function createApiApp(): express.Express {
           current.totalReceived += amount;
         }
 
-        // Fail-closed: only confirm full payment when Firestore order exists & received >= remaining
+        // Prevent deposit double-counting when Admin also recorded a prior webhook deposit in Firestore:
+        // offWebhookPaid captures only amounts paid outside Pay Personal (e.g. cash/manual transfer).
+        const offWebhookPaid = Math.max(0, portalAmounts.paidAmount - previousTotalReceived);
+        const effectiveCumulativePaid = offWebhookPaid + current.totalReceived;
+
+        // Fail-closed: only confirm full payment when Firestore order exists & cumulative paid >= totalAmount
         const confirmed =
           current.paidConfirmed ||
           (portalAmounts.found &&
             ((isAdminTestCall && isDryRunFlag) ||
               remainingNeeded <= 0 ||
-              current.totalReceived >= remainingNeeded));
+              (portalAmounts.totalAmount > 0 && effectiveCumulativePaid >= portalAmounts.totalAmount)));
 
         current.paidConfirmed = confirmed;
         if (confirmed && !current.confirmedAt) {
@@ -4620,41 +4723,57 @@ export function createApiApp(): express.Express {
       }
     );
 
-    // Notify Admin via Telegram if configured
+    // Notify Admin via Telegram if configured (awaited with tight timeout so serverless does not drop it)
+    const sideEffects: Promise<unknown>[] = [];
     const tg = resolveTelegramConfig();
     if (tg && !alreadyRecorded) {
+      const safeOrderCode = escapeTelegramHtml(orderCode);
+      const safeGateway = escapeTelegramHtml(gateway || 'Ngân hàng');
+      const remainingAfter = Math.max(
+        0,
+        portalAmounts.totalAmount > 0
+          ? portalAmounts.totalAmount - Math.max(existing.totalReceived, portalAmounts.paidAmount)
+          : remainingNeeded - existing.totalReceived
+      );
       const msgText = [
         `💰 <b>PAY PERSONAL · XÁC NHẬN CHUYỂN KHOẢN</b>`,
-        `• Mã đơn: <b>#${orderCode}</b>`,
-        `• Số tiền vừa nhận: <b>+${amount.toLocaleString('vi-VN')} VNĐ</b> (${gateway})`,
+        `• Mã đơn: <b>#${safeOrderCode}</b>`,
+        `• Số tiền vừa nhận: <b>+${amount.toLocaleString('vi-VN')} VNĐ</b> (${safeGateway})`,
         `• Tổng đã nhận qua Pay Personal: <b>${existing.totalReceived.toLocaleString('vi-VN')} VNĐ</b>`,
         isNowFullyPaid
-          ? `✅ <b>ĐÃ TỰ ĐỘNG XÁC NHẬN HOÀN THÀNH & MỞ KHÓA TẢI BÀI CHO KHÁCH!</b>`
-          : `⏳ Đã ghi nhận tiền cọc/1 phần (cần thêm ${Math.max(0, remainingNeeded - existing.totalReceived).toLocaleString('vi-VN')} VNĐ để mở khóa toàn bộ).`,
+          ? `✅ <b>ĐÃ TỰ ĐỘNG XÁC NHẬN THANH TOÁN ĐỦ & MỞ KHÓA TẢI BÀI CHO KHÁCH!</b>`
+          : `⏳ Đã ghi nhận tiền cọc/1 phần (còn thiếu ${remainingAfter.toLocaleString('vi-VN')} VNĐ để mở khóa toàn bộ).`,
       ].join('\n');
-      void fetch(`https://api.telegram.org/bot${encodeURIComponent(tg.botToken)}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: tg.chatId,
-          text: msgText,
-          parse_mode: 'HTML',
-        }),
-      }).catch(() => {});
+      sideEffects.push(
+        fetch(`https://api.telegram.org/bot${encodeURIComponent(tg.botToken)}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(2500),
+          body: JSON.stringify({
+            chat_id: tg.chatId,
+            text: msgText,
+            parse_mode: 'HTML',
+          }),
+        }).catch(() => {})
+      );
     }
 
-    void appendPayPersonalWebhookEvent({
-      httpStatus: 200,
-      outcome: existing.paidConfirmed ? 'order_unlocked' : 'order_partial',
-      code: preservedHyphenCode || orderCode,
-      amount,
-      gateway,
-      detail: existing.paidConfirmed
-        ? `Đã mở khóa đơn tự động (Tổng nhận: ${existing.totalReceived.toLocaleString('vi-VN')}đ)`
-        : portalAmounts.found
-        ? `Đã ghi nhận 1 phần (${existing.totalReceived.toLocaleString('vi-VN')}/${remainingNeeded.toLocaleString('vi-VN')}đ)`
-        : `Đã ghi nhận ${amount.toLocaleString('vi-VN')}đ nhưng chưa tìm thấy mã đơn trên Firestore`,
-    });
+    sideEffects.push(
+      appendPayPersonalWebhookEvent({
+        httpStatus: 200,
+        outcome: existing.paidConfirmed ? 'order_unlocked' : 'order_partial',
+        code: preservedHyphenCode || orderCode,
+        amount,
+        gateway,
+        detail: existing.paidConfirmed
+          ? `Đã mở khóa đơn tự động (Tổng nhận: ${existing.totalReceived.toLocaleString('vi-VN')}đ)`
+          : portalAmounts.found
+          ? `Đã ghi nhận 1 phần (${existing.totalReceived.toLocaleString('vi-VN')}/${Math.max(remainingNeeded, portalAmounts.totalAmount).toLocaleString('vi-VN')}đ)`
+          : `Đã ghi nhận ${amount.toLocaleString('vi-VN')}đ nhưng chưa tìm thấy mã đơn trên Firestore`,
+      }).catch(() => {})
+    );
+
+    await Promise.allSettled(sideEffects);
 
     res.json({
       success: true,
@@ -4848,9 +4967,12 @@ export function createApiApp(): express.Express {
       typeof req.body?.documentName === 'string' && req.body.documentName.trim()
         ? req.body.documentName.trim().slice(0, 80)
         : 'Bài kiểm tra Turnitin';
+    const requestId =
+      typeof req.body?.requestId === 'string' && req.body.requestId.trim()
+        ? `req:${req.body.requestId.trim().slice(0, 64)}`
+        : undefined;
 
-    const outcome = await withWalletLock(async () => {
-      const ledger = await getWalletLedger();
+    const outcome = await runWalletMutationWithRetry(async (ledger) => {
       let entry = ledger[tokenCheck.uid];
       if (!entry) {
         entry = {
@@ -4865,6 +4987,18 @@ export function createApiApp(): express.Express {
         await saveWalletLedger(ledger);
       }
 
+      if (requestId) {
+        const existingTx = entry.transactions.find((t) => t.txKey === requestId);
+        if (existingTx) {
+          return {
+            ok: true as const,
+            balance: entry.balance,
+            topupCode: entry.topupCode,
+            txId: existingTx.id,
+          };
+        }
+      }
+
       if (entry.balance < TURNITIN_CHECK_PRICE_VND) {
         return {
           ok: false as const,
@@ -4873,9 +5007,11 @@ export function createApiApp(): express.Express {
         };
       }
 
+      const txId = `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       entry.balance -= TURNITIN_CHECK_PRICE_VND;
       entry.transactions.unshift({
-        id: `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        id: txId,
+        txKey: requestId,
         type: 'turnitin_check',
         amount: -TURNITIN_CHECK_PRICE_VND,
         balanceAfter: entry.balance,
@@ -4891,6 +5027,7 @@ export function createApiApp(): express.Express {
         ok: true as const,
         balance: entry.balance,
         topupCode: entry.topupCode,
+        txId,
       };
     });
 
@@ -4911,8 +5048,75 @@ export function createApiApp(): express.Express {
       charged: TURNITIN_CHECK_PRICE_VND,
       balance: outcome.balance,
       topupCode: outcome.topupCode,
+      txId: outcome.txId,
       isInternalFree: false,
     });
+  });
+
+  // Automatic one-time refund if client scan/PDF fails right after wallet deduction
+  app.post('/api/wallet/refund-turnitin', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ ok: false, error: 'Chưa xác thực tài khoản.' });
+      return;
+    }
+    const tokenCheck = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+    if (!tokenCheck.ok) {
+      res.status(401).json({ ok: false, error: tokenCheck.error });
+      return;
+    }
+
+    const txId = typeof req.body?.txId === 'string' ? req.body.txId.trim() : '';
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 100)
+        : 'Lỗi xử lý tệp khi quét Turnitin';
+    if (!txId || !/^wtx_[a-zA-Z0-9_]+$/.test(txId)) {
+      res.status(400).json({ ok: false, error: 'Mã giao dịch hoàn tiền không hợp lệ.' });
+      return;
+    }
+
+    const outcome = await runWalletMutationWithRetry(async (ledger) => {
+      const entry = ledger[tokenCheck.uid];
+      if (!entry) return { ok: false as const, error: 'Không tìm thấy ví tài khoản.' };
+      const origTx = entry.transactions.find(
+        (t) => t.id === txId && t.type === 'turnitin_check'
+      );
+      if (!origTx) {
+        return { ok: false as const, error: 'Không tìm thấy giao dịch cần hoàn tiền.' };
+      }
+      if (origTx.refunded || entry.transactions.some((t) => t.txKey === `refund:${txId}`)) {
+        return { ok: true as const, alreadyRefunded: true, balance: entry.balance };
+      }
+      const ageMs = Date.now() - Date.parse(origTx.createdAt);
+      if (!Number.isFinite(ageMs) || ageMs > 15 * 60_000) {
+        return { ok: false as const, error: 'Giao dịch đã quá thời hạn tự động hoàn tiền (15 phút).' };
+      }
+
+      const refundAmt = Math.abs(origTx.amount) || TURNITIN_CHECK_PRICE_VND;
+      origTx.refunded = true;
+      entry.balance += refundAmt;
+      entry.transactions.unshift({
+        id: `wtx_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        txKey: `refund:${txId}`,
+        type: 'admin_adjust',
+        amount: refundAmt,
+        balanceAfter: entry.balance,
+        description: `Hoàn tiền tự động (${reason})`,
+        createdAt: new Date().toISOString(),
+      });
+      entry.transactions = entry.transactions.slice(0, 60);
+      entry.updatedAt = new Date().toISOString();
+      ledger[tokenCheck.uid] = entry;
+      await saveWalletLedger(ledger);
+      return { ok: true as const, alreadyRefunded: false, balance: entry.balance };
+    });
+
+    if (!outcome.ok) {
+      res.status(400).json(outcome);
+      return;
+    }
+    res.json({ ok: true, balance: outcome.balance, alreadyRefunded: outcome.alreadyRefunded });
   });
 
   app.post('/api/wallet/admin-credit', requireAdminAuth, async (req, res) => {

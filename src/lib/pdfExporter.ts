@@ -334,6 +334,47 @@ function tokenizeInlineStyledWords(rawText: string): PdfStyledWord[] {
   return words;
 }
 
+function breakOversizedToken(
+  ctx: CanvasRenderingContext2D,
+  token: string,
+  maxWidth: number
+): string[] {
+  if (!token || maxWidth <= 20 || ctx.measureText(token).width <= maxWidth) {
+    return [token];
+  }
+  const chunks: string[] = [];
+  let rest = token;
+  while (rest.length > 0 && ctx.measureText(rest).width > maxWidth) {
+    let fit = 1;
+    let lo = 1;
+    let hi = rest.length;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ctx.measureText(rest.slice(0, mid)).width <= maxWidth) {
+        fit = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    // Prefer breaking right after a URL slash, hyphen, or underscore within the last 30% of fit
+    let cut = Math.max(1, fit);
+    if (cut > 6) {
+      const minBreak = Math.floor(cut * 0.65);
+      for (let i = cut; i >= minBreak; i--) {
+        if ('/-_?&=.'.includes(rest[i - 1])) {
+          cut = i;
+          break;
+        }
+      }
+    }
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
 function wrapStyledWords(
   ctx: CanvasRenderingContext2D,
   words: PdfStyledWord[],
@@ -347,21 +388,34 @@ function wrapStyledWords(
   let currentLine: PdfStyledWord[] = [];
   let currentW = 0;
 
-  const measureWord = (w: PdfStyledWord, withLeadingSpace: boolean) => {
+  const setFontFor = (w: PdfStyledWord) => {
     ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
+  };
+
+  const measureWord = (w: PdfStyledWord, withLeadingSpace: boolean) => {
+    setFontFor(w);
     return ctx.measureText(withLeadingSpace ? ` ${w.text}` : w.text).width;
   };
 
   for (const w of words) {
-    const limit = lines.length === 0 ? maxWidth - firstLineIndentPx : maxWidth;
-    const addW = measureWord(w, currentLine.length > 0);
-    if (currentLine.length === 0 || currentW + addW <= limit) {
-      currentLine.push(w);
-      currentW += addW;
-    } else {
-      lines.push(currentLine);
-      currentLine = [w];
-      currentW = measureWord(w, false);
+    setFontFor(w);
+    const pieces = breakOversizedToken(ctx, w.text, maxWidth);
+    for (const pieceText of pieces) {
+      const pieceWord: PdfStyledWord = {
+        text: pieceText,
+        bold: w.bold,
+        italic: w.italic,
+      };
+      const limit = lines.length === 0 ? maxWidth - firstLineIndentPx : maxWidth;
+      const addW = measureWord(pieceWord, currentLine.length > 0);
+      if (currentLine.length === 0 || currentW + addW <= limit) {
+        currentLine.push(pieceWord);
+        currentW += addW;
+      } else {
+        lines.push(currentLine);
+        currentLine = [pieceWord];
+        currentW = measureWord(pieceWord, false);
+      }
     }
   }
   if (currentLine.length > 0) lines.push(currentLine);
@@ -379,14 +433,18 @@ function wrapTextLines(
   const lines: string[] = [];
   let current = '';
 
-  for (const word of words) {
-    const lineLimit = lines.length === 0 ? maxWidth - firstLineIndentPx : maxWidth;
-    const candidate = current ? `${current} ${word}` : word;
-    if (ctx.measureText(candidate).width <= lineLimit || !current) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = word;
+  for (const rawWord of words) {
+    const pieces = breakOversizedToken(ctx, rawWord, maxWidth);
+    for (const word of pieces) {
+      const lineLimit =
+        lines.length === 0 ? maxWidth - firstLineIndentPx : maxWidth;
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= lineLimit || !current) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = word;
+      }
     }
   }
   if (current) lines.push(current);
@@ -826,7 +884,10 @@ export async function exportWriterSessionToPdf(
       const figTag = parseFigureMarkerTag(para);
       if (figTag) {
         const matchedImg = findSessionImageByTag(session.contextImages, figTag);
-        if (matchedImg) {
+        if (!matchedImg) {
+          continue;
+        }
+        {
           pdfFigureCounter += 1;
           const figPrefix =
             session.writingLanguage === 'Vietnamese'
@@ -935,6 +996,71 @@ export async function exportWriterSessionToPdf(
             current.ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
             current.ctx.fillText(piece, drawX, cursorY);
             drawX += current.ctx.measureText(piece).width;
+          }
+          cursorY += lineHeightPx;
+        }
+        cursorY += paraGapPx;
+        continue;
+      }
+
+      const hasInlineStyle = Boolean(
+        block.rawText && /(\*\*[^*]+\*\*|\*[^*\n]+\*)/.test(block.rawText)
+      );
+
+      if (hasInlineStyle && block.rawText) {
+        const styledWords = tokenizeInlineStyledWords(block.rawText);
+        const styledLines = wrapStyledWords(
+          current.ctx,
+          styledWords,
+          contentW,
+          baseFontPx,
+          fontStack,
+          indent0
+        );
+
+        if (followedByTable) {
+          const captionTotalH = styledLines.length * lineHeightPx + paraGapPx;
+          const tableLeadH = estimatePdfTableLeadHeight(followedByTable);
+          ensureSpace(captionTotalH + tableLeadH);
+        }
+
+        for (let li = 0; li < styledLines.length; li++) {
+          ensureSpace(lineHeightPx);
+          current.ctx.fillStyle = '#0F172A';
+          current.ctx.textAlign = 'left';
+          const lineWords = styledLines[li];
+          const xStart = marginPx + (li === 0 ? indent0 : 0);
+          const availW = contentW - (li === 0 ? indent0 : 0);
+          const isLastLine = li === styledLines.length - 1;
+
+          let extraGap = 0;
+          if (
+            fmt.textAlign === 'justify' &&
+            !followedByTable &&
+            !isLastLine &&
+            lineWords.length > 1
+          ) {
+            let naturalW = 0;
+            for (let wi = 0; wi < lineWords.length; wi++) {
+              const w = lineWords[wi];
+              current.ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
+              naturalW += current.ctx.measureText(
+                wi === 0 ? w.text : ` ${w.text}`
+              ).width;
+            }
+            const computed = (availW - naturalW) / (lineWords.length - 1);
+            if (computed > 0 && computed <= 28) {
+              extraGap = computed;
+            }
+          }
+
+          let drawX = xStart;
+          for (let wi = 0; wi < lineWords.length; wi++) {
+            const w = lineWords[wi];
+            const piece = wi === 0 ? w.text : ` ${w.text}`;
+            current.ctx.font = `${w.italic ? 'italic ' : ''}${w.bold ? '700' : '400'} ${baseFontPx}px ${fontStack}`;
+            current.ctx.fillText(piece, drawX, cursorY);
+            drawX += current.ctx.measureText(piece).width + extraGap;
           }
           cursorY += lineHeightPx;
         }

@@ -32,22 +32,42 @@ function createCanvas(): {
   return { canvas, ctx };
 }
 
+function fitCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (!text || ctx.measureText(text).width <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${text.slice(0, lo).trimEnd()}…` : '…';
+}
+
 function drawChartHeader(
   ctx: CanvasRenderingContext2D,
   title: string,
   subtitle: string
 ): void {
+  const maxHeaderW = CHART_W - 120;
   ctx.fillStyle = '#0B2559';
   ctx.fillRect(48, 36, 8, 52);
 
   ctx.fillStyle = '#0F172A';
   ctx.font = '700 28px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(title, 72, 62);
+  ctx.fillText(fitCanvasText(ctx, title, maxHeaderW), 72, 62);
 
   ctx.fillStyle = '#64748B';
   ctx.font = '500 18px "DM Sans", system-ui, sans-serif';
-  ctx.fillText(subtitle, 72, 88);
+  ctx.fillText(fitCanvasText(ctx, subtitle, maxHeaderW), 72, 88);
 }
 
 function drawRoundedRect(
@@ -151,9 +171,7 @@ export function renderConstructMeansChart(
 
     ctx.fillStyle = '#475569';
     ctx.font = '500 14px "DM Sans", system-ui, sans-serif';
-    const shortName =
-      item.name.length > 22 ? `${item.name.slice(0, 20)}…` : item.name;
-    ctx.fillText(shortName, cx, plotBottom + 56);
+    ctx.fillText(fitCanvasText(ctx, item.name, Math.max(80, slotW - 14)), cx, plotBottom + 56);
   });
 
   // Legend
@@ -386,8 +404,8 @@ export function renderDemographicChart(
     ctx.fillText(`(n = ${b.count})`, cx, barY - 8);
 
     ctx.fillStyle = '#1E293B';
-    ctx.font = '600 16px "DM Sans", system-ui, sans-serif';
-    ctx.fillText(b.option, cx, plotBottom + 36);
+    ctx.font = '600 15px "DM Sans", system-ui, sans-serif';
+    ctx.fillText(fitCanvasText(ctx, b.option, Math.max(84, slotW - 14)), cx, plotBottom + 36);
   });
 
   return {

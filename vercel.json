@@ -29,10 +29,6 @@
       "destination": "/api/server"
     },
     {
-      "source": "/api/hix/(.*)",
-      "destination": "/api/server"
-    },
-    {
       "source": "/api/payments/(.*)",
       "destination": "/api/server"
     },

@@ -31,7 +31,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
     const monthlyBuckets = new Map<
       string,
-      { label: string; collected: number; payout: number; orders: number }
+      { label: string; collected: number; payout: number; payoutPaid: number; orders: number }
     >();
     const staffBuckets = new Map<
       string,
@@ -76,24 +76,34 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
         totalPayoutUnpaid += payoutAmt;
       }
 
-      const createdMs = new Date(o.createdAt).getTime();
-      if (period === 'week' && createdMs >= weekAgo) {
+      const parsedCreatedMs = new Date(o.createdAt).getTime();
+      const safeMs =
+        Number.isFinite(parsedCreatedMs) && parsedCreatedMs > 0
+          ? parsedCreatedMs
+          : Number.isFinite(o.deadlineAt) && o.deadlineAt > 0
+            ? o.deadlineAt
+            : now;
+      if (period === 'week' && safeMs >= weekAgo) {
         periodRevenue += realizedPaid;
-      } else if (period === 'month' && createdMs >= monthStart.getTime()) {
+      } else if (period === 'month' && safeMs >= monthStart.getTime()) {
         periodRevenue += realizedPaid;
       }
 
-      const d = new Date(o.createdAt);
+      const d = new Date(safeMs);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const label = `Tháng ${d.getMonth() + 1}/${d.getFullYear()}`;
       const existing = monthlyBuckets.get(key) || {
         label,
         collected: 0,
         payout: 0,
+        payoutPaid: 0,
         orders: 0,
       };
       existing.collected += realizedPaid;
       existing.payout += payoutAmt;
+      if (isPayoutPaid) {
+        existing.payoutPaid += payoutAmt;
+      }
       existing.orders += 1;
       monthlyBuckets.set(key, existing);
 
@@ -239,8 +249,8 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       </div>
 
       {/* Cohesive 4-KPI Strip */}
-      <div className="bg-white border border-zinc-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 sm:divide-x divide-zinc-200/80">
-        <div className="p-5">
+      <div className="bg-zinc-200/80 border border-zinc-200 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px">
+        <div className="p-5 bg-white">
           <p className="text-xs text-zinc-500">
             Tổng đã thu · {period === 'week' ? '7d' : 'Tháng'}:{' '}
             <span className="font-mono tabular-nums text-slate-700">
@@ -252,14 +262,14 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           </p>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 bg-white">
           <p className="text-xs text-zinc-500">Công nợ khách chờ thu</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1.5">
             {formatVnd(stats.totalReceivable)}
           </p>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 bg-white">
           <p className="text-xs text-zinc-500">
             Chi phí CTV (Chờ trả:{' '}
             <span className="font-mono tabular-nums text-[#D97706]">
@@ -272,7 +282,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           </p>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 bg-white">
           <p className="text-xs text-zinc-500">
             Lợi nhuận ròng (Doanh thu đã thu trừ Chi phí CTV đã chi)
           </p>
@@ -313,8 +323,11 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
         ) : (
           <div className="space-y-3.5">
             {stats.chartRows.map((row) => {
-              const pct = Math.max(4, Math.round((row.collected / stats.maxCollected) * 100));
-              const monthNet = row.collected - row.payout;
+              const pct =
+                row.collected <= 0
+                  ? 0
+                  : Math.max(4, Math.round((row.collected / stats.maxCollected) * 100));
+              const monthNet = row.collected - row.payoutPaid;
               return (
                 <div key={row.label} className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -328,7 +341,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                       </span>
                       {row.payout > 0 && (
                         <>
-                          {' '}· Chi CTV {formatVnd(row.payout)} · Ròng{' '}
+                          {' '}· Công CTV {formatVnd(row.payout)} (đã trả {formatVnd(row.payoutPaid)}) · Ròng thực{' '}
                           <span
                             className={`font-semibold ${
                               monthNet >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
@@ -453,7 +466,12 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                           #{ord.orderCode}
                         </span>
                         <span className="text-zinc-600 ml-2">
-                          {ord.subject} · {ord.orderStatus === 'completed' ? 'Đã xong' : 'Đang làm'}
+                          {ord.subject} ·{' '}
+                          {ord.orderStatus === 'completed'
+                            ? 'Đã xong'
+                            : ord.orderStatus === 'cancelled'
+                              ? 'Đã hủy'
+                              : 'Đang làm'}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-slate-800">

@@ -62,7 +62,7 @@ export function FloatingSupportDock() {
   return (
     <aside
       aria-label="Kênh tư vấn trực tuyến"
-      className="hidden sm:flex fixed right-4 bottom-5 z-[90] select-none"
+      className="flex fixed right-3 sm:right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-5 z-[60] select-none"
     >
       <div className="bg-white/95 backdrop-blur-md border border-[#D5E2F6] rounded-full p-1.5 shadow-[0_10px_28px_rgba(11,37,89,0.12)] flex flex-col items-center gap-1.5">
         {/* Scroll To Top (only visible after scrolling down) */}

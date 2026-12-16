@@ -320,10 +320,17 @@ function runDeterministicCitationPreScan(
   if (refPart.trim().length < 25) return [];
 
   const analysis = analyzeInTextCitations(bodyPart);
-  const refNorm = refPart
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+  const refEntries = refPart
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 12)
+    .map((line) => ({
+      raw: line,
+      norm: line
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase(),
+    }));
 
   const preIssues: Array<Omit<GradedIssue, 'id'>> = [];
   const usedRanges: Array<{ start: number; end: number }> = [];
@@ -337,9 +344,11 @@ function runDeterministicCitationPreScan(
       .toLowerCase();
     if (surNorm.length < 2) continue;
 
-    const hasAuthorInRefs = refNorm.includes(surNorm);
-    const hasYearInRefs = refPart.includes(key.year);
-    if (!hasAuthorInRefs || !hasYearInRefs) {
+    // Require author surname AND publication year on the SAME reference entry
+    const matchedEntry = refEntries.some(
+      (entry) => entry.norm.includes(surNorm) && entry.raw.includes(key.year)
+    );
+    if (!matchedEntry) {
       const range = findAnchoredSnippetRange(bodyPart, cite, { usedRanges });
       if (range) {
         usedRanges.push({ start: range.start, end: range.end });
@@ -530,18 +539,24 @@ export function PaperGraderReviserView({
         file.type.startsWith('image/') ||
         /\.(png|jpe?g|webp|gif)$/i.test(file.name);
       if (isImage) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error(`Không thể đọc ảnh ${file.name}`));
-          reader.readAsDataURL(file);
-        });
-        if (dataUrl) {
-          addedImgs.push({
-            name: file.name,
-            dataUrl,
-            mimeType: file.type || 'image/png',
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error(`Không thể đọc ảnh ${file.name}`));
+            reader.readAsDataURL(file);
           });
+          if (dataUrl) {
+            addedImgs.push({
+              name: file.name,
+              dataUrl,
+              mimeType: file.type || 'image/png',
+            });
+          }
+        } catch (err) {
+          onToast(
+            err instanceof Error ? err.message : `Không thể đọc ảnh "${file.name}".`
+          );
         }
       } else {
         try {
@@ -560,8 +575,14 @@ export function PaperGraderReviserView({
       }
     }
 
+    let droppedImgCount = 0;
     if (addedImgs.length > 0) {
-      setRubricImages((prev) => [...prev, ...addedImgs].slice(0, 4));
+      const remainingSlots = Math.max(0, 4 - rubricImages.length);
+      const acceptedImgs = addedImgs.slice(0, remainingSlots);
+      droppedImgCount = addedImgs.length - acceptedImgs.length;
+      if (acceptedImgs.length > 0) {
+        setRubricImages((prev) => [...prev, ...acceptedImgs].slice(0, 4));
+      }
     }
     if (extractedParts.length > 0) {
       setRubricText((prev) =>
@@ -571,7 +592,9 @@ export function PaperGraderReviserView({
       );
       setRubricFileNames((prev) => [...prev, ...addedDocs]);
     }
-    if (addedImgs.length > 0 || addedDocs.length > 0) {
+    if (droppedImgCount > 0) {
+      onToast(`Chỉ hỗ trợ tối đa 4 ảnh Rubric (đã bỏ qua ${droppedImgCount} ảnh vượt giới hạn).`);
+    } else if (addedImgs.length > 0 || addedDocs.length > 0) {
       onToast(
         `Đã nạp rubric: ${addedDocs.length} tài liệu, ${addedImgs.length} ảnh.`
       );
@@ -604,12 +627,8 @@ export function PaperGraderReviserView({
       }
     }
 
-    // Keep baseline offsets 100% aligned with `originalText`
-    if (trimmed !== originalText) {
-      setOriginalText(trimmed);
-      setParsedDocx(null);
-      setDocxSpans([]);
-    }
+    // Keep baseline offsets 100% aligned with `originalText` WITHOUT wiping parsedDocx on whitespace
+    const scanText = originalText;
 
     setGrading(true);
     setGradingProgressLabel(
@@ -643,17 +662,22 @@ export function PaperGraderReviserView({
           revisionScopeNotes
         );
       const deterministicIssues = wantsCitationCheck
-        ? runDeterministicCitationPreScan(trimmed, citationStyle)
+        ? runDeterministicCitationPreScan(scanText, citationStyle)
         : [];
       const usedRanges: Array<{ start: number; end: number }> = deterministicIssues.map(
         (d) => ({ start: d.matchStart, end: d.matchEnd })
       );
 
       // 2. Multi-Chunk Deep Scan across the ENTIRE paper (zero 18k truncation!)
-      const chunks = splitPaperIntoAuditChunks(trimmed, 11500);
+      const chunks = splitPaperIntoAuditChunks(scanText, 11500);
       const collectedAiIssues: Array<Omit<GradedIssue, 'id'>> = [];
       let primaryReportMeta: Partial<GradeReport> | null = null;
       const chunkScores: number[] = [];
+      const chunkSummaries: string[] = [];
+      const criteriaAccumulator = new Map<
+        string,
+        { name: string; scoreSum: number; maxScore: number; count: number; comments: string[] }
+      >();
 
       for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
         const chunk = chunks[cIdx];
@@ -691,7 +715,7 @@ ${chunk.text}`;
             : GRADER_SYSTEM_PROMPT,
           userPrompt,
           images:
-            cIdx === 0 && rubricImages.length > 0
+            rubricImages.length > 0
               ? rubricImages.map((img, i) => ({
                   dataUrl: img.dataUrl,
                   mimeType: img.mimeType,
@@ -716,6 +740,29 @@ ${chunk.text}`;
 
         if (typeof parsed.overallScore === 'number' && Number.isFinite(parsed.overallScore)) {
           chunkScores.push(Math.max(0, Math.min(100, parsed.overallScore)));
+        }
+        if (parsed.summary && String(parsed.summary).trim()) {
+          chunkSummaries.push(String(parsed.summary).trim());
+        }
+        if (Array.isArray(parsed.criteria)) {
+          for (const c of parsed.criteria) {
+            const cName = String(c?.name || 'Tiêu chí học thuật').trim();
+            const cKey = cName.toLowerCase();
+            const existing = criteriaAccumulator.get(cKey) || {
+              name: cName,
+              scoreSum: 0,
+              maxScore: Number(c?.maxScore ?? 25),
+              count: 0,
+              comments: [],
+            };
+            existing.scoreSum += Number(c?.score ?? 0);
+            existing.count += 1;
+            const cmt = String(c?.comment || '').trim();
+            if (cmt && !existing.comments.includes(cmt)) {
+              existing.comments.push(cmt);
+            }
+            criteriaAccumulator.set(cKey, existing);
+          }
         }
         if (!primaryReportMeta) {
           primaryReportMeta = parsed;
@@ -743,7 +790,7 @@ ${chunk.text}`;
                 end: chunk.startOffset + localMatch.end,
                 matchedText: localMatch.matchedText,
               }
-            : findAnchoredSnippetRange(trimmed, snippet, {
+            : findAnchoredSnippetRange(scanText, snippet, {
                 contextSentence: ctxSent,
                 anchorStart: chunk.startOffset,
                 usedRanges,
@@ -791,14 +838,15 @@ ${chunk.text}`;
           ? 80
           : 72;
 
-      const criteria: GradedCriterion[] = Array.isArray(primaryReportMeta?.criteria)
-        ? primaryReportMeta.criteria.map((c) => ({
-            name: String(c?.name || 'Tiêu chí học thuật'),
-            score: Number(c?.score ?? 0),
-            maxScore: Number(c?.maxScore ?? 25),
-            comment: String(c?.comment || ''),
-          }))
-        : [];
+      const criteria: GradedCriterion[] =
+        criteriaAccumulator.size > 0
+          ? Array.from(criteriaAccumulator.values()).map((c) => ({
+              name: c.name,
+              score: Math.round((c.scoreSum / Math.max(1, c.count)) * 10) / 10,
+              maxScore: c.maxScore,
+              comment: c.comments.slice(0, 2).join(' '),
+            }))
+          : [];
 
       const rawVerdict = primaryReportMeta?.panelVerdict;
       const panelVerdict: PanelVerdict = {
@@ -822,21 +870,25 @@ ${chunk.text}`;
         ),
       };
 
-      const finalReport: GradeReport = {
+      const mergedSummary =
+        chunkSummaries.length > 1
+          ? Array.from(new Set(chunkSummaries)).slice(0, 2).join(' ')
+          : chunkSummaries[0] ||
+            (isTargetedMode
+              ? `Đã tìm thấy ${combinedIssues.length} vị trí đúng theo yêu cầu sửa; toàn bộ các phần khác được giữ nguyên 100%.`
+              : 'Hội đồng đã hoàn tất chấm điểm và đánh dấu chi tiết từng câu chữ cần chỉnh sửa.');
+
+      const finalReport: GradeReport & { auditMode?: AuditMode } = {
         overallScore: avgScore,
         gradeLabel: String(
           primaryReportMeta?.gradeLabel ||
             (isTargetedMode ? 'Chế độ Sửa cục bộ' : 'Đã thẩm định')
         ),
         panelVerdict,
-        summary: String(
-          primaryReportMeta?.summary ||
-            (isTargetedMode
-              ? `Đã tìm thấy ${combinedIssues.length} vị trí đúng theo yêu cầu sửa; toàn bộ các phần khác được giữ nguyên 100%.`
-              : 'Hội đồng đã hoàn tất chấm điểm và đánh dấu chi tiết từng câu chữ cần chỉnh sửa.')
-        ),
+        summary: mergedSummary,
         criteria,
         issues: combinedIssues,
+        auditMode,
       };
 
       const initialChecks: Record<string, boolean> = {};
@@ -995,6 +1047,8 @@ ${origSnippet}`;
     const workingChanges: Record<string, AppliedChange> = { ...appliedChanges };
     let fixedCount = 0;
     let skippedOverlapCount = 0;
+    let failedCount = 0;
+    let lastError = '';
 
     try {
       for (const issue of selectedPendingIssues) {
@@ -1009,25 +1063,35 @@ ${origSnippet}`;
           continue;
         }
         setRevisingId(issue.id);
-        const change = await reviseSingleIssue(issue, workingChanges);
-        workingChanges[issue.id] = change;
-        fixedCount += 1;
-        setAppliedChanges({ ...workingChanges });
+        try {
+          const change = await reviseSingleIssue(issue, workingChanges);
+          workingChanges[issue.id] = change;
+          fixedCount += 1;
+          setAppliedChanges({ ...workingChanges });
+        } catch (singleErr) {
+          failedCount += 1;
+          lastError =
+            singleErr instanceof Error ? singleErr.message : 'Lỗi sửa cục bộ';
+        }
       }
       if (fixedCount > 0) {
         setActiveViewTab('compare');
+        const notes: string[] = [];
+        if (skippedOverlapCount > 0) {
+          notes.push(`bỏ qua ${skippedOverlapCount} vùng trùng`);
+        }
+        if (failedCount > 0) {
+          notes.push(`${failedCount} lỗi tạm thời chưa sửa được`);
+        }
         onToast(
           `Đã sửa cục bộ ${fixedCount} vị trí đã chọn${
-            skippedOverlapCount > 0
-              ? ` (bỏ qua ${skippedOverlapCount} vị trí trùng vùng)`
-              : ''
+            notes.length > 0 ? ` (${notes.join(', ')})` : ''
           } — toàn bộ phần còn lại giữ nguyên 100%!`
         );
+      } else if (failedCount > 0) {
+        setErrorMsg(lastError || 'Không thể sửa các lỗi đã chọn.');
+        onToast(lastError || 'Lỗi khi sửa hàng loạt.');
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi khi sửa hàng loạt.';
-      setErrorMsg(msg);
-      onToast(msg);
     } finally {
       setRevisingId(null);
       setRevisingAll(false);
@@ -1533,12 +1597,12 @@ ${origSnippet}`;
                   e.currentTarget.value = '';
                 }}
               />
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 value={rubricText}
                 onChange={(e) => setRubricText(e.target.value)}
                 placeholder="Dán Rubric / Đề bài hoặc bấm 'Nạp Rubric' (Ảnh, Word, PDF)..."
-                className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+                className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] resize-y"
               />
               <button
                 type="button"
@@ -1564,6 +1628,16 @@ ${origSnippet}`;
                       type="button"
                       onClick={() => {
                         setRubricFileNames((prev) => prev.filter((_, i) => i !== idx));
+                        setRubricText((prev) => {
+                          const marker = `[${rName}]\n`;
+                          const start = prev.indexOf(marker);
+                          if (start === -1) return prev;
+                          const nextSection = prev.indexOf('\n\n[', start + marker.length);
+                          const before = prev.slice(0, start).trimEnd();
+                          const after =
+                            nextSection === -1 ? '' : prev.slice(nextSection + 2).trimStart();
+                          return [before, after].filter(Boolean).join('\n\n');
+                        });
                       }}
                       className="text-zinc-400 hover:text-rose-600"
                       title="Xoá"
@@ -2096,16 +2170,18 @@ ${origSnippet}`;
 
         {/* Right Sidebar: 3-Tier Panel Score Card & Surgical Issues List */}
         <div className="lg:col-span-5 xl:col-span-4 space-y-3">
-          {report && (
+          {report && (() => {
+            const reportMode = (report as GradeReport & { auditMode?: AuditMode }).auditMode ?? auditMode;
+            return (
             <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                    {auditMode === 'targeted_revision'
+                    {reportMode === 'targeted_revision'
                       ? 'Phạm vi Sửa cục bộ'
                       : 'Điểm Hội đồng Thẩm định'}
                   </div>
-                  {auditMode === 'full_panel' ? (
+                  {reportMode === 'full_panel' ? (
                     <div className="text-2xl font-extrabold text-[#0B2559] mt-0.5">
                       {report.overallScore}
                       <span className="text-sm font-normal text-zinc-400">/100</span>
@@ -2123,7 +2199,7 @@ ${origSnippet}`;
 
               <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>
 
-              {auditMode === 'full_panel' && (
+              {reportMode === 'full_panel' && (
                 <div className="space-y-2 pt-2 border-t border-zinc-100">
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
@@ -2177,7 +2253,8 @@ ${origSnippet}`;
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
 
           {allIssues.length > 0 ? (
             /* Issues List + Selective Batch Fix Button */

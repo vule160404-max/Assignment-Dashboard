@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import { Download, ExternalLink, Eye, Lock, X } from 'lucide-react';
 import { getSafeExternalUrl } from '../../lib/utils';
@@ -88,7 +89,7 @@ export function PdfPreviewModal({
   );
 
   const isTurnitinCappedForViewer =
-    !isAdmin && attachment?.category === 'turnitin';
+    !isAdmin && attachment?.category === 'turnitin' && isPaymentLockedForViewer;
 
   const isPdf =
     Boolean(attachment) &&
@@ -310,7 +311,11 @@ export function PdfPreviewModal({
         setLoading(true);
         try {
           const headers = isAdmin ? await getAdminAuthHeaders() : undefined;
-          const resp = await fetch(attachment.fileIdOrUrl, { headers });
+          const imgUrl =
+            isPaymentLockedForViewer && attachment.fileIdOrUrl.startsWith('/api/files/')
+              ? `${attachment.fileIdOrUrl}${attachment.fileIdOrUrl.includes('?') ? '&' : '?'}preview=1`
+              : attachment.fileIdOrUrl;
+          const resp = await fetch(imgUrl, { headers });
           if (!resp.ok) {
             const errJson = await resp.json().catch(() => null);
             throw new Error(errJson?.error || 'Không thể tải bản xem trước hình ảnh.');
@@ -418,10 +423,14 @@ export function PdfPreviewModal({
       return;
     }
 
+    const downloadUrl = `${attachment.fileIdOrUrl}${
+      attachment.fileIdOrUrl.includes('?') ? '&' : '?'
+    }download=1`;
+
     if (isAdmin) {
       try {
         const headers = await getAdminAuthHeaders();
-        const resp = await fetch(`${attachment.fileIdOrUrl}?download=1`, { headers });
+        const resp = await fetch(downloadUrl, { headers });
         if (!resp.ok) return;
         const blob = await resp.blob();
         const blobUrl = URL.createObjectURL(blob);
@@ -431,7 +440,7 @@ export function PdfPreviewModal({
         document.body.appendChild(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(blobUrl);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
       } catch {
         // Ignore transient download cancel
       }
@@ -439,7 +448,7 @@ export function PdfPreviewModal({
     }
 
     const a = document.createElement('a');
-    a.href = `${attachment.fileIdOrUrl}?download=1`;
+    a.href = downloadUrl;
     a.download = attachment.name;
     document.body.appendChild(a);
     a.click();
@@ -477,21 +486,21 @@ export function PdfPreviewModal({
       headerSubtitle =
         'Tệp bảng tính Excel / CSV (khóa tải xuống cho tới khi thanh toán đủ)';
     } else {
-      const clearPages = isDocx
-        ? Math.max(3, attachment.previewMaxPages || 3)
-        : attachment.previewMaxPages || 3;
+      const clearPages = Math.max(1, attachment.previewMaxPages || 3);
       headerSubtitle = `Bản xem trước có giới hạn (${clearPages} trang đầu rõ nét · các trang sau làm mờ)`;
     }
   }
 
   const hiddenPagesCount = Math.max(0, originalTotalPages - pages.length);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={attachment.name}
-      className="modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="modal-backdrop fixed inset-0 z-[115] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
       onContextMenu={(e) => {
         if (!canDownload) e.preventDefault();
@@ -671,7 +680,7 @@ export function PdfPreviewModal({
                     <div className="flex justify-end">
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/55 text-white/90 text-[10px] font-semibold tracking-wide backdrop-blur-[1px]">
                         <Lock className="w-2.5 h-2.5" />
-                        <span>ASSIGNTRACK PREVIEW · KHÓA TẢI XUỐNG</span>
+                        <span>ASSIGNMART PREVIEW · KHÓA TẢI XUỐNG</span>
                       </span>
                     </div>
                     <div className="flex items-center justify-center opacity-25 -rotate-12">
@@ -687,6 +696,18 @@ export function PdfPreviewModal({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {isDocx && loading && (
+            <div className="py-16 text-center text-sm text-zinc-600">
+              Đang dựng bản xem trước tài liệu Word (.DOCX)...
+            </div>
+          )}
+
+          {isDocx && error && (
+            <div className="bg-white border border-red-200 rounded-xl p-4 text-sm text-[#DC2626] max-w-2xl mx-auto">
+              {error}
             </div>
           )}
 
@@ -963,7 +984,7 @@ export function PdfPreviewModal({
 
                     {/* Clean Page Number Footer (no raw filename, omitted on Cover Page) */}
                     {!isCoverSheet && (
-                      <div className="pt-5 mt-6 flex items-center justify-center font-sans text-[11px] text-zinc-400">
+                      <div className="pt-5 mt-6 flex items-center justify-center font-sans text-[11px] text-slate-500">
                         <span className="font-mono font-medium text-zinc-500">
                           Trang {pageIdx + 1} / {docxPreview.totalPages}
                         </span>
@@ -1032,6 +1053,7 @@ export function PdfPreviewModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -13,6 +13,7 @@ interface OrderFinanceSidebarProps {
   onChangeTotalAmount: (val: number) => void;
   onChangeDepositAmount: (val: number) => void;
   onChangePaidAmount: (val: number) => void;
+  onMarkFullyPaid?: () => void;
   onConfirmDepositStageCheck: () => void;
   onChangeStaffPayoutAmount: (val: number) => void;
   onChangeStaffPayoutStatus: (status: StaffPayoutStatus, paidAt: string) => void;
@@ -36,6 +37,7 @@ export function OrderFinanceSidebar({
   onChangeTotalAmount,
   onChangeDepositAmount,
   onChangePaidAmount,
+  onMarkFullyPaid,
   onConfirmDepositStageCheck,
   onChangeStaffPayoutAmount,
   onChangeStaffPayoutStatus,
@@ -114,7 +116,9 @@ export function OrderFinanceSidebar({
           </button>
           <button
             type="button"
-            onClick={() => onChangePaidAmount(totalAmount)}
+            onClick={() =>
+              onMarkFullyPaid ? onMarkFullyPaid() : onChangePaidAmount(totalAmount)
+            }
             className="btn-press px-2.5 py-1 text-xs font-medium bg-emerald-50 text-[#16A34A] border border-emerald-200 rounded-md hover:bg-emerald-100"
           >
             Đã thanh toán đủ

@@ -1006,7 +1006,7 @@ export function WriterPaperCanvas({
       {/* Live QA Score & Sequential Auto-Fix Walkthrough Banner */}
       {qaBanner && (
         <div
-          className={`sticky top-2 z-20 mb-4 px-3.5 py-2.5 rounded-xl border shadow-sm backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
+          className={`sticky top-[62px] z-30 mb-4 px-3.5 py-2.5 rounded-xl border shadow-sm backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
             qaBanner.isFixing
               ? 'bg-blue-50/95 border-blue-300 text-[#0B2559]'
               : qaBanner.remainingErrorCount > 0
@@ -1785,7 +1785,7 @@ export function WriterPaperCanvas({
                     {hasMarkdownTableBlocks(sec.content) ||
                     (sec.status === 'generating' && /^\s*\|/m.test(sec.content)) ? (
                       <WordSectionLiveTypingBlocks
-                        key={`${sec.id}_${typingAnim.nonce}`}
+                        key={sec.id}
                         content={sec.content}
                         speed={typingSpeed}
                         autoScroll={isCurrent || sec.status === 'generating'}
@@ -1843,6 +1843,9 @@ export function WriterPaperCanvas({
                     onContentChange={(nextVal) =>
                       handleSectionContentEdit(sec, nextVal)
                     }
+                    onFocusTextarea={(el) => {
+                      activeTextareaRef.current = el;
+                    }}
                     onBlur={() => {
                       flushPendingHistory();
                       if (editingSectionId === sec.id) {
@@ -1919,9 +1922,28 @@ export function WriterPaperCanvas({
                     .filter((img): img is NonNullable<typeof img> => Boolean(img));
                   if (matchedFigures.length === 0) return null;
 
+                  // Compute sequential document-wide starting figure number across preceding sections
+                  let priorFigureCount = 0;
+                  for (const prevSec of session.outline) {
+                    if (prevSec.id === sec.id) break;
+                    const prevTags = Array.from(
+                      new Set(
+                        prevSec.content
+                          .split(/\r?\n/)
+                          .map((line) => parseFigureMarkerTag(line))
+                          .filter((t): t is string => Boolean(t))
+                      )
+                    );
+                    priorFigureCount += prevTags.filter((tag) =>
+                      Boolean(findSessionImageByTag(session.contextImages, tag))
+                    ).length;
+                  }
+
                   return (
                     <div className="mt-3 pt-3 border-t border-dashed border-zinc-200 space-y-4">
-                      {matchedFigures.map((fig, figIdx) => (
+                      {matchedFigures.map((fig, figIdx) => {
+                        const globalFigNum = priorFigureCount + figIdx + 1;
+                        return (
                         <figure
                           key={fig.id}
                           className="group relative flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-zinc-50/70 border border-zinc-200/80"
@@ -1953,8 +1975,8 @@ export function WriterPaperCanvas({
                           >
                             <span className="shrink-0 font-semibold not-italic text-slate-700">
                               {session.writingLanguage === 'Vietnamese'
-                                ? `Hình ${figIdx + 1}.`
-                                : `Figure ${figIdx + 1}.`}
+                                ? `Hình ${globalFigNum}.`
+                                : `Figure ${globalFigNum}.`}
                             </span>
                             {onUpdateContextImages ? (
                               <input
@@ -1975,7 +1997,8 @@ export function WriterPaperCanvas({
                             </span>
                           </figcaption>
                         </figure>
-                      ))}
+                        );
+                      })}
                     </div>
                   );
                 })()}

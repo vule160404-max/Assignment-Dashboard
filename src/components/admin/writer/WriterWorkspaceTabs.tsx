@@ -35,6 +35,7 @@ interface WriterWorkspaceTabsProps {
   totalDraftedWords: number;
   attachingToOrder: boolean;
   exportingDocx: boolean;
+  exportingPdf?: boolean;
   onSelectSession: (sessionId: string) => void;
   onAddNewBlank: () => void;
   onImportMultipleOrders: (selectedOrders: OrderRecord[]) => void;
@@ -89,6 +90,7 @@ export function WriterWorkspaceTabs({
   totalDraftedWords,
   attachingToOrder,
   exportingDocx,
+  exportingPdf = false,
   onSelectSession,
   onAddNewBlank,
   onImportMultipleOrders,
@@ -189,12 +191,24 @@ export function WriterWorkspaceTabs({
 
         {/* Right: system status & API only */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenSkills}
+            title="Mở thư viện File Skill quy chuẩn học thuật"
+            className="sm:hidden btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-slate-700 hover:bg-zinc-50"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
+            <span>{enabledSkillsCount}</span>
+          </button>
+
           <span
             title={
               cloudSyncState === 'synced'
                 ? 'Đã đồng bộ Cloud Firestore'
+                : cloudSyncState === 'error'
+                ? 'Lỗi đồng bộ Cloud — đang lưu cục bộ'
                 : cloudSyncState === 'permission_denied'
-                ? 'Offline'
+                ? 'Offline (Chỉ lưu cục bộ)'
                 : 'Đang đồng bộ...'
             }
             className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500"
@@ -203,6 +217,8 @@ export function WriterWorkspaceTabs({
               className={`w-[7px] h-[7px] rounded-full ${
                 cloudSyncState === 'synced'
                   ? 'bg-emerald-500'
+                  : cloudSyncState === 'error'
+                  ? 'bg-rose-500'
                   : cloudSyncState === 'permission_denied'
                   ? 'bg-amber-500'
                   : 'bg-zinc-400 animate-pulse'
@@ -298,7 +314,12 @@ export function WriterWorkspaceTabs({
                 type="button"
                 onClick={() => onCloseSession(sess.id)}
                 title="Đóng tab"
-                className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-zinc-200 text-zinc-400 hover:text-rose-600 transition-opacity"
+                aria-label={`Đóng tab ${tabLabel}`}
+                className={`p-0.5 rounded hover:bg-zinc-200 text-zinc-400 hover:text-rose-600 transition-opacity ${
+                  isActive
+                    ? 'opacity-80'
+                    : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
+                }`}
               >
                 <X className="w-2.5 h-2.5" />
               </button>
@@ -539,7 +560,7 @@ export function WriterWorkspaceTabs({
 
           <button
             type="button"
-            disabled={exportingDocx}
+            disabled={exportingDocx || totalDraftedWords === 0}
             onClick={onExportDocx}
             className="btn-press px-3 py-1.5 text-[11px] font-bold rounded-lg bg-[#12489B] text-white hover:bg-[#0B2559] disabled:opacity-40 inline-flex items-center gap-1.5"
           >
@@ -550,12 +571,12 @@ export function WriterWorkspaceTabs({
           {onExportPdf && (
             <button
               type="button"
-              disabled={totalDraftedWords === 0}
+              disabled={exportingPdf || totalDraftedWords === 0}
               onClick={onExportPdf}
               className="btn-press px-3 py-1.5 text-[11px] font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 inline-flex items-center gap-1.5"
             >
               <Download className="w-3 h-3" />
-              <span>.PDF</span>
+              <span>{exportingPdf ? 'Đang xuất...' : '.PDF'}</span>
             </button>
           )}
 

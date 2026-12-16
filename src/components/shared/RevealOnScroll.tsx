@@ -34,6 +34,12 @@ export function RevealOnScroll({
       return;
     }
 
+    const rect = node.getBoundingClientRect();
+    if (rect.top < window.innerHeight + 80 && rect.bottom > -80) {
+      setVisible(true);
+      return;
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -41,7 +47,7 @@ export function RevealOnScroll({
           observer.disconnect();
         }
       },
-      { threshold: 0.05, rootMargin: '0px 0px -8px 0px' }
+      { threshold: 0, rootMargin: '80px 0px 80px 0px' }
     );
 
     observer.observe(node);

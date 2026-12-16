@@ -219,7 +219,7 @@ export function UnifiedAuthModal({
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
               {noticeText ||
-                'Đăng nhập để quét toàn bài chuẩn Turnitin (không giới hạn 250 từ), xuất 2 báo cáo PDF và đồng bộ lịch sử đơn hàng.'}
+                'Đăng nhập để mở khóa tải tệp toàn bài chuẩn Turnitin (.docx, .pdf), xuất 2 báo cáo PDF và đồng bộ lịch sử đơn hàng.'}
             </p>
           </div>
 
@@ -236,7 +236,7 @@ export function UnifiedAuthModal({
 
           <div className="relative flex items-center py-0.5">
             <div className="flex-grow border-t border-slate-200" />
-            <span className="mx-3 shrink text-[11px] font-medium uppercase tracking-wider text-slate-400">
+            <span className="mx-3 shrink text-[11px] font-medium uppercase tracking-wider text-slate-500">
               Hoặc dùng Email
             </span>
             <div className="flex-grow border-t border-slate-200" />
@@ -322,7 +322,7 @@ export function UnifiedAuthModal({
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label="Hiện/ẩn mật khẩu"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>

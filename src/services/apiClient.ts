@@ -563,6 +563,7 @@ export async function uploadPublicInquiryFile(
         mimeType: string;
         sizeBytes: number;
         r2Key?: string;
+        confirmToken?: string;
       };
 
       const putRes = await fetch(presigned.uploadUrl, {
@@ -587,6 +588,7 @@ export async function uploadPublicInquiryFile(
           mimeType: presigned.mimeType,
           sizeBytes: presigned.sizeBytes,
           r2Key: presigned.r2Key,
+          confirmToken: presigned.confirmToken,
           inquiryCode,
         }),
       });

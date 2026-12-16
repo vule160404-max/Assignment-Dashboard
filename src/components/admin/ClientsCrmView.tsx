@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, Trash2, User, X } from 'lucide-react';
 import {
   deleteClient,
@@ -59,6 +59,20 @@ export function ClientsCrmView({
   const [clientToDelete, setClientToDelete] = useState<ClientRecord | null>(null);
   const [deletingClient, setDeletingClient] = useState(false);
 
+  useEffect(() => {
+    if (!showForm && !clientToDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (clientToDelete && !deletingClient) {
+        setClientToDelete(null);
+      } else if (showForm && !saving) {
+        setShowForm(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showForm, saving, clientToDelete, deletingClient]);
+
   const openNew = () => {
     setEditing(null);
     setDisplayName('');
@@ -108,7 +122,9 @@ export function ClientsCrmView({
       return (
         c.displayName.toLowerCase().includes(q) ||
         (c.zaloNumber || '').toLowerCase().includes(q) ||
-        (c.schoolMajor || '').toLowerCase().includes(q)
+        (c.socialLink || '').toLowerCase().includes(q) ||
+        (c.schoolMajor || '').toLowerCase().includes(q) ||
+        (c.notes || '').toLowerCase().includes(q)
       );
     });
   }, [clients, tierFilter, search]);
@@ -136,7 +152,13 @@ export function ClientsCrmView({
         editing?.createdAt
       );
       if (editing && editing.displayName.trim() !== trimmedDisplayName) {
-        await syncClientDisplayNameOnOrders(editing.id, trimmedDisplayName, orders);
+        try {
+          await syncClientDisplayNameOnOrders(editing.id, trimmedDisplayName, orders);
+        } catch {
+          onToast('Đã lưu hồ sơ khách, nhưng chưa đồng bộ kịp tên trên các đơn cũ.');
+          setShowForm(false);
+          return;
+        }
       }
       onToast(editing ? 'Đã cập nhật hồ sơ khách.' : 'Đã thêm khách hàng mới.');
       setShowForm(false);
@@ -249,7 +271,7 @@ export function ClientsCrmView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600">
+                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600 whitespace-nowrap">
                   <th className="py-3 px-4">Khách hàng</th>
                   <th className="py-3 px-4">Số Zalo / Liên hệ</th>
                   <th className="py-3 px-4">Trường / Ngành</th>
@@ -347,6 +369,9 @@ export function ClientsCrmView({
         <div
           role="dialog"
           aria-modal="true"
+          onClick={() => {
+            if (!saving) setShowForm(false);
+          }}
           className="modal-backdrop fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
           <form

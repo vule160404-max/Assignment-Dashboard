@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   Check,
   ChevronDown,
@@ -85,6 +86,10 @@ export function buildZaloHref(contact: string): string | null {
   return res.href || null;
 }
 
+function appendDownloadParam(url: string): string {
+  return url.includes('?') ? `${url}&download=1` : `${url}?download=1`;
+}
+
 export function OrderInquiriesInbox({
   inquiries,
   onCreateOrderFromInquiry,
@@ -92,15 +97,35 @@ export function OrderInquiriesInbox({
   onDelete,
   onToast,
 }: OrderInquiriesInboxProps) {
-  const [expanded, setExpanded] = useState(true);
+  const newCount = inquiries.filter((i) => i.status === 'new').length;
+  const [expanded, setExpanded] = useState(() => newCount > 0);
   const [viewMode, setViewMode] = useState<'new' | 'all'>('new');
   const [copiedId, setCopiedId] = useState('');
   const [busyId, setBusyId] = useState('');
   const [selectedInquiry, setSelectedInquiry] = useState<OrderInquiry | null>(
     null
   );
+  const [inquiryToDelete, setInquiryToDelete] = useState<OrderInquiry | null>(null);
 
-  const newCount = inquiries.filter((i) => i.status === 'new').length;
+  useEffect(() => {
+    if (newCount > 0) {
+      setExpanded(true);
+    }
+  }, [newCount]);
+
+  useEffect(() => {
+    if (!selectedInquiry && !inquiryToDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (inquiryToDelete && busyId !== inquiryToDelete.id) {
+        setInquiryToDelete(null);
+      } else if (selectedInquiry) {
+        setSelectedInquiry(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedInquiry, inquiryToDelete, busyId]);
   const visibleItems =
     viewMode === 'new'
       ? inquiries.filter((i) => i.status === 'new')
@@ -320,7 +345,7 @@ export function OrderInquiriesInbox({
                             {attachedFiles.map((att) => (
                               <a
                                 key={att.id}
-                                href={`${att.fileIdOrUrl}?download=1`}
+                                href={appendDownloadParam(att.fileIdOrUrl)}
                                 download={att.name}
                                 className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200/90 text-[11px] font-bold transition-colors"
                                 title={`Lưu đề bài xuống: ${att.name}`}
@@ -375,11 +400,17 @@ export function OrderInquiriesInbox({
                                 try {
                                   await onUpdateStatus(inq.id, 'archived');
                                   onToast(`Đã ẩn phiếu #${inq.inquiryCode}`);
+                                } catch (err) {
+                                  onToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Không thể ẩn phiếu đăng ký.'
+                                  );
                                 } finally {
                                   setBusyId('');
                                 }
                               }}
-                              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-600"
+                              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-600 disabled:opacity-50"
                             >
                               <Archive className="w-3 h-3" />
                               <span>Ẩn</span>
@@ -393,11 +424,17 @@ export function OrderInquiriesInbox({
                                 try {
                                   await onUpdateStatus(inq.id, 'new', '');
                                   onToast(`Đã mở lại phiếu #${inq.inquiryCode}`);
+                                } catch (err) {
+                                  onToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Không thể mở lại phiếu đăng ký.'
+                                  );
                                 } finally {
                                   setBusyId('');
                                 }
                               }}
-                              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-600"
+                              className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-600 disabled:opacity-50"
                             >
                               <RotateCcw className="w-3 h-3" />
                               <span>Mở lại</span>
@@ -407,26 +444,8 @@ export function OrderInquiriesInbox({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={async () => {
-                              if (
-                                !window.confirm(
-                                  `Xóa vĩnh viễn phiếu đăng ký #${inq.inquiryCode}?`
-                                )
-                              ) {
-                                return;
-                              }
-                              setBusyId(inq.id);
-                              try {
-                                await onDelete(inq.id, inq.attachments);
-                                if (selectedInquiry?.id === inq.id) {
-                                  setSelectedInquiry(null);
-                                }
-                                onToast(`Đã xóa phiếu #${inq.inquiryCode}`);
-                              } finally {
-                                setBusyId('');
-                              }
-                            }}
-                            className="btn-press p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50"
+                            onClick={() => setInquiryToDelete(inq)}
+                            className="btn-press p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                             title="Xóa phiếu đăng ký"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -445,6 +464,9 @@ export function OrderInquiriesInbox({
       {/* INQUIRY DETAIL MODAL WITH BRIEF DOWNLOAD */}
       {selectedInquiry && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chi tiết phiếu đăng ký"
           className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setSelectedInquiry(null)}
         >
@@ -572,7 +594,7 @@ export function OrderInquiriesInbox({
 
                         <div className="flex items-center gap-2 shrink-0">
                           <a
-                            href={`${att.fileIdOrUrl}?download=1`}
+                            href={appendDownloadParam(att.fileIdOrUrl)}
                             download={att.name}
                             className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
                           >
@@ -608,6 +630,78 @@ export function OrderInquiriesInbox({
               >
                 <PlusCircle className="w-4 h-4" />
                 <span>Tạo đơn hàng từ phiếu này</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE INQUIRY CONFIRM MODAL */}
+      {inquiryToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận xóa phiếu đăng ký"
+          className="modal-backdrop fixed inset-0 z-[110] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => {
+            if (busyId !== inquiryToDelete.id) setInquiryToDelete(null);
+          }}
+        >
+          <div
+            className="modal-panel bg-white border border-red-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-100 text-[#DC2626] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Xác nhận xóa phiếu đăng ký #{inquiryToDelete.inquiryCode}
+                </h3>
+                <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+                  Phiếu đăng ký của <strong>{inquiryToDelete.customerName}</strong> ({inquiryToDelete.subject}) sẽ bị xóa vĩnh viễn.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <button
+                type="button"
+                disabled={busyId === inquiryToDelete.id}
+                onClick={() => setInquiryToDelete(null)}
+                className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={busyId === inquiryToDelete.id}
+                onClick={async () => {
+                  const target = inquiryToDelete;
+                  setBusyId(target.id);
+                  try {
+                    await onDelete(target.id, target.attachments);
+                    if (selectedInquiry?.id === target.id) {
+                      setSelectedInquiry(null);
+                    }
+                    setInquiryToDelete(null);
+                    onToast(`Đã xóa phiếu #${target.inquiryCode}`);
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : 'Không thể xóa phiếu đăng ký.'
+                    );
+                  } finally {
+                    setBusyId('');
+                  }
+                }}
+                className="btn-press px-4 py-2 text-xs font-bold text-white bg-[#DC2626] hover:bg-red-700 rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {busyId === inquiryToDelete.id ? 'Đang xóa...' : 'Xác nhận xóa'}
+                </span>
               </button>
             </div>
           </div>

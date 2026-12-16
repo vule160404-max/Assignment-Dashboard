@@ -226,8 +226,10 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
     const a = document.createElement('a');
     a.href = url;
     a.download = `AssignMart_Survey_N${project.rows.length}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     onToast('Đã tải xuống file dữ liệu .CSV chuẩn Excel/SPSS.');
   };
 
@@ -654,12 +656,52 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                       key={sc}
                       type="button"
                       onClick={() =>
-                        setProject((p) => ({
-                          ...p,
-                          likertScale: sc,
-                          likertMax: sc,
-                          updatedAt: new Date().toISOString(),
-                        }))
+                        setProject((p) => {
+                          const oldScale = p.likertMax ?? p.likertScale ?? 5;
+                          if (oldScale === sc) return p;
+                          const rescale = (val: number) =>
+                            Math.max(
+                              1,
+                              Math.min(
+                                sc,
+                                Math.round(1 + ((val - 1) * (sc - 1)) / Math.max(1, oldScale - 1))
+                              )
+                            );
+                          return {
+                            ...p,
+                            likertScale: sc,
+                            likertMax: sc,
+                            constructs: p.constructs.map((con) =>
+                              typeof con.targetMean === 'number'
+                                ? {
+                                    ...con,
+                                    targetMean: Number(
+                                      Math.max(
+                                        1,
+                                        Math.min(
+                                          sc,
+                                          1 +
+                                            ((con.targetMean - 1) * (sc - 1)) /
+                                              Math.max(1, oldScale - 1)
+                                        )
+                                      ).toFixed(2)
+                                    ),
+                                  }
+                                : con
+                            ),
+                            rows: p.rows.map((row) => {
+                              const nextValues: Record<string, number | null> = {};
+                              for (const [k, v] of Object.entries(row.values)) {
+                                nextValues[k] =
+                                  typeof v === 'number' && Number.isFinite(v)
+                                    ? rescale(v)
+                                    : v;
+                              }
+                              return { ...row, values: nextValues };
+                            }),
+                            updatedAt: new Date().toISOString(),
+                          };
+                        })
                       }
                       className={`px-2.5 py-1 rounded-lg font-mono font-bold ${
                         activeLikert === sc
@@ -724,7 +766,11 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                         {c.role === 'dependent' ? 'Biến phụ thuộc (Y)' : 'Biến độc lập (X)'}
                       </span>
                     </div>
-                    {project.constructs.length > 2 && (
+                    {project.constructs.length > 2 &&
+                      !(
+                        c.role === 'dependent' &&
+                        project.constructs.filter((x) => x.role === 'dependent').length <= 1
+                      ) && (
                       <button
                         type="button"
                         onClick={() =>
@@ -744,7 +790,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                   <div className="space-y-1.5">
                     {c.items.map((it, itemIdx) => (
                       <div
-                        key={`${c.id}_item_${itemIdx}`}
+                        key={`${c.id}_item_${itemIdx}_${it.code}`}
                         className="flex items-center gap-1.5"
                       >
                         <input
@@ -1384,7 +1430,9 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                               {cr.itemCount < 2 ? '—' : fmtNum(it.correctedItemTotal)}
                             </td>
                             <td className="px-3 py-2 font-mono text-right tabular-nums text-zinc-600">
-                              {cr.itemCount < 2 ? '—' : fmtNum(it.alphaIfDeleted)}
+                              {cr.itemCount < 3 || it.alphaIfDeleted === null
+                                ? '—'
+                                : fmtNum(it.alphaIfDeleted)}
                             </td>
                             <td className="px-4 py-2 text-right text-[11px]">
                               {cr.itemCount < 2 ? (
@@ -1660,35 +1708,47 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {charts.map((chart) => (
-              <div
-                key={chart.id}
-                className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden shadow-2xs flex flex-col"
-              >
-                <div className="p-3 bg-[#F4F7FB]">
-                  <img
-                    src={chart.dataUrl}
-                    alt={chart.caption}
-                    className="w-full rounded-xl border border-zinc-200 bg-white"
-                  />
+          {charts.length === 0 ? (
+            <div className="bg-white border border-zinc-200/90 rounded-2xl p-10 text-center space-y-2">
+              <BarChart3 className="w-8 h-8 text-zinc-400 mx-auto" />
+              <p className="text-sm font-semibold text-slate-900">
+                Chưa đủ dữ liệu hợp lệ để xuất biểu đồ
+              </p>
+              <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                Cần tối thiểu 3 phiếu trả lời đầy đủ (N ≥ 3). Hãy sinh dữ liệu kiểm thử, tải tệp CSV hoặc đẩy dữ liệu từ tab Google Form.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {charts.map((chart) => (
+                <div
+                  key={chart.id}
+                  className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden shadow-2xs flex flex-col"
+                >
+                  <div className="p-3 bg-[#F4F7FB]">
+                    <img
+                      src={chart.dataUrl}
+                      alt={chart.caption}
+                      className="w-full rounded-xl border border-zinc-200 bg-white"
+                    />
+                  </div>
+                  <div className="p-4 flex items-center justify-between gap-3">
+                    <p className="text-xs font-semibold text-slate-800 leading-snug">
+                      {chart.caption}
+                    </p>
+                    <a
+                      href={chart.dataUrl}
+                      download={chart.fileName}
+                      className="btn-press shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Tải PNG</span>
+                    </a>
+                  </div>
                 </div>
-                <div className="p-4 flex items-center justify-between gap-3">
-                  <p className="text-xs font-semibold text-slate-800 leading-snug">
-                    {chart.caption}
-                  </p>
-                  <a
-                    href={chart.dataUrl}
-                    download={chart.fileName}
-                    className="btn-press shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Tải PNG</span>
-                  </a>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1729,10 +1789,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               title: payload.title || prev.title,
               likertScale: payload.likertMax,
               likertMax: payload.likertMax,
-              demographics:
-                importedDemographics.length > 0
-                  ? importedDemographics
-                  : prev.demographics,
+              demographics: importedDemographics,
               constructs: payload.constructs as LikertConstruct[],
               rows: mappedRows,
               updatedAt: new Date().toISOString(),

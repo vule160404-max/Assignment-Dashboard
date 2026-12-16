@@ -33,6 +33,7 @@ import type { UserProfile } from '../../types/domain';
 import {
   consumeTurnitinCheckFromWallet,
   fetchMyWallet,
+  refundTurnitinCheckToWallet,
   TURNITIN_CHECK_PRICE_VND,
 } from '../../services/walletClient';
 
@@ -316,11 +317,14 @@ export function ClientIntegrityCheckerView({
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [walletInternalFree, setWalletInternalFree] = useState(false);
   const [insufficientBalance, setInsufficientBalance] = useState(false);
+  const [pdfBuildError, setPdfBuildError] = useState<string | null>(null);
   const isInternalFree =
     walletInternalFree ||
-    userProfile?.role === 'owner' ||
-    userProfile?.role === 'admin' ||
-    userProfile?.role === 'staff';
+    (Boolean(currentUser?.emailVerified) &&
+      userProfile?.status === 'active' &&
+      (userProfile?.role === 'owner' ||
+        userProfile?.role === 'admin' ||
+        userProfile?.role === 'staff'));
 
   useEffect(() => {
     try {
@@ -341,15 +345,28 @@ export function ClientIntegrityCheckerView({
       return;
     }
     let cancelled = false;
-    void fetchMyWallet()
-      .then((w) => {
-        if (cancelled) return;
-        setWalletBalance(w.balance);
-        setWalletInternalFree(w.isInternalFree);
-      })
-      .catch(() => {});
+    const syncWallet = () => {
+      void fetchMyWallet()
+        .then((w) => {
+          if (cancelled) return;
+          setWalletBalance(w.balance);
+          setWalletInternalFree(w.isInternalFree);
+        })
+        .catch(() => {});
+    };
+    syncWallet();
+    const onWalletEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ balance?: number }>).detail;
+      if (typeof detail?.balance === 'number') {
+        setWalletBalance(detail.balance);
+      } else {
+        syncWallet();
+      }
+    };
+    window.addEventListener('assignmart:wallet-updated', onWalletEvent);
     return () => {
       cancelled = true;
+      window.removeEventListener('assignmart:wallet-updated', onWalletEvent);
     };
   }, [currentUser]);
   const [pickedFileInfo, setPickedFileInfo] = useState<ExtractedPickedFile | null>(null);
@@ -438,6 +455,7 @@ export function ClientIntegrityCheckerView({
       pdfBuildGenRef.current = gen;
       setBuildingPdfs(true);
 
+      setPdfBuildError(null);
       setTimeout(() => {
         void (async () => {
           try {
@@ -464,8 +482,14 @@ export function ClientIntegrityCheckerView({
               blobUrlsRef.current.push(aiUrl);
               setBlobAiPdfUrl(aiUrl);
             }
-          } catch {
-            // Non-fatal
+          } catch (err) {
+            if (pdfBuildGenRef.current === gen) {
+              setPdfBuildError(
+                err instanceof Error
+                  ? err.message
+                  : 'Không thể tạo tệp PDF báo cáo. Bấm thử lại miễn phí.'
+              );
+            }
           } finally {
             if (pdfBuildGenRef.current === gen) {
               setBuildingPdfs(false);
@@ -561,8 +585,10 @@ export function ClientIntegrityCheckerView({
     fullMode: boolean;
     richBlocks?: RichDocBlock[];
     fileSizeBytes?: number;
+    chargedTxId?: string;
   }) => {
     setErrorMsg(null);
+    setPdfBuildError(null);
     clearBlobUrls();
     setChecking(true);
     try {
@@ -601,14 +627,43 @@ export function ClientIntegrityCheckerView({
         });
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể hoàn tất phân tích. Vui lòng thử lại.'
-      );
+      let msg =
+        err instanceof Error ? err.message : 'Không thể hoàn tất phân tích. Vui lòng thử lại.';
+      if (params.chargedTxId) {
+        const refRes = await refundTurnitinCheckToWallet(params.chargedTxId, 'Quét thất bại');
+        if (refRes.ok) {
+          if (typeof refRes.balance === 'number') {
+            setWalletBalance(refRes.balance);
+            window.dispatchEvent(
+              new CustomEvent('assignmart:wallet-updated', { detail: { balance: refRes.balance } })
+            );
+          }
+          msg += ' Hệ thống đã tự động hoàn lại 20.000đ vào Ví của bạn.';
+          onToast('Đã tự động hoàn lại 20.000đ vào Ví do lỗi xử lý.');
+        }
+      }
+      setErrorMsg(msg);
     } finally {
       setChecking(false);
       scanLockRef.current = false;
     }
   };
+
+  useEffect(() => {
+    if (!pendingScanSpec) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !confirmingCharge) {
+        setPendingScanSpec(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pendingScanSpec, confirmingCharge]);
 
   const handleConfirmPaidScan = async () => {
     if (!pendingScanSpec) return;
@@ -618,8 +673,9 @@ export function ClientIntegrityCheckerView({
     setErrorMsg(null);
     setInsufficientBalance(false);
     const spec = pendingScanSpec;
+    const reqId = `scan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      const chargeRes = await consumeTurnitinCheckFromWallet(spec.filename);
+      const chargeRes = await consumeTurnitinCheckFromWallet(spec.filename, reqId);
       if (!chargeRes.ok) {
         setInsufficientBalance(true);
         setWalletBalance(chargeRes.balance ?? walletBalance);
@@ -633,10 +689,13 @@ export function ClientIntegrityCheckerView({
       }
       if (typeof chargeRes.balance === 'number') {
         setWalletBalance(chargeRes.balance);
+        window.dispatchEvent(
+          new CustomEvent('assignmart:wallet-updated', { detail: { balance: chargeRes.balance } })
+        );
       }
       setPendingScanSpec(null);
       setConfirmingCharge(false);
-      await runFullScan(spec);
+      await runFullScan({ ...spec, chargedTxId: chargeRes.txId });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể xác thực thanh toán Ví.');
       setPendingScanSpec(null);
@@ -753,10 +812,17 @@ export function ClientIntegrityCheckerView({
       ? 'Trùng lặp nguồn mở'
       : 'Văn phong AI';
 
-  const cleanStemForDownload = (result?.originalFilename || 'AssignMart')
-    .replace(/\.[^.]+$/, '')
-    .replace(/[^A-Za-z0-9._-]+/g, '_')
-    .slice(0, 48);
+  const cleanStemForDownload =
+    (result?.originalFilename || 'AssignMart')
+      .replace(/\.[^.]+$/, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^A-Za-z0-9._-]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 48) || 'AssignMart';
 
   return (
     <div className="ts-studio space-y-4">
@@ -767,11 +833,9 @@ export function ClientIntegrityCheckerView({
       >
         <Info className="h-4 w-4 shrink-0 text-[#12489B]" aria-hidden="true" />
         <p>
-          <strong className="font-semibold">Kiểm tra Đạo văn &amp; Văn phong AI miễn phí:</strong>{' '}
-          Quét ngữ nghĩa chuyên sâu kết hợp{' '}
-          <strong className="font-semibold tabular-nums">16+</strong> kho học thuật &amp; luận văn
-          toàn cầu. Dán văn bản kiểm tra nhanh ngay hoặc đăng nhập để tải tệp toàn bài &amp; xuất PDF
-          (không lưu bài lên kho trường).
+          <strong className="font-semibold">Kiểm tra Đạo văn &amp; Văn phong AI:</strong>{' '}
+          Dán văn bản xem nhanh <strong>miễn phí</strong> (250 từ) · Hoặc tải tệp toàn bài &amp; xuất
+          2 báo cáo PDF chuẩn Turnitin ({isInternalFree ? 'Miễn phí nội bộ' : '20.000đ/lượt qua Ví'} · không lưu bài lên kho trường).
         </p>
       </div>
 
@@ -1140,13 +1204,19 @@ export function ClientIntegrityCheckerView({
                                 type="button"
                                 onClick={() => {
                                   if (scanLockRef.current || checking || confirmingCharge) return;
-                                  setPendingScanSpec({
+                                  const pasteSpec = {
                                     text: pastedText.trim(),
                                     filename: 'Van_Ban_Toan_Bai.txt',
-                                    inputSource: 'file',
+                                    inputSource: 'paste' as const,
                                     fullMode: true,
                                     wordCount: pastedWordCount,
-                                  });
+                                  };
+                                  if (isInternalFree) {
+                                    scanLockRef.current = true;
+                                    void runFullScan(pasteSpec);
+                                    return;
+                                  }
+                                  setPendingScanSpec(pasteSpec);
                                 }}
                                 className="ts-press mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#12489B]"
                               >
@@ -1214,7 +1284,11 @@ export function ClientIntegrityCheckerView({
                       type="file"
                       accept=".docx,.pdf,.txt,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,text/plain,text/markdown"
                       className="hidden"
-                      onChange={(e) => void handleSelectFile(e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] ?? null;
+                        e.target.value = '';
+                        void handleSelectFile(f);
+                      }}
                     />
 
                     {extractingFile ? (
@@ -1509,7 +1583,11 @@ export function ClientIntegrityCheckerView({
                   <div className="flex items-center justify-between gap-3 py-2.5">
                     <span className="text-[#4B5563]">Quét tệp toàn bài &amp; xuất 2 PDF</span>
                     <span className="font-semibold text-[#12489B]">
-                      {isAuthenticated ? 'Đã mở khóa' : 'Cần đăng nhập'}
+                      {isInternalFree
+                        ? 'Miễn phí nội bộ'
+                        : isAuthenticated
+                          ? `${TURNITIN_CHECK_PRICE_VND.toLocaleString('vi-VN')}đ / lượt`
+                          : 'Cần đăng nhập (20k/lượt)'}
                     </span>
                   </div>
                 </div>
@@ -1549,7 +1627,7 @@ export function ClientIntegrityCheckerView({
                       </p>
                     </>
                   )}
-                  <div className="mt-2.5 text-[11.5px] text-[#9CA3AF] tabular-nums">
+                  <div className="mt-2.5 text-[11.5px] text-slate-600 tabular-nums">
                     {result.analyzedWords.toLocaleString('vi-VN')}/
                     {result.totalWords.toLocaleString('vi-VN')} từ · {result.queriedProviders.length}{' '}
                     cổng nguồn mở · #{result.submissionId.slice(-8)}
@@ -1810,6 +1888,24 @@ export function ClientIntegrityCheckerView({
                         </div>
                       )}
                     </div>
+                  ) : pdfBuildError && result.canDownloadPdfs ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                      <p>{pdfBuildError}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const authorLabel =
+                            userProfile?.displayName ||
+                            currentUser?.displayName ||
+                            currentUser?.email?.split('@')[0] ||
+                            'Khách hàng AssignMart';
+                          buildPdfsInBackground(result, authorLabel);
+                        }}
+                        className="ts-press inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#12489B]"
+                      >
+                        Tạo lại 2 file PDF (Miễn phí)
+                      </button>
+                    </div>
                   ) : (
                     !isAuthenticated && (
                       <button
@@ -1959,8 +2055,7 @@ export function ClientIntegrityCheckerView({
                     disabled={
                       confirmingCharge ||
                       (!isInternalFree &&
-                        walletBalance !== null &&
-                        walletBalance < TURNITIN_CHECK_PRICE_VND)
+                        (walletBalance === null || walletBalance < TURNITIN_CHECK_PRICE_VND))
                     }
                     onClick={() => void handleConfirmPaidScan()}
                     className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold disabled:opacity-55 disabled:cursor-not-allowed"

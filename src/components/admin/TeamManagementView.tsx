@@ -62,7 +62,12 @@ export function TeamManagementView({
   const [inviteRole, setInviteRole] = useState<'staff' | 'admin'>('staff');
   const [inviteSpecialty, setInviteSpecialty] = useState('');
   const [memberToDelete, setMemberToDelete] = useState<UserProfile | null>(null);
+  const [pendingRoleChange, setPendingRoleChange] = useState<{
+    member: UserProfile;
+    nextRole: UserRole;
+  } | null>(null);
   const [creating, setCreating] = useState(false);
+  const [revokingCode, setRevokingCode] = useState('');
   const [copiedCode, setCopiedCode] = useState('');
   const [latestCreatedCode, setLatestCreatedCode] = useState('');
   const [updatingUid, setUpdatingUid] = useState('');
@@ -75,6 +80,20 @@ export function TeamManagementView({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!memberToDelete && !pendingRoleChange) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pendingRoleChange && updatingUid !== pendingRoleChange.member.uid) {
+        setPendingRoleChange(null);
+      } else if (memberToDelete && updatingUid !== memberToDelete.uid) {
+        setMemberToDelete(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [memberToDelete, pendingRoleChange, updatingUid]);
 
   const teamMembers = useMemo(
     () =>
@@ -129,6 +148,22 @@ export function TeamManagementView({
       onToast('Vui lòng nhập họ tên và email hợp lệ của nhân sự.');
       return;
     }
+    const alreadyMember = teamMembers.find(
+      (u) => (u.email || '').trim().toLowerCase() === email
+    );
+    if (alreadyMember) {
+      onToast(`Email ${email} đã là thành viên trong đội ngũ (${ROLE_LABELS[alreadyMember.role]}).`);
+      return;
+    }
+    const existingPending = pendingInvites.find(
+      (inv) => (inv.email || '').trim().toLowerCase() === email
+    );
+    if (existingPending) {
+      onToast(
+        `Email ${email} đã có mã mời đang chờ (#${existingPending.inviteCode}). Hãy chép mã đó hoặc thu hồi trước khi tạo mới.`
+      );
+      return;
+    }
     setCreating(true);
     try {
       const created = await createTeamInvite({
@@ -154,12 +189,24 @@ export function TeamManagementView({
   };
 
   const handleRevokeInvite = async (inviteCode: string) => {
+    setRevokingCode(inviteCode);
     try {
       await revokeTeamInvite(inviteCode);
       onToast(`Đã thu hồi mã mời #${inviteCode}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Thu hồi thất bại.');
+    } finally {
+      setRevokingCode('');
     }
+  };
+
+  const requestRoleChange = (member: UserProfile, nextRole: UserRole) => {
+    if (member.uid === currentUserUid || member.role === nextRole) return;
+    if ((member.role === 'owner' || nextRole === 'owner') && !isCurrentUserOwner) {
+      onToast('Chỉ Chủ hệ thống (Owner) mới có quyền chỉnh sửa hoặc gán quyền Owner.');
+      return;
+    }
+    setPendingRoleChange({ member, nextRole });
   };
 
   const handleRoleChange = async (member: UserProfile, nextRole: UserRole) => {
@@ -178,6 +225,7 @@ export function TeamManagementView({
         phoneNumber: member.phoneNumber,
         specialty: member.specialty,
       });
+      setPendingRoleChange(null);
       onToast(`Đã cập nhật vai trò cho ${member.displayName}.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Không thể đổi vai trò.');
@@ -405,9 +453,14 @@ export function TeamManagementView({
         </div>
 
         <div className="overflow-x-auto">
+          {teamMembers.length === 0 ? (
+            <p className="p-8 text-center text-xs text-zinc-500">
+              Chưa có thành viên nội bộ nào. Tạo mã mời phía trên để thêm cộng tác viên.
+            </p>
+          ) : (
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600">
+              <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600 whitespace-nowrap">
                 <th className="py-3 px-4">Thành viên</th>
                 <th className="py-3 px-4">Số điện thoại</th>
                 <th className="py-3 px-4">Chuyên môn</th>
@@ -465,7 +518,7 @@ export function TeamManagementView({
                           value={member.role}
                           disabled={isBusy || isSelf || lockedOwnerForNonOwner}
                           onChange={(e) =>
-                            handleRoleChange(member, e.target.value as UserRole)
+                            requestRoleChange(member, e.target.value as UserRole)
                           }
                           className="text-xs font-medium px-2.5 py-1 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
                         >
@@ -543,6 +596,7 @@ export function TeamManagementView({
               })}
             </tbody>
           </table>
+          )}
         </div>
       </section>
 
@@ -626,11 +680,12 @@ export function TeamManagementView({
                         </button>
                         <button
                           type="button"
+                          disabled={revokingCode === inv.inviteCode}
                           onClick={() => handleRevokeInvite(inv.inviteCode)}
-                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#DC2626] bg-white border border-red-200 hover:bg-red-50 rounded-lg"
+                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#DC2626] bg-white border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
                         >
                           <Ban className="w-3.5 h-3.5" />
-                          Thu hồi
+                          {revokingCode === inv.inviteCode ? 'Đang hủy...' : 'Thu hồi'}
                         </button>
                       </>
                     )}
@@ -666,8 +721,8 @@ export function TeamManagementView({
                 <button
                   type="button"
                   disabled={updatingUid === cli.uid}
-                  onClick={() => handleRoleChange(cli, 'staff')}
-                  className="btn-press px-3 py-1.5 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-lg"
+                  onClick={() => requestRoleChange(cli, 'staff')}
+                  className="btn-press px-3 py-1.5 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-lg disabled:opacity-50"
                 >
                   Chuyển thành Nhân sự (Staff)
                 </button>
@@ -676,6 +731,59 @@ export function TeamManagementView({
           </div>
         </section>
       )}
+      {/* Confirm Role Change Modal */}
+      {pendingRoleChange && (() => {
+        const { member, nextRole } = pendingRoleChange;
+        const isUpdating = updatingUid === member.uid;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận thay đổi vai trò"
+            className="modal-backdrop fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              if (!isUpdating) setPendingRoleChange(null);
+            }}
+          >
+            <div
+              className="modal-panel bg-white border border-blue-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900">
+                  Xác nhận thay đổi phân quyền
+                </h3>
+                <p className="text-xs text-zinc-600 leading-relaxed">
+                  Bạn có chắc muốn đổi vai trò của{' '}
+                  <strong className="text-slate-900">{member.displayName}</strong> (
+                  <span className="font-mono">{member.email}</span>) từ{' '}
+                  <strong>{ROLE_LABELS[member.role]}</strong> sang{' '}
+                  <strong className="text-[#12489B]">{ROLE_LABELS[nextRole]}</strong>?
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={() => setPendingRoleChange(null)}
+                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={() => void handleRoleChange(member, nextRole)}
+                  className="btn-press px-4 py-2 text-xs font-bold text-white bg-[#12489B] hover:bg-[#0B2559] rounded-xl disabled:opacity-50"
+                >
+                  {isUpdating ? 'Đang cập nhật...' : 'Xác nhận đổi vai trò'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Warning Confirmation Modal before Deleting Staff Member */}
       {memberToDelete && (() => {
         const assignedOrdersCount = orders.filter(
@@ -684,7 +792,7 @@ export function TeamManagementView({
         const activeOrdersCount = orders.filter(
           (o) =>
             o.assignedStaffUid === memberToDelete.uid &&
-            o.orderStatus !== 'completed'
+            o.orderStatus === 'active'
         ).length;
         const isDeleting = updatingUid === memberToDelete.uid;
 

@@ -98,9 +98,16 @@ export function ClientOrderFormView({
   const [submittedInquiry, setSubmittedInquiry] = useState<OrderInquiry | null>(
     null
   );
-  const [minDeadlineInput] = useState(() =>
+  const [minDeadlineInput, setMinDeadlineInput] = useState(() =>
     formatLocalDatetimeInput(Date.now() + 60 * 60 * 1000)
   );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setMinDeadlineInput(formatLocalDatetimeInput(Date.now() + 60 * 60 * 1000));
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const initialServiceType =
     orderPrefill?.serviceType || defaultServiceType || ORDER_INQUIRY_SERVICES[0];
@@ -161,14 +168,15 @@ export function ClientOrderFormView({
 
     const picked = Array.from(fileList).slice(0, remainingSlots);
     setUploadingFiles(true);
+    let successCount = 0;
+    let lastUploadedName = '';
     try {
-      const uploadedItems: AttachmentItem[] = [];
       for (const file of picked) {
         if (file.size > 20 * 1024 * 1024) {
           throw new Error(`Tệp "${file.name}" vượt quá giới hạn 20 MB.`);
         }
         const uploaded = await uploadPublicInquiryFile(file, draftInquiryCode);
-        uploadedItems.push({
+        const item: AttachmentItem = {
           id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: uploaded.fileName.slice(0, 240),
           category: 'brief',
@@ -180,20 +188,27 @@ export function ClientOrderFormView({
           previewMaxPages: 20,
           uploadedAt: new Date().toISOString(),
           ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
-        });
+        };
+        setAttachments((prev) => [...prev, item].slice(0, 5));
+        successCount += 1;
+        lastUploadedName = item.name;
       }
-      setAttachments((prev) => [...prev, ...uploadedItems].slice(0, 5));
-      onToast?.(
-        uploadedItems.length === 1
-          ? `Đã tải lên tệp "${uploadedItems[0].name}"`
-          : `Đã tải lên ${uploadedItems.length} tệp đề bài.`
-      );
+      if (successCount > 0) {
+        onToast?.(
+          successCount === 1
+            ? `Đã tải lên tệp "${lastUploadedName}"`
+            : `Đã tải lên ${successCount} tệp đề bài.`
+        );
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
           : 'Không thể tải tệp đề bài lên lúc này. Vui lòng thử lại.'
       );
+      if (successCount > 0) {
+        onToast?.(`Đã lưu ${successCount} tệp tải lên thành công trước khi gặp lỗi.`);
+      }
     } finally {
       setUploadingFiles(false);
       if (fileInputRef.current) {
@@ -685,7 +700,7 @@ export function ClientOrderFormView({
             <label className="block text-xs font-bold text-slate-700">
               Tải lên file đề bài / Rubric (Tùy chọn)
             </label>
-            <span className="text-[11px] text-zinc-400">
+            <span className="text-[11px] text-slate-500">
               {attachments.length}/5 tệp · PDF, Word, Excel, PPT, Data, ZIP/RAR, Ảnh (≤ 20 MB)
             </span>
           </div>

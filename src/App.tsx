@@ -35,6 +35,7 @@ import {
 import { type OrderPrefillData } from './lib/sampleSeo';
 import { normalizeOrderCode } from './lib/utils';
 import {
+  ensureClientOrTeamProfile,
   ensureOwnerOrReadProfile,
   subscribeUserProfile,
 } from './services/firestoreService';
@@ -102,6 +103,10 @@ export default function App() {
   const [accountSettingsTab, setAccountSettingsTab] = useState<AccountSettingsTab>('profile');
   const [bankSettings, setBankSettings] = useState<BankSettings>(DEFAULT_BANK_SETTINGS);
   const quickOrderReturnUrlRef = useRef<string>('/');
+  const pendingWalletDeepLinkRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      ['/vi', '/wallet'].includes(window.location.pathname.replace(/\/+$/, '').toLowerCase())
+  );
 
   const isAdminSession = Boolean(
     user &&
@@ -111,6 +116,7 @@ export default function App() {
   );
   const canAccessAdminWorkspace = Boolean(
     user &&
+      emailVerified &&
       userProfile &&
       userProfile.status === 'active' &&
       (userProfile.role === 'owner' ||
@@ -123,7 +129,7 @@ export default function App() {
     void getRedirectResult(auth)
       .then(async (res) => {
         if (res?.user) {
-          const prof = await ensureOwnerOrReadProfile(res.user);
+          const prof = await ensureClientOrTeamProfile(res.user);
           if (prof) setUserProfile(prof);
         }
       })
@@ -213,14 +219,17 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-    if (p === '/vi' || p === '/wallet') {
-      if (user) {
-        setAccountSettingsTab('wallet');
-        setAccountSettingsOpen(true);
-      }
+    if (!authReady || !pendingWalletDeepLinkRef.current) return;
+    if (user) {
+      pendingWalletDeepLinkRef.current = false;
+      setAccountSettingsTab('wallet');
+      setAccountSettingsOpen(true);
+    } else {
+      pendingWalletDeepLinkRef.current = false;
+      setAuthNoticeText('Đăng nhập tài khoản để mở Ví dịch vụ AssignMart.');
+      setAuthModalOpen(true);
     }
-  }, [user]);
+  }, [authReady, user]);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
@@ -296,7 +305,7 @@ export default function App() {
 
   const closeQuickOrderModal = () => {
     setQuickOrderOpen(false);
-    if (window.location.pathname === '/dat-bai' && mode === 'select') {
+    if (window.location.pathname === '/dat-bai') {
       const fallback = quickOrderReturnUrlRef.current || '/';
       window.history.replaceState(
         {},
@@ -425,7 +434,7 @@ export default function App() {
         profileLoading={profileLoading}
         authReady={authReady}
         nowMs={nowMs}
-        onSwitchToClientPortal={(code) => handleSwitchToClient(code)}
+        onSwitchToClientPortal={(code) => handleSwitchToClient(code, { tab: 'lookup' })}
         onBackToRoleSelect={() => handleBackToRoleSelect('home')}
         onOpenAccountSettings={() => openAccountSettings('profile')}
         onRefreshProfile={refreshProfile}
@@ -487,7 +496,10 @@ export default function App() {
         canAccessAdminWorkspace={canAccessAdminWorkspace}
         initialTab={accountSettingsTab}
         bankSettings={bankSettings}
-        onClose={() => setAccountSettingsOpen(false)}
+        onClose={() => {
+          setAccountSettingsOpen(false);
+          window.dispatchEvent(new CustomEvent('assignmart:wallet-updated'));
+        }}
         onRefreshProfile={refreshProfile}
         onSwitchToAdminWorkspace={handleSwitchToAdmin}
         onSelectOrderCode={(code) => handleSwitchToClient(code, { tab: 'lookup' })}
@@ -500,7 +512,7 @@ export default function App() {
           key={toast.id}
           role="status"
           aria-live="polite"
-          className="toast-enter fixed bottom-5 right-5 z-[120] max-w-sm bg-[#0F172A] text-white text-xs font-medium pl-3.5 pr-2.5 py-2.5 rounded-xl border border-slate-800 shadow-[0_8px_28px_rgb(15,23,42,0.2)] flex items-center gap-2.5"
+          className="toast-enter fixed top-20 right-4 sm:right-5 z-[140] max-w-sm bg-[#0F172A] text-white text-xs font-medium pl-3.5 pr-2.5 py-2.5 rounded-xl border border-slate-800 shadow-[0_12px_32px_rgb(15,23,42,0.28)] flex items-center gap-2.5"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="leading-snug">{toast.message}</span>

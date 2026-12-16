@@ -39,11 +39,13 @@ async function verifyServerOwnerSession(
         'Content-Type': 'application/json',
       },
     });
-    if (!resp.ok) return { isOwner: false, isRevoked: false };
-    const data = (await resp.json()) as {
+    const data = (await resp.json().catch(() => ({}))) as {
       isOwner?: boolean;
       isRevoked?: boolean;
     };
+    if (!resp.ok) {
+      return { isOwner: false, isRevoked: Boolean(data.isRevoked) };
+    }
     return {
       isOwner: Boolean(data.isOwner),
       isRevoked: Boolean(data.isRevoked),
@@ -171,7 +173,10 @@ export function subscribeUserProfile(
     (snap) => {
       onData(snap.exists() ? (snap.data() as UserProfile) : null);
     },
-    (error) => handleFirestoreError(error, OperationType.GET, path)
+    (error) => {
+      console.warn(`[Firestore] subscribeUserProfile(${path}) error:`, error);
+      onData(null);
+    }
   );
 }
 
@@ -394,7 +399,9 @@ export function subscribeAllUsersAdmin(onData: (users: UserProfile[]) => void): 
       }
       onData(validUsers);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'users')
+    (error) => {
+      console.warn('[Firestore] subscribeAllUsersAdmin error:', error);
+    }
   );
 }
 
@@ -414,7 +421,9 @@ export function subscribeTeamInvitesAdmin(onData: (invites: TeamInvite[]) => voi
     (snap) => {
       onData(snap.docs.map((d) => d.data() as TeamInvite));
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'teamInvites')
+    (error) => {
+      console.warn('[Firestore] subscribeTeamInvitesAdmin error:', error);
+    }
   );
 }
 

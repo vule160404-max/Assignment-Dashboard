@@ -584,10 +584,55 @@ async function tryInflateBytes(rawBytes: Uint8Array): Promise<Uint8Array | null>
 }
 
 async function extractPdfTextInBrowser(bytes: Uint8Array): Promise<string> {
-  let latin = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    latin += String.fromCharCode(bytes[i]);
+  // Primary: use pdfjs-dist so Unicode / Vietnamese CIDFont + ToUnicode CMaps extract accurately
+  if (typeof window !== "undefined") {
+    try {
+      const pdfjsLib = await import("pdfjs-dist");
+      if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+          "pdfjs-dist/build/pdf.worker.min.mjs",
+          import.meta.url
+        ).toString();
+      }
+      const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+      const pdf = await loadingTask.promise;
+      const pageLimit = Math.min(pdf.numPages, 120);
+      const pageTexts: string[] = [];
+      for (let p = 1; p <= pageLimit; p += 1) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        let line = "";
+        let lastY: number | null = null;
+        const lines: string[] = [];
+        for (const item of content.items) {
+          if (!("str" in item)) continue;
+          const str = item.str;
+          const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
+          if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+            if (line.trim()) lines.push(line.trim());
+            line = str;
+          } else {
+            line += line && str && !line.endsWith(" ") && !str.startsWith(" ") ? ` ${str}` : str;
+          }
+          if (y !== null) lastY = y;
+        }
+        if (line.trim()) lines.push(line.trim());
+        if (lines.length > 0) pageTexts.push(lines.join("\n"));
+      }
+      await loadingTask.destroy();
+      const joined = pageTexts
+        .join("\n\n")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .normalize("NFC")
+        .trim();
+      if (joined.length >= 20) return joined;
+    } catch {
+      // Fallback to raw Flate stream parser below
+    }
   }
+
+  const latin = new TextDecoder("latin1").decode(bytes);
   const collected: string[] = [];
   const streamRe = /stream\r?\n([\s\S]*?)endstream/g;
   let m: RegExpExecArray | null;
@@ -698,7 +743,7 @@ export async function extractFileTextInBrowser(file: File): Promise<{
       throw new Error("Không thể giải nén tệp .docx (tệp bị lỗi hoặc đặt mật khẩu).");
     }
     const docEntry = zip.file("word/document.xml");
-    if (!docEntry || Object.keys(zip.files).length > 600) {
+    if (!docEntry || Object.keys(zip.files).length > 2500) {
       throw new Error("Cấu trúc tệp .docx không hợp lệ.");
     }
     const xml = await docEntry.async("string");
@@ -1435,6 +1480,9 @@ export async function generateBrowserTurnitinSimPdfBlob(params: {
           result.annotatedSegments.map((s) => s.text).join("")
         );
 
+  const isVnResult = isVietnameseDocumentText(
+    blocks.slice(0, 12).map((b) => b.text).join(" ")
+  );
   const pdfBytes = await buildTurnitinExactPdfBytes({
     type,
     fileName: result.originalFilename,
@@ -1443,7 +1491,7 @@ export async function generateBrowserTurnitinSimPdfBlob(params: {
     submissionId: result.submissionId,
     submissionDate: result.submissionDate,
     downloadDate: result.downloadDate,
-    tags: ["Essay", "Academic Writing", "English"],
+    tags: ["Essay", "Academic Writing", isVnResult ? "Vietnamese" : "English"],
     blocks,
     overallSimilarityPct: result.overallSimilarityPct,
     sources: result.topSources.map((s, idx) => ({

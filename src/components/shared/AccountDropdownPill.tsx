@@ -94,16 +94,23 @@ export function AccountDropdownPill({
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-9 shrink-0 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-full border border-[#12489B]/20 bg-[#F3F7FE] px-3 text-xs font-bold text-[#0B2559] transition-[background-color,border-color,box-shadow] duration-150 hover:border-[#12489B]/45 hover:bg-[#E8F1FE]"
+        className="btn-press inline-flex h-9 shrink-0 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-full border border-[#12489B]/20 bg-[#F3F7FE] px-3 text-xs font-bold text-[#0B2559] transition-[background-color,border-color,box-shadow] duration-150 hover:border-[#12489B]/45 hover:bg-[#E8F1FE]"
       >
         <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#12489B]" />
         <span className="max-w-[115px] truncate sm:max-w-[150px]">{displayName}</span>
         <span aria-hidden="true" className="text-slate-300">
           |
         </span>
-        <span className="font-mono tabular-nums text-[#059669]">
-          {formatVndCompact(walletBalance)}
-        </span>
+        {walletBalance === null ? (
+          <span
+            aria-label="Đang tải số dư ví"
+            className="inline-block h-3 w-11 rounded bg-slate-200/90 animate-pulse"
+          />
+        ) : (
+          <span className="font-mono tabular-nums text-[#059669]">
+            {formatVndCompact(walletBalance)}
+          </span>
+        )}
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 ${
             open ? 'rotate-180' : ''

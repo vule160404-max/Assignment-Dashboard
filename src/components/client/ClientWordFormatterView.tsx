@@ -44,13 +44,18 @@ function downloadBlob(blob: Blob | string, filename: string, mime?: string) {
 }
 
 const ToggleRow = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) => (
-  <label className="flex items-center justify-between gap-3 py-1 cursor-pointer select-none">
-    <span className="text-xs text-[#334155] leading-snug">{label}</span>
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${checked ? 'bg-[#12489B]' : 'bg-[#CBD5E1]'}`}>
+  <div className="flex items-center justify-between gap-3 py-1 select-none">
+    <span
+      onClick={() => onChange(!checked)}
+      className="text-xs text-[#334155] leading-snug cursor-pointer"
+    >
+      {label}
+    </span>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
+      className={`btn-press relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${checked ? 'bg-[#12489B]' : 'bg-[#CBD5E1]'}`}>
       <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-4.5' : 'translate-x-1'}`} />
     </button>
-  </label>
+  </div>
 );
 
 const SelectField = ({ label, value, onChange, options }: {
@@ -68,7 +73,7 @@ const SettingCard = ({ icon, title, open, onToggle, children }: {
   icon: ReactNode; title: string; open: boolean; onToggle: () => void; children: ReactNode;
 }) => (
   <div className="rounded-xl border border-[#D5E2F6] bg-white shadow-[0_2px_10px_rgba(11,37,89,0.03)] overflow-hidden">
-    <button type="button" onClick={onToggle} className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-[#F5F8FE] transition-colors">
+    <button type="button" aria-expanded={open} onClick={onToggle} className="btn-press w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-[#F5F8FE] transition-colors">
       <span className="flex items-center gap-2 text-xs font-semibold text-[#0B2559]"><span className="text-[#12489B]">{icon}</span>{title}</span>
       <span className="text-[11px] font-medium text-[#64748B]">{open ? 'Thu gọn' : 'Mở'}</span>
     </button>
@@ -78,7 +83,7 @@ const SettingCard = ({ icon, title, open, onToggle, children }: {
 
 export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFormatterViewProps) {
   const [config, setConfig] = useState<WordFormatterConfig>(() => createDefaultFormatterConfig('vn_moet'));
-  const [openCard, setOpenCard] = useState<'layout' | 'sections' | 'elements' | 'refs'>('layout');
+  const [openCard, setOpenCard] = useState<'layout' | 'sections' | 'elements' | 'refs' | null>('layout');
   const [showParser, setShowParser] = useState(false);
   const [guidelineText, setGuidelineText] = useState('');
   const [detectedBadges, setDetectedBadges] = useState<string[]>([]);
@@ -164,6 +169,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
   const acceptFile = (file: File | undefined) => {
     if (!file) return;
     if (file.size === 0) return onToast('File đang rỗng (0 byte) hoặc chưa tải xong từ iCloud/Google Drive về máy.');
+    if (file.size > 20 * 1024 * 1024) return onToast('File vượt quá giới hạn tối đa 20 MB.');
     if (!/\.(docx|txt|md)$/i.test(file.name)) return onToast('Chỉ hỗ trợ file .docx, .txt hoặc .md.');
     setInputMode('file'); setPickedFile(file); void runPreScan(file);
   };
@@ -199,7 +205,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
         </div>
         <h2 className="mt-2.5 text-xl sm:text-2xl font-semibold tracking-tight text-white">Chuẩn hóa Cấu trúc &amp; Định dạng File Word Tự động</h2>
         <p className="mt-1.5 text-xs sm:text-[13px] text-[#DCE8FC] max-w-3xl leading-relaxed">
-          Tải lên bất kỳ file Word thô (.docx) hoặc dán bản nháp — tự động căn lề chuẩn trường, tách Section Break số trang (i, ii -&gt; 1, 2, 3), tạo Mục lục &amp; Danh mục tự động, xử lý Bảng/Hình/Công thức và sắp xếp Tài liệu tham khảo.
+          Tải lên bất kỳ file Word thô (.docx) hoặc dán bản nháp — tự động căn lề chuẩn trường, tách Section Break số trang (i, ii → 1, 2, 3), tạo Mục lục &amp; Danh mục tự động, xử lý Bảng/Hình/Công thức và sắp xếp Tài liệu tham khảo.
         </p>
       </div>
 
@@ -214,7 +220,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
             <div className="flex flex-wrap gap-1.5">
               {PRESET_KEYS.map((key) => (
                 <button key={key} type="button" onClick={() => applyPreset(key)} title={UNIVERSITY_PRESETS[key].desc}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${config.presetId === key && !config.universityId ? 'bg-[#0B2559] text-white border-[#0B2559] shadow-sm' : 'bg-white text-[#1E3A6D] border-[#C8D8F0] hover:border-[#12489B]'}`}>
+                  className={`btn-press px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${config.presetId === key && !config.universityId ? 'bg-[#0B2559] text-white border-[#0B2559] shadow-sm' : 'bg-white text-[#1E3A6D] border-[#C8D8F0] hover:border-[#12489B]'}`}>
                   {UNIVERSITY_PRESETS[key].badge}
                 </button>
               ))}
@@ -222,6 +228,10 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
             <label className="block space-y-1 text-[11px] text-[#475874]">
               <span>Hoặc chọn chuẩn theo Trường Đại học ({VN_UNIVERSITIES.length} trường VN)</span>
               <select className={INPUT_CLS} value={config.universityId || ''} onChange={(e) => {
+                if (!e.target.value) {
+                  setConfig((prev) => ({ ...prev, universityId: undefined }));
+                  return;
+                }
                 const hit = VN_UNIVERSITIES.find((u) => u.id === e.target.value);
                 if (hit) applyVnUniversity(hit);
               }}>
@@ -240,8 +250,8 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
             </p>
 
             <div className="rounded-xl border border-[#C8D8F0] bg-white p-3 space-y-2">
-              <button type="button" onClick={() => setShowParser((v) => !v)} className="w-full flex items-center justify-between text-xs font-semibold text-[#12489B]">
-                <span className="flex items-center gap-1.5"><Wand2 className="w-3.5 h-3.5" />Dán quy định của trường -&gt; Tự nhận diện thông số</span>
+              <button type="button" aria-expanded={showParser} onClick={() => setShowParser((v) => !v)} className="w-full flex items-center justify-between text-xs font-semibold text-[#12489B]">
+                <span className="flex items-center gap-1.5"><Wand2 className="w-3.5 h-3.5" />Dán quy định của trường → Tự nhận diện thông số</span>
                 <span className="text-[11px] text-[#64748B]">{showParser ? 'Ẩn' : 'Mở'}</span>
               </button>
               {showParser && (
@@ -260,12 +270,12 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
               )}
             </div>
 
-            <SettingCard icon={<FileText className="w-3.5 h-3.5" />} title="1. Bố cục & Font chữ" open={openCard === 'layout'} onToggle={() => setOpenCard('layout')}>
+            <SettingCard icon={<FileText className="w-3.5 h-3.5" />} title="1. Bố cục & Font chữ" open={openCard === 'layout'} onToggle={() => setOpenCard((c) => (c === 'layout' ? null : 'layout'))}>
               <div className="grid grid-cols-2 gap-2">
                 <SelectField label="Khổ giấy" value={config.paperSize} onChange={(v) => patchConfig({ paperSize: v as 'A4' | 'Letter' })} options={[['A4', 'A4 (21 x 29.7 cm)'], ['Letter', 'Letter']]} />
                 <SelectField label="Font chữ" value={config.fontFamily} onChange={(v) => patchConfig({ fontFamily: v as 'Times New Roman' | 'Arial' })} options={[['Times New Roman', 'Times New Roman'], ['Arial', 'Arial']]} />
                 <SelectField label="Cỡ chữ (10–14 pt)" value={config.fontSizePt} onChange={(v) => patchConfig({ fontSizePt: Number(v) })} options={[10, 11, 12, 13, 14].map((p) => [p, `${p} pt`])} />
-                <SelectField label="Giãn dòng" value={config.lineSpacing} onChange={(v) => patchConfig({ lineSpacing: Number(v) })} options={[1.15, 1.3, 1.5, 2.0].map((l) => [l, String(l)])} />
+                <SelectField label="Giãn dòng" value={config.lineSpacing} onChange={(v) => patchConfig({ lineSpacing: Number(v) })} options={[1.0, 1.15, 1.2, 1.25, 1.3, 1.5, 2.0].map((l) => [l, String(l)])} />
               </div>
               <div className="grid grid-cols-4 gap-1.5">
                 {MARGIN_SIDES.map(([side, lbl]) => (
@@ -280,7 +290,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                 <label className="space-y-1 text-[10.5px] text-[#475874]"><span>Before (pt)</span><input type="number" min="0" max="24" className={INPUT_CLS} value={config.spaceBeforePt} onChange={(e) => patchConfig({ spaceBeforePt: Number(e.target.value) || 0 })} /></label>
                 <label className="space-y-1 text-[10.5px] text-[#475874]"><span>After (pt)</span><input type="number" min="0" max="24" className={INPUT_CLS} value={config.spaceAfterPt} onChange={(e) => patchConfig({ spaceAfterPt: Number(e.target.value) || 0 })} /></label>
                 <SelectField label="Căn lề" value={config.alignment} onChange={(v) => patchConfig({ alignment: v as 'both' | 'left' })} options={[['both', 'Justify'], ['left', 'Left']]} />
-                <SelectField label="Thụt dòng" value={config.firstLineIndentCm} onChange={(v) => patchConfig({ firstLineIndentCm: Number(v) })} options={[[0, '0 cm'], [1, '1.0 cm'], [1.27, '1.27 cm']]} />
+                <SelectField label="Thụt dòng" value={config.firstLineIndentCm} onChange={(v) => patchConfig({ firstLineIndentCm: Number(v) })} options={[[0, '0 cm'], [0.63, '0.63 cm'], [0.75, '0.75 cm'], [1, '1.0 cm'], [1.25, '1.25 cm'], [1.27, '1.27 cm']]} />
               </div>
               <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-[#EEF3FB]">
                 {([['h1', 'H1 (pt)'], ['h2', 'H2 (pt)'], ['h3', 'H3 (pt)'], ['caption', 'Caption']] as const).map(([k, lbl]) => (
@@ -293,7 +303,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
               </div>
             </SettingCard>
 
-            <SettingCard icon={<Layers className="w-3.5 h-3.5" />} title="2. Phân vùng Trang & Mục lục" open={openCard === 'sections'} onToggle={() => setOpenCard('sections')}>
+            <SettingCard icon={<Layers className="w-3.5 h-3.5" />} title="2. Phân vùng Trang & Mục lục" open={openCard === 'sections'} onToggle={() => setOpenCard((c) => (c === 'sections' ? null : 'sections'))}>
               <ToggleRow label="Tách Section Break (Bìa không số · Phần đầu i,ii · Chương 1 từ trang 1)" checked={config.enableSectionBreaks} onChange={(v) => patchConfig({ enableSectionBreaks: v })} />
               <div className="grid grid-cols-3 gap-2">
                 <SelectField label="Số trang đầu" value={config.frontMatterNumbering} onChange={(v) => patchConfig({ frontMatterNumbering: v as FrontMatterNumbering })} options={[['roman', 'La Mã (i, ii)'], ['none', 'Không số']]} />
@@ -321,11 +331,11 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
               </div>
             </SettingCard>
 
-            <SettingCard icon={<Table2 className="w-3.5 h-3.5" />} title="3. Bảng, Hình, Công thức & Sửa lỗi vặt" open={openCard === 'elements'} onToggle={() => setOpenCard('elements')}>
+            <SettingCard icon={<Table2 className="w-3.5 h-3.5" />} title="3. Bảng, Hình, Công thức & Sửa lỗi vặt" open={openCard === 'elements'} onToggle={() => setOpenCard((c) => (c === 'elements' ? null : 'elements'))}>
               {ELEMENT_TOGGLES.map(([key, label]) => <ToggleRow key={key} label={label} checked={config[key]} onChange={(v) => patchConfig({ [key]: v })} />)}
             </SettingCard>
 
-            <SettingCard icon={<BookOpen className="w-3.5 h-3.5" />} title="4. Tài liệu tham khảo & Trích dẫn" open={openCard === 'refs'} onToggle={() => setOpenCard('refs')}>
+            <SettingCard icon={<BookOpen className="w-3.5 h-3.5" />} title="4. Tài liệu tham khảo & Trích dẫn" open={openCard === 'refs'} onToggle={() => setOpenCard((c) => (c === 'refs' ? null : 'refs'))}>
               <SelectField label="Chuẩn sắp xếp Tài liệu tham khảo" value={config.referenceStandard} onChange={(v) => patchConfig({ referenceStandard: v as ReferenceStandard })}
                 options={[['moet_vn', 'Bộ GD&ĐT VN'], ['apa7', 'APA 7'], ['ieee', 'IEEE'], ['harvard', 'Harvard'], ['keep', 'Giữ nguyên']]} />
               <SelectField label="Công cụ trích dẫn" value={config.citationTool} onChange={(v) => patchConfig({ citationTool: v as CitationToolMode })}
@@ -349,10 +359,22 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
             </div>
 
             {inputMode === 'file' ? (
-              <div onDragOver={(e: DragEvent) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-                onDrop={(e: DragEvent) => { e.preventDefault(); setDragging(false); acceptFile(e.dataTransfer.files[0]); }} onClick={() => fileInputRef.current?.click()}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Tải lên tệp Word để chuẩn hóa"
+                onDragOver={(e: DragEvent) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e: DragEvent) => { e.preventDefault(); setDragging(false); acceptFile(e.dataTransfer.files[0]); }}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
                 className={`rounded-xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors ${dragging ? 'border-[#12489B] bg-[#EBF2FE]' : 'border-[#C8D8F0] bg-[#F5F8FE]/70 hover:border-[#12489B]'}`}>
-                <input ref={fileInputRef} type="file" accept=".docx,.txt,.md" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => acceptFile(e.target.files?.[0])} />
+                <input ref={fileInputRef} type="file" accept=".docx,.txt,.md" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ''; acceptFile(f); }} />
                 <Upload className="w-7 h-7 mx-auto text-[#12489B]" />
                 <p className="mt-2 text-sm font-semibold text-[#0B2559]">{pickedFile ? pickedFile.name : 'Kéo thả file Word (.docx) vào đây hoặc bấm để chọn'}</p>
                 <p className="mt-1 text-xs text-[#586882]">{pickedFile ? `${(pickedFile.size / 1024).toFixed(1)} KB · Bấm để đổi file khác` : 'Hỗ trợ .docx, .txt, .md — giữ nguyên ảnh & công thức sẵn có'}</p>
@@ -410,8 +432,13 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
               </button>
               {formatting && (
                 <div className="space-y-1">
-                  <div className="h-2 w-full rounded-full bg-[#E2ECFC] overflow-hidden"><div className="h-full bg-[#12489B] transition-all duration-200" style={{ width: `${Math.max(8, progress.pct)}%` }} /></div>
-                  <p className="text-[11px] text-[#12489B] font-medium">{progress.label} ({progress.pct}%)</p>
+                  <div className="h-2 w-full rounded-full bg-[#E2ECFC] overflow-hidden">
+                    <div
+                      className="h-full w-full origin-left bg-[#12489B] transition-transform duration-200 ease-out"
+                      style={{ transform: `scaleX(${Math.max(0.08, Math.min(1, progress.pct / 100))})` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#12489B] font-medium tabular-nums">{progress.label} ({progress.pct}%)</p>
                 </div>
               )}
             </div>
@@ -477,7 +504,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#EBF2FE] border border-[#C8D8F0] p-3">
                 <p className="text-[11.5px] text-[#1E3A6D] leading-relaxed">
-                  Mở file trong Microsoft Word -&gt; chọn <strong>Yes</strong> (hoặc bấm <strong>Ctrl+A</strong> rồi <strong>F9</strong>) để Word cập nhật chính xác số trang theo máy in.
+                  Mở file trong Microsoft Word → chọn <strong>Yes</strong> (hoặc bấm <strong>Ctrl+A</strong> rồi <strong>F9</strong>) để Word cập nhật chính xác số trang theo máy in.
                 </p>
                 {onOpenChecker && (
                   <button type="button" onClick={onOpenChecker} className="shrink-0 px-3.5 py-2 rounded-lg bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors">

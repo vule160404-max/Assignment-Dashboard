@@ -141,7 +141,13 @@ export function buildWordSourcesCustomXml(refs: ParsedReference[]): string {
   const ns = 'http://schemas.openxmlformats.org/officeDocument/2006/bibliography';
   const items = refs.map((r, i) => {
     const tag = escXml(`Ref${i + 1}_${r.year || 'ND'}`);
-    const last = escXml(r.authors.split(/[,\s]+/)[0] || r.authors);
+    const firstAuthor = (r.authors.split(/;|(?:\s+and\s+)|(?:\s+&\s+)/i)[0] || r.authors).trim();
+    const commaParts = firstAuthor.split(',').map((s) => s.trim()).filter(Boolean);
+    const spaceParts = firstAuthor.split(/\s+/).filter(Boolean);
+    const lastRaw = commaParts.length >= 2 ? commaParts[0] : (spaceParts[spaceParts.length - 1] || firstAuthor);
+    const firstRaw = commaParts.length >= 2 ? commaParts.slice(1).join(' ') : spaceParts.slice(0, -1).join(' ');
+    const last = escXml(lastRaw);
+    const first = escXml(firstRaw);
     return `<b:Source><b:Tag>${tag}</b:Tag><b:SourceType>JournalArticle</b:SourceType>` +
       `<b:Guid>{00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}}</b:Guid>` +
       `<b:Title>${escXml(r.title || r.cleaned)}</b:Title>` +
@@ -149,7 +155,8 @@ export function buildWordSourcesCustomXml(refs: ParsedReference[]): string {
       (r.venue ? `<b:JournalName>${escXml(r.venue)}</b:JournalName>` : '') +
       (r.urlOrDoi ? `<b:URL>${escXml(r.urlOrDoi)}</b:URL>` : '') +
       `<b:Author><b:Author><b:NameList><b:Person><b:Last>${last}</b:Last>` +
-      `<b:First>${escXml(r.authors)}</b:First></b:Person></b:NameList></b:Author></b:Author></b:Source>`;
+      (first ? `<b:First>${first}</b:First>` : '') +
+      `</b:Person></b:NameList></b:Author></b:Author></b:Source>`;
   }).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<b:Sources SelectedStyle="\\APA.XSL" xmlns:b="${ns}" xmlns="${ns}">${items}</b:Sources>`;
 }

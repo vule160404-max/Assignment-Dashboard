@@ -94,13 +94,16 @@ export function WriterActivityPanel({
   const [showSourcesPreview, setShowSourcesPreview] = useState(false);
 
   useEffect(() => {
-    if (!isBusy) { setElapsedSec(0); return; }
+    if (!isBusy) {
+      setElapsedSec(0);
+      return;
+    }
     const start = Date.now();
     const id = window.setInterval(() => {
       setElapsedSec(Math.floor((Date.now() - start) / 1000));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isBusy, currentStepLabel]);
+  }, [isBusy]);
 
   const hasSources = Boolean(researchedSources?.trim());
   const sourceUrlCount = hasSources
@@ -251,8 +254,16 @@ export function WriterActivityPanel({
             {errorSectionsCount > 0 ? (
               <div className="text-[11px] font-bold text-rose-700 mt-0.5">{errorSectionsCount} lỗi</div>
             ) : (
-              <div className="text-[11px] font-bold font-mono text-slate-800 mt-0.5 tabular-nums">
-                {completedSectionsCount}/{totalSectionsCount} · {totalDraftedWords.toLocaleString('vi-VN')}w
+              <div
+                className="text-[11px] font-bold font-mono text-slate-800 mt-0.5 tabular-nums truncate"
+                title={
+                  targetWordCount > 0
+                    ? `${completedSectionsCount}/${totalSectionsCount} mục · ${totalDraftedWords.toLocaleString('vi-VN')} / ${targetWordCount.toLocaleString('vi-VN')} từ`
+                    : undefined
+                }
+              >
+                {completedSectionsCount}/{totalSectionsCount} · {totalDraftedWords.toLocaleString('vi-VN')}
+                {targetWordCount > 0 ? `/${targetWordCount.toLocaleString('vi-VN')}w` : 'w'}
               </div>
             )}
           </button>

@@ -27,7 +27,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { auth, clearAllSensitiveBrowserStorage } from '../../lib/firebase';
+import { auth } from '../../lib/firebase';
 import {
   AdminTabKey,
   buildAdminTabPath,
@@ -311,8 +311,9 @@ export function AdminPortalView({
     useState<DataLabAiWriterPayload | null>(null);
   const syncedNotifKeyRef = useRef('');
 
+  const isSuspended = userProfile?.status === 'suspended';
   const isBootstrappedOwner = Boolean(
-    user && emailVerified && userProfile?.role === 'owner'
+    user && emailVerified && !isSuspended && userProfile?.role === 'owner'
   );
 
   let effectiveRole = userProfile?.role || null;
@@ -320,11 +321,18 @@ export function AdminPortalView({
     effectiveRole = 'owner';
   }
 
-  const isSuspended = userProfile?.status === 'suspended' && !isBootstrappedOwner;
   const isAdmin =
     !isSuspended && (effectiveRole === 'owner' || effectiveRole === 'admin');
   const isStaff = !isSuspended && effectiveRole === 'staff';
   const isTeamMember = isAdmin || isStaff;
+
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const bankSettingsRef = useRef(bankSettings);
+  bankSettingsRef.current = bankSettings;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const hasOrders = orders.length > 0;
 
   useEffect(() => {
     return () => {
@@ -354,7 +362,8 @@ export function AdminPortalView({
       activeTab !== 'ai_writer' &&
       activeTab !== 'grader' &&
       activeTab !== 'data_lab' &&
-      activeTab !== 'humanizer'
+      activeTab !== 'humanizer' &&
+      activeTab !== 'checker'
     ) {
       setActiveTab('orders');
     }
@@ -480,12 +489,14 @@ export function AdminPortalView({
       !user ||
       !emailVerified ||
       !isAdmin ||
-      orders.length === 0
+      !hasOrders
     ) {
       return;
     }
     let cancelled = false;
     const syncLedger = async () => {
+      const currentOrders = ordersRef.current;
+      if (currentOrders.length === 0) return;
       const ledger = await fetchPayPersonalLedger();
       if (cancelled) return;
       const canonicalLedger = new Map<string, (typeof ledger)[string]>();
@@ -499,7 +510,7 @@ export function AdminPortalView({
         }
       }
 
-      for (const ord of orders) {
+      for (const ord of currentOrders) {
         if (ord.orderStatus === 'cancelled') continue;
         const entry =
           ledger[ord.orderCode] ||
@@ -507,12 +518,12 @@ export function AdminPortalView({
         if (!entry || !entry.paidConfirmed) continue;
 
         const transitioningToFullyPaid = ord.paymentStatus !== 'fully_paid';
-        const hasLockedAttachment = (ord.attachments || []).some(
-          (att) => att.isPaymentLocked
-        );
-        if (!transitioningToFullyPaid && !hasLockedAttachment) {
+        if (!transitioningToFullyPaid) {
           continue;
         }
+
+        const alreadyDelivered =
+          ord.stage === 'delivered_revision' && ord.progressPercent >= 100;
 
         try {
           await saveOrder(
@@ -520,28 +531,20 @@ export function AdminPortalView({
               ...ord,
               paymentStatus: 'fully_paid',
               paidAmount: Math.max(ord.paidAmount || 0, ord.totalAmount || 0),
-              ...(transitioningToFullyPaid
-                ? {
-                    stage: 'delivered_revision',
-                    orderStatus: 'completed',
-                    progressPercent: 100,
-                  }
-                : {}),
+              ...(alreadyDelivered ? { orderStatus: 'completed' as const } : {}),
               attachments: (ord.attachments || []).map((att) => ({
                 ...att,
                 isPaymentLocked: false,
               })),
             },
-            bankSettings,
+            bankSettingsRef.current,
             ord.id,
             ord.createdAt,
             'admin'
           );
-          if (transitioningToFullyPaid) {
-            onToast(
-              `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
-            );
-          }
+          onToastRef.current(
+            `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+          );
         } catch {
           // Non-fatal: retry next interval
         }
@@ -555,7 +558,7 @@ export function AdminPortalView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [authReady, profileLoading, user, emailVerified, isAdmin, orders, bankSettings, onToast]);
+  }, [authReady, profileLoading, user, emailVerified, isAdmin, hasOrders]);
 
   // Automatic Admin session-deduplicated Telegram deadline alerts (<24h, <6h, overdue)
   useEffect(() => {
@@ -1053,7 +1056,7 @@ export function AdminPortalView({
 
   const newInquiriesCount = inquiries.filter((i) => i.status === 'new').length;
   const ordersTabBadge =
-    (isAdmin ? newInquiriesCount : 0) + metrics.urgentCount;
+    (isAdmin ? newInquiriesCount : 0) + metrics.urgentCount + openRevisions.length;
 
   const allNavItems: {
     key: AdminTab;
@@ -1201,6 +1204,17 @@ export function AdminPortalView({
               >
                 <ExternalLink className="w-4 h-4" />
               </button>
+              {onOpenAccountSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAccountSettings}
+                  title="Cài đặt tài khoản cá nhân"
+                  aria-label="Cài đặt tài khoản cá nhân"
+                  className="btn-press p-2 text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] rounded-lg"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -1275,63 +1289,97 @@ export function AdminPortalView({
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="drawer-panel w-64 h-full bg-white border-r border-zinc-200 p-4 flex flex-col justify-between shadow-xl"
+            className="drawer-panel w-72 max-w-[85vw] h-full bg-white border-r border-zinc-200 p-4 flex flex-col justify-between shadow-xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="flex flex-col min-h-0 flex-1 space-y-3">
+              <div className="flex items-center justify-between shrink-0">
                 <BrandLogo />
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Đóng menu"
-                  className="btn-press p-1 text-zinc-500 hover:text-slate-900"
+                  className="btn-press p-1.5 text-zinc-500 hover:text-slate-900 rounded-lg"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav className="space-y-1">
-                {navItems.map((item) => {
+              <nav className="flex-1 overflow-y-auto space-y-1 pr-1">
+                {navItems.map((item, idx) => {
                   const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  const prevGroup = idx > 0 ? navItems[idx - 1]?.group : null;
+                  const showGroupHeader = item.group !== prevGroup;
                   return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.key);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`btn-press w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg ${
-                        activeTab === item.key
-                          ? 'bg-blue-50 text-[#12489B]'
-                          : 'text-zinc-600'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      {item.label}
-                    </button>
+                    <div key={item.key}>
+                      {showGroupHeader && (
+                        <div
+                          className={`px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 ${
+                            idx === 0 ? 'pt-0.5 pb-1' : 'pt-3 pb-1'
+                          }`}
+                        >
+                          {item.group}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.key);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`btn-press w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg ${
+                          active
+                            ? 'bg-[#EEF4FF] text-[#1D4ED8] font-semibold'
+                            : 'text-zinc-600 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && (
+                          <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#DC2626] tabular-nums shrink-0">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    </div>
                   );
                 })}
               </nav>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2 pt-3 border-t border-zinc-100 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onSwitchToClientPortal();
                 }}
-                className="btn-press w-full px-3 py-2 text-xs font-medium bg-zinc-100 rounded-lg text-left"
+                className="btn-press w-full px-3 py-2 text-xs font-semibold text-[#0B2559] bg-[#F3F7FE] border border-[#DCE5FA] rounded-lg text-left flex items-center justify-between"
               >
-                Xem cổng Khách hàng →
+                <span>Xem cổng Khách hàng</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#12489B]" />
               </button>
+              {onOpenAccountSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenAccountSettings();
+                  }}
+                  className="btn-press w-full px-3 py-2 text-xs font-medium text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg text-left flex items-center gap-2"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Cài đặt tài khoản cá nhân</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   void handleSignOut();
                 }}
-                className="btn-press w-full px-3 py-2 text-xs font-medium text-[#DC2626] bg-red-50 rounded-lg text-left"
+                className="btn-press w-full px-3 py-2 text-xs font-medium text-[#DC2626] bg-red-50 rounded-lg text-left truncate"
               >
                 Đăng xuất ({user.email})
               </button>
@@ -1357,22 +1405,6 @@ export function AdminPortalView({
             >
               <Menu className="w-5 h-5" />
             </button>
-            <button
-              type="button"
-              onClick={toggleSidebarCollapsed}
-              title={
-                sidebarCollapsed
-                  ? 'Mở rộng thanh điều hướng'
-                  : 'Thu gọn thanh điều hướng'
-              }
-              className="btn-press hidden md:inline-flex p-1.5 text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] rounded-lg"
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" />
-              )}
-            </button>
             <div className="flex items-center gap-2 min-w-0">
               <span className="hidden sm:inline text-xs font-medium text-slate-400">
                 AssignMart Điều hành /
@@ -1397,7 +1429,14 @@ export function AdminPortalView({
 
         <main
           className={`p-4 sm:p-6 w-full mx-auto space-y-6 am-page-enter ${
-            activeTab === 'ai_writer' ? 'max-w-[1720px]' : 'max-w-6xl'
+            activeTab === 'ai_writer'
+              ? 'max-w-[1720px]'
+              : activeTab === 'grader' ||
+                  activeTab === 'data_lab' ||
+                  activeTab === 'humanizer' ||
+                  activeTab === 'checker'
+                ? 'max-w-[1440px]'
+                : 'max-w-6xl'
           }`}
         >
           {activeTab === 'orders' && (
@@ -1577,7 +1616,7 @@ export function AdminPortalView({
                 {dataLoading ? (
                   <div className="p-6 space-y-3">
                     {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-12 bg-zinc-100 rounded-lg" />
+                      <div key={i} className="h-12 bg-zinc-100 rounded-lg animate-pulse" />
                     ))}
                   </div>
                 ) : filteredOrders.length === 0 ? (
@@ -1695,7 +1734,9 @@ export function AdminPortalView({
                                 <div className="h-1.5 bg-zinc-100 rounded-full overflow-hidden">
                                   <div
                                     className="progress-fill h-full w-full bg-[#12489B]"
-                                    style={{ transform: `scaleX(${ord.progressPercent / 100})` }}
+                                    style={{
+                                      transform: `scaleX(${Math.max(0, Math.min(100, ord.progressPercent)) / 100})`,
+                                    }}
                                   />
                                 </div>
                               </td>
@@ -1795,7 +1836,7 @@ export function AdminPortalView({
                       document.body.appendChild(a);
                       a.click();
                       document.body.removeChild(a);
-                      URL.revokeObjectURL(url);
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                     }
                     setHumanizerOrderCode(orderCode);
                     setPendingAutoHumanizeJob({

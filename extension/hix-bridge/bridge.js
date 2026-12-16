@@ -30,6 +30,8 @@
           mode: payload.mode,
           jobId: payload.jobId || requestId,
           tabId: typeof payload.tabId === 'number' ? payload.tabId : undefined,
+          globalStop: Boolean(payload.globalStop),
+          reinject: Boolean(payload.reinject),
           requestId,
         },
         (response) => {

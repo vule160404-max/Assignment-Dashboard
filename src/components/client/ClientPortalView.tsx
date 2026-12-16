@@ -315,13 +315,26 @@ export function ClientPortalView({
       return;
     }
     let cancelled = false;
-    fetchMyWallet()
-      .then((res) => {
-        if (!cancelled) setWorkspaceWalletBalance(res.balance);
-      })
-      .catch(() => undefined);
+    const refreshWallet = () => {
+      fetchMyWallet()
+        .then((res) => {
+          if (!cancelled) setWorkspaceWalletBalance(res.balance);
+        })
+        .catch(() => undefined);
+    };
+    refreshWallet();
+    const handleWalletEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ balance?: number }>).detail;
+      if (typeof detail?.balance === 'number') {
+        setWorkspaceWalletBalance(detail.balance);
+      } else {
+        refreshWallet();
+      }
+    };
+    window.addEventListener('assignmart:wallet-updated', handleWalletEvent);
     return () => {
       cancelled = true;
+      window.removeEventListener('assignmart:wallet-updated', handleWalletEvent);
     };
   }, [currentUser, homeTab]);
 
@@ -500,16 +513,20 @@ export function ClientPortalView({
   const autoConfirmedPaid = Boolean(serverPaymentStatus?.paidConfirmed);
   const isFullyPaid =
     portal?.paymentStatus === 'fully_paid' || autoConfirmedPaid;
+  const isAlreadyDelivered =
+    portal?.stage === 'delivered_revision' || portal?.stage === 'awaiting_final_payment';
   const effectiveStage =
-    isFullyPaid && (!portal?.stage || portal.stage === 'awaiting_final_payment')
+    isFullyPaid && portal?.stage === 'awaiting_final_payment'
       ? 'delivered_revision'
       : portal?.stage || 'quoted';
-  const effectiveProgressPercent = isFullyPaid
-    ? 100
-    : portal?.progressPercent ?? 0;
-  const effectiveOrderStatus = isFullyPaid
-    ? 'completed'
-    : portal?.orderStatus || 'active';
+  const effectiveProgressPercent =
+    isFullyPaid && isAlreadyDelivered
+      ? 100
+      : Math.min(100, Math.max(0, portal?.progressPercent ?? 0));
+  const effectiveOrderStatus =
+    isFullyPaid && isAlreadyDelivered
+      ? 'completed'
+      : portal?.orderStatus || 'active';
   const effectivePaymentStatus = isFullyPaid
     ? 'fully_paid'
     : portal?.paymentStatus || 'unpaid';
@@ -1281,7 +1298,7 @@ export function ClientPortalView({
                         ? 'bg-gradient-to-r from-[#12489B] to-[#16A34A]'
                         : 'bg-[#12489B]'
                     }`}
-                    style={{ transform: `scaleX(${effectiveProgressPercent / 100})` }}
+                    style={{ transform: `scaleX(${Math.min(100, Math.max(0, effectiveProgressPercent)) / 100})` }}
                   />
                 </div>
 
@@ -1290,7 +1307,7 @@ export function ClientPortalView({
                     const currentStep = currentStageMeta?.step || 1;
                     const done = st.step <= currentStep;
                     const isCurrent = st.step === currentStep;
-                    let stepCardClass = 'bg-white border-zinc-100 text-zinc-400';
+                    let stepCardClass = 'bg-white border-zinc-200/80 text-slate-500';
                     if (isCurrent) {
                       stepCardClass = isFullyPaid
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
@@ -1389,7 +1406,7 @@ export function ClientPortalView({
                             : getSafeExternalUrl(att.fileIdOrUrl);
                         const downloadHref =
                           att.sourceType === 'upload' && safeUrl
-                            ? `${safeUrl}?download=1`
+                            ? `${safeUrl}${safeUrl.includes('?') ? '&' : '?'}download=1`
                             : safeUrl;
                         const downloadTarget =
                           att.sourceType === 'url' ? '_blank' : undefined;
@@ -1637,7 +1654,7 @@ export function ClientPortalView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-5 text-xs font-semibold text-slate-600">
-              {onBackToRoleSelect && (
+              {onBackToRoleSelect && (!currentUser || canAccessAdminWorkspace) && (
                 <button
                   type="button"
                   onClick={onBackToRoleSelect}

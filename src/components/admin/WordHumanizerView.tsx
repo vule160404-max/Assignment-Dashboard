@@ -687,6 +687,34 @@ export function WordHumanizerView({
               onRetryChunk={(chunkId) =>
                 handleRetrySingleChunk(activeSession.sessionId, chunkId)
               }
+              onRevertChunk={(chunkId) => {
+                mutateSession(activeSession.sessionId, (s) => ({
+                  ...s,
+                  chunkResults: {
+                    ...s.chunkResults,
+                    [chunkId]: {
+                      ...inspectedResult,
+                      outputText: inspectedChunk.text,
+                      accepted: true,
+                    },
+                  },
+                }));
+                onToast('Đã hoàn tác đoạn này về nguyên văn bản gốc.');
+              }}
+              onSaveManualEdit={(chunkId, nextText) => {
+                mutateSession(activeSession.sessionId, (s) => ({
+                  ...s,
+                  chunkResults: {
+                    ...s.chunkResults,
+                    [chunkId]: {
+                      ...inspectedResult,
+                      outputText: nextText,
+                      accepted: true,
+                    },
+                  },
+                }));
+                onToast('Đã lưu chỉnh sửa thủ công cho đoạn văn.');
+              }}
               onClose={() =>
                 mutateSession(activeSession.sessionId, (s) => ({
                   ...s,

@@ -537,13 +537,16 @@ const EXPLICIT_QUESTION_PREFIX_RE =
 const NUMBERED_QUESTION_PREFIX_RE = /^\d+\s*[.)]\s+/;
 
 const OPTION_BULLET_RE =
-  /^(?:[-*•◦▪]+|\[\s?\]|\(\s?\)|[A-Ha-h][.)])\s+/;
+  /^(?:[-*•◦▪]+|\[\s?\]|\(\s?\)|[A-Ha-h][.)]|\d+[.)])\s+/;
 
 const GRID_ROWS_HEADER_RE =
   /^(?:các\s+hàng|hàng|rows?)(?:\s*\([^)]*\))?\s*:?\s*$/i;
 
 const GRID_COLS_HEADER_RE =
   /^(?:các\s+cột|cột|columns?|cols?)(?:\s*\([^)]*\))?\s*:?\s*$/i;
+
+const OTHER_OPTION_RE =
+  /^(?:mục\s+)?(?:khác|other)(?:\s*\((?:ghi\s+rõ|nêu\s+rõ|vui\s+lòng\s+ghi\s+rõ|specify)[^)]*\))?\s*:?\s*\.{0,3}$/i;
 
 function stripOptionBullet(line: string): string {
   return line.replace(OPTION_BULLET_RE, '').trim();
@@ -553,6 +556,8 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
   title: string;
   type: GoogleFormQuestionType | null;
   required: boolean;
+  scaleMin?: number;
+  scaleMax?: number;
 } {
   let title = rawTitleLine.trim();
   title = title.replace(EXPLICIT_QUESTION_PREFIX_RE, '').trim();
@@ -566,53 +571,72 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
 
   let detectedType: GoogleFormQuestionType | null = null;
   const lower = title.toLowerCase();
+  const parenChunks = Array.from(title.matchAll(/[(\[]([^)\]]+)[)\]]/g))
+    .map((m) => m[1].toLowerCase())
+    .join(' | ');
+
+  // Detect optional scale bounds e.g. "(1-7)", "(0-10)", "thang 1–7"
+  let scaleMin: number | undefined;
+  let scaleMax: number | undefined;
+  const scaleRangeMatch =
+    parenChunks.match(/\b([01])\s*[-–—]\s*(10|[3-9])\b/) ||
+    lower.match(/(?:thang(?:\s+đo)?|likert|scale)\s*(?:từ\s*)?([01])\s*(?:[-–—]|đến|to)\s*(10|[3-9])\b/i);
+  if (scaleRangeMatch) {
+    scaleMin = Number(scaleRangeMatch[1]);
+    scaleMax = Number(scaleRangeMatch[2]);
+  }
 
   if (
+    parenChunks.includes('lưới hộp kiểm') ||
+    parenChunks.includes('checkbox grid') ||
     lower.includes('lưới hộp kiểm') ||
     lower.includes('checkbox grid')
   ) {
     detectedType = 'checkbox_grid';
   } else if (
+    parenChunks.includes('lưới trắc nghiệm') ||
+    parenChunks.includes('multiple choice grid') ||
     lower.includes('lưới trắc nghiệm') ||
     lower.includes('multiple choice grid')
   ) {
     detectedType = 'multiple_choice_grid';
   } else if (
-    lower.includes('hộp kiểm') ||
-    lower.includes('checkbox') ||
+    parenChunks.includes('hộp kiểm') ||
+    parenChunks.includes('checkbox') ||
     lower.includes('chọn nhiều') ||
     lower.includes('chọn tối đa')
   ) {
     detectedType = 'checkboxes';
   } else if (
-    lower.includes('menu thả xuống') ||
-    lower.includes('dropdown')
+    parenChunks.includes('menu thả xuống') ||
+    parenChunks.includes('dropdown')
   ) {
     detectedType = 'dropdown';
   } else if (
-    lower.includes('thang đo') ||
-    lower.includes('linear scale') ||
-    lower.includes('likert')
+    parenChunks.includes('thang đo') ||
+    parenChunks.includes('linear scale') ||
+    parenChunks.includes('likert') ||
+    scaleRangeMatch !== null
   ) {
     detectedType = 'linear_scale';
   } else if (
-    lower.includes('đoạn văn') ||
-    lower.includes('paragraph') ||
-    lower.includes('tự luận')
+    parenChunks.includes('đoạn văn') ||
+    parenChunks.includes('paragraph') ||
+    parenChunks.includes('tự luận')
   ) {
     detectedType = 'paragraph';
   } else if (
-    lower.includes('trả lời ngắn') ||
-    lower.includes('short answer')
+    parenChunks.includes('trả lời ngắn') ||
+    parenChunks.includes('short answer')
   ) {
     detectedType = 'short_answer';
   } else if (/\((?:ngày|date|thời gian)\)/i.test(lower)) {
     detectedType = 'date';
   } else if (
-    lower.includes('trắc nghiệm') ||
-    lower.includes('multiple choice') ||
-    lower.includes('1 lựa chọn') ||
-    lower.includes('một lựa chọn')
+    parenChunks.includes('trắc nghiệm') ||
+    parenChunks.includes('multiple choice') ||
+    parenChunks.includes('1 lựa chọn') ||
+    parenChunks.includes('một lựa chọn')
   ) {
     detectedType = 'multiple_choice';
   }
@@ -620,18 +644,18 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
   // Strip pure type-hint parentheticals at the start (e.g. "(Trắc nghiệm): ...") or end
   title = title
     .replace(
-      /^\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|hộp\s+kiểm|checkbox(?:es)?|lưới\s+trắc\s+nghiệm|lưới\s+hộp\s+kiểm|đoạn\s+văn|trả\s+lời\s+ngắn|menu\s+thả\s+xuống|thang\s+đo(?:\s+tuyến\s+tính)?)\)\s*:?\s*/i,
+      /^\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|hộp\s+kiểm|checkbox(?:es)?|lưới\s+trắc\s+nghiệm|lưới\s+hộp\s+kiểm|đoạn\s+văn|trả\s+lời\s+ngắn|menu\s+thả\s+xuống|thang\s+đo(?:\s+tuyến\s+tính)?(?:\s*[01]\s*[-–—]\s*(?:10|[3-9]))?)\)\s*:?\s*/i,
       ''
     )
     .replace(
-      /\s*\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|đoạn\s+văn|paragraph|trả\s+lời\s+ngắn|short\s+answer|menu\s+thả\s+xuống|dropdown|thang\s+đo(?:\s+tuyến\s+tính)?|ngày(?:\s*\/\s*thời\s+gian)?|chọn\s+loại\s+câu\s+hỏi:[^)]+)\)\s*$/i,
+      /\s*\((?:trắc\s+nghiệm(?:\s*[-–]\s*1\s*lựa\s*chọn)?|multiple\s+choice|đoạn\s+văn|paragraph|trả\s+lời\s+ngắn|short\s+answer|menu\s+thả\s+xuống|dropdown|thang\s+đo(?:\s+tuyến\s+tính)?(?:\s*[01]\s*[-–—]\s*(?:10|[3-9]))?|likert(?:\s*[01]\s*[-–—]\s*(?:10|[3-9]))?|[01]\s*[-–—]\s*(?:10|[3-9])|ngày(?:\s*\/\s*thời\s+gian)?|chọn\s+loại\s+câu\s+hỏi:[^)]+)\)\s*$/i,
       ''
     )
     .replace(/\s*\(Hộp\s+kiểm\s*[-–]\s*(Chọn\s+[^)]+)\)/i, ' ($1)')
     .replace(/\s*\(Hộp\s+kiểm\)\s*$/i, '')
     .trim();
 
-  return { title, type: detectedType, required };
+  return { title, type: detectedType, required, scaleMin, scaleMax };
 }
 
 function buildQuestionFromLines(
@@ -639,15 +663,19 @@ function buildQuestionFromLines(
   idxSeed: number
 ): GoogleFormQuestion | null {
   if (lines.length === 0) return null;
-  const { title, type: hintedType, required } = detectQuestionTypeAndCleanTitle(
-    lines[0]
-  );
+  const {
+    title,
+    type: hintedType,
+    required,
+    scaleMin,
+    scaleMax,
+  } = detectQuestionTypeAndCleanTitle(lines[0]);
   if (!title) return null;
 
   const bodyLines = lines.slice(1);
   const gridRows: string[] = [];
   const gridCols: string[] = [];
-  const options: string[] = [];
+  const rawOptions: string[] = [];
   let gridSection: 'none' | 'rows' | 'cols' = 'none';
 
   for (const rawLine of bodyLines) {
@@ -669,7 +697,17 @@ function buildQuestionFromLines(
     } else if (gridSection === 'cols') {
       gridCols.push(cleaned);
     } else {
-      options.push(cleaned);
+      rawOptions.push(cleaned);
+    }
+  }
+
+  let allowOther = false;
+  const options: string[] = [];
+  for (const opt of rawOptions) {
+    if (OTHER_OPTION_RE.test(opt)) {
+      allowOther = true;
+    } else {
+      options.push(opt);
     }
   }
 
@@ -677,7 +715,7 @@ function buildQuestionFromLines(
     hintedType ||
     (gridRows.length > 0 || gridCols.length > 0
       ? 'multiple_choice_grid'
-      : options.length > 0
+      : options.length > 0 || allowOther
       ? 'multiple_choice'
       : 'paragraph');
 
@@ -686,6 +724,7 @@ function buildQuestionFromLines(
       resolvedType === 'checkboxes' ||
       resolvedType === 'dropdown') &&
     options.length === 0 &&
+    !allowOther &&
     !hintedType
   ) {
     resolvedType = 'short_answer';
@@ -709,9 +748,9 @@ function buildQuestionFromLines(
         ? options
         : ['Lựa chọn 1', 'Lựa chọn 2']
       : [],
-    allowOther: false,
-    scaleMin: resolvedType === 'linear_scale' ? 1 : undefined,
-    scaleMax: resolvedType === 'linear_scale' ? 5 : undefined,
+    allowOther: resolvedType === 'multiple_choice' || resolvedType === 'checkboxes' ? allowOther : false,
+    scaleMin: resolvedType === 'linear_scale' ? (scaleMin ?? 1) : undefined,
+    scaleMax: resolvedType === 'linear_scale' ? (scaleMax ?? 5) : undefined,
     scaleMinLabel:
       resolvedType === 'linear_scale' ? 'Hoàn toàn không đồng ý' : undefined,
     scaleMaxLabel:
@@ -740,13 +779,13 @@ export function parseBulkSurveyTextToQuestions(
   if (!normalized) return [];
 
   const rawLines = normalized.split('\n');
-  const hasExplicitQuestions = rawLines.some((line) => {
-    const t = line.trim();
-    return (
-      EXPLICIT_QUESTION_PREFIX_RE.test(t) ||
-      NUMBERED_QUESTION_PREFIX_RE.test(t)
-    );
-  });
+  const hasKeywordQuestions = rawLines.some((line) =>
+    EXPLICIT_QUESTION_PREFIX_RE.test(line.trim())
+  );
+  const hasNumberedQuestions =
+    !hasKeywordQuestions &&
+    rawLines.some((line) => NUMBERED_QUESTION_PREFIX_RE.test(line.trim()));
+  const hasExplicitQuestions = hasKeywordQuestions || hasNumberedQuestions;
 
   const blocks: string[][] = [];
   let currentBlock: string[] = [];
@@ -769,15 +808,20 @@ export function parseBulkSurveyTextToQuestions(
       continue;
     }
 
-    const startsNewQuestion =
-      EXPLICIT_QUESTION_PREFIX_RE.test(trimmed) ||
-      NUMBERED_QUESTION_PREFIX_RE.test(trimmed);
+    const startsNewQuestion = hasKeywordQuestions
+      ? EXPLICIT_QUESTION_PREFIX_RE.test(trimmed)
+      : NUMBERED_QUESTION_PREFIX_RE.test(trimmed);
 
     if (hasExplicitQuestions && startsNewQuestion) {
       if (currentBlock.length > 0) {
         blocks.push(currentBlock);
       }
       currentBlock = [trimmed];
+      continue;
+    }
+
+    // Ignore document preamble lines appearing before the first explicit question
+    if (hasExplicitQuestions && currentBlock.length === 0) {
       continue;
     }
 

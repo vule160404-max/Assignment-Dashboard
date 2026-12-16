@@ -7,6 +7,7 @@ import {
   loadAiProviderKeysUnified,
   readJsonBody,
   sendJson,
+  validateSafeAiBaseUrl,
   verifyTeamBearerToken,
 } from '../../server/serverAuthAndStorage.js';
 
@@ -157,7 +158,13 @@ export default async function handler(
       : provider === 'anthropic'
       ? 'claude-3-7-sonnet-latest'
       : 'gemini-2.5-flash';
-  const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
+  const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
+  const baseUrlCheck = validateSafeAiBaseUrl(rawBaseUrl, provider, Boolean(rawApiKey));
+  if (!baseUrlCheck.ok) {
+    sendJson(res, 400, { error: baseUrlCheck.error });
+    return;
+  }
+  const baseUrl = baseUrlCheck.baseUrl;
   const schema = typeof body.schema === 'string' ? body.schema.trim() : '';
   const systemPrompt =
     typeof body.systemPrompt === 'string' ? body.systemPrompt : '';
@@ -879,7 +886,7 @@ export default async function handler(
 
       if (isNvidiaNim && (resp.status === 401 || resp.status === 403)) {
         sendJson(res, resp.status, {
-          error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Key hiện tại dài ${apiKey.length} ký tự (chuẩn NVIDIA NIM là 70 ký tự).`,
+          error: `NVIDIA NIM từ chối xác thực API Key (HTTP ${resp.status}: ${detailMsg}). Vui lòng kiểm tra lại API Key NVIDIA NIM trong Cài đặt AI.`,
         });
         return;
       }

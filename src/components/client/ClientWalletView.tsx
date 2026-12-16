@@ -36,6 +36,8 @@ export function ClientWalletView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedAmount, setSelectedAmount] = useState<number>(50_000);
+  const [amountInput, setAmountInput] = useState<string>('50000');
+  const [qrImgError, setQrImgError] = useState(false);
   const [copiedField, setCopiedField] = useState<string>('');
 
   const loadWallet = useCallback(async (silent = false) => {
@@ -48,6 +50,9 @@ export function ClientWalletView({
     try {
       const data = await fetchMyWallet();
       setWallet(data);
+      window.dispatchEvent(
+        new CustomEvent('assignmart:wallet-updated', { detail: { balance: data.balance } })
+      );
     } catch (err) {
       if (!silent) {
         setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu Ví.');
@@ -106,7 +111,7 @@ export function ClientWalletView({
     );
   }
 
-  const qrUrl =
+  const dynamicQrUrl =
     wallet && bankSettings
       ? buildVietQrUrl({
           bankBin: bankSettings.vietqrBankBin || bankSettings.bankName,
@@ -114,8 +119,17 @@ export function ClientWalletView({
           accountName: bankSettings.accountName,
           amount: Math.max(10_000, selectedAmount),
           addInfo: wallet.topupCode,
+          template: bankSettings.vietqrTemplate || 'compact2',
         })
       : '';
+  const qrUrl =
+    bankSettings?.qrMode === 'uploaded_default' && bankSettings?.uploadedQrUrl
+      ? bankSettings.uploadedQrUrl
+      : dynamicQrUrl || bankSettings?.uploadedQrUrl || '';
+
+  useEffect(() => {
+    setQrImgError(false);
+  }, [qrUrl]);
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
@@ -178,25 +192,29 @@ export function ClientWalletView({
         </div>
 
         {bankSettings && bankSettings.bankName.trim() && bankSettings.accountNumber.trim() && wallet ? (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-            {qrUrl && (
-              <div className="md:col-span-6 flex flex-col items-center justify-center">
-                <div className="p-3.5 bg-white border-2 border-[#DCE5FA] rounded-3xl shadow-[0_12px_32px_-14px_rgba(11,37,89,0.18)]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            {qrUrl && !qrImgError && (
+              <div className="lg:col-span-6 flex flex-col items-center justify-center min-w-0">
+                <div className="p-3 bg-white border-2 border-[#DCE5FA] rounded-3xl shadow-[0_12px_32px_-14px_rgba(11,37,89,0.18)] w-full max-w-[290px] sm:max-w-[320px]">
                   <img
                     src={qrUrl}
                     alt="Mã VietQR nạp ví AssignMart"
-                    className="w-72 h-72 sm:w-[336px] sm:h-[336px] object-contain rounded-xl"
+                    onError={() => setQrImgError(true)}
+                    className="w-full aspect-square object-contain rounded-xl"
                   />
                 </div>
-                <span className="text-[11px] font-medium text-slate-500 mt-2.5">
+                <span className="text-[11px] font-medium text-slate-600 mt-2.5 text-center">
                   Quét bằng App Ngân hàng bất kỳ · Đã điền sẵn số tiền &amp; mã nạp
                 </span>
               </div>
             )}
 
-            <div className={`${qrUrl ? 'md:col-span-6' : 'md:col-span-12'} space-y-3.5`}>
+            <div className={`${qrUrl && !qrImgError ? 'lg:col-span-6' : 'lg:col-span-12'} space-y-3.5 min-w-0`}>
               <div className="space-y-2">
-                <label className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 block">
+                <label
+                  htmlFor="wallet-custom-amount"
+                  className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 block"
+                >
                   Chọn mệnh giá nạp
                 </label>
                 <div className="grid grid-cols-4 gap-2">
@@ -204,7 +222,10 @@ export function ClientWalletView({
                     <button
                       key={amt}
                       type="button"
-                      onClick={() => setSelectedAmount(amt)}
+                      onClick={() => {
+                        setSelectedAmount(amt);
+                        setAmountInput(String(amt));
+                      }}
                       className={`btn-press py-2 px-2 rounded-xl text-xs font-mono font-semibold border transition-colors cursor-pointer ${
                         selectedAmount === amt
                           ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
@@ -216,12 +237,24 @@ export function ClientWalletView({
                   ))}
                 </div>
                 <input
-                  type="number"
-                  min={10000}
-                  step={10000}
-                  value={selectedAmount}
-                  onChange={(e) => setSelectedAmount(Math.max(10000, Number(e.target.value) || 10000))}
-                  className="w-full px-3.5 py-2 text-xs font-mono font-semibold bg-white border border-zinc-200 rounded-xl focus:border-[#12489B] focus:outline-none"
+                  id="wallet-custom-amount"
+                  type="text"
+                  inputMode="numeric"
+                  value={amountInput}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^\d]/g, '').slice(0, 8);
+                    setAmountInput(digits);
+                    const n = Number(digits);
+                    if (Number.isFinite(n) && n >= 10_000) {
+                      setSelectedAmount(n);
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = Math.max(10_000, Number(amountInput) || 10_000);
+                    setSelectedAmount(n);
+                    setAmountInput(String(n));
+                  }}
+                  className="w-full px-3.5 py-2 text-xs font-mono font-semibold bg-white border border-zinc-200 rounded-xl focus:border-[#12489B] focus-visible:ring-2 focus-visible:ring-[#12489B]/20 focus:outline-none"
                   placeholder="Hoặc nhập số tiền khác (tối thiểu 10.000đ)..."
                 />
               </div>
@@ -279,10 +312,15 @@ export function ClientWalletView({
               </div>
             </div>
           </div>
-        ) : (
-          <p className="text-xs text-zinc-500 py-4">
+        ) : loading ? (
+          <p className="text-xs text-slate-600 py-4">
             Đang tải cấu hình ngân hàng VietQR...
           </p>
+        ) : (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+            Hệ thống chưa nhận được thông tin tài khoản ngân hàng VietQR. Vui lòng nhấn{' '}
+            <strong>Làm mới</strong> hoặc liên hệ Zalo hỗ trợ <strong>0916.045.202</strong> để được cộng số dư nhanh.
+          </div>
         )}
       </div>
 
@@ -290,8 +328,8 @@ export function ClientWalletView({
       <div className="bg-white border border-[#DCE5FA] rounded-2xl p-5 flex flex-col shadow-[0_6px_22px_-14px_rgba(11,37,89,0.08)]">
         <h3 className="text-sm font-bold text-slate-900 mb-3">Lịch sử giao dịch Ví</h3>
         {!wallet || wallet.transactions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center py-8 text-xs text-zinc-400">
-            <Wallet className="w-6 h-6 mb-2 opacity-50" />
+          <div className="flex flex-col items-center justify-center text-center py-8 text-xs text-slate-500">
+            <Wallet className="w-6 h-6 mb-2 opacity-60" />
             Chưa có giao dịch nào trong Ví của bạn.
           </div>
         ) : (
@@ -318,21 +356,21 @@ export function ClientWalletView({
                       <p className="text-xs font-medium text-slate-900 leading-snug break-words">
                         {tx.description}
                       </p>
-                      <p className="text-[10.5px] text-zinc-400 mt-0.5">
+                      <p className="text-[11px] text-slate-500 mt-0.5">
                         {new Date(tx.createdAt).toLocaleString('vi-VN')}
                       </p>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <span
-                      className={`text-xs font-mono font-bold ${
+                      className={`text-xs font-mono font-bold tabular-nums ${
                         isCredit ? 'text-emerald-700' : 'text-rose-600'
                       }`}
                     >
-                      {isCredit ? '+' : ''}
-                      {formatVnd(tx.amount)}
+                      {isCredit ? '+' : '-'}
+                      {formatVnd(Math.abs(tx.amount))}
                     </span>
-                    <span className="block text-[10px] font-mono text-zinc-400">
+                    <span className="block text-[10.5px] font-mono text-slate-500 tabular-nums">
                       Còn {formatVnd(tx.balanceAfter)}
                     </span>
                   </div>

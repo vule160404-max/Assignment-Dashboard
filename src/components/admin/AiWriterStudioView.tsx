@@ -15,6 +15,7 @@ import {
   alignThesisTypeWording,
   buildCrossrefVerifiedReferences,
   calibratePaperWordCount,
+  countSectionEffectiveWords,
   extractBriefStructuralRequirements,
   fixReferencesTargetedWithAi,
   generateOutlineWithAi,
@@ -796,6 +797,7 @@ export function AiWriterStudioView({
   const [concurrencyLimit, setConcurrencyLimit] = useState(2);
   const [refiningSection, setRefiningSection] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingAllDocx, setExportingAllDocx] = useState(false);
   const [attachingToOrder, setAttachingToOrder] = useState(false);
   const [showCohortCloneModal, setShowCohortCloneModal] = useState(false);
@@ -980,6 +982,7 @@ export function AiWriterStudioView({
 
   // Real-time Firestore Cloud Sync for AI API Settings, Skills Library, and Paper Sessions
   useEffect(() => {
+    hydratedSessionsRef.current = false;
     const updateSyncState = (next: CloudSyncState) => {
       setCloudSyncState((prev) => {
         if (next === 'permission_denied') return 'permission_denied';
@@ -1167,7 +1170,7 @@ export function AiWriterStudioView({
         window.clearTimeout(skillSyncTimerRef.current);
       }
     };
-  }, []);
+  }, [isStaffMode]);
 
   // Debounced cloud push for modified Writer Sessions (skips sessions mid-generation) + flush on tab hide
   useEffect(() => {
@@ -3232,8 +3235,15 @@ export function AiWriterStudioView({
       return;
     }
 
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    let offsetBase = 0;
+    if (el.value !== text) {
+      const idx = text.indexOf(el.value);
+      if (idx < 0) return;
+      offsetBase = idx;
+    }
+
+    const start = offsetBase + el.selectionStart;
+    const end = offsetBase + el.selectionEnd;
     const selected = text.slice(start, end);
 
     let replacement = selected;
@@ -3256,7 +3266,15 @@ export function AiWriterStudioView({
     if (!activeSession || !currentSection) return;
     const el = activeTextareaRef.current;
     const text = currentSection.content;
-    const cursor = el ? el.selectionStart : 0;
+    let cursor = 0;
+    if (el) {
+      if (el.value === text) {
+        cursor = el.selectionStart;
+      } else {
+        const idx = text.indexOf(el.value);
+        if (idx >= 0) cursor = idx + el.selectionStart;
+      }
+    }
 
     const lineStart = text.lastIndexOf('\n', Math.max(0, cursor - 1)) + 1;
     const lineEndIdx = text.indexOf('\n', cursor);
@@ -3276,6 +3294,7 @@ export function AiWriterStudioView({
   const handleConfirmResetPaper = async () => {
     if (!activeSession) return;
     const oldSessionId = activeSession.id;
+    const oldLogKey = getActivityLogKeyForSession(activeSession);
     abortSessionAi(oldSessionId);
     bumpSessionEpoch(oldSessionId);
     pausedSessionIdsRef.current.add(oldSessionId);
@@ -3407,7 +3426,12 @@ export function AiWriterStudioView({
       currentStepTitle: '',
     });
     setShowAuditModal(false);
-    handleClearActiveOrderLogs(oldSessionId);
+    const nextLogKey = getActivityLogKeyForSession(finalNextSession);
+    setActivityLogsByKey((prev) => ({
+      ...prev,
+      [oldLogKey]: [],
+      ...(nextLogKey !== oldLogKey ? { [nextLogKey]: [] } : {}),
+    }));
 
     // Push reset immediately to Firestore (for partial resets that keep the same session)
     if (
@@ -4369,10 +4393,10 @@ export function AiWriterStudioView({
       activeSession.viewMode === 'full_paper' &&
       activeSession.fullPaperOverride?.trim()
     ) {
-      return countWords(activeSession.fullPaperOverride);
+      return countSectionEffectiveWords(activeSession.fullPaperOverride);
     }
     return activeSession.outline.reduce(
-      (sum, sec) => sum + countWords(sec.content),
+      (sum, sec) => sum + countSectionEffectiveWords(sec.content),
       0
     );
   }, [activeSession]);
@@ -4511,6 +4535,7 @@ export function AiWriterStudioView({
         totalDraftedWords={totalDraftedWords}
         attachingToOrder={attachingToOrder}
         exportingDocx={exportingDocx}
+        exportingPdf={exportingPdf}
         onSelectSession={setActiveSessionId}
         onAddNewBlank={handleCreateNewSession}
         onImportMultipleOrders={handleImportMultipleOrders}
@@ -4537,10 +4562,11 @@ export function AiWriterStudioView({
         }
         onExportDocx={() => void handleExportDocx()}
         onExportPdf={() => {
-          if (!activeSession || totalDraftedWords === 0) {
-            onToast('Chưa có nội dung để xuất PDF.');
+          if (!activeSession || totalDraftedWords === 0 || exportingPdf) {
+            if (!exportingPdf) onToast('Chưa có nội dung để xuất PDF.');
             return;
           }
+          setExportingPdf(true);
           onToast('Đang tạo tệp .PDF chuẩn A4...');
           void exportWriterSessionToPdf(activeSession)
             .then((fileName) => {
@@ -4552,6 +4578,9 @@ export function AiWriterStudioView({
                   ? err.message
                   : 'Không thể xuất tệp PDF.'
               );
+            })
+            .finally(() => {
+              setExportingPdf(false);
             });
         }}
       />
@@ -5216,7 +5245,11 @@ export function AiWriterStudioView({
           onToggleOpen={toggleActivityPanel}
           stickyTopPx={stickyPanelsTopPx}
           isBusy={
-            isActivePaperOutlining || isActivePaperWriting || refiningSection
+            isActivePaperOutlining ||
+            isActivePaperWriting ||
+            refiningSection ||
+            isAuditingPaper ||
+            isAutoFixingAudit
           }
           onStopAi={handleStopActiveAi}
           currentStepLabel={currentStepLabel}
@@ -5286,6 +5319,7 @@ export function AiWriterStudioView({
         isAuditing={isAuditingPaper}
         isAutoFixing={isAutoFixingAudit}
         auditStatusLabel={auditStatusLabel}
+        onStopAudit={handleStopActiveAi}
         onRunAudit={() => void handleRunPaperAudit()}
         onAutoFixAll={(rep, selectedIds) =>
           void handleAutoFixAuditIssues(rep, selectedIds)

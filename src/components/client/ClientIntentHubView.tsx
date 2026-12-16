@@ -113,7 +113,7 @@ export function ClientIntentHubView({
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E]">
                   <CircleVerifySvg className="w-3.5 h-3.5 shrink-0" />
-                  <span>Cứu gấp 12h - 24h</span>
+                  <span>Xử lý gấp 12h–24h</span>
                 </span>
               </div>
 

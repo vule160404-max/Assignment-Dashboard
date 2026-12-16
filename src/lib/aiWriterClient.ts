@@ -148,7 +148,6 @@ export async function syncServerAiKeysStatus(): Promise<
       const keysPayload: Partial<Record<AiProviderType, string>> = {};
       for (const [k, v] of pendingEntries) {
         keysPayload[k as AiProviderType] = v;
-        delete pendingLegacyKeysToMigrate[k as AiProviderType];
       }
       const resp = await fetch('/api/ai/keys', {
         method: 'POST',
@@ -167,6 +166,9 @@ export async function syncServerAiKeysStatus(): Promise<
         inMemoryVaultSeal = data.vaultSeal;
       }
       if (resp.ok && data.configured) {
+        for (const [k] of pendingEntries) {
+          delete pendingLegacyKeysToMigrate[k as AiProviderType];
+        }
         return { ...defaultStatus, ...data.configured };
       }
     }
@@ -1452,26 +1454,39 @@ export function extractBriefStructuralRequirements(
       wordRange.max = n2;
     }
   }
-  const approxMatch = combinedPrimary.match(
-    /\b(?:approx(?:\.|imately)?|around|about|roughly|target(?:ing)?|word\s+count\s*[:\-–]?|length\s*[:\-–]?)\s*(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  const sectionSubLimitCueRe =
+    /\b(?:executive\s+summary|abstract|introduction|conclusion|summary|section\s+\d+|part\s+\d+|task\s+\d+|chapter\s+\d+|appendix|paragraph|slide|caption|table)\b/i;
+  const pickOverallWordLimit = (rx: RegExp): number | undefined => {
+    const candidates: number[] = [];
+    for (const m of combinedPrimary.matchAll(rx)) {
+      const n = parseWordNum(m[1]);
+      if (n < 250) continue;
+      const idx = m.index ?? 0;
+      const prefix = combinedPrimary.slice(Math.max(0, idx - 65), idx);
+      if (sectionSubLimitCueRe.test(prefix)) continue;
+      candidates.push(n);
+    }
+    if (candidates.length === 0) return undefined;
+    return Math.max(...candidates);
+  };
+
+  const approxVal = pickOverallWordLimit(
+    /\b(?:approx(?:\.|imately)?|around|about|roughly|target(?:ing)?|word\s+count\s*[:\-–]?|length\s*[:\-–]?)\s*(\d{1,2},\d{3}|\d{3,5})\s*words?\b/gi
   );
-  if (approxMatch) {
-    const n = parseWordNum(approxMatch[1]);
-    if (n >= 250) wordRange.approx = n;
+  if (approxVal !== undefined) {
+    wordRange.approx = approxVal;
   }
-  const maxMatch = combinedPrimary.match(
-    /\b(?:no\s+more\s+than|max(?:imum)?(?:\s+of)?|up\s+to|not\s+exceed(?:ing)?|at\s+most|tối\s+đa)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  const maxVal = pickOverallWordLimit(
+    /\b(?:no\s+more\s+than|max(?:imum)?(?:\s+of)?|up\s+to|not\s+exceed(?:ing)?|at\s+most|tối\s+đa)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/gi
   );
-  if (maxMatch) {
-    const n = parseWordNum(maxMatch[1]);
-    if (n >= 250) wordRange.max = n;
+  if (maxVal !== undefined) {
+    wordRange.max = maxVal;
   }
-  const minMatch = combinedPrimary.match(
-    /\b(?:at\s+least|min(?:imum)?(?:\s+of)?|no\s+less\s+than|tối\s+thiểu)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/i
+  const minVal = pickOverallWordLimit(
+    /\b(?:at\s+least|min(?:imum)?(?:\s+of)?|no\s+less\s+than|tối\s+thiểu)\s+(\d{1,2},\d{3}|\d{3,5})\s*words?\b/gi
   );
-  if (minMatch) {
-    const n = parseWordNum(minMatch[1]);
-    if (n >= 250) wordRange.min = n;
+  if (minVal !== undefined) {
+    wordRange.min = minVal;
   }
 
   // 5. Style, Application & Fictional-Case Constraints
@@ -4299,8 +4314,8 @@ async function searchCrossrefWorkForCitation(
 
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => b.score - a.score);
-    // Keep the citation year exactly as written in the body so in-text & list stay 1-to-1
-    return { ...candidates[0].meta, year: y };
+    // Preserve authentic Crossref publication year instead of overwriting mismatched years onto a real DOI
+    return { ...candidates[0].meta };
   } catch {
     return null;
   } finally {
@@ -4687,6 +4702,11 @@ function formatCrossrefReference(
   const isBook = work.type === 'book' || work.type === 'monograph';
   const isChapter = work.type === 'book-chapter';
 
+  const italicizePart = (s: string) => {
+    const clean = s.trim();
+    return clean ? `*${clean}*` : '';
+  };
+
   if (style === 'APA') {
     const apaTitle = toApaSentenceCase(work.title);
     const names = authors.map((a) => {
@@ -4701,13 +4721,13 @@ function formatCrossrefReference(
         : `${names.slice(0, -1).join(', ')}, & ${names[names.length - 1]}`;
     if (isBook) {
       return normalizeReferenceEntryFormatting(
-        `${authorStr} (${work.year}). ${apaTitle}. ${cleanCrossrefText(work.publisher)}.${doiUrl ? ` ${doiUrl}` : ''}`,
+        `${authorStr} (${work.year}). ${italicizePart(apaTitle)}. ${cleanCrossrefText(work.publisher)}.${doiUrl ? ` ${doiUrl}` : ''}`,
         style
       );
     }
     const volIssue = `${work.volume || ''}${work.issue ? `(${work.issue})` : ''}`;
     return normalizeReferenceEntryFormatting(
-      `${authorStr} (${work.year}). ${apaTitle}. ${venue}${
+      `${authorStr} (${work.year}). ${apaTitle}. ${italicizePart(venue)}${
         volIssue ? `, ${volIssue}` : ''
       }${pages ? `, ${pages}` : ''}.${doiUrl ? ` ${doiUrl}` : ''}`,
       style
@@ -4726,7 +4746,7 @@ function formatCrossrefReference(
         ? `${firstStr}, and ${cleanCrossrefText(authors[1].given || '')} ${fam(authors[1])}`.replace(/\s+/g, ' ')
         : firstStr;
     return normalizeReferenceEntryFormatting(
-      `${authorStr}. "${displayTitle}." ${venue}${
+      `${authorStr}. "${displayTitle}." ${italicizePart(venue)}${
         work.volume ? `, vol. ${work.volume}` : ''
       }${work.issue ? `, no. ${work.issue}` : ''}, ${work.year}${pages ? `, ${pagePrefix} ${pages}` : ''}.${
         doiUrl ? ` ${doiUrl}.` : ''
@@ -4745,7 +4765,7 @@ function formatCrossrefReference(
         ? names.join(' and ')
         : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
     return normalizeReferenceEntryFormatting(
-      `${authorStr}, "${displayTitle}," ${venue}${
+      `${authorStr}, "${displayTitle}," ${italicizePart(venue)}${
         work.volume ? `, vol. ${work.volume}` : ''
       }${work.issue ? `, no. ${work.issue}` : ''}${pages ? `, ${pagePrefix} ${pages}` : ''}, ${work.year}${
         work.doi ? `, doi: ${work.doi}` : ''
@@ -4765,7 +4785,7 @@ function formatCrossrefReference(
       : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   if (isBook) {
     return normalizeReferenceEntryFormatting(
-      `${authorStr} (${work.year}) ${displayTitle}. ${cleanCrossrefText(work.publisher)}.${
+      `${authorStr} (${work.year}) ${italicizePart(displayTitle)}. ${cleanCrossrefText(work.publisher)}.${
         doiUrl ? ` Available at: ${doiUrl}.` : ''
       }`,
       style
@@ -4773,7 +4793,7 @@ function formatCrossrefReference(
   }
   if (isChapter) {
     return normalizeReferenceEntryFormatting(
-      `${authorStr} (${work.year}) '${displayTitle}', in ${cleanCrossrefText(work.containerTitle)}. ${
+      `${authorStr} (${work.year}) '${displayTitle}', in ${italicizePart(cleanCrossrefText(work.containerTitle))}. ${
         cleanCrossrefText(work.publisher)
       }${pages ? `, ${pagePrefix} ${pages}` : ''}.${doiUrl ? ` Available at: ${doiUrl}.` : ''}`,
       style
@@ -4781,7 +4801,7 @@ function formatCrossrefReference(
   }
   const volIssue = `${work.volume || ''}${work.issue ? `(${work.issue})` : ''}`;
   return normalizeReferenceEntryFormatting(
-    `${authorStr} (${work.year}) '${displayTitle}', ${venue}${
+    `${authorStr} (${work.year}) '${displayTitle}', ${italicizePart(venue)}${
       volIssue ? `, ${volIssue}` : ''
     }${pages ? `, ${pagePrefix} ${pages}` : ''}.${doiUrl ? ` Available at: ${doiUrl}.` : ''}`,
     style
@@ -6268,7 +6288,29 @@ ${recoverableMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
                   let bad = isSuspiciousFakeDoiGlobal(cleanDoi);
                   if (!bad) {
                     const check = await verifyDoiWithCrossref(cleanDoi, signal);
-                    if (!check.networkError && !check.exists) bad = true;
+                    if (!check.networkError && !check.exists) {
+                      bad = true;
+                    } else if (check.exists && check.firstAuthorSurname) {
+                      const entryLeadAuthor = (
+                        safeEntry.split(/\((?:19|20)\d{2}/)[0] || ''
+                      )
+                        .split(/\s*(?:,|&|\band\b|\bvà\b)\s*/i)[0]
+                        ?.trim() || '';
+                      const crossrefNorm = normalizeSurnameToken(
+                        check.firstAuthorSurname
+                      );
+                      const headFold = foldUnicodeToAsciiBase(
+                        safeEntry.slice(0, 120)
+                      ).toLowerCase();
+                      if (
+                        entryLeadAuthor.length >= 2 &&
+                        crossrefNorm.length >= 2 &&
+                        !surnameMatches(entryLeadAuthor, check.firstAuthorSurname) &&
+                        !headFold.includes(crossrefNorm)
+                      ) {
+                        bad = true;
+                      }
+                    }
                   }
                   if (bad) {
                     safeEntry = stripInvalidDoiFromEntry(safeEntry, rawDoi);
@@ -7087,9 +7129,17 @@ function trimSectionProseToMaxWords(text: string, maxWords: number): string {
       countSectionEffectiveWords(blocks.join('\n\n')) - maxWords;
     if (excess <= 0) break;
 
-    const sentences = blocks[item.idx]
+    const protectAbbrevs = (txt: string) =>
+      txt
+        .replace(
+          /\b(e\.g|i\.e|et al|Dr|Mr|Mrs|Ms|Prof|Fig|No|Vol|pp|p|vs|etc|U\.S|U\.K|St|Jr|Sr|Inc|Ltd|Co)\./gi,
+          '$1\uE000'
+        )
+        .replace(/\b([A-Z])\.(?=\s+[A-Z])/g, '$1\uE000');
+    const restoreAbbrevs = (txt: string) => txt.replace(/\uE000/g, '.');
+    const sentences = protectAbbrevs(blocks[item.idx])
       .split(/(?<=[.!?])\s+/)
-      .map((s) => s.trim())
+      .map((s) => restoreAbbrevs(s).trim())
       .filter(Boolean);
     if (sentences.length <= 1) continue;
 
@@ -7159,8 +7209,11 @@ export async function calibratePaperWordCount(
     .sort((a, b) => b.absGap - a.absGap);
 
   if (deviatingCandidates.length === 0) {
-    // Also guard against exceeding an explicit hard brief ceiling (e.g., "no more than 2,500 words")
-    const hardMax = briefReqs.wordRange.max;
+    // Also guard against exceeding the unified effective ceiling (brief hard max or user targetWordCount)
+    const hardMax =
+      briefReqs.wordRange.max && briefReqs.wordRange.max > 0
+        ? briefReqs.wordRange.max
+        : targetWords;
     if (!hardMax || beforeBodyWords <= hardMax) {
       return {
         adjusted: false,
@@ -8806,17 +8859,14 @@ export async function runDeterministicPaperAudit(
     )
       .recommendedResources.map((r) => `${r.inText} ${r.fullRef}`)
       .join('\n');
-    const whitelistLinesText = foldUnicodeToAsciiBase(
-      [
-        courseResourcesWhitelist,
-        (session.researchedSources || '')
-          .split(/\r?\n/)
-          .filter((l) => /^\[(?:S|C)\d+\]/.test(l.trim()))
-          .join('\n'),
-      ]
-        .filter(Boolean)
-        .join('\n')
-    ).toLowerCase();
+    const whitelistLines = [
+      ...courseResourcesWhitelist.split(/\r?\n/),
+      ...(session.researchedSources || '')
+        .split(/\r?\n/)
+        .filter((l) => /^\[(?:S|C)\d+\]/.test(l.trim())),
+    ]
+      .map((l) => foldUnicodeToAsciiBase(l).toLowerCase().trim())
+      .filter(Boolean);
 
     const normalizedRefText = foldUnicodeToAsciiBase(refSection.content).toLowerCase();
 
@@ -8892,8 +8942,9 @@ export async function runDeterministicPaperAudit(
       const isMarkedSecondaryElsewhere =
         bodyCitAnalysis.secondaryKeySet.has(citeKeyId) ||
         bodyCitAnalysis.secondaryKeySet.has(baseCiteKeyId);
-      const inCrossrefWhitelist =
-        whitelistLinesText.includes(normAuthor) && whitelistLinesText.includes(year);
+      const inCrossrefWhitelist = whitelistLines.some(
+        (line) => line.includes(normAuthor) && line.includes(year)
+      );
 
       const hasEntry = refEntries.some((entry) => {
         const normEntry = foldUnicodeToAsciiBase(entry).toLowerCase();
@@ -9369,6 +9420,26 @@ ${uniqueMissing.map((c, idx) => `${idx + 1}. ${c}`).join('\n')}`;
           const check = await verifyDoiWithCrossref(cleanDoi, signal);
           if (!check.networkError && !check.exists) {
             isBad = true;
+          } else if (check.exists && check.firstAuthorSurname) {
+            const entryLeadAuthor = (
+              safeEntry.split(/\((?:19|20)\d{2}/)[0] || ''
+            )
+              .split(/\s*(?:,|&|\band\b|\bvà\b)\s*/i)[0]
+              ?.trim() || '';
+            const crossrefNorm = normalizeSurnameToken(
+              check.firstAuthorSurname
+            );
+            const headFold = foldUnicodeToAsciiBase(
+              safeEntry.slice(0, 120)
+            ).toLowerCase();
+            if (
+              entryLeadAuthor.length >= 2 &&
+              crossrefNorm.length >= 2 &&
+              !surnameMatches(entryLeadAuthor, check.firstAuthorSurname) &&
+              !headFold.includes(crossrefNorm)
+            ) {
+              isBad = true;
+            }
           }
         }
         if (isBad) {

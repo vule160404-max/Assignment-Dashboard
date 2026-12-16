@@ -393,11 +393,26 @@ export function SampleReaderView({
     return [...sameSchool, ...sameMajor].slice(0, 6);
   }, [allItems, currentMeta.slug, currentMeta.school, currentMeta.major]);
 
-  const handleCopySampleLink = () => {
+  const handleCopySampleLink = async () => {
     const url = getSampleCanonicalUrl(activeItem.slug);
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setCopiedSlug(activeItem.slug);
-    window.setTimeout(() => setCopiedSlug(null), 2000);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedSlug(activeItem.slug);
+      window.setTimeout(() => setCopiedSlug(null), 2000);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) {
+        setCopiedSlug(activeItem.slug);
+        window.setTimeout(() => setCopiedSlug(null), 2000);
+      }
+    }
   };
 
   const handleTriggerPrefilledOrder = () => {
@@ -455,7 +470,7 @@ export function SampleReaderView({
   return (
     <div className="bg-[#F4F7FB] min-h-[calc(100vh-4rem)] pb-16">
       {/* Top Reader Breadcrumb & Controls Bar */}
-      <div className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-[68px] z-20">
+      <div className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-16 lg:top-[72px] z-20">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
           <a
             href="/samples"
@@ -527,19 +542,19 @@ export function SampleReaderView({
 
             <button
               type="button"
-              onClick={handleCopySampleLink}
-              title={`Chép link SEO chuẩn: ${getSampleCanonicalUrl(activeItem.slug)}`}
+              onClick={() => void handleCopySampleLink()}
+              title={`Sao chép liên kết bài mẫu: ${getSampleCanonicalUrl(activeItem.slug)}`}
               className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-white hover:border-[#12489B] text-xs font-semibold text-slate-700 whitespace-nowrap transition-colors"
             >
               {copiedSlug === activeItem.slug ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Đã chép URL SEO</span>
+                  <span className="text-emerald-700">Đã sao chép</span>
                 </>
               ) : (
                 <>
                   <Link2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Link SEO</span>
+                  <span className="hidden sm:inline">Chia sẻ</span>
                 </>
               )}
             </button>
@@ -621,7 +636,7 @@ export function SampleReaderView({
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-300">
-                    Course Code Directory
+                    Danh mục Mã môn học
                   </div>
                   <div className="text-sm font-bold text-white">
                     Kho Mã Môn ({sidebarItems.length}/{allItems.length})
@@ -1110,6 +1125,7 @@ export function SampleReaderView({
                   <div key={faq.question} className="py-3.5 first:pt-1 last:pb-1">
                     <button
                       type="button"
+                      aria-expanded={isOpen}
                       onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
                       className="w-full flex items-start justify-between gap-3 text-left"
                     >

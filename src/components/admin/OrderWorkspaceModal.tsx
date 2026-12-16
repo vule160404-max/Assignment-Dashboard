@@ -106,6 +106,7 @@ export function OrderWorkspaceModal({
   const [showNewClientInline, setShowNewClientInline] = useState(false);
   const [newClientName, setNewClientName] = useState('');
   const [newClientZalo, setNewClientZalo] = useState('');
+  const [newClientSocialLink, setNewClientSocialLink] = useState('');
   const [newClientSchool, setNewClientSchool] = useState('');
   const [newClientMajor, setNewClientMajor] = useState('');
   const [newClientTier, setNewClientTier] = useState<ClientTier>('new');
@@ -144,6 +145,8 @@ export function OrderWorkspaceModal({
 
   const [revisions, setRevisions] = useState<RevisionRequest[]>([]);
   const [revReplies, setRevReplies] = useState<Record<string, string>>({});
+  const [updatingRevId, setUpdatingRevId] = useState<string | null>(null);
+  const [confirmUnsentRevSave, setConfirmUnsentRevSave] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -151,6 +154,7 @@ export function OrderWorkspaceModal({
   const [unsavedUploadedUrls, setUnsavedUploadedUrls] = useState<string[]>([]);
   const [previewAtt, setPreviewAtt] = useState<AttachmentItem | null>(null);
   const initializedSessionRef = useRef<string>('');
+  const initialInquiryUrlsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<number | null>(null);
   const zaloCopyTimerRef = useRef<number | null>(null);
 
@@ -168,7 +172,9 @@ export function OrderWorkspaceModal({
   useEffect(() => {
     if (!isOpen) {
       initializedSessionRef.current = '';
+      initialInquiryUrlsRef.current = new Set();
       setConfirmDelete(false);
+      setConfirmUnsentRevSave(false);
       setPendingDeleteUrls([]);
       setUnsavedUploadedUrls([]);
       setRevReplies({});
@@ -184,9 +190,15 @@ export function OrderWorkspaceModal({
       return;
     }
     initializedSessionRef.current = sessionKey;
+    initialInquiryUrlsRef.current = new Set(
+      (!editingOrder && prefillInquiry?.attachments
+        ? prefillInquiry.attachments.map((a) => a.fileIdOrUrl)
+        : [])
+    );
 
     setActiveTab('details');
     setConfirmDelete(false);
+    setConfirmUnsentRevSave(false);
     setPendingDeleteUrls([]);
     setUnsavedUploadedUrls([]);
     setAttAllowClearPreview(false);
@@ -235,11 +247,19 @@ export function OrderWorkspaceModal({
         setShowNewClientInline(false);
         setNewClientName('');
         setNewClientZalo('');
+        setNewClientSocialLink('');
       } else {
         setClientId('');
         setShowNewClientInline(true);
         setNewClientName(prefillInquiry.customerName);
-        setNewClientZalo(prefillInquiry.contactInfo.slice(0, FIELD_LIMITS.zaloMax));
+        const trimmedContact = prefillInquiry.contactInfo.trim();
+        if (/^https?:\/\//i.test(trimmedContact)) {
+          setNewClientZalo('');
+          setNewClientSocialLink(trimmedContact.slice(0, FIELD_LIMITS.socialLinkMax));
+        } else {
+          setNewClientZalo(trimmedContact.slice(0, FIELD_LIMITS.zaloMax));
+          setNewClientSocialLink('');
+        }
       }
       setAssignedStaffUid('');
       setAssignedStaffName('');
@@ -288,6 +308,7 @@ export function OrderWorkspaceModal({
       setShowNewClientInline(clients.length === 0);
       setNewClientName('');
       setNewClientZalo('');
+      setNewClientSocialLink('');
       setNewClientSchool('');
       setNewClientMajor('');
       setNewClientTier('new');
@@ -320,11 +341,13 @@ export function OrderWorkspaceModal({
     }
     const unsub = subscribeOrderRevisions(editingOrder.orderCode, (list) => {
       setRevisions(list);
-      const map: Record<string, string> = {};
-      list.forEach((r) => {
-        map[r.id] = r.adminReply || '';
+      setRevReplies((prev) => {
+        const next: Record<string, string> = {};
+        list.forEach((r) => {
+          next[r.id] = prev[r.id] !== undefined ? prev[r.id] : r.adminReply || '';
+        });
+        return next;
       });
-      setRevReplies(map);
     });
     return () => unsub();
   }, [isOpen, editingOrder]);
@@ -336,12 +359,29 @@ export function OrderWorkspaceModal({
   }, [attCategory]);
 
   const handleCloseModal = useCallback(async () => {
+    if (saving) return;
     if (unsavedUploadedUrls.length > 0) {
       await Promise.allSettled(unsavedUploadedUrls.map((u) => deleteServerFile(u)));
       setUnsavedUploadedUrls([]);
     }
     onClose();
-  }, [onClose, unsavedUploadedUrls]);
+  }, [onClose, saving, unsavedUploadedUrls]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !previewAtt && !saving) {
+        void handleCloseModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, previewAtt, saving, handleCloseModal]);
 
   if (!isOpen) return null;
 
@@ -378,7 +418,7 @@ export function OrderWorkspaceModal({
         attCategory === 'turnitin'
           ? 3
           : shouldLock && !(attAllowClearPreview && !isStaffMode)
-            ? Math.max(1, attPreviewPages)
+            ? Math.min(15, Math.max(1, attPreviewPages))
             : 999;
       const scorePage =
         attCategory === 'turnitin' ? Math.max(1, attTurnitinScorePage) : undefined;
@@ -395,10 +435,10 @@ export function OrderWorkspaceModal({
       });
       const item: AttachmentItem = {
         id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: uploaded.fileName,
+        name: uploaded.fileName.slice(0, 240),
         category: attCategory,
         sourceType: 'upload',
-        fileIdOrUrl: uploaded.url,
+        fileIdOrUrl: uploaded.url.slice(0, 1000),
         mimeType: uploaded.mimeType,
         sizeBytes: uploaded.sizeBytes,
         isPaymentLocked: shouldLock,
@@ -408,7 +448,42 @@ export function OrderWorkspaceModal({
         isBackup: false,
         ...(uploaded.r2Key ? { r2Key: uploaded.r2Key } : {}),
       };
-      setAttachments((prev) => [...prev, item]);
+      if (attCategory === 'draft' || attCategory === 'final') {
+        const nowIso = new Date().toISOString();
+        const purgedUrls: string[] = [];
+        setAttachments((prev) => {
+          const others = prev.filter((a) => a.category !== attCategory);
+          const sameCat = prev.filter((a) => a.category === attCategory);
+          const activeSame = sameCat
+            .filter((a) => !a.isBackup)
+            .sort(
+              (a, b) =>
+                new Date(b.uploadedAt || 0).getTime() -
+                new Date(a.uploadedAt || 0).getTime()
+            );
+          const oldBackups = sameCat.filter((a) => Boolean(a.isBackup));
+          const prevLatest = activeSame[0] || null;
+          const toPurge = [...oldBackups, ...activeSame.slice(1)];
+          toPurge.forEach((p) => {
+            if (
+              p.sourceType === 'upload' &&
+              p.fileIdOrUrl.startsWith('/api/files/') &&
+              !initialInquiryUrlsRef.current.has(p.fileIdOrUrl)
+            ) {
+              purgedUrls.push(p.fileIdOrUrl);
+            }
+          });
+          const demoted = prevLatest
+            ? [{ ...prevLatest, isBackup: true, replacedAt: nowIso }]
+            : [];
+          return [...others, item, ...demoted];
+        });
+        if (purgedUrls.length > 0) {
+          setPendingDeleteUrls((prev) => [...prev, ...purgedUrls]);
+        }
+      } else {
+        setAttachments((prev) => [...prev, item]);
+      }
       setUnsavedUploadedUrls((prev) => [...prev, uploaded.url]);
       onToast('Đã tải tệp lên thành công.');
     } catch (err) {
@@ -438,10 +513,10 @@ export function OrderWorkspaceModal({
       effectiveAttLocked;
     const item: AttachmentItem = {
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: externalName.trim() || safeUrl,
+      name: (externalName.trim() || safeUrl).slice(0, 240),
       category: attCategory,
       sourceType: 'url',
-      fileIdOrUrl: safeUrl,
+      fileIdOrUrl: safeUrl.slice(0, 1000),
       mimeType: 'text/uri-list',
       sizeBytes: 0,
       isPaymentLocked: shouldLock,
@@ -449,7 +524,7 @@ export function OrderWorkspaceModal({
         attCategory === 'turnitin'
           ? 3
           : shouldLock && !(attAllowClearPreview && !isStaffMode)
-            ? Math.max(1, attPreviewPages)
+            ? Math.min(15, Math.max(1, attPreviewPages))
             : 999,
       ...(attCategory === 'turnitin'
         ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
@@ -468,7 +543,11 @@ export function OrderWorkspaceModal({
       return;
     }
     setAttachments((prev) => prev.filter((a) => a.id !== att.id));
-    if (att.sourceType === 'upload' && att.fileIdOrUrl.startsWith('/api/files/')) {
+    if (
+      att.sourceType === 'upload' &&
+      att.fileIdOrUrl.startsWith('/api/files/') &&
+      !initialInquiryUrlsRef.current.has(att.fileIdOrUrl)
+    ) {
       setPendingDeleteUrls((prev) => [...prev, att.fileIdOrUrl]);
     }
   };
@@ -479,6 +558,10 @@ export function OrderWorkspaceModal({
         if (a.id !== attId) return a;
         if (isStaffMode && a.isPaymentLocked) {
           onToast('Chỉ Admin mới có quyền mở khóa tải xuống.');
+          return a;
+        }
+        if (isStaffMode && a.category === 'brief') {
+          onToast('Tài liệu đề bài (brief) luôn mở để tra cứu.');
           return a;
         }
         return { ...a, isPaymentLocked: !a.isPaymentLocked };
@@ -503,14 +586,16 @@ export function OrderWorkspaceModal({
     );
   };
 
-  const handleSave = async (e?: React.FormEvent) => {
+  const handleSave = async (e?: React.FormEvent, bypassUnsentRevWarning = false) => {
     e?.preventDefault();
-    const normCode = normalizeOrderCode(orderCode);
+    const normCode = normalizeOrderCode(orderCode).slice(0, 32);
     if (!normCode || normCode.length < 4) {
+      setActiveTab('details');
       onToast('Mã đơn hàng phải có ít nhất 4 ký tự (chữ in hoa, số, dấu -).');
       return;
     }
     if (!subject.trim() || !topic.trim()) {
+      setActiveTab('details');
       onToast('Vui lòng nhập Tên môn học và Chủ đề.');
       return;
     }
@@ -521,14 +606,11 @@ export function OrderWorkspaceModal({
       const savedReply = (rev.adminReply || '').trim();
       return draftReply.length > 0 && draftReply !== savedReply;
     });
-    if (
-      hasUnsentRevisionReply &&
-      !window.confirm(
-        'Bạn có nội dung phản hồi yêu cầu sửa bài chưa bấm Gửi. Vẫn lưu và đóng?'
-      )
-    ) {
+    if (hasUnsentRevisionReply && !bypassUnsentRevWarning) {
+      setConfirmUnsentRevSave(true);
       return;
     }
+    setConfirmUnsentRevSave(false);
 
     setSaving(true);
     try {
@@ -543,6 +625,7 @@ export function OrderWorkspaceModal({
       if (!isStaffMode) {
         if (showNewClientInline) {
           if (!newClientName.trim()) {
+            setActiveTab('details');
             onToast('Vui lòng nhập tên khách hàng mới.');
             setSaving(false);
             return;
@@ -556,11 +639,15 @@ export function OrderWorkspaceModal({
             zaloNumber: newClientZalo.trim(),
             schoolMajor: combinedSchoolMajor,
             tier: newClientTier,
-            socialLink: '',
+            socialLink: newClientSocialLink.trim(),
             notes: '',
           });
           resolvedClientName = newClientName.trim();
+          // Prevent creating duplicate CRM client if saveOrder fails and admin retries
+          setClientId(resolvedClientId);
+          setShowNewClientInline(false);
         } else if (!resolvedClientId) {
+          setActiveTab('details');
           onToast('Vui lòng chọn hoặc tạo khách hàng.');
           setSaving(false);
           return;
@@ -569,6 +656,7 @@ export function OrderWorkspaceModal({
 
       const deadlineMs = new Date(deadlineLocal).getTime();
       if (!Number.isFinite(deadlineMs) || deadlineMs <= 0) {
+        setActiveTab('details');
         onToast('Deadline không hợp lệ.');
         setSaving(false);
         return;
@@ -579,7 +667,7 @@ export function OrderWorkspaceModal({
           orderCode: normCode,
           subject: subject.trim(),
           topic: topic.trim(),
-          wordCount: Math.max(0, Number(wordCount) || 0),
+          wordCount: Math.min(500000, Math.max(0, Number(wordCount) || 0)),
           citationStyle,
           outlineAndInstructions: outlineAndInstructions.trim(),
           rubricNotes: rubricNotes.trim(),
@@ -641,6 +729,10 @@ export function OrderWorkspaceModal({
     setSaving(true);
     try {
       await deleteOrder(editingOrder);
+      if (unsavedUploadedUrls.length > 0) {
+        await Promise.allSettled(unsavedUploadedUrls.map((u) => deleteServerFile(u)));
+        setUnsavedUploadedUrls([]);
+      }
       onToast(`Đã xóa đơn #${editingOrder.orderCode}`);
       onClose();
     } catch (err) {
@@ -713,16 +805,21 @@ export function OrderWorkspaceModal({
   };
 
   const handleUpdateRev = async (rev: RevisionRequest, status: RevisionRequest['status']) => {
+    setUpdatingRevId(rev.id);
     try {
+      const trimmedReply = (revReplies[rev.id] || '').slice(0, FIELD_LIMITS.revisionReplyMax);
       await updateRevisionStatus({
         orderCode: rev.orderCode,
         revisionId: rev.id,
         status,
-        adminReply: revReplies[rev.id] || '',
+        adminReply: trimmedReply,
       });
+      setRevReplies((prev) => ({ ...prev, [rev.id]: trimmedReply }));
       onToast('Đã cập nhật trạng thái yêu cầu sửa.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Cập nhật thất bại.');
+    } finally {
+      setUpdatingRevId(null);
     }
   };
 
@@ -738,6 +835,7 @@ export function OrderWorkspaceModal({
     <div
       role="dialog"
       aria-modal="true"
+      onClick={() => void handleCloseModal()}
       className="modal-backdrop fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
     >
       <div
@@ -880,6 +978,7 @@ export function OrderWorkspaceModal({
                     <input
                       type="text"
                       required
+                      maxLength={32}
                       disabled={Boolean(editingOrder) || isStaffMode}
                       value={orderCode}
                       onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
@@ -1143,6 +1242,7 @@ export function OrderWorkspaceModal({
                     <input
                       type="number"
                       min={0}
+                      max={500000}
                       disabled={isStaffMode}
                       value={wordCount}
                       onChange={(e) => setWordCount(Number(e.target.value))}
@@ -1285,6 +1385,13 @@ export function OrderWorkspaceModal({
                     onChangeTotalAmount={setTotalAmount}
                     onChangeDepositAmount={setDepositAmount}
                     onChangePaidAmount={setPaidAmount}
+                    onMarkFullyPaid={() => {
+                      setPaidAmount(totalAmount);
+                      setAttachments((prev) =>
+                        prev.map((a) => ({ ...a, isPaymentLocked: false }))
+                      );
+                      onToast('Đã đánh dấu thanh toán đủ & mở khóa toàn bộ tệp (bấm Lưu để đồng bộ).');
+                    }}
                     onConfirmDepositStageCheck={() => {
                       if (stage === 'quoted') handleStageSelect('research');
                     }}
@@ -1337,6 +1444,7 @@ export function OrderWorkspaceModal({
               editorDisplayName={editorDisplayName}
               revisions={revisions}
               revReplies={revReplies}
+              updatingRevId={updatingRevId}
               onChangeReply={(revId, value) =>
                 setRevReplies((prev) => ({
                   ...prev,
@@ -1346,65 +1454,92 @@ export function OrderWorkspaceModal({
               onUpdateRevision={(rev, status) => void handleUpdateRev(rev, status)}
             />
           )}
+        </div>
 
-          {/* Footer Bar */}
-          <div className="pt-4 border-t border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
-            {editingOrder && !isStaffMode ? (
-              <div className="flex items-center gap-2">
-                {!confirmDelete ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    disabled={saving}
-                    className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#DC2626] hover:bg-red-50 border border-red-200 rounded-lg"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Xóa đơn
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleDeleteOrder}
-                      disabled={saving}
-                      className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#DC2626] text-white hover:bg-red-700 rounded-lg"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Xác nhận xóa vĩnh viễn
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      disabled={saving}
-                      className="btn-press px-3 py-2 text-xs font-medium text-zinc-600 hover:text-slate-900"
-                    >
-                      Hủy
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div />
-            )}
-
-            <div className="flex items-center gap-2.5">
+        {confirmUnsentRevSave && (
+          <div className="px-6 py-2.5 bg-amber-50 border-t border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-amber-900 font-medium">
+              Bạn đang có phản hồi yêu cầu sửa chưa bấm gửi. Vẫn lưu đơn và đóng?
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleCloseModal}
-                className="btn-press px-4 py-2 text-sm font-medium text-zinc-600 hover:text-slate-900"
+                onClick={() => {
+                  setConfirmUnsentRevSave(false);
+                  setActiveTab('chat_revisions');
+                }}
+                className="btn-press px-2.5 py-1 font-semibold text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100"
               >
-                Đóng
+                Quay lại gửi
               </button>
               <button
-                type={activeTab === 'chat_revisions' ? 'button' : 'submit'}
-                form={activeTab === 'chat_revisions' ? undefined : 'order-workspace-form'}
-                onClick={activeTab === 'chat_revisions' ? () => void handleSave() : undefined}
-                disabled={saving}
-                className="btn-press px-5 py-2 text-sm font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
+                type="button"
+                onClick={() => void handleSave(undefined, true)}
+                className="btn-press px-2.5 py-1 font-semibold bg-[#12489B] text-white rounded-md hover:bg-[#0B2559]"
               >
-                {submitLabel}
+                Vẫn lưu &amp; đóng
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Pinned Footer Bar */}
+        <div className="px-6 py-3.5 border-t border-zinc-200/80 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          {editingOrder && !isStaffMode ? (
+            <div className="flex items-center gap-2">
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={saving}
+                  className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#DC2626] hover:bg-red-50 border border-red-200 rounded-lg"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Xóa đơn
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDeleteOrder}
+                    disabled={saving}
+                    className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#DC2626] text-white hover:bg-red-700 rounded-lg"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xác nhận xóa vĩnh viễn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    disabled={saving}
+                    className="btn-press px-3 py-2 text-xs font-medium text-zinc-600 hover:text-slate-900"
+                  >
+                    Hủy
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleCloseModal}
+              className="btn-press px-4 py-2 text-sm font-medium text-zinc-600 hover:text-slate-900"
+            >
+              Đóng
+            </button>
+            <button
+              type={activeTab === 'chat_revisions' ? 'button' : 'submit'}
+              form={activeTab === 'chat_revisions' ? undefined : 'order-workspace-form'}
+              onClick={activeTab === 'chat_revisions' ? () => void handleSave() : undefined}
+              disabled={saving}
+              className="btn-press px-5 py-2 text-sm font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
+            >
+              {submitLabel}
+            </button>
           </div>
         </div>
       </div>

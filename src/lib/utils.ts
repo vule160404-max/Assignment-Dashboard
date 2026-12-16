@@ -234,7 +234,7 @@ const VIETQR_BANK_BIN_MAP: Array<[RegExp, string]> = [
   [/^(?:970416|acb|a\s*chau)$/i, '970416'],
   [/^(?:970432|vpb|vpbank|vietnam\s*thinh\s*vuong)$/i, '970432'],
   [/^(?:546034|cake|cake\s*by\s*vpbank)$/i, '546034'],
-  [/^(?:963388|timo|timo\s*by\s*bvbank)$/i, '963388'],
+  [/^(?:970454|963388|timo|timo\s*by\s*bvbank|bvbank|ban\s*viet)$/i, '970454'],
   [/^(?:970423|tpb|tpbank|tien\s*phong)$/i, '970423'],
   [/^(?:970418|bidv|dau\s*tu\s*va\s*phat\s*trien)$/i, '970418'],
   [/^(?:970415|icb|vietinbank|vietin|cong\s*thuong)$/i, '970415'],

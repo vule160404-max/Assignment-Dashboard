@@ -33,7 +33,7 @@ const PORTAL_CAPABILITIES = [
 
 const OPERATIONAL_METRICS = [
   {
-    value: '5.000+',
+    value: '5.200+',
     label: 'Bài luận & Báo cáo hoàn thành',
     icon: FileCheck2,
   },
@@ -208,7 +208,7 @@ export function ClientLandingSections({
                   <ShieldCheck className="w-4 h-4" />
                 </span>
                 <span className="px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200/80 text-[#12489B] font-mono text-[11px] font-bold">
-                  250 từ thử · Login quét hết
+                  Miễn phí · Không lưu bài
                 </span>
               </div>
 
@@ -217,7 +217,7 @@ export function ClientLandingSections({
                   Kiểm tra Đạo văn &amp; AI chuẩn Turnitin
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Xem trước 250 từ trên trình duyệt; đăng nhập tài khoản để tải tệp toàn bài (.docx, .pdf) và xuất 2 file PDF báo cáo chuẩn Turnitin, không lưu bài.
+                  Kiểm tra nhanh trên trình duyệt hoặc tải tệp toàn bài (.docx, .pdf) để xuất 2 file PDF báo cáo chuẩn Turnitin, bảo mật tuyệt đối không lưu kho trường.
                 </p>
               </div>
             </div>
@@ -242,7 +242,7 @@ export function ClientLandingSections({
                   <FileCheck2 className="w-4 h-4" />
                 </span>
                 <span className="px-2.5 py-0.5 rounded-md bg-[#E6F6EE] border border-[#B8E6CF] text-[#0D8A52] font-mono text-[11px] font-semibold">
-                  Xử lý gấp 6h-24h
+                  Xử lý gấp 12h–24h
                 </span>
               </div>
 

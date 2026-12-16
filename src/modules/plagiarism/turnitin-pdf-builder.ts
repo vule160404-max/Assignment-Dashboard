@@ -75,7 +75,7 @@ const GROUP_DEFS: Array<{
   {
     code: "cited_and_quoted",
     title: "Cited and Quoted",
-    description: "Matches with in-text citation present, but no quotation marks",
+    description: "Matches with both in-text citation and quotation marks",
     color: "#C1ECDF",
   },
 ];
@@ -659,10 +659,19 @@ function truncateText(
 
 function sanitizeCoverFilename(fileName: string): string {
   const base = (fileName || "Document.docx").split(/[\\/]/).pop() || "Document.docx";
+  const asciiFold = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .replace(/[^\w.-]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "");
   const dotIdx = base.lastIndexOf(".");
-  if (dotIdx <= 0) return base.replace(/[^\w.-]+/g, "_");
-  const stem = base.slice(0, dotIdx).replace(/[^\w.-]+/g, "_");
-  const ext = base.slice(dotIdx);
+  if (dotIdx <= 0) return asciiFold(base) || "Document";
+  const stem = asciiFold(base.slice(0, dotIdx)) || "Document";
+  const ext = base.slice(dotIdx).replace(/[^\w.]+/g, "");
   return `${stem}${ext}`;
 }
 

@@ -348,13 +348,15 @@ export function runFullSurveyAnalysis(project: SurveyProject): FullStatsAnalysis
     }
   }
 
-  // 2.1 Demographic Frequencies
+  const statsRows = validRows.length > 0 ? validRows : project.rows;
+
+  // 2.1 Demographic Frequencies (aligned with validRows so N matches statistical tables)
   const demographicStats: DemographicFreqResult[] = project.demographics.map(
     (dq) => {
       const counts = new Map<string, number>();
       dq.options.forEach((opt) => counts.set(opt, 0));
       let total = 0;
-      for (const row of project.rows) {
+      for (const row of statsRows) {
         const val = (row.demographics[dq.code] || '').trim();
         if (!val) continue;
         counts.set(val, (counts.get(val) || 0) + 1);
@@ -374,11 +376,11 @@ export function runFullSurveyAnalysis(project: SurveyProject): FullStatsAnalysis
     }
   );
 
-  // 2.2 Item Descriptives
+  // 2.2 Item Descriptives (aligned with validRows)
   const itemDescriptives: ItemDescriptiveStat[] = [];
   for (const c of project.constructs) {
     for (const item of c.items) {
-      const vals = project.rows
+      const vals = statsRows
         .map((r) => r.values[item.code])
         .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       const mean = calcMean(vals);
@@ -465,7 +467,7 @@ export function runFullSurveyAnalysis(project: SurveyProject): FullStatsAnalysis
         const citc =
           otherCols.length > 0 ? calcPearson(col, restSums).r : 0;
         const alphaIfDeleted =
-          otherCols.length >= 2 ? computeCronbachAlpha(otherCols) : 0;
+          otherCols.length >= 2 ? computeCronbachAlpha(otherCols) : null;
         return {
           code: it.code,
           label: it.label,
@@ -901,40 +903,68 @@ export function parseCsvIntoSurveyRows(
   csvText: string,
   project: SurveyProject
 ): { rows: SurveyResponseRow[]; matchedColumns: number } {
-  const cleanLines = csvText
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (cleanLines.length < 2) {
+  const cleaned = csvText.replace(/^\uFEFF/, '');
+  // Auto-detect delimiter from first non-quoted line (',' vs ';' for VN/EU Excel)
+  const firstLineEnd = cleaned.search(/\r?\n/);
+  const headerProbe = firstLineEnd >= 0 ? cleaned.slice(0, firstLineEnd) : cleaned;
+  let commaCount = 0;
+  let semiCount = 0;
+  let probeQuoted = false;
+  for (let i = 0; i < headerProbe.length; i += 1) {
+    const ch = headerProbe[i];
+    if (ch === '"') probeQuoted = !probeQuoted;
+    else if (!probeQuoted) {
+      if (ch === ',') commaCount += 1;
+      else if (ch === ';') semiCount += 1;
+    }
+  }
+  const delimiter = semiCount > commaCount ? ';' : ',';
+
+  // RFC-4180 multi-line CSV parser
+  const parsedMatrix: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
+  let inQuotes = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          currentCell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentCell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      currentRow.push(currentCell.trim());
+      currentCell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && cleaned[i + 1] === '\n') i += 1;
+      currentRow.push(currentCell.trim());
+      if (currentRow.some((c) => c.length > 0)) {
+        parsedMatrix.push(currentRow);
+      }
+      currentRow = [];
+      currentCell = '';
+    } else {
+      currentCell += ch;
+    }
+  }
+  currentRow.push(currentCell.trim());
+  if (currentRow.some((c) => c.length > 0)) {
+    parsedMatrix.push(currentRow);
+  }
+
+  if (parsedMatrix.length < 2) {
     throw new Error('File CSV cần có ít nhất 1 dòng tiêu đề và 1 dòng dữ liệu.');
   }
 
-  const splitCsvLine = (line: string): string[] => {
-    const out: string[] = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          cur += '"';
-          i += 1;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch === ',' && !inQuotes) {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  };
-
-  const headers = splitCsvLine(cleanLines[0]);
+  const headers = parsedMatrix[0];
   const headerIndexMap = new Map<string, number>();
   headers.forEach((h, idx) => headerIndexMap.set(h.toLowerCase(), idx));
 
@@ -948,8 +978,8 @@ export function parseCsvIntoSurveyRows(
   });
 
   const rows: SurveyResponseRow[] = [];
-  for (let r = 1; r < cleanLines.length; r += 1) {
-    const cells = splitCsvLine(cleanLines[r]);
+  for (let r = 1; r < parsedMatrix.length; r += 1) {
+    const cells = parsedMatrix[r];
     const demographics: Record<string, string> = {};
     for (const code of demoCodes) {
       const idx = headerIndexMap.get(code.toLowerCase());
@@ -1037,7 +1067,9 @@ export function buildApaStatsReportText(
         )}, Corrected Item-Total r = ${
           cr.itemCount < 2 ? 'N/A' : fmtNum(it.correctedItemTotal)
         }, Alpha if Deleted = ${
-          cr.itemCount < 2 ? 'N/A' : fmtNum(it.alphaIfDeleted)
+          cr.itemCount < 3 || it.alphaIfDeleted === null
+            ? 'N/A'
+            : fmtNum(it.alphaIfDeleted)
         }`
       );
     }

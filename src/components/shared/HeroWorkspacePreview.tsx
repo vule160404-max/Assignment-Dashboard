@@ -782,7 +782,7 @@ export function HeroWorkspacePreview({
                   {/* Left Column (3/12): Verified DOI Sources (Whisper-Quiet, Zero Clunky Pills) */}
                   <div className="lg:col-span-3 p-4 bg-[#FBFDFF] flex flex-col gap-2 min-w-0">
                     <div className="flex items-center justify-between gap-2 pb-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[#8494AC]">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[#526480]">
                         {currentSample.sourcesTitle}
                       </span>
                       <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F766E] shrink-0">
@@ -820,7 +820,7 @@ export function HeroWorkspacePreview({
                               <span>{ref.tag}</span>
                               <span
                                 className={`inline-flex items-center gap-0.5 transition-colors ${
-                                  isSelected || isFlashing ? 'text-[#0F766E]' : 'text-[#8494AC]'
+                                  isSelected || isFlashing ? 'text-[#0F766E]' : 'text-[#526480]'
                                 }`}
                               >
                                 <span>DOI</span>
@@ -1044,7 +1044,7 @@ export function HeroWorkspacePreview({
 
                     {/* Bottom Telemetry & Order Similar Paper Action */}
                     <div className="pt-2.5 border-t border-[#E6EEF8] flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10.8px] text-[#8494AC] tabular-nums">
+                      <span className="text-[10.8px] text-[#526480] tabular-nums">
                         {currentSample.footerMeta}
                       </span>
                       <button
@@ -1062,7 +1062,7 @@ export function HeroWorkspacePreview({
                   <div className="lg:col-span-3 p-4 bg-[#FBFDFF] flex flex-col justify-between gap-4 min-w-0">
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2 pb-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[#8494AC]">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[#526480]">
                           {currentSample.qcTitle}
                         </span>
                         <span className="font-mono text-[10.5px] font-medium text-[#0B2559] tracking-[-0.02em] border-b-[1.5px] border-[#12489B] pb-0.5 shrink-0">
@@ -1147,7 +1147,7 @@ export function HeroWorkspacePreview({
                         className="p-4 rounded-xl bg-[#FBFDFF] border border-[#E6EEF8] space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#8494AC]">
+                          <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#526480]">
                             {item.label}
                           </span>
                           <HairlineCheckSvg className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
@@ -1213,7 +1213,7 @@ export function HeroWorkspacePreview({
                         </div>
                         <div className="pt-2.5 border-t border-[#E6EEF8] flex items-center justify-between text-[11px] text-[#5B6B84] font-mono">
                           <span>{card.meta}</span>
-                          <ManuscriptEssaySvg className="w-3.5 h-3.5 text-[#8494AC] group-hover:text-[#12489B] shrink-0" />
+                          <ManuscriptEssaySvg className="w-3.5 h-3.5 text-[#526480] group-hover:text-[#12489B] shrink-0" />
                         </div>
                       </button>
                     ))}

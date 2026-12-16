@@ -293,9 +293,9 @@ export function subscribeAiWriterSkills(
 }
 
 const CLOUD_MAX_CONTEXT_CHARS = 60_000;
-const CLOUD_COMBINED_CONTEXT_BYTES = 480_000;
-const CLOUD_SOFT_BYTE_LIMIT = 800_000;
-const CLOUD_HARD_BYTE_LIMIT = 850_000;
+const CLOUD_COMBINED_CONTEXT_BYTES = 450_000;
+const CLOUD_SOFT_BYTE_LIMIT = 750_000;
+const CLOUD_HARD_BYTE_LIMIT = 795_000;
 
 function getUtf8ByteSize(text: string): number {
   if (!text) return 0;
@@ -628,7 +628,7 @@ export async function saveWriterSessionToCloud(
     return {
       ok: false,
       slimmed,
-      error: 'Phiên vượt giới hạn 850KB của Firestore',
+      error: 'Phiên vượt giới hạn 795KB của Firestore',
     };
   }
 
@@ -649,14 +649,15 @@ export async function saveWriterSessionToCloud(
     await setDoc(ref, buildPayload(workingJson));
     return slimmed ? { ok: true, slimmed: true } : { ok: true };
   } catch (error) {
-    if (!slimmed && !isPermissionDeniedError(error)) {
+    // Firestore rule rejects payloadJson.size() > 800_000 with permission-denied, so retry slimmed copy once even on permission-denied if not yet slimmed
+    if (!slimmed) {
       const retrySlim = buildSlimmedCloudCopy(working, 48_000);
       const retryJson = JSON.stringify(retrySlim);
       if (getUtf8ByteSize(retryJson) > CLOUD_HARD_BYTE_LIMIT) {
         return {
           ok: false,
           slimmed: true,
-          error: 'Phiên vượt giới hạn 850KB của Firestore',
+          error: 'Phiên vượt giới hạn 795KB của Firestore',
         };
       }
       try {

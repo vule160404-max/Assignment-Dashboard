@@ -20,7 +20,7 @@ import {
 import { syncTelegramPreferencesToServer } from './apiClient';
 
 export const DEFAULT_BANK_SETTINGS: BankSettings = {
-  qrMode: 'uploaded_default',
+  qrMode: 'vietqr_dynamic',
   uploadedQrUrl: '',
   bankName: '',
   accountNumber: '',
@@ -29,6 +29,22 @@ export const DEFAULT_BANK_SETTINGS: BankSettings = {
   vietqrTemplate: 'compact2',
   updatedAt: new Date().toISOString(),
 };
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   telegramNotifyRevision: true,
@@ -50,7 +66,9 @@ export function subscribeClients(
       }));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'clients')
+    (error) => {
+      console.warn('[Firestore] subscribeClients error:', error);
+    }
   );
 }
 
@@ -133,7 +151,10 @@ export function subscribeBankSettings(
         onData(DEFAULT_BANK_SETTINGS);
       }
     },
-    (error) => handleFirestoreError(error, OperationType.GET, 'settings/bankConfig')
+    (error) => {
+      console.warn('[Firestore] subscribeBankSettings error:', error);
+      onData(DEFAULT_BANK_SETTINGS);
+    }
   );
 }
 
@@ -143,7 +164,7 @@ export async function saveBankSettings(
 ): Promise<void> {
   const now = new Date().toISOString();
   const full: BankSettings = {
-    qrMode: settings.qrMode || 'uploaded_default',
+    qrMode: settings.qrMode || (settings.uploadedQrUrl ? 'uploaded_default' : 'vietqr_dynamic'),
     uploadedQrUrl: (settings.uploadedQrUrl || '').slice(0, 500),
     bankName: settings.bankName.trim().slice(0, 100),
     accountNumber: settings.accountNumber.trim().slice(0, 40),
@@ -164,7 +185,7 @@ export async function saveBankSettings(
     firstChunk.forEach((ord) => {
       firstBatch.set(
         doc(db, 'trackingPortals', ord.orderCode),
-        sanitizeOrderForTracking(ord, full)
+        stripUndefinedDeep(sanitizeOrderForTracking(ord, full))
       );
     });
     await firstBatch.commit();
@@ -174,7 +195,7 @@ export async function saveBankSettings(
       targetOrders.slice(i, i + 450).forEach((ord) => {
         batch.set(
           doc(db, 'trackingPortals', ord.orderCode),
-          sanitizeOrderForTracking(ord, full)
+          stripUndefinedDeep(sanitizeOrderForTracking(ord, full))
         );
       });
       await batch.commit();
@@ -197,7 +218,10 @@ export function subscribeNotificationSettings(
         onData(DEFAULT_NOTIFICATION_SETTINGS);
       }
     },
-    (error) => handleFirestoreError(error, OperationType.GET, 'settings/notifications')
+    (error) => {
+      console.warn('[Firestore] subscribeNotificationSettings error:', error);
+      onData(DEFAULT_NOTIFICATION_SETTINGS);
+    }
   );
 }
 

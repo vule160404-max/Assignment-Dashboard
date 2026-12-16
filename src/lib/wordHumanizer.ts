@@ -233,9 +233,41 @@ function getParagraphTextNodes(pNode: Element): Element[] {
   });
 }
 
+function extractParagraphTextWithWhitespace(pNode: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    const local = getNodeLocalName(el);
+    if (local === 'Fallback' || local === 'txbxContent' || local === 'instrText') {
+      return;
+    }
+    if (local === 't') {
+      parts.push(el.textContent || '');
+      return;
+    }
+    if (local === 'tab' || local === 'br' || local === 'cr') {
+      parts.push(' ');
+      return;
+    }
+    for (let i = 0; i < el.childNodes.length; i += 1) {
+      walk(el.childNodes[i]);
+    }
+  };
+  walk(pNode);
+  return parts.join('');
+}
+
 function elementHasDrawingPayload(el: Element): boolean {
   const local = getNodeLocalName(el);
-  if (local === 'drawing' || local === 'pict' || local === 'AlternateContent') {
+  if (
+    local === 'drawing' ||
+    local === 'pict' ||
+    local === 'AlternateContent' ||
+    local === 'footnoteReference' ||
+    local === 'endnoteReference' ||
+    local === 'commentReference'
+  ) {
     return true;
   }
   const descendants = el.getElementsByTagName('*');
@@ -244,7 +276,10 @@ function elementHasDrawingPayload(el: Element): boolean {
     if (
       dLocal === 'drawing' ||
       dLocal === 'pict' ||
-      dLocal === 'AlternateContent'
+      dLocal === 'AlternateContent' ||
+      dLocal === 'footnoteReference' ||
+      dLocal === 'endnoteReference' ||
+      dLocal === 'commentReference'
     ) {
       return true;
     }
@@ -283,8 +318,7 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
     const pStyleNode = pNode.getElementsByTagNameNS(WORD_NS, 'pStyle')[0];
     const styleVal = (pStyleNode?.getAttribute('w:val') || pStyleNode?.getAttribute('val') || '').toLowerCase();
 
-    const tNodes = getParagraphTextNodes(pNode);
-    const rawText = tNodes.map((t) => t.textContent || '').join('');
+    const rawText = extractParagraphTextWithWhitespace(pNode);
     const normalized = rawText.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
 
     const looksLikeHeadingStyle =
@@ -292,10 +326,7 @@ export async function parseDocxFile(file: File): Promise<ParsedWordDocument> {
     const looksLikeShortTitle =
       normalized.length > 0 &&
       normalized.length <= 95 &&
-      !normalized.endsWith('.') &&
-      !normalized.endsWith('."') &&
-      !normalized.endsWith('.)') &&
-      !normalized.endsWith('.”') &&
+      !/[.?!][”"')\]\s]*$/.test(normalized) &&
       countWords(normalized) <= 14;
 
     const tableCellCount = getAncestorTableCellCount(pNode);
@@ -403,9 +434,7 @@ export async function createWordDocumentFromText(
       text: line,
       isHeading:
         line.length <= 95 &&
-        !line.endsWith('.') &&
-        !line.endsWith('."') &&
-        !line.endsWith('.)') &&
+        !/[.?!][”"')\]\s]*$/.test(line) &&
         countWords(line) <= 14,
       isEmpty: false,
       ...(isTocOrCaption ? { isTocOrCaption: true } : {}),
@@ -458,6 +487,9 @@ export async function exportPatchedDocx(
     'pPr',
     'bookmarkStart',
     'bookmarkEnd',
+    'commentRangeStart',
+    'commentRangeEnd',
+    'commentReference',
     'AlternateContent',
   ]);
 
@@ -1210,10 +1242,28 @@ export function buildSentenceBoundaryChunks(
             }
 
             if (groupWordCount(grp) < minWordsPerChunk) {
-              prevGrp.push(...grp);
-              rawGroups.pop();
-              idx = Math.max(0, rawGroups.length - 1);
-              continue;
+              const combined = [...prevGrp, ...grp];
+              const combinedWords = groupWordCount(combined);
+              const hardCeiling = Math.max(effectiveMax + 60, Math.round(effectiveMax * 1.25));
+              if (combinedWords <= hardCeiling || combined.length < 2) {
+                prevGrp.push(...grp);
+                rawGroups.pop();
+                idx = Math.max(0, rawGroups.length - 1);
+                continue;
+              }
+              // Balanced split when merging would exceed maxWordsPerChunk ceiling
+              const halfTarget = Math.floor(combinedWords / 2);
+              let splitAt = 1;
+              let acc = 0;
+              for (let sIdx = 0; sIdx < combined.length - 1; sIdx += 1) {
+                acc += combined[sIdx].hixWords;
+                if (acc >= minWordsPerChunk && combinedWords - acc >= minWordsPerChunk) {
+                  splitAt = sIdx + 1;
+                  if (acc >= halfTarget) break;
+                }
+              }
+              rawGroups[idx - 1] = combined.slice(0, splitAt);
+              rawGroups[idx] = combined.slice(splitAt);
             }
           }
 
@@ -1364,40 +1414,59 @@ export function splitChunkOutputForSegments(
     origSentCumRatio.push(accS / totalOrigSents);
   }
 
-  // Recursive search over cut positions (k is almost always 2 or 3, m is <= ~15)
-  const cuts = new Array<number>(k + 1).fill(0);
-  cuts[k] = m;
-  let bestCuts: number[] | null = null;
-  let bestCost = Number.POSITIVE_INFINITY;
+  // Dynamic programming over cut positions: O(k * m^2) instead of exponential backtracking
+  const INF = Number.POSITIVE_INFINITY;
+  const dp: number[][] = Array.from({ length: k + 1 }, () =>
+    new Array<number>(m + 1).fill(INF)
+  );
+  const parent: number[][] = Array.from({ length: k + 1 }, () =>
+    new Array<number>(m + 1).fill(-1)
+  );
+  dp[0][0] = 0;
 
-  const searchCuts = (segIdx: number, prevCut: number, accCost: number) => {
-    if (accCost >= bestCost) return;
-    if (segIdx === k - 1) {
-      // Last boundary is fixed at m
-      if (!bestCuts || accCost < bestCost) {
-        bestCost = accCost;
-        bestCuts = [...cuts];
-      }
-      return;
-    }
-
-    const minNext = prevCut + 1;
-    const maxNext = m - (k - 1 - segIdx);
+  for (let segIdx = 0; segIdx < k; segIdx += 1) {
+    const isLast = segIdx === k - 1;
     const targetWR = origWordCumRatio[segIdx];
     const targetSR = origSentCumRatio[segIdx];
+    const minPrev = segIdx;
+    const maxPrev = m - (k - segIdx);
 
-    for (let nextCut = minNext; nextCut <= maxNext; nextCut += 1) {
-      const actualWR = outWordPref[nextCut] / totalOutWords;
-      const actualSR = nextCut / m;
-      const stepCost =
-        Math.abs(actualWR - targetWR) + 0.18 * Math.abs(actualSR - targetSR);
-      cuts[segIdx + 1] = nextCut;
-      searchCuts(segIdx + 1, nextCut, accCost + stepCost);
+    for (let prevCut = minPrev; prevCut <= maxPrev; prevCut += 1) {
+      const baseCost = dp[segIdx][prevCut];
+      if (!Number.isFinite(baseCost)) continue;
+
+      if (isLast) {
+        if (baseCost < dp[k][m]) {
+          dp[k][m] = baseCost;
+          parent[k][m] = prevCut;
+        }
+      } else {
+        const minNext = prevCut + 1;
+        const maxNext = m - (k - 1 - segIdx);
+        for (let nextCut = minNext; nextCut <= maxNext; nextCut += 1) {
+          const actualWR = outWordPref[nextCut] / totalOutWords;
+          const actualSR = nextCut / m;
+          const stepCost =
+            Math.abs(actualWR - targetWR) + 0.18 * Math.abs(actualSR - targetSR);
+          const candidateCost = baseCost + stepCost;
+          if (candidateCost < dp[segIdx + 1][nextCut]) {
+            dp[segIdx + 1][nextCut] = candidateCost;
+            parent[segIdx + 1][nextCut] = prevCut;
+          }
+        }
+      }
     }
-  };
+  }
 
-  searchCuts(0, 0, 0);
-  const chosen = bestCuts || cuts;
+  const chosen = new Array<number>(k + 1).fill(0);
+  chosen[k] = m;
+  let pos = m;
+  for (let segIdx = k; segIdx >= 1; segIdx -= 1) {
+    const prev = parent[segIdx][pos];
+    chosen[segIdx - 1] = prev >= 0 ? prev : Math.max(0, segIdx - 1);
+    pos = chosen[segIdx - 1];
+  }
+
   const parts: string[] = [];
   for (let segIdx = 0; segIdx < k; segIdx += 1) {
     parts.push(outSents.slice(chosen[segIdx], chosen[segIdx + 1]).join(' ').trim());

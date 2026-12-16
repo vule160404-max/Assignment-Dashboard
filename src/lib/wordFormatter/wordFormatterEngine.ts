@@ -21,7 +21,8 @@ const PIPE_ROW_RE = /^\|.+\|$/;
 const PIPE_SEP_RE = /^\|[\s:-]+(?:\|[\s:-]+)+\|?$/;
 const TABLE_CAP_RE = /^(?:Bảng|Table)\s+\d+(?:[.:]\d+)*\s*[:.\-–—]?\s*/i;
 const FIG_CAP_RE = /^(?:Hình|Figure|Fig\.?)\s+\d+(?:[.:]\d+)*\s*[:.\-–—]?\s*/i;
-const LATEX_SEG_RE = /(\$\$[^$]+\$\$|\$[^$\n]{1,160}\$|\\frac\{[^}]+\}\{[^}]+\}|[A-Za-z0-9)][_^](?:\{[^}]+\}|[A-Za-z0-9])|\\(?:alpha|beta|gamma|delta|Delta|Sigma|sum|leq|geq|neq|times|pm|approx)\b)/g;
+// Avoid matching snake_case identifiers or URLs (e.g. user_id, COVID_19); only match LaTeX delimiters, \cmd, ^exp, or _{braced}
+const LATEX_SEG_RE = /(\$\$[^$]+\$\$|\$[^$\n]{1,160}\$|\\frac\{[^}]+\}\{[^}]+\}|(?:^|[\s(=+\-*/])(?:[A-Za-z0-9)]\^(?:\{[^}]+\}|[A-Za-z0-9])|[A-Za-z)]_\{[^}]+\})|\\(?:alpha|beta|gamma|delta|Delta|Sigma|sum|leq|geq|neq|times|pm|approx)\b)/g;
 const GREEK_MAP: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', sum: '∑', prod: '∏', int: '∫', infty: '∞', partial: '∂', nabla: '∇', leq: '≤', geq: '≥', neq: '≠', times: '×', div: '÷', pm: '±', mp: '∓', approx: '≈', cdot: '·', equiv: '≡', propto: '∝', in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', cup: '∪', cap: '∩', forall: '∀', exists: '∃', to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftrightarrow: '⇔' };
 const PPR_ORDER = ['w:pStyle', 'w:keepNext', 'w:keepLines', 'w:pageBreakBefore', 'w:widowControl', 'w:tabs', 'w:shd', 'w:spacing', 'w:ind', 'w:jc', 'w:outlineLvl', 'w:sectPr'];
 
@@ -144,14 +145,22 @@ function cleanBodyPass1(bodyEl: XmlElement, cfg: WordFormatterConfig, m: Metrics
   }
   flushPipe();
 
-  const normalizeRuns = (root: XmlElement, stripLead: boolean) => {
+  const normalizeRuns = (root: XmlElement, stripLead: boolean, preserveHeadingSz = false) => {
     let firstT = stripLead;
     const walk = (node: XmlElement, skip: boolean) => {
       const nextSkip = skip || node.tag === 'w:instrText' || node.tag === 'm:oMath' || node.tag === 'm:oMathPara';
       if (node.tag === 'w:r' && !nextSkip) {
         let rPr = findChild(node, 'w:rPr'); if (!rPr) { rPr = el('w:rPr'); node.children.unshift(rPr); }
-        const keep = new Set(['w:b', 'w:i', 'w:u', 'w:strike', 'w:vertAlign']);
-        rPr.children = [el('w:rFonts', { 'w:ascii': m.font, 'w:hAnsi': m.font, 'w:cs': m.font, 'w:eastAsia': m.font }), ...rPr.children.filter((c) => isEl(c) && keep.has(c.tag)), el('w:sz', { 'w:val': String(m.baseHalfPt) }), el('w:szCs', { 'w:val': String(m.baseHalfPt) })];
+        const existingSz = Number(findChild(rPr, 'w:sz')?.attrs['w:val'] || 0);
+        const targetHalfPt =
+          preserveHeadingSz && existingSz > m.baseHalfPt ? existingSz : m.baseHalfPt;
+        const keep = new Set(['w:b', 'w:i', 'w:u', 'w:strike', 'w:vertAlign', 'w:color']);
+        rPr.children = [
+          el('w:rFonts', { 'w:ascii': m.font, 'w:hAnsi': m.font, 'w:cs': m.font, 'w:eastAsia': m.font }),
+          ...rPr.children.filter((c) => isEl(c) && keep.has(c.tag)),
+          el('w:sz', { 'w:val': String(targetHalfPt) }),
+          el('w:szCs', { 'w:val': String(targetHalfPt) }),
+        ];
       }
       if (node.tag === 'w:t' && !nextSkip && cfg.cleanWhitespaceAndOrphans) {
         for (const c of node.children) if (c.kind === 'text') {
@@ -171,7 +180,15 @@ function cleanBodyPass1(bodyEl: XmlElement, cfg: WordFormatterConfig, m: Metrics
     };
     walk(root, false);
   };
-  for (const b of out) { if (b.tag === 'w:p') normalizeRuns(b, !hasLiveFieldCode(b)); else if (b.tag === 'w:tbl') for (const p of findAll(b, 'w:p')) normalizeRuns(p, true); }
+  for (const b of out) {
+    if (b.tag === 'w:p') {
+      const pStyle = findChild(findChild(b, 'w:pPr') ?? el('x'), 'w:pStyle')?.attrs['w:val'] || '';
+      const preserveSz = cfg.layoutOnlyMode && /^(?:Heading\d|Title|Subtitle)/i.test(pStyle);
+      normalizeRuns(b, !hasLiveFieldCode(b), preserveSz || cfg.layoutOnlyMode);
+    } else if (b.tag === 'w:tbl') {
+      for (const p of findAll(b, 'w:p')) normalizeRuns(p, true, false);
+    }
+  }
   return { blocks: out, emptyParagraphsRemoved, whitespaceFixes };
 }
 
@@ -277,16 +294,19 @@ function wrapBookmark(p: XmlElement, id: number, name: string) {
 function detectCoverEnd(blocks: XmlElement[]): number {
   if (blocks[0] && isCoverTbl(blocks[0])) return 1;
   let coverEnd = 0;
+  let kwHits = 0;
   for (let i = 0; i < Math.min(blocks.length, 24) && blocks[i].tag === 'w:p'; i++) {
     const t = getParagraphPlainText(blocks[i]).trim();
     if (FRONT_H1_RE.test(t) || CHAPTER_H1_RE.test(t) || BODY_H1_NAMED_RE.test(t) || STALE_TOC_RE.test(t)) break;
-    if (COVER_KW_RE.test(t)) coverEnd = i + 1;
-    else if (coverEnd > 0) {
+    if (COVER_KW_RE.test(t)) {
+      kwHits++;
+      coverEnd = i + 1;
+    } else if (coverEnd > 0) {
       if (countWords(t) > 28) break;
       coverEnd = i + 1;
     }
   }
-  return coverEnd;
+  return kwHits >= 2 ? coverEnd : 0;
 }
 
 function processCoverFrontMainPass3(blocks: XmlElement[], cfg: WordFormatterConfig, m: Metrics) {
@@ -360,17 +380,33 @@ function processTablesAndFiguresPass4(blocks: XmlElement[], cfg: WordFormatterCo
       if (cfg.autoFitTablesAndRepeatHeader) {
         const bdr = (t: string) => el(t, { 'w:val': 'single', 'w:sz': '4', 'w:space': '0', 'w:color': '000000' });
         tblPr.children = [el('w:tblW', { 'w:w': String(m.contentWidthTwips), 'w:type': 'dxa' }), el('w:jc', { 'w:val': 'center' }), el('w:tblBorders', {}, ['top', 'bottom', 'left', 'right', 'insideH', 'insideV'].map((s) => bdr(`w:${s}`))), el('w:tblCellMar', {}, [['top', '60'], ['bottom', '60'], ['left', '100'], ['right', '100']].map(([s, w]) => el(`w:${s}`, { 'w:w': w, 'w:type': 'dxa' })))];
-        const gridCols = findAll(b, 'w:gridCol'), sumGrid = gridCols.reduce((s, g) => s + Math.max(1, Number(g.attrs['w:w'] || 0)), 0) || 1;
+        const tblGrid = findChild(b, 'w:tblGrid');
+        const gridCols = tblGrid ? tblGrid.children.filter((c): c is XmlElement => isEl(c) && c.tag === 'w:gridCol') : [];
+        const sumGrid = gridCols.reduce((s, g) => s + Math.max(1, Number(g.attrs['w:w'] || 0)), 0) || 1;
         const scaled = gridCols.map((g) => Math.max(400, Math.round((Math.max(1, Number(g.attrs['w:w'] || 1)) / sumGrid) * m.contentWidthTwips)));
         if (scaled.length) { scaled[scaled.length - 1] += m.contentWidthTwips - scaled.reduce((a, c) => a + c, 0); gridCols.forEach((g, idx) => (g.attrs['w:w'] = String(scaled[idx]))); }
-        findAll(b, 'w:tr').forEach((tr, rIdx) => {
+        const directRows = b.children.filter((c): c is XmlElement => isEl(c) && c.tag === 'w:tr');
+        directRows.forEach((tr, rIdx) => {
           let trPr = findChild(tr, 'w:trPr'); if (!trPr) { trPr = el('w:trPr'); tr.children.unshift(trPr); }
           trPr.children = rIdx === 0 ? [el('w:cantSplit'), el('w:tblHeader')] : [el('w:cantSplit')];
-          const tcs = findAll(tr, 'w:tc');
-          tcs.forEach((tc, cIdx) => {
+          const tcs = tr.children.filter((c): c is XmlElement => isEl(c) && c.tag === 'w:tc');
+          let gridCursor = 0;
+          tcs.forEach((tc) => {
             let tcPr = findChild(tc, 'w:tcPr'); if (!tcPr) { tcPr = el('w:tcPr'); tc.children.unshift(tcPr); }
-            tcPr.children = [el('w:tcW', { 'w:w': String(scaled[cIdx] ?? Math.floor(m.contentWidthTwips / Math.max(1, tcs.length))), 'w:type': 'dxa' }), ...tcPr.children.filter((c) => isEl(c) && c.tag !== 'w:tcW')];
-            for (const cp of findAll(tc, 'w:p')) { const pPr = ensurePPr(cp); setPPr(pPr, el('w:ind', { 'w:firstLine': '0' })); setPPr(pPr, el('w:spacing', { 'w:before': '20', 'w:after': '20', 'w:line': '240', 'w:lineRule': 'auto' }), true); }
+            const span = Math.max(1, Number(findChild(tcPr, 'w:gridSpan')?.attrs['w:val'] || 1));
+            let cellWidth = 0;
+            if (scaled.length > 0 && gridCursor < scaled.length) {
+              for (let s = 0; s < span && gridCursor + s < scaled.length; s++) {
+                cellWidth += scaled[gridCursor + s];
+              }
+            }
+            if (cellWidth <= 0) {
+              cellWidth = Math.floor((m.contentWidthTwips / Math.max(1, tcs.length)) * span);
+            }
+            gridCursor += span;
+            tcPr.children = [el('w:tcW', { 'w:w': String(cellWidth), 'w:type': 'dxa' }), ...tcPr.children.filter((c) => isEl(c) && c.tag !== 'w:tcW')];
+            const directParas = tc.children.filter((c): c is XmlElement => isEl(c) && c.tag === 'w:p');
+            for (const cp of directParas) { const pPr = ensurePPr(cp); setPPr(pPr, el('w:ind', { 'w:firstLine': '0' })); setPPr(pPr, el('w:spacing', { 'w:before': '20', 'w:after': '20', 'w:line': '240', 'w:lineRule': 'auto' }), true); }
           });
         });
       }
@@ -528,6 +564,16 @@ export async function analyzeRawWordDocument(input: File | string, virtualName?:
   flushMd(rest.length - mdRun - 1);
   const headText = allP.slice(0, 24).map((p) => getParagraphPlainText(p).trim()).filter(Boolean).join('\n');
   const detected = detectDocumentCategoryAndUni(headText);
+  let preEmptyCount = 0;
+  let preWsFixes = 0;
+  for (const p of allP) {
+    const rawP = getParagraphPlainText(p);
+    if (!rawP.trim() && !isProtectedPara(p)) {
+      preEmptyCount++;
+    } else if (/[\u200B-\u200D\uFEFF\u00A0]| {2,}|\s+[,.;:?!) ]|\(\s+/.test(rawP)) {
+      preWsFixes++;
+    }
+  }
   return {
     fileName, wordCount: countWords(allP.map((p) => getParagraphPlainText(p)).join(' ')), paragraphCount: allP.length, hasDetectedCover: coverEnd > 0,
     detectedUniversityId: detected.university?.id,
@@ -537,7 +583,7 @@ export async function analyzeRawWordDocument(input: File | string, virtualName?:
     overflowingTables: allTbl.filter((t) => Number(findChild(findChild(t, 'w:tblPr') ?? el('x'), 'w:tblW')?.attrs['w:w'] || 0) > m.contentWidthTwips).length,
     figuresCount: allP.filter(isMediaPara).length, uncaptionedFigures, equationsCount: allP.filter((p) => findAll(p, 'm:oMath').length > 0 || findAll(p, 'w:object').length > 0).length,
     latexInlineConverted, referencesCount,
-    liveCitationFieldsDetected: allP.filter((p) => hasLiveFieldCode(p)).length, whitespaceFixes: 0, emptyParagraphsRemoved: 0, sectionBreaksCreated: findAll(bodyEl, 'w:sectPr').length, outlinePreview,
+    liveCitationFieldsDetected: allP.filter((p) => hasLiveFieldCode(p)).length, whitespaceFixes: preWsFixes, emptyParagraphsRemoved: preEmptyCount, sectionBreaksCreated: findAll(bodyEl, 'w:sectPr').length, outlinePreview,
   };
 }
 
@@ -545,7 +591,10 @@ export async function formatWordDocument(input: File | string, config: WordForma
   onProgress?.(8, 'Đang đọc cấu trúc tài liệu & phân tích bố cục gốc');
   const { zip, fileName, prolog, docEl, bodyEl } = await loadNormalizedZip(input);
   const m = computeMetrics(config), isVi = config.language === 'vi', allRawText = findAll(bodyEl, 'w:p').map((p) => getParagraphPlainText(p)).join(' ');
-  const bodyHadLandscape = config.preserveLandscape && findAll(bodyEl, 'w:pgSz').some((s) => s.attrs['w:orient'] === 'landscape');
+  const bodyDirectSectPr = findChild(bodyEl, 'w:sectPr');
+  const bodyHadLandscape =
+    config.preserveLandscape &&
+    Boolean(bodyDirectSectPr && findChild(bodyDirectSectPr, 'w:pgSz')?.attrs['w:orient'] === 'landscape');
   onProgress?.(22, 'Đang căn lề, đồng bộ phông chữ & dọn khoảng trắng thừa');
   const p1 = cleanBodyPass1(bodyEl, config, m);
   onProgress?.(38, 'Đang căn chỉnh công thức toán học (Equation / MathType)');
@@ -574,8 +623,9 @@ export async function formatWordDocument(input: File | string, config: WordForma
     if (hitF) hitF.estPage = curPage;
     cumWords += b.tag === 'w:tbl' ? 140 + countWords(getParagraphPlainText(b)) : isMediaPara(b) ? 140 : countWords(getParagraphPlainText(b));
   }
+  const tocMaxDepth = Math.max(2, Math.min(4, config.maxHeadingDepth || 3));
   const tocSdts: XmlElement[] = [];
-  if (config.includeToc && p3.outline.length) tocSdts.push(buildSdtToc(isVi ? 'MỤC LỤC' : 'TABLE OF CONTENTS', 'TOC \\o "1-3" \\h \\z \\u', p3.outline.map((o) => ({ text: o.item.text, bookmark: o.bookmark, level: o.item.level, estPage: o.item.estPage })), m, p4Front.blocks.length > 0));
+  if (config.includeToc && p3.outline.length) tocSdts.push(buildSdtToc(isVi ? 'MỤC LỤC' : 'TABLE OF CONTENTS', `TOC \\o "1-${tocMaxDepth}" \\h \\z \\u`, p3.outline.map((o) => ({ text: o.item.text, bookmark: o.bookmark, level: o.item.level, estPage: o.item.estPage })), m, p4Front.blocks.length > 0));
   if (config.includeListOfTables && allTables.length) tocSdts.push(buildSdtToc(isVi ? 'DANH MỤC BẢNG BIỂU' : 'LIST OF TABLES', 'TOC \\h \\z \\t "TableCaption,1"', allTables.map((t) => ({ ...t, level: 1 })), m, tocSdts.length > 0 || p4Front.blocks.length > 0));
   if (config.includeListOfFigures && allFigs.length) tocSdts.push(buildSdtToc(isVi ? 'DANH MỤC HÌNH ẢNH' : 'LIST OF FIGURES', 'TOC \\h \\z \\t "FigureCaption,1"', allFigs.map((f) => ({ ...f, level: 1 })), m, tocSdts.length > 0 || p4Front.blocks.length > 0));
 
@@ -583,15 +633,17 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const relsXml = await zip.file('word/_rels/document.xml.rels')?.async('string'), ctXml = await zip.file('[Content_Types].xml')?.async('string');
   const relParsed = relsXml ? parseXml(relsXml) : { prolog: undefined, root: el('Relationships', { xmlns: 'http://schemas.openxmlformats.org/package/2006/relationships' }) };
   const ctParsed = ctXml ? parseXml(ctXml) : { prolog: undefined, root: el('Types', { xmlns: 'http://schemas.openxmlformats.org/package/2006/content-types' }) };
-  const findRel = (target: string, fb: string) => findAll(relParsed.root, 'Relationship').find((r) => r.attrs.Target === target)?.attrs.Id || fb;
-  const rStyles = findRel('styles.xml', 'rIdAMStyles'), rSettings = findRel('settings.xml', 'rIdAMSettings'), rHdr1 = findRel('header1.xml', 'rIdAMHeader1'), rFtr1 = findRel('footer1.xml', 'rIdAMFooter1'), rFtr2 = findRel('footer2.xml', 'rIdAMFooter2');
+  const normRelTarget = (t: string) => t.replace(/^\/?word\//i, '').replace(/^\.\//, '');
+  const findRel = (target: string, fb: string) =>
+    findAll(relParsed.root, 'Relationship').find((r) => normRelTarget(r.attrs.Target || '') === normRelTarget(target))?.attrs.Id || fb;
+  const rStyles = findRel('styles.xml', 'rIdAMStyles'), rSettings = findRel('settings.xml', 'rIdAMSettings'), rHdr1 = findRel('header1.xml', 'rIdAMHeader1'), rHdrEmpty = findRel('header_empty.xml', 'rIdAMHeaderEmpty'), rFtr1 = findRel('footer1.xml', 'rIdAMFooter1'), rFtr2 = findRel('footer2.xml', 'rIdAMFooter2'), rFtrEmpty = findRel('footer_empty.xml', 'rIdAMFooterEmpty');
   const hdrText = config.headerText.trim(), isTopCenter = config.pageNumberPosition === 'top_center', showHeader = Boolean(hdrText) || isTopCenter;
   const ftrAlign: 'center' | 'right' = config.pageNumberPosition === 'bottom_right' || config.pageNumberAlign === 'right' ? 'right' : 'center';
 
   let sectionBreaksCreated = 0;
   const bodyChildren: XmlNode[] = [...p3.coverBlocks];
   if (config.enableSectionBreaks && p3.coverBlocks.length) {
-    const coverSect = makeSectPr(m, { type: 'nextPage' });
+    const coverSect = makeSectPr(m, { type: 'nextPage', headerRef: rHdrEmpty, footerRef: rFtrEmpty });
     const lastCover = bodyChildren[bodyChildren.length - 1];
     if (lastCover && isEl(lastCover) && lastCover.tag === 'w:p') setPPr(ensurePPr(lastCover), coverSect, true);
     else bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), coverSect])]));
@@ -600,13 +652,25 @@ export async function formatWordDocument(input: File | string, config: WordForma
   bodyChildren.push(...frontWithToc);
   if (config.enableSectionBreaks && frontWithToc.length) {
     const romanFront = config.frontMatterNumbering === 'roman';
-    const frontSect = makeSectPr(m, { type: 'nextPage', footerRef: romanFront ? rFtr1 : undefined, fmt: romanFront ? 'lowerRoman' : undefined, start: 1 });
+    const frontSect = makeSectPr(m, {
+      type: 'nextPage',
+      headerRef: isTopCenter && romanFront ? rHdr1 : rHdrEmpty,
+      footerRef: !isTopCenter && romanFront ? rFtr1 : rFtrEmpty,
+      fmt: romanFront ? 'lowerRoman' : undefined,
+      start: 1,
+    });
     const lastFront = bodyChildren[bodyChildren.length - 1];
     if (lastFront && isEl(lastFront) && lastFront.tag === 'w:p') setPPr(ensurePPr(lastFront), frontSect, true);
     else bodyChildren.push(el('w:p', {}, [el('w:pPr', {}, [el('w:spacing', { 'w:before': '0', 'w:after': '0', 'w:line': '20', 'w:lineRule': 'exact' }), frontSect])]));
     sectionBreaksCreated++;
   }
-  const finalSect = makeSectPr(m, { headerRef: showHeader ? rHdr1 : undefined, footerRef: isTopCenter ? undefined : rFtr2, fmt: 'decimal', start: 1 });
+  // Explicitly attach rFtrEmpty when page numbers are top_center so OOXML does NOT inherit Section 2's footer (prevents duplicate top+bottom numbers!)
+  const finalSect = makeSectPr(m, {
+    headerRef: showHeader ? rHdr1 : rHdrEmpty,
+    footerRef: isTopCenter ? rFtrEmpty : rFtr2,
+    fmt: 'decimal',
+    start: 1,
+  });
   if (bodyHadLandscape) {
     const pgSz = findChild(finalSect, 'w:pgSz');
     if (pgSz) { pgSz.attrs['w:w'] = String(m.paperH); pgSz.attrs['w:h'] = String(m.paperW); pgSz.attrs['w:orient'] = 'landscape'; }
@@ -617,12 +681,36 @@ export async function formatWordDocument(input: File | string, config: WordForma
   zip.file('word/document.xml', serializeXml({ prolog, root: docEl }));
   zip.file('word/styles.xml', buildStylesXml(m));
   zip.file('word/settings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="${NS.w}"><w:updateFields w:val="true"/></w:settings>`);
+  zip.file('word/header_empty.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr xmlns:w="${NS.w}"><w:p/></w:hdr>`);
+  zip.file('word/footer_empty.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr xmlns:w="${NS.w}"><w:p/></w:ftr>`);
   zip.file('word/footer1.xml', buildHdrFtrXml('ftr', m, ftrAlign));
   zip.file('word/footer2.xml', buildHdrFtrXml('ftr', m, ftrAlign));
-  if (showHeader) zip.file('word/header1.xml', isTopCenter ? buildHdrFtrXml('ftr', m, 'center').replace(/<(\/?)w:ftr/g, '<$1w:hdr') : buildHdrFtrXml('hdr', m, ftrAlign, hdrText));
+  if (showHeader) {
+    const hdrTopCenter = isTopCenter
+      ? (hdrText
+          ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr xmlns:w="${NS.w}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${escXml(m.font)}" w:hAnsi="${escXml(m.font)}" w:cs="${escXml(m.font)}"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">${escXml(hdrText)} · </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:rFonts w:ascii="${escXml(m.font)}" w:hAnsi="${escXml(m.font)}" w:cs="${escXml(m.font)}"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:hdr>`
+          : buildHdrFtrXml('ftr', m, 'center').replace(/<(\/?)w:ftr/g, '<$1w:hdr'))
+      : buildHdrFtrXml('hdr', m, ftrAlign, hdrText);
+    zip.file('word/header1.xml', hdrTopCenter);
+  }
 
-  const relEntries: Array<[string, string, string]> = [[rStyles, 'styles', 'styles.xml'], [rSettings, 'settings', 'settings.xml'], [rFtr1, 'footer', 'footer1.xml'], [rFtr2, 'footer', 'footer2.xml']];
-  const ctParts: Array<[string, string]> = [['/word/document.xml', 'document.main'], ['/word/styles.xml', 'styles'], ['/word/settings.xml', 'settings'], ['/word/footer1.xml', 'footer'], ['/word/footer2.xml', 'footer']];
+  const relEntries: Array<[string, string, string]> = [
+    [rStyles, 'styles', 'styles.xml'],
+    [rSettings, 'settings', 'settings.xml'],
+    [rHdrEmpty, 'header', 'header_empty.xml'],
+    [rFtrEmpty, 'footer', 'footer_empty.xml'],
+    [rFtr1, 'footer', 'footer1.xml'],
+    [rFtr2, 'footer', 'footer2.xml'],
+  ];
+  const ctParts: Array<[string, string]> = [
+    ['/word/document.xml', 'document.main'],
+    ['/word/styles.xml', 'styles'],
+    ['/word/settings.xml', 'settings'],
+    ['/word/header_empty.xml', 'header'],
+    ['/word/footer_empty.xml', 'footer'],
+    ['/word/footer1.xml', 'footer'],
+    ['/word/footer2.xml', 'footer'],
+  ];
   if (showHeader) { relEntries.push([rHdr1, 'header', 'header1.xml']); ctParts.push(['/word/header1.xml', 'header']); }
   if (config.citationTool === 'word_endnote_xml' && p5.parsedRefs.length) {
     zip.file('customXml/item1.xml', buildWordSourcesCustomXml(p5.parsedRefs));
@@ -632,7 +720,7 @@ export async function formatWordDocument(input: File | string, config: WordForma
     ctParts.push(['/customXml/itemProps1.xml', 'customXmlProperties']);
   }
   for (const [id, type, target] of relEntries) {
-    const dup = findAll(relParsed.root, 'Relationship').find((r) => r.attrs.Target === target);
+    const dup = findAll(relParsed.root, 'Relationship').find((r) => normRelTarget(r.attrs.Target || '') === normRelTarget(target));
     if (dup) dup.attrs.Id = id; else relParsed.root.children.push(el('Relationship', { Id: id, Type: `${NS.r}/${type}`, Target: target }));
   }
   for (const [part, kind] of ctParts) {

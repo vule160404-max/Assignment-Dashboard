@@ -219,13 +219,16 @@ export function PublicTopNav({
   // before the full feature navigation can appear without clipping the order CTA.
   const wideDesktop = Boolean(currentUser);
   const desktopNavVisibility = wideDesktop
-    ? 'hidden min-[1440px]:inline-flex'
-    : 'hidden xl:inline-flex';
-  const hideOnDesktop = wideDesktop ? 'min-[1440px]:hidden' : 'xl:hidden';
+    ? 'hidden min-[1460px]:inline-flex'
+    : 'hidden min-[1320px]:inline-flex';
+  const hideOnDesktop = wideDesktop ? 'min-[1460px]:hidden' : 'min-[1320px]:hidden';
+  const compactHomeVisibility = wideDesktop
+    ? 'hidden sm:inline-flex min-[1460px]:hidden!'
+    : 'hidden sm:inline-flex min-[1320px]:hidden!';
   const headerMaxWidth = wideDesktop
-    ? 'max-w-7xl min-[1440px]:max-w-[1400px]'
-    : 'max-w-7xl';
-  const drawerCloseDesktopMinWidth = wideDesktop ? 1440 : 1280;
+    ? 'max-w-7xl min-[1460px]:max-w-[1440px]'
+    : 'max-w-[1380px]';
+  const drawerCloseDesktopMinWidth = wideDesktop ? 1460 : 1320;
 
   useEffect(() => {
     activeSectionIdRef.current = activeSectionId;
@@ -523,7 +526,7 @@ export function PublicTopNav({
             <a
               href="/"
               onClick={handleHomeClick}
-              className={`am-focus-ring hidden sm:inline-flex ${hideOnDesktop} min-h-[44px] items-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] px-3 text-[12px] font-semibold text-[#12489B]`}
+              className={`am-focus-ring ${compactHomeVisibility} min-h-[44px] shrink-0 whitespace-nowrap items-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] px-3 text-[12px] font-semibold text-[#12489B]`}
             >
               Trang chủ
             </a>
@@ -556,16 +559,6 @@ export function PublicTopNav({
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {!isHome && !wideDesktop && (
-              <a
-                href="/"
-                onClick={handleHomeClick}
-                className="am-focus-ring hidden xl:inline-flex min-h-[44px] items-center rounded-full px-2 text-[12px] font-semibold text-[#475874] hover:bg-[#F2F6FD] hover:text-[#0B2559]"
-              >
-                Trang chủ
-              </a>
-            )}
-
             <button
               ref={lookupTriggerRef}
               type="button"

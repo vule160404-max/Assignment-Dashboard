@@ -141,10 +141,12 @@ export function OrderAttachmentsTab({
                   <input
                     type="number"
                     min={1}
-                    max={5}
+                    max={15}
                     value={attPreviewPages}
                     onChange={(e) =>
-                      onChangePreviewPages(Math.max(1, Number(e.target.value)))
+                      onChangePreviewPages(
+                        Math.min(15, Math.max(1, Number(e.target.value) || 1))
+                      )
                     }
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-zinc-200 rounded-lg"
                   />
@@ -179,6 +181,7 @@ export function OrderAttachmentsTab({
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                maxLength={240}
                 placeholder="Tên hiển thị (VD: Final Google Doc)"
                 value={externalName}
                 onChange={(e) => onChangeExternalName(e.target.value)}
@@ -186,6 +189,7 @@ export function OrderAttachmentsTab({
               />
               <input
                 type="url"
+                maxLength={1000}
                 placeholder="https://drive.google.com/..."
                 value={externalUrl}
                 onChange={(e) => onChangeExternalUrl(e.target.value)}
@@ -280,11 +284,16 @@ export function OrderAttachmentsTab({
                   )}
                 <button
                   type="button"
-                  disabled={isStaffMode && att.isPaymentLocked}
+                  disabled={
+                    (isStaffMode && att.isPaymentLocked) ||
+                    (isStaffMode && att.category === 'brief')
+                  }
                   title={
                     isStaffMode && att.isPaymentLocked
                       ? 'Chỉ Admin mới có quyền mở khóa tệp'
-                      : undefined
+                      : isStaffMode && att.category === 'brief'
+                        ? 'Tài liệu đề bài luôn mở'
+                        : undefined
                   }
                   onClick={() => onToggleLock(att.id)}
                   className={`btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border rounded-lg disabled:opacity-60 disabled:cursor-not-allowed ${

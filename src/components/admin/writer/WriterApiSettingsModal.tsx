@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowRight,
   Bot,
@@ -163,14 +164,25 @@ export function WriterApiSettingsModal({
   const needsPerplexityCatalog =
     isOpen &&
     (hybrid.enabled || activeProvider === 'perplexity') &&
-    (serverKeysConfigured.perplexity || Boolean(perplexityProfile.apiKey.trim()));
+    Boolean(serverKeysConfigured.perplexity);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingVault && !testing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, savingVault, testing, onClose]);
 
   useEffect(() => {
     if (!needsPerplexityCatalog) return;
     let cancelled = false;
     const loadCatalog = async () => {
       try {
-        const res = await fetchPerplexityCatalogModels(perplexityProfile.apiKey);
+        const res = await fetchPerplexityCatalogModels('');
         if (!cancelled) {
           if (res.serverKeyConfigured && !serverKeysConfigured.perplexity) {
             onUpdateServerKeysConfigured({
@@ -192,7 +204,6 @@ export function WriterApiSettingsModal({
     };
   }, [
     needsPerplexityCatalog,
-    perplexityProfile.apiKey,
     serverKeysConfigured,
     onUpdateServerKeysConfigured,
   ]);
@@ -390,7 +401,15 @@ export function WriterApiSettingsModal({
       Boolean(serverKeysConfigured[activeProvider]);
 
   return createPortal(
-    <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cài đặt API Mô hình AI"
+      onClick={() => {
+        if (!savingVault && !testing) onClose();
+      }}
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+    >
       <div
         className="modal-panel bg-white border border-zinc-200 rounded-2xl shadow-xl w-full max-w-[600px] overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
@@ -886,7 +905,11 @@ export function WriterApiSettingsModal({
                   : 'bg-rose-50 border-rose-200 text-rose-800'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              {testResult.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
               <div className="break-words">{testResult.message}</div>
             </div>
           )}

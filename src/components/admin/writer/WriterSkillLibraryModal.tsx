@@ -148,7 +148,7 @@ export function WriterSkillLibraryModal({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleDownloadSingleSkill = (skill: SkillDocument) => {
@@ -166,7 +166,7 @@ export function WriterSkillLibraryModal({
 
     const masterSkillMd = [
       '---',
-      'name: assigntrack-academic-writing',
+      'name: assignmart-academic-writing',
       'description: Complete academic essay, assignment, and thesis writing skill suite exported from AssignMart AI Writer Studio (Rubric HD alignment, PEEL/MEAL critical analysis, strict citation integrity, Word TOC hierarchy, and Vietnamese/English academic rigor).',
       '---',
       '',
@@ -200,7 +200,7 @@ export function WriterSkillLibraryModal({
         '- `skills/*.md`: Từng file Skill riêng lẻ trong thư viện (mặc định + tùy chỉnh).',
         '',
         '## Cách sử dụng',
-        '- **Antigravity**: Copy `SKILL.md` vào thư mục `~/.gemini/config/skills/assigntrack-academic-writing/SKILL.md`.',
+        '- **Antigravity**: Copy `SKILL.md` vào thư mục `~/.gemini/config/skills/assignmart-academic-writing/SKILL.md`.',
         '- **AssignMart Web**: Dùng nút "Tải lên File Skill" để nạp lại các file trong `skills/`.',
         '- **ChatGPT / Claude**: Tải file `SKILL.md` vào mục Project Instructions / Custom Instructions.',
       ].join('\n')
@@ -217,7 +217,7 @@ export function WriterSkillLibraryModal({
     });
 
     const blob = await zip.generateAsync({ type: 'blob' });
-    triggerBlobDownload(blob, 'assigntrack-academic-writing-skills.zip');
+    triggerBlobDownload(blob, 'assignmart-academic-writing-skills.zip');
     onToast(`Đã tải xuống trọn bộ ${exportList.length} Skill học thuật (.zip)!`);
   };
 
@@ -312,7 +312,7 @@ export function WriterSkillLibraryModal({
         </div>
 
         {/* Main 2-column body */}
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-hidden min-h-[420px]">
+        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-y-auto md:overflow-hidden min-h-0">
           {/* Left: Skill list */}
           <div className="md:col-span-5 border-r border-zinc-200 overflow-y-auto p-4 space-y-2 bg-zinc-50/50">
             {skills.map((skill) => {

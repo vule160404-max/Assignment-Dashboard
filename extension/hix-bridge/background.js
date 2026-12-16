@@ -26,6 +26,13 @@ function isAllowedOriginUrl(rawUrl) {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     if (
+      parsed.protocol === 'chrome-extension:' &&
+      chrome?.runtime?.id &&
+      host === chrome.runtime.id.toLowerCase()
+    ) {
+      return true;
+    }
+    if (
       parsed.protocol === 'http:' &&
       (host === 'localhost' || host === '127.0.0.1')
     ) {

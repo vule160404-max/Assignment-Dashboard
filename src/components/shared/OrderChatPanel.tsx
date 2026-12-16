@@ -18,10 +18,12 @@ export function OrderChatPanel({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const endRef = useRef<HTMLDivElement>(null);
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const prevMsgCountRef = useRef<number>(0);
 
   useEffect(() => {
     if (!orderCode) return;
+    prevMsgCountRef.current = 0;
     const unsub = subscribeOrderMessages(
       orderCode,
       senderRole === 'admin',
@@ -31,7 +33,18 @@ export function OrderChatPanel({
   }, [orderCode, senderRole]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const box = scrollBoxRef.current;
+    if (!box || messages.length === 0) {
+      prevMsgCountRef.current = messages.length;
+      return;
+    }
+    const isInitialLoad = prevMsgCountRef.current === 0;
+    prevMsgCountRef.current = messages.length;
+    if (isInitialLoad) {
+      box.scrollTop = box.scrollHeight;
+    } else {
+      box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    }
   }, [messages.length]);
 
   const handleSend = async (e: React.FormEvent) => {
@@ -56,7 +69,9 @@ export function OrderChatPanel({
   };
 
   const formatRemainingHours = (expiresAtMs: number) => {
-    const hrs = Math.max(1, Math.ceil((expiresAtMs - Date.now()) / (1000 * 60 * 60)));
+    const remMs = expiresAtMs - Date.now();
+    if (remMs <= 0) return 'Sắp hết hạn';
+    const hrs = Math.ceil(remMs / (1000 * 60 * 60));
     return `Còn ${hrs}h`;
   };
 
@@ -75,7 +90,10 @@ export function OrderChatPanel({
         </span>
       </div>
 
-      <div className="p-4 space-y-3 max-h-72 min-h-[120px] overflow-y-auto bg-[#FAFAFA]">
+      <div
+        ref={scrollBoxRef}
+        className="p-4 space-y-3 max-h-72 min-h-[120px] overflow-y-auto bg-[#FAFAFA]"
+      >
         {messages.length === 0 ? (
           <div className="py-5 px-4 text-center text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
             Chưa có tin nhắn nào trong 48 giờ qua. Nhắn tin ngay để trao đổi trực tiếp, tránh trôi tin trên Zalo.
@@ -98,7 +116,7 @@ export function OrderChatPanel({
                     })}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-zinc-400">
+                  <span className="font-mono tabular-nums text-slate-500">
                     {formatRemainingHours(m.expiresAtMs)}
                   </span>
                 </div>
@@ -115,7 +133,6 @@ export function OrderChatPanel({
             );
           })
         )}
-        <div ref={endRef} />
       </div>
 
       {error && (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   User,
   createUserWithEmailAndPassword,
@@ -93,10 +93,12 @@ export function AdminAuthGate({
   const [claimPhone, setClaimPhone] = useState('');
   const [claimSpecialty, setClaimSpecialty] = useState('');
   const [claimingInvite, setClaimingInvite] = useState(false);
+  const autoPopulatedInviteUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!user || userProfile || isBootstrappedOwner) {
       setDiscoveredInvites([]);
+      autoPopulatedInviteUidRef.current = null;
       return;
     }
     let cancelled = false;
@@ -104,11 +106,12 @@ export function AdminAuthGate({
       .then((list) => {
         if (cancelled) return;
         setDiscoveredInvites(list);
-        if (list.length > 0 && !claimInviteCode) {
-          setClaimInviteCode(list[0].inviteCode);
-          setClaimName(user.displayName || list[0].displayName);
-          setClaimPhone(list[0].phoneNumber || '');
-          setClaimSpecialty(list[0].specialty || '');
+        if (list.length > 0 && autoPopulatedInviteUidRef.current !== user.uid) {
+          autoPopulatedInviteUidRef.current = user.uid;
+          setClaimInviteCode((prev) => prev || list[0].inviteCode);
+          setClaimName((prev) => prev || user.displayName || list[0].displayName);
+          setClaimPhone((prev) => prev || list[0].phoneNumber || '');
+          setClaimSpecialty((prev) => prev || list[0].specialty || '');
         }
       })
       .catch((err) => {
@@ -117,7 +120,7 @@ export function AdminAuthGate({
     return () => {
       cancelled = true;
     };
-  }, [user, userProfile, isBootstrappedOwner, claimInviteCode]);
+  }, [user, userProfile, isBootstrappedOwner]);
 
   const handleGoogleLogin = async () => {
     setAuthError('');
@@ -764,7 +767,7 @@ export function AdminAuthGate({
               </div>
 
               <div className="pt-5 mt-6 border-t border-zinc-100 flex items-center justify-center text-xs text-zinc-500">
-                <span>Chỉ sử dụng tài khoản nội bộ (Email &amp; Mật khẩu).</span>
+                <span>Chỉ dành cho tài khoản nội bộ được cấp quyền (Google hoặc Email &amp; Mật khẩu).</span>
               </div>
             </section>
           </div>

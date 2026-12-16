@@ -522,7 +522,7 @@ export function WriterCoverPageModal({
             </button>
             <button
               type="button"
-              onClick={() => handleApplyAndSave(true)}
+              onClick={() => handleApplyAndSave(draft.enabled)}
               className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg shadow-2xs"
             >
               {draft.enabled ? (
@@ -530,7 +530,11 @@ export function WriterCoverPageModal({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>Áp dụng Trang bìa vào bài làm</span>
+              <span>
+                {draft.enabled
+                  ? 'Áp dụng Trang bìa vào bài làm'
+                  : 'Lưu cấu hình (Đang tắt bìa)'}
+              </span>
             </button>
           </div>
         </div>

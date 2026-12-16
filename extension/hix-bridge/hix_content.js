@@ -1,6 +1,6 @@
 (() => {
-  if (window.__ASSIGNTRACK_HIX_CONTENT_VERSION__ === '1.3.0') return;
-  window.__ASSIGNTRACK_HIX_CONTENT_VERSION__ = '1.3.0';
+  if (window.__ASSIGNTRACK_HIX_CONTENT_VERSION__ === '1.5.0') return;
+  window.__ASSIGNTRACK_HIX_CONTENT_VERSION__ = '1.5.0';
   window.__ASSIGNTRACK_HIX_CONTENT_LOADED__ = true;
 
   let activeRunToken = 0;

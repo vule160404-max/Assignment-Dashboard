@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ClipboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -22,6 +22,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { copyTextToClipboard } from '../../lib/utils';
 import {
   callAiChatbot,
   loadAiChatbotSettings,
@@ -243,6 +244,22 @@ export function GoogleFormSimulatorPanel({
       : DEFAULT_FORM_QUESTIONS
   );
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [editOptionsRaw, setEditOptionsRaw] = useState('');
+  const [editRowsRaw, setEditRowsRaw] = useState('');
+  const [editColsRaw, setEditColsRaw] = useState('');
+  const [confirmAction, setConfirmAction] = useState<'reset_form' | 'clear_responses' | null>(null);
+  const quotaWarnedRef = useRef(false);
+
+  const openInlineEditor = (q: GoogleFormQuestion) => {
+    if (editingQuestionId === q.id) {
+      setEditingQuestionId(null);
+      return;
+    }
+    setEditingQuestionId(q.id);
+    setEditOptionsRaw((q.options || []).join('\n'));
+    setEditRowsRaw((q.gridRows || []).join('\n'));
+    setEditColsRaw((q.gridColumns || []).join('\n'));
+  };
 
   // Add new question state
   const [newQTitle, setNewQTitle] = useState('');
@@ -337,6 +354,30 @@ export function GoogleFormSimulatorPanel({
     gFormTab,
   ]);
 
+  // Clamp navigation indices when questions or responses shrink
+  useEffect(() => {
+    setSelectedQuestionIdx((i) =>
+      questions.length === 0 ? 0 : Math.min(i, questions.length - 1)
+    );
+  }, [questions.length]);
+
+  useEffect(() => {
+    setIndividualIdx((i) =>
+      responses.length === 0 ? 0 : Math.min(i, responses.length - 1)
+    );
+  }, [responses.length]);
+
+  useEffect(() => {
+    if (!showSheetsModal && !confirmAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmAction) setConfirmAction(null);
+      else if (showSheetsModal) setShowSheetsModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showSheetsModal, confirmAction]);
+
   // Persist responses separately so large 100+ response sets can never block saving questions
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -346,11 +387,14 @@ export function GoogleFormSimulatorPanel({
           JSON.stringify({ responses })
         );
       } catch {
-        // Ignore quota errors
+        if (!quotaWarnedRef.current) {
+          quotaWarnedRef.current = true;
+          onToast('Bộ nhớ trình duyệt đã đầy — hãy xuất .CSV để tránh mất dữ liệu phản hồi khi tải lại trang.');
+        }
       }
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [responses]);
+  }, [responses, onToast]);
 
   const handleResetForm = () => {
     setFormTitle(DEFAULT_GFORM_TITLE);
@@ -527,12 +571,12 @@ export function GoogleFormSimulatorPanel({
   };
 
   const handleCopyExternalPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(EXTERNAL_CHATBOT_SURVEY_PROMPT);
+    const ok = await copyTextToClipboard(EXTERNAL_CHATBOT_SURVEY_PROMPT);
+    if (ok) {
       setCopiedExternalPrompt(true);
       onToast('Đã copy Prompt chuẩn! Hãy dán vào ChatGPT / Gemini / Claude bên ngoài rồi copy kết quả dán vào ô bên dưới.');
       window.setTimeout(() => setCopiedExternalPrompt(false), 2500);
-    } catch {
+    } else {
       onToast('Không thể copy tự động. Vui lòng thử lại.');
     }
   };
@@ -1087,12 +1131,14 @@ ${JSON.stringify(questionSpec, null, 2)}`;
     const a = document.createElement('a');
     a.href = url;
     a.download = `GoogleForm_Responses_${responses.length}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     onToast('Đã tải xuống file .CSV chuẩn Google Sheets!');
   };
 
-  const handleCopyTsvForSheets = () => {
+  const handleCopyTsvForSheets = async () => {
     if (responses.length === 0) return;
     const { headers, rows } = buildSpreadsheetMatrix();
     const cleanCell = (v: string) => v.replace(/\t|\r?\n/g, ' ');
@@ -1100,8 +1146,12 @@ ${JSON.stringify(questionSpec, null, 2)}`;
       headers.map(cleanCell).join('\t'),
       ...rows.map((r) => r.map(cleanCell).join('\t')),
     ].join('\n');
-    void navigator.clipboard.writeText(tsv);
-    onToast('Đã copy bảng dữ liệu (TSV) — dán Ctrl+V thẳng vào Google Sheets!');
+    const ok = await copyTextToClipboard(tsv);
+    onToast(
+      ok
+        ? 'Đã copy bảng dữ liệu (TSV) — dán Ctrl+V thẳng vào Google Sheets!'
+        : 'Không thể sao chép bảng dữ liệu vào clipboard.'
+    );
   };
 
   const activeQuestion = questions[selectedQuestionIdx] || questions[0];
@@ -1129,17 +1179,23 @@ ${JSON.stringify(questionSpec, null, 2)}`;
         });
       }
 
+      let answeredCount = 0;
+
       for (const r of responses) {
         const ans = r.answers[q.id];
         if (q.type === 'checkboxes' && Array.isArray(ans)) {
+          if (ans.length > 0) answeredCount += 1;
           ans.forEach((a) => counts.set(a, (counts.get(a) || 0) + 1));
         } else if (
           q.type === 'multiple_choice' ||
           q.type === 'dropdown' ||
           q.type === 'linear_scale'
         ) {
-          const key = String(ans ?? '');
-          if (key) counts.set(key, (counts.get(key) || 0) + 1);
+          const key = String(ans ?? '').trim();
+          if (key) {
+            answeredCount += 1;
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
           if (q.type === 'linear_scale') {
             const num = Number(ans);
             if (Number.isFinite(num)) scaleValues.push(num);
@@ -1151,19 +1207,26 @@ ${JSON.stringify(questionSpec, null, 2)}`;
           !Array.isArray(ans)
         ) {
           const ansObj = ans as Record<string, string | string[]>;
+          let rowHasAny = false;
           (q.gridRows || []).forEach((row) => {
             const cell = ansObj[row];
             if (Array.isArray(cell)) {
+              if (cell.length > 0) rowHasAny = true;
               cell.forEach((c) => {
                 if (gridMatrix[row]) gridMatrix[row][c] = (gridMatrix[row][c] || 0) + 1;
               });
             } else if (typeof cell === 'string' && cell) {
+              rowHasAny = true;
               if (gridMatrix[row]) gridMatrix[row][cell] = (gridMatrix[row][cell] || 0) + 1;
             }
           });
+          if (rowHasAny) answeredCount += 1;
         } else {
           const txt = formatAnswerDisplay(q, ans).trim();
-          if (txt) textAnswers.push(txt);
+          if (txt) {
+            answeredCount += 1;
+            textAnswers.push(txt);
+          }
         }
       }
 
@@ -1176,6 +1239,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
       return {
         question: q,
         entries,
+        answeredCount,
         textAnswers,
         scaleStats: q.type === 'linear_scale' ? computeScaleStats(scaleValues) : null,
         gridMatrix,
@@ -1216,7 +1280,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={handleResetForm}
+              onClick={() => setConfirmAction('reset_form')}
               title="Đưa biểu mẫu và phản hồi về mặc định"
               className="btn-press inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-zinc-200 text-slate-700 border border-zinc-200"
             >
@@ -1342,15 +1406,6 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => void handleCopyExternalPrompt()}
-                className="btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 transition-colors"
-                title="Copy prompt mẫu để dán sang ChatGPT / Gemini / Claude bên ngoài sắp xếp câu hỏi"
-              >
-                {copiedExternalPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedExternalPrompt ? 'Đã copy Prompt' : 'Copy Prompt'}</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setShowBulkPaste((v) => !v)}
                 className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                   showBulkPaste
@@ -1473,10 +1528,11 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditingQuestionId(isEditing ? null : q.id)}
+                        onClick={() => openInlineEditor(q)}
                         className={`p-1 rounded ${
-                          isEditing ? 'text-[#673AB7] bg-purple-100' : 'text-zinc-500 hover:text-[#673AB7]'
+                          isEditing ? 'bg-purple-100' : 'text-zinc-500 hover:text-slate-900'
                         }`}
+                        style={isEditing ? { color: activeTheme.primary } : undefined}
                         title="Sửa câu hỏi"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -1562,12 +1618,27 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                         <div className="space-y-1.5">
                           <textarea
                             rows={3}
-                            value={q.options.join('\n')}
-                            onChange={(e) =>
-                              handleUpdateQuestion(q.id, {
-                                options: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
-                              })
-                            }
+                            value={editOptionsRaw}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setEditOptionsRaw(raw);
+                              const cleaned = raw
+                                .split('\n')
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              if (cleaned.length > 0) {
+                                handleUpdateQuestion(q.id, { options: cleaned });
+                              }
+                            }}
+                            onBlur={() => {
+                              const cleaned = editOptionsRaw
+                                .split('\n')
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              const safe = cleaned.length > 0 ? cleaned : ['Lựa chọn 1'];
+                              setEditOptionsRaw(safe.join('\n'));
+                              handleUpdateQuestion(q.id, { options: safe });
+                            }}
                             placeholder="Mỗi lựa chọn 1 dòng..."
                             className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-zinc-200 rounded-lg"
                           />
@@ -1646,15 +1717,27 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                             </span>
                             <textarea
                               rows={3}
-                              value={(q.gridRows || []).join('\n')}
-                              onChange={(e) =>
-                                handleUpdateQuestion(q.id, {
-                                  gridRows: e.target.value
-                                    .split('\n')
-                                    .map((s) => s.trim())
-                                    .filter(Boolean),
-                                })
-                              }
+                              value={editRowsRaw}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setEditRowsRaw(raw);
+                                const cleaned = raw
+                                  .split('\n')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                if (cleaned.length > 0) {
+                                  handleUpdateQuestion(q.id, { gridRows: cleaned });
+                                }
+                              }}
+                              onBlur={() => {
+                                const cleaned = editRowsRaw
+                                  .split('\n')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                const safe = cleaned.length > 0 ? cleaned : ['Tiêu chí 1'];
+                                setEditRowsRaw(safe.join('\n'));
+                                handleUpdateQuestion(q.id, { gridRows: safe });
+                              }}
                               className="w-full px-2 py-1 text-[11px] bg-white border border-zinc-200 rounded"
                             />
                           </div>
@@ -1664,15 +1747,27 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                             </span>
                             <textarea
                               rows={3}
-                              value={(q.gridColumns || []).join('\n')}
-                              onChange={(e) =>
-                                handleUpdateQuestion(q.id, {
-                                  gridColumns: e.target.value
-                                    .split('\n')
-                                    .map((s) => s.trim())
-                                    .filter(Boolean),
-                                })
-                              }
+                              value={editColsRaw}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setEditColsRaw(raw);
+                                const cleaned = raw
+                                  .split('\n')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                if (cleaned.length > 0) {
+                                  handleUpdateQuestion(q.id, { gridColumns: cleaned });
+                                }
+                              }}
+                              onBlur={() => {
+                                const cleaned = editColsRaw
+                                  .split('\n')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                const safe = cleaned.length > 0 ? cleaned : ['Mức 1'];
+                                setEditColsRaw(safe.join('\n'));
+                                handleUpdateQuestion(q.id, { gridColumns: safe });
+                              }}
                               className="w-full px-2 py-1 text-[11px] bg-white border border-zinc-200 rounded"
                             />
                           </div>
@@ -1956,9 +2051,9 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
                         {q.type === 'multiple_choice' && (
                           <div className="space-y-2">
-                            {q.options.map((opt) => (
+                            {q.options.map((opt, oIdx) => (
                               <label
-                                key={opt}
+                                key={`${opt}_${oIdx}`}
                                 className="flex items-center gap-3 text-[13px] text-[#202124] cursor-pointer"
                               >
                                 <input
@@ -1968,7 +2063,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   onChange={() =>
                                     setDraftAnswers((p) => ({ ...p, [q.id]: opt }))
                                   }
-                                  className="w-4 h-4 accent-[#673AB7]"
+                                  style={{ accentColor: activeTheme.primary }}
+                                  className="w-4 h-4"
                                 />
                                 <span>{opt}</span>
                               </label>
@@ -1982,7 +2078,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   onChange={() =>
                                     setDraftAnswers((p) => ({ ...p, [q.id]: '__OTHER__' }))
                                   }
-                                  className="w-4 h-4 accent-[#673AB7]"
+                                  style={{ accentColor: activeTheme.primary }}
+                                  className="w-4 h-4"
                                 />
                                 <span>Mục khác:</span>
                                 <input
@@ -1994,7 +2091,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   onChange={(e) =>
                                     setDraftOtherText((p) => ({ ...p, [q.id]: e.target.value }))
                                   }
-                                  className="flex-1 border-b border-[#DADCE0] focus:border-[#673AB7] py-0.5 text-xs focus:outline-none"
+                                  className="flex-1 border-b border-[#DADCE0] focus:border-slate-700 py-0.5 text-xs focus:outline-none"
                                 />
                               </label>
                             )}
@@ -2003,12 +2100,12 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
                         {q.type === 'checkboxes' && (
                           <div className="space-y-2">
-                            {q.options.map((opt) => {
+                            {q.options.map((opt, oIdx) => {
                               const arr = Array.isArray(val) ? val : [];
                               const checked = arr.includes(opt);
                               return (
                                 <label
-                                  key={opt}
+                                  key={`${opt}_${oIdx}`}
                                   className="flex items-center gap-3 text-[13px] text-[#202124] cursor-pointer"
                                 >
                                   <input
@@ -2020,7 +2117,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                         : arr.filter((x) => x !== opt);
                                       setDraftAnswers((p) => ({ ...p, [q.id]: next }));
                                     }}
-                                    className="w-4 h-4 accent-[#673AB7]"
+                                    style={{ accentColor: activeTheme.primary }}
+                                    className="w-4 h-4"
                                   />
                                   <span>{opt}</span>
                                 </label>
@@ -2038,16 +2136,25 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                       : arr.filter((x) => x !== '__OTHER__');
                                     setDraftAnswers((p) => ({ ...p, [q.id]: next }));
                                   }}
-                                  className="w-4 h-4 accent-[#673AB7]"
+                                  style={{ accentColor: activeTheme.primary }}
+                                  className="w-4 h-4"
                                 />
                                 <span>Mục khác:</span>
                                 <input
                                   type="text"
                                   value={draftOtherText[q.id] || ''}
+                                  onFocus={() => {
+                                    setDraftAnswers((p) => {
+                                      const arr = Array.isArray(p[q.id]) ? (p[q.id] as string[]) : [];
+                                      return arr.includes('__OTHER__')
+                                        ? p
+                                        : { ...p, [q.id]: [...arr, '__OTHER__'] };
+                                    });
+                                  }}
                                   onChange={(e) =>
                                     setDraftOtherText((p) => ({ ...p, [q.id]: e.target.value }))
                                   }
-                                  className="flex-1 border-b border-[#DADCE0] focus:border-[#673AB7] py-0.5 text-xs focus:outline-none"
+                                  className="flex-1 border-b border-[#DADCE0] focus:border-slate-700 py-0.5 text-xs focus:outline-none"
                                 />
                               </label>
                             )}
@@ -2091,7 +2198,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                     onChange={() =>
                                       setDraftAnswers((p) => ({ ...p, [q.id]: n }))
                                     }
-                                    className="w-4 h-4 accent-[#673AB7]"
+                                    style={{ accentColor: activeTheme.primary }}
+                                    className="w-4 h-4"
                                   />
                                 </label>
                               ))}
@@ -2106,9 +2214,9 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                               <thead>
                                 <tr>
                                   <th className="p-2 text-left" />
-                                  {(q.gridColumns || []).map((col) => (
+                                  {(q.gridColumns || []).map((col, cIdx) => (
                                     <th
-                                      key={col}
+                                      key={`${col}_${cIdx}`}
                                       className="p-2 text-center font-normal text-[#202124]"
                                     >
                                       {col}
@@ -2117,19 +2225,19 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 </tr>
                               </thead>
                               <tbody>
-                                {(q.gridRows || []).map((row) => {
+                                {(q.gridRows || []).map((row, rIdx) => {
                                   const rowObj =
                                     val && typeof val === 'object' && !Array.isArray(val)
                                       ? (val as Record<string, string | string[]>)
                                       : {};
                                   const rowVal = rowObj[row];
                                   return (
-                                    <tr key={row} className="bg-[#F8F9FA] border-b-4 border-white">
+                                    <tr key={`${row}_${rIdx}`} className="bg-[#F8F9FA] border-b-4 border-white">
                                       <td className="p-2.5 text-[#202124] font-normal">
                                         {row}
                                       </td>
-                                      {(q.gridColumns || []).map((col) => (
-                                        <td key={col} className="p-2 text-center">
+                                      {(q.gridColumns || []).map((col, cIdx) => (
+                                        <td key={`${col}_${cIdx}`} className="p-2 text-center">
                                           {q.type === 'multiple_choice_grid' ? (
                                             <input
                                               type="radio"
@@ -2141,7 +2249,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                                   [q.id]: { ...rowObj, [row]: col },
                                                 }))
                                               }
-                                              className="w-4 h-4 accent-[#673AB7]"
+                                              style={{ accentColor: activeTheme.primary }}
+                                              className="w-4 h-4"
                                             />
                                           ) : (
                                             <input
@@ -2157,7 +2266,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                                   [q.id]: { ...rowObj, [row]: next },
                                                 }));
                                               }}
-                                              className="w-4 h-4 accent-[#673AB7]"
+                                              style={{ accentColor: activeTheme.primary }}
+                                              className="w-4 h-4"
                                             />
                                           )}
                                         </td>
@@ -2284,7 +2394,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                           </button>
                           <button
                             type="button"
-                            onClick={handleCopyTsvForSheets}
+                            onClick={() => void handleCopyTsvForSheets()}
                             className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#DADCE0] hover:bg-[#F8F9FA] text-xs text-[#5F6368]"
                             title="Copy dán thẳng vào Google Sheets"
                           >
@@ -2293,10 +2403,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setResponses([]);
-                              onToast('Đã xóa tất cả câu trả lời.');
-                            }}
+                            onClick={() => setConfirmAction('clear_responses')}
                             className="btn-press inline-flex items-center gap-1 px-2 py-1.5 rounded border border-[#DADCE0] hover:bg-rose-50 text-xs text-rose-600"
                             title="Xóa tất cả câu trả lời"
                           >
@@ -2353,8 +2460,9 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 /* GOOGLE FORMS SUMMARY VIEW */
                 <div className="space-y-3">
                   {questionSummaries.map((sum) => {
-                    const { question, entries, textAnswers, gridMatrix } = sum;
+                    const { question, entries, answeredCount, textAnswers, gridMatrix } = sum;
                     const maxBarCount = Math.max(1, ...entries.map((e) => e.count));
+                    const denom = answeredCount > 0 ? answeredCount : responses.length;
 
                     return (
                       <div
@@ -2367,7 +2475,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                               {question.title}
                             </div>
                             <div className="text-xs text-[#5F6368] mt-1">
-                              {responses.length} câu trả lời
+                              {answeredCount} câu trả lời
                             </div>
                           </div>
                           {(question.type === 'multiple_choice' ||
@@ -2378,7 +2486,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                             question.type === 'checkbox_grid') && (
                             <button
                               type="button"
-                              onClick={handleCopyTsvForSheets}
+                              onClick={() => void handleCopyTsvForSheets()}
                               title="Sao chép biểu đồ / số liệu"
                               className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[#F1F3F4] text-xs font-medium text-[#5F6368] transition-colors"
                             >
@@ -2395,8 +2503,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                               viewBox="0 0 168 168"
                               className="w-[172px] h-[172px] shrink-0"
                             >
-                              {buildPieSlices(entries).map((slice) => (
-                                <g key={slice.label}>
+                              {buildPieSlices(entries).map((slice, sIdx) => (
+                                <g key={`${slice.label}_${sIdx}`}>
                                   <path
                                     d={slice.d}
                                     fill={slice.color}
@@ -2423,23 +2531,34 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 </g>
                               ))}
                             </svg>
-                            {/* Authentic Google Forms Legend: wrapped full labels, never overflowing the card */}
+                            {/* Authentic Google Forms Legend: wrapped full labels with counts & % */}
                             <div className="flex-1 min-w-0 w-full space-y-2.5 pt-1">
-                              {entries.map((e) => (
-                                <div
-                                  key={e.label}
-                                  className="flex items-start gap-2.5 text-[12.5px] text-[#202124] leading-snug"
-                                  title={`${e.label}: ${e.count} câu trả lời`}
-                                >
-                                  <span
-                                    className="w-3 h-3 rounded-full shrink-0 mt-0.5"
-                                    style={{ backgroundColor: e.color }}
-                                  />
-                                  <span className="min-w-0 flex-1 break-words">
-                                    {e.label}
-                                  </span>
-                                </div>
-                              ))}
+                              {entries.map((e, eIdx) => {
+                                const pct =
+                                  denom > 0
+                                    ? Math.round((e.count / denom) * 1000) / 10
+                                    : 0;
+                                return (
+                                  <div
+                                    key={`${e.label}_${eIdx}`}
+                                    className="flex items-start justify-between gap-2.5 text-[12.5px] text-[#202124] leading-snug"
+                                    title={`${e.label}: ${e.count} câu trả lời (${pct}%)`}
+                                  >
+                                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                      <span
+                                        className="w-3 h-3 rounded-full shrink-0 mt-0.5"
+                                        style={{ backgroundColor: e.color }}
+                                      />
+                                      <span className="min-w-0 flex-1 break-words">
+                                        {e.label}
+                                      </span>
+                                    </div>
+                                    <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-[#5F6368] tabular-nums">
+                                      {e.count} ({pct}%)
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -2447,15 +2566,15 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                         {question.type === 'checkboxes' && (
                           /* Authentic Google Forms Horizontal Bar Chart: wrapped label left, bar + single-line count right */
                           <div className="space-y-3 pt-1">
-                            {entries.map((e) => {
+                            {entries.map((e, eIdx) => {
                               const pct =
-                                responses.length > 0
-                                  ? Math.round((e.count / responses.length) * 1000) / 10
+                                denom > 0
+                                  ? Math.round((e.count / denom) * 1000) / 10
                                   : 0;
                               const widthPct = Math.round((e.count / maxBarCount) * 100);
                               return (
                                 <div
-                                  key={e.label}
+                                  key={`${e.label}_${eIdx}`}
                                   className="grid grid-cols-1 sm:grid-cols-[minmax(0,44%)_minmax(0,1fr)] items-center gap-1.5 sm:gap-3"
                                 >
                                   <div className="text-[12px] text-[#202124] leading-snug break-words sm:text-right">
@@ -2485,15 +2604,15 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                           /* Authentic Google Forms Vertical Column Chart */
                           <div className="pt-2">
                             <div className="flex items-end justify-around gap-2 h-[150px] border-b border-[#DADCE0] px-2 pb-1">
-                              {entries.map((e) => {
+                              {entries.map((e, eIdx) => {
                                 const heightPct = Math.round((e.count / maxBarCount) * 100);
                                 const pct =
-                                  responses.length > 0
-                                    ? Math.round((e.count / responses.length) * 1000) / 10
+                                  denom > 0
+                                    ? Math.round((e.count / denom) * 1000) / 10
                                     : 0;
                                 return (
                                   <div
-                                    key={e.label}
+                                    key={`${e.label}_${eIdx}`}
                                     className="flex-1 min-w-0 flex flex-col items-center justify-end h-full gap-1"
                                   >
                                     <span className="text-[10.5px] text-[#5F6368] whitespace-nowrap tabular-nums">
@@ -2776,20 +2895,24 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
                           {(q.type === 'multiple_choice' || q.type === 'dropdown') && (
                             <div className="space-y-2">
-                              {q.options.map((opt) => {
+                              {q.options.map((opt, oIdx) => {
                                 const checked = ans === opt;
                                 return (
                                   <div
-                                    key={opt}
+                                    key={`${opt}_${oIdx}`}
                                     className="flex items-center gap-3 text-[13px] text-[#202124]"
                                   >
                                     <span
-                                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                                        checked ? 'border-[#673AB7]' : 'border-[#5F6368]'
-                                      }`}
+                                      className="w-4 h-4 rounded-full border-2 flex items-center justify-center"
+                                      style={{
+                                        borderColor: checked ? activeTheme.primary : '#5F6368',
+                                      }}
                                     >
                                       {checked && (
-                                        <span className="w-2 h-2 rounded-full bg-[#673AB7]" />
+                                        <span
+                                          className="w-2 h-2 rounded-full"
+                                          style={{ backgroundColor: activeTheme.primary }}
+                                        />
                                       )}
                                     </span>
                                     <span className={checked ? 'font-medium' : 'text-[#5F6368]'}>
@@ -2799,7 +2922,10 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 );
                               })}
                               {typeof ans === 'string' && !q.options.includes(ans) && ans && (
-                                <div className="flex items-center gap-2 text-[13px] font-medium text-[#673AB7]">
+                                <div
+                                  className="flex items-center gap-2 text-[13px] font-medium"
+                                  style={{ color: activeTheme.primary }}
+                                >
                                   <Check className="w-4 h-4" />
                                   <span>{ans}</span>
                                 </div>
@@ -2809,19 +2935,25 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
                           {q.type === 'checkboxes' && (
                             <div className="space-y-2">
-                              {q.options.map((opt) => {
+                              {q.options.map((opt, oIdx) => {
                                 const checked = Array.isArray(ans) && ans.includes(opt);
                                 return (
                                   <div
-                                    key={opt}
+                                    key={`${opt}_${oIdx}`}
                                     className="flex items-center gap-3 text-[13px] text-[#202124]"
                                   >
                                     <span
                                       className={`w-4 h-4 rounded-xs border-2 flex items-center justify-center text-[10px] font-bold ${
-                                        checked
-                                          ? 'border-[#673AB7] bg-[#673AB7] text-white'
-                                          : 'border-[#5F6368]'
+                                        checked ? 'text-white' : 'border-[#5F6368]'
                                       }`}
+                                      style={
+                                        checked
+                                          ? {
+                                              borderColor: activeTheme.primary,
+                                              backgroundColor: activeTheme.primary,
+                                            }
+                                          : undefined
+                                      }
                                     >
                                       {checked ? '✓' : ''}
                                     </span>
@@ -2831,6 +2963,19 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   </div>
                                 );
                               })}
+                              {Array.isArray(ans) &&
+                                ans
+                                  .filter((x) => !q.options.includes(x) && Boolean(x))
+                                  .map((customAns, cIdx) => (
+                                    <div
+                                      key={`other_${cIdx}`}
+                                      className="flex items-center gap-2 text-[13px] font-medium"
+                                      style={{ color: activeTheme.primary }}
+                                    >
+                                      <Check className="w-4 h-4" />
+                                      <span>{customAns}</span>
+                                    </div>
+                                  ))}
                             </div>
                           )}
 
@@ -2844,12 +2989,16 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                     <div key={n} className="flex flex-col items-center gap-1">
                                       <span>{n}</span>
                                       <span
-                                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                                          checked ? 'border-[#673AB7]' : 'border-[#5F6368]'
-                                        }`}
+                                        className="w-4 h-4 rounded-full border-2 flex items-center justify-center"
+                                        style={{
+                                          borderColor: checked ? activeTheme.primary : '#5F6368',
+                                        }}
                                       >
                                         {checked && (
-                                          <span className="w-2 h-2 rounded-full bg-[#673AB7]" />
+                                          <span
+                                            className="w-2 h-2 rounded-full"
+                                            style={{ backgroundColor: activeTheme.primary }}
+                                          />
                                         )}
                                       </span>
                                     </div>
@@ -2867,9 +3016,9 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                 <thead>
                                   <tr>
                                     <th className="p-1.5 text-left" />
-                                    {(q.gridColumns || []).map((col) => (
+                                    {(q.gridColumns || []).map((col, cIdx) => (
                                       <th
-                                        key={col}
+                                        key={`${col}_${cIdx}`}
                                         className="p-1.5 text-center font-normal text-[#5F6368]"
                                       >
                                         {col}
@@ -2878,31 +3027,35 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {(q.gridRows || []).map((row) => {
+                                  {(q.gridRows || []).map((row, rIdx) => {
                                     const rowObj =
                                       ans && typeof ans === 'object' && !Array.isArray(ans)
                                         ? (ans as Record<string, string | string[]>)
                                         : {};
                                     const rowVal = rowObj[row];
                                     return (
-                                      <tr key={row} className="bg-[#F8F9FA] border-b-2 border-white">
+                                      <tr key={`${row}_${rIdx}`} className="bg-[#F8F9FA] border-b-2 border-white">
                                         <td className="p-2 text-[#202124]">{row}</td>
-                                        {(q.gridColumns || []).map((col) => {
+                                        {(q.gridColumns || []).map((col, cIdx) => {
                                           const checked = Array.isArray(rowVal)
                                             ? rowVal.includes(col)
                                             : rowVal === col;
                                           return (
-                                            <td key={col} className="p-2 text-center">
+                                            <td key={`${col}_${cIdx}`} className="p-2 text-center">
                                               <span
                                                 className={`inline-flex w-3.5 h-3.5 items-center justify-center border-2 ${
                                                   q.type === 'multiple_choice_grid'
                                                     ? 'rounded-full'
                                                     : 'rounded-xs'
-                                                } ${
+                                                } ${checked ? 'text-white' : 'border-[#9AA0A6]'}`}
+                                                style={
                                                   checked
-                                                    ? 'border-[#673AB7] bg-[#673AB7] text-white'
-                                                    : 'border-[#9AA0A6]'
-                                                }`}
+                                                    ? {
+                                                        borderColor: activeTheme.primary,
+                                                        backgroundColor: activeTheme.primary,
+                                                      }
+                                                    : undefined
+                                                }
                                               >
                                                 {checked ? '✓' : ''}
                                               </span>
@@ -2936,8 +3089,17 @@ ${JSON.stringify(questionSpec, null, 2)}`;
 
       {/* IN-APP GOOGLE SHEETS PREVIEW MODAL */}
       {showSheetsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-zinc-200 shadow-xl w-full max-w-6xl max-h-[88vh] flex flex-col overflow-hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem trước Google Sheets"
+          onClick={() => setShowSheetsModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-zinc-200 shadow-xl w-full max-w-6xl max-h-[88vh] flex flex-col overflow-hidden"
+          >
             <div className="px-4 py-3 bg-[#F8F9FA] border-b border-zinc-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-[#0F9D58]" />
@@ -2953,7 +3115,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleCopyTsvForSheets}
+                  onClick={() => void handleCopyTsvForSheets()}
                   className="btn-press px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -3012,6 +3174,60 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM DESTRUCTIVE ACTION MODAL */}
+      {confirmAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận thao tác"
+          onClick={() => setConfirmAction(null)}
+          className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-zinc-200 shadow-2xl w-full max-w-sm p-5 space-y-4"
+          >
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-slate-900">
+                {confirmAction === 'reset_form'
+                  ? 'Làm mới toàn bộ Google Form?'
+                  : `Xóa toàn bộ ${responses.length} câu trả lời?`}
+              </h4>
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                {confirmAction === 'reset_form'
+                  ? 'Bộ câu hỏi hiện tại và toàn bộ phiếu phản hồi sẽ được đặt lại về mẫu mặc định.'
+                  : 'Toàn bộ phiếu phản hồi đã thu thập sẽ bị xóa khỏi trình duyệt. Bạn có thể xuất .CSV trước nếu cần lưu lại.'}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="btn-press px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmAction;
+                  setConfirmAction(null);
+                  if (action === 'reset_form') {
+                    handleResetForm();
+                  } else {
+                    setResponses([]);
+                    onToast('Đã xóa tất cả câu trả lời.');
+                  }
+                }}
+                className="btn-press px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+              >
+                {confirmAction === 'reset_form' ? 'Xác nhận làm mới' : 'Xác nhận xóa hết'}
+              </button>
             </div>
           </div>
         </div>

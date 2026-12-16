@@ -166,7 +166,8 @@ export async function fetchFullSampleArticleForAdmin(
       errJson?.error || `Không thể tải toàn văn bài mẫu cho Admin (HTTP ${res.status}).`
     );
   }
-  const rawData = (await res.json()) as SampleArticleDetail;
+  const json = (await res.json()) as { article?: SampleArticleDetail } & SampleArticleDetail;
+  const rawData = (json?.article ?? json) as SampleArticleDetail;
   return normalizeSampleArticleDetail(rawData);
 }
 

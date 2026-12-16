@@ -289,7 +289,12 @@ export function HumanTypewriterText({
       if (cursor >= text.length) {
         if (ghostEl) ghostEl.textContent = '';
         if (caretEl) {
-          caretEl.classList.add('human-caret-idle');
+          if (isStreamingRef.current) {
+            caretEl.classList.add('human-caret-idle');
+          } else {
+            caretEl.style.display = 'none';
+            caretEl.classList.remove('human-caret-idle');
+          }
         }
         if (!isStreamingRef.current) {
           onCompleteRef.current?.();
@@ -310,6 +315,13 @@ export function HumanTypewriterText({
     };
   }, [active, text, speed, startFrom, eraseFromText, showFaintGhost, autoScroll, skipNonce, isStreaming]);
 
+  const safeDisplayed =
+    !isInstant &&
+    displayedTextRef.current.length > 0 &&
+    text.startsWith(displayedTextRef.current)
+      ? displayedTextRef.current
+      : text.slice(0, initialIndex);
+
   return (
     <span className={className}>
       <span
@@ -317,16 +329,21 @@ export function HumanTypewriterText({
         style={{ display: 'none' }}
         className="bg-blue-200/70 text-slate-500 line-through decoration-blue-500/50 rounded-xs"
       />
-      <span ref={typedSpanRef}>{text.slice(0, initialIndex)}</span>
+      <span ref={typedSpanRef}>{safeDisplayed}</span>
       <span
         ref={caretSpanRef}
         aria-hidden="true"
-        style={{ display: isInstant ? 'none' : 'inline-block' }}
+        style={{
+          display:
+            isInstant || (!isStreaming && safeDisplayed.length >= text.length)
+              ? 'none'
+              : 'inline-block',
+        }}
         className={`human-caret ${CARET_TONE_CLASS[caretTone]}`}
       />
       {showFaintGhost && (
         <span ref={ghostSpanRef} className="text-[#CBD5E1] select-none">
-          {isInstant ? '' : text.slice(initialIndex)}
+          {isInstant ? '' : text.slice(safeDisplayed.length)}
         </span>
       )}
     </span>

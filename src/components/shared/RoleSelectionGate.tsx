@@ -714,7 +714,7 @@ export function RoleSelectionGate({
                           <img
                             src={uni.logoUrl}
                             alt={uni.name}
-                            loading="lazy"
+                            loading="eager"
                             decoding="async"
                             className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-105"
                           />
@@ -1591,6 +1591,13 @@ export function RoleSelectionGate({
                 >
                   Check AI &amp; Đạo văn miễn phí
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectClient({ tab: 'formatter' })}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Chuẩn hóa Word Miễn phí
+                </button>
               </div>
             </div>
 
@@ -1636,8 +1643,8 @@ export function RoleSelectionGate({
             </div>
           </div>
 
-          <div className="pt-6 border-t border-white/10 space-y-3 text-[11.5px] text-slate-400">
-            <p className="text-[11px] text-slate-400/90 leading-relaxed">
+          <div className="pt-6 border-t border-white/10 space-y-3 text-[11.5px] text-slate-300">
+            <p className="text-[11px] text-slate-300/90 leading-relaxed">
               Tuyên bố tuân thủ pháp luật: Toàn bộ sản phẩm tư vấn, đề cương, số liệu và bản thảo tại AssignMart chỉ được cung cấp với mục đích làm tài liệu tham khảo mẫu và hướng dẫn nghiên cứu cá nhân theo pháp luật Việt Nam; nghiêm cấm hành vi nộp nguyên văn mạo danh tác giả hoặc vi phạm quy chế khảo thí của cơ sở đào tạo.
             </p>
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">

@@ -92,7 +92,7 @@ export function parseAppRoute(loc: Location = window.location): ParsedAppRoute {
     };
   }
 
-  if (lowerPath === '/dat-bai' || lowerPath === '/order') {
+  if (lowerPath === '/dat-bai' || lowerPath === '/dat-don' || lowerPath === '/order') {
     return {
       mode: 'client',
       rolePage: 'home',

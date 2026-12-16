@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildExtensionZipBlob } from '../../../lib/extensionZip';
 import {
+  EXPECTED_EXTENSION_VERSION,
   HixBridgeStatus,
   HixBypassMode,
   abortHixCurrentRun,
@@ -880,6 +881,19 @@ export function useHumanizerSessions(params: {
 
           // Defense-in-depth guard: never submit under-minimum text to HIX Bypass (hard 50-word floor)
           if (countHixWords(chunk.text) < MIN_HIX_CHUNK_WORDS) {
+            mutateSession(sessionId, (s) => ({
+              ...s,
+              chunkResults: {
+                ...s.chunkResults,
+                [chunk.id]: {
+                  chunkId: chunk.id,
+                  outputText: chunk.text,
+                  accepted: true,
+                  attempts: 0,
+                  completedAt: new Date().toISOString(),
+                },
+              },
+            }));
             idx += 1;
             autoRetryCountForIdx = 0;
             continue;
@@ -1449,16 +1463,17 @@ export function useHumanizerSessions(params: {
         throw new Error('ZIP_UNAVAILABLE');
       }
 
+      const zipFileName = `assignmart-hix-bridge-v${EXPECTED_EXTENSION_VERSION}.zip`;
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'assignmart-hix-bridge-v1.5.0.zip';
+      a.download = zipFileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       onToast(
-        'Đã tải "assignmart-hix-bridge-v1.5.0.zip". Giải nén ghi đè thư mục cũ rồi bấm Reload ↻ trong chrome://extensions.'
+        `Đã tải "${zipFileName}". Giải nén ghi đè thư mục cũ rồi bấm Reload ↻ trong chrome://extensions.`
       );
     } catch {
       onToast('Không thể đóng gói file Extension. Vui lòng thử lại.');

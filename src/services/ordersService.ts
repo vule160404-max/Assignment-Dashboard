@@ -120,26 +120,40 @@ function stripUndefinedDeep<T>(value: T): T {
 
   const isFullyPaid = orderInput.paymentStatus === 'fully_paid';
   const trimmedAttachments = stripUndefinedDeep(
-    orderInput.attachments.slice(0, FIELD_LIMITS.attachmentsMax)
+    orderInput.attachments.slice(0, FIELD_LIMITS.attachmentsMax).map((att) => ({
+      ...att,
+      name: (att.name || 'Tài liệu').trim().slice(0, 240),
+      fileIdOrUrl: (att.fileIdOrUrl || '').trim().slice(0, 1000),
+    }))
   );
 
   if (editorRole === 'staff') {
     if (!existingId) {
       throw new Error('Nhân sự không có quyền tạo đơn hàng mới.');
     }
-    const staffOrderUpdate = {
+    const staffCanComplete =
+      isFullyPaid &&
+      orderInput.stage === 'delivered_revision' &&
+      orderInput.orderStatus === 'completed';
+    const staffOrderUpdate: Record<string, unknown> = {
       stage: orderInput.stage,
       progressPercent: Math.min(100, Math.max(0, Math.round(orderInput.progressPercent))),
       publicStatusNote: (orderInput.publicStatusNote || '').slice(0, FIELD_LIMITS.publicNoteMax),
       attachments: trimmedAttachments,
       updatedAt: now,
+      ...(staffCanComplete ? { orderStatus: 'completed' } : {}),
     };
 
     const fullTemp: OrderRecord = {
       id,
       ...orderInput,
       orderCode: normalizedCode,
-      ...staffOrderUpdate,
+      stage: orderInput.stage,
+      progressPercent: staffOrderUpdate.progressPercent as number,
+      publicStatusNote: staffOrderUpdate.publicStatusNote as string,
+      attachments: trimmedAttachments,
+      updatedAt: now,
+      ...(staffCanComplete ? { orderStatus: 'completed' as const } : {}),
       createdAt: existingCreatedAt || now,
     };
     const sanitizedForPortal = sanitizeOrderForTracking(fullTemp, bankSettings);
@@ -153,6 +167,7 @@ function stripUndefinedDeep<T>(value: T): T {
         publicStatusNote: staffOrderUpdate.publicStatusNote,
         attachments: sanitizedForPortal.attachments,
         updatedAt: now,
+        ...(staffCanComplete ? { orderStatus: 'completed' } : {}),
       });
       await batch.commit();
     } catch (error) {
@@ -300,7 +315,9 @@ export function subscribeTrackingPortal(
     (snap) => {
       onData(snap.exists() ? (snap.data() as TrackingPortalRecord) : null);
     },
-    (error) => handleFirestoreError(error, OperationType.GET, path)
+    (error) => {
+      console.warn(`[Firestore] subscribeTrackingPortal(${path}) error:`, error);
+    }
   );
 }
 
@@ -331,7 +348,9 @@ export function subscribeOrderMessages(
       }
       onData(active);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, colPath)
+    (error) => {
+      console.warn(`[Firestore] subscribeOrderMessages(${colPath}) error:`, error);
+    }
   );
 }
 
@@ -391,7 +410,9 @@ export function subscribeOrderRevisions(
         }))
       );
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, colPath)
+    (error) => {
+      console.warn(`[Firestore] subscribeOrderMessages(${colPath}) error:`, error);
+    }
   );
 }
 
@@ -410,7 +431,9 @@ export function subscribeAllRevisionsAdmin(
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'revisions(collectionGroup)')
+    (error) => {
+      console.warn(`[Firestore] subscribeAllRevisionsAdmin error:`, error);
+    }
   );
 }
 
