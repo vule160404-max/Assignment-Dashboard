@@ -141,11 +141,11 @@ export function OrderAttachmentsTab({
                   <input
                     type="number"
                     min={1}
-                    max={15}
+                    max={20}
                     value={attPreviewPages}
                     onChange={(e) =>
                       onChangePreviewPages(
-                        Math.min(15, Math.max(1, Number(e.target.value) || 1))
+                        Math.min(20, Math.max(1, Number(e.target.value) || 1))
                       )
                     }
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-zinc-200 rounded-lg"

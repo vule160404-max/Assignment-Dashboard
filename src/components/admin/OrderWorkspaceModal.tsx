@@ -418,7 +418,7 @@ export function OrderWorkspaceModal({
         attCategory === 'turnitin'
           ? 3
           : shouldLock && !(attAllowClearPreview && !isStaffMode)
-            ? Math.min(15, Math.max(1, attPreviewPages))
+            ? Math.min(20, Math.max(1, attPreviewPages))
             : 999;
       const scorePage =
         attCategory === 'turnitin' ? Math.max(1, attTurnitinScorePage) : undefined;
@@ -524,7 +524,7 @@ export function OrderWorkspaceModal({
         attCategory === 'turnitin'
           ? 3
           : shouldLock && !(attAllowClearPreview && !isStaffMode)
-            ? Math.min(15, Math.max(1, attPreviewPages))
+            ? Math.min(20, Math.max(1, attPreviewPages))
             : 999,
       ...(attCategory === 'turnitin'
         ? { turnitinScorePage: Math.max(1, attTurnitinScorePage) }
