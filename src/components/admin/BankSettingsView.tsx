@@ -199,10 +199,21 @@ function stripHtmlToText_(html) {
 function decodeBase64UrlUtf8_(data) {
   if (!data) return '';
   try {
-    const normalized = String(data).replace(/-/g, '+').replace(/_/g, '/');
-    const bytes = Utilities.base64Decode(normalized);
-    return Utilities.newBlob(bytes).getDataAsString('UTF-8');
+    if (Array.isArray(data)) {
+      return Utilities.newBlob(data).getDataAsString('UTF-8');
+    }
+    const raw = String(data).replace(/\\s+/g, '');
+    try {
+      const bytesWeb = Utilities.base64DecodeWebSafe(raw, Utilities.Charset.UTF_8);
+      return Utilities.newBlob(bytesWeb).getDataAsString('UTF-8');
+    } catch (e1) {
+      let normalized = raw.replace(/-/g, '+').replace(/_/g, '/');
+      while (normalized.length % 4 !== 0) normalized += '=';
+      const bytesStd = Utilities.base64Decode(normalized);
+      return Utilities.newBlob(bytesStd).getDataAsString('UTF-8');
+    }
   } catch (err) {
+    Logger.log('decodeBase64UrlUtf8_ failed: ' + err);
     return '';
   }
 }
@@ -302,12 +313,13 @@ function fetchMessageDetailViaRest_(mode, msgId) {
     }
   }
   const tsMs = Number(msg.internalDate) || Date.parse(dateStr) || Date.now();
+  const decodedBody = extractRestPayloadBody_(msg.payload);
   return {
     id: msgId,
     from: from,
     subject: subject,
     authBlob: authHeaders.join('\\n'),
-    body: extractRestPayloadBody_(msg.payload),
+    body: decodedBody || String(msg.snippet || ''),
     dateIso: new Date(tsMs).toISOString()
   };
 }
