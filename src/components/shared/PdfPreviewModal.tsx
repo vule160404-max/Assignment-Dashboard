@@ -29,15 +29,40 @@ interface DocxPreviewRun {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strike?: boolean;
+  sup?: boolean;
+  sub?: boolean;
+  isMath?: boolean;
   color?: string;
+}
+
+interface DocxPreviewTableCell {
+  text: string;
+  paragraphs: Array<{
+    text: string;
+    runs?: DocxPreviewRun[];
+    align?: 'left' | 'center' | 'right' | 'justify';
+  }>;
+  colSpan?: number;
+  rowSpan?: number;
+  isHeader?: boolean;
+  align?: 'left' | 'center' | 'right' | 'justify';
+  bgColor?: string;
+}
+
+interface DocxPreviewTableRow {
+  isHeader?: boolean;
+  cells: DocxPreviewTableCell[];
 }
 
 interface DocxPreviewBlock {
   text: string;
   runs?: DocxPreviewRun[];
-  kind: 'h1' | 'h2' | 'h3' | 'toc' | 'p';
+  kind: 'h1' | 'h2' | 'h3' | 'toc' | 'p' | 'table' | 'image' | 'equation';
   leftText?: string;
   rightText?: string;
+  listMarker?: string;
+  listLevel?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
   bold?: boolean;
   fontSizePt?: number;
@@ -46,6 +71,13 @@ interface DocxPreviewBlock {
   spaceBeforePx?: number;
   spaceAfterPx?: number;
   hasBottomBorder?: boolean;
+  rows?: DocxPreviewTableRow[];
+  borderless?: boolean;
+  imageDataUrl?: string;
+  imageWidthPx?: number;
+  imageHeightPx?: number;
+  imageAlt?: string;
+  imageRedacted?: boolean;
 }
 
 interface DocxPreviewPage {
@@ -60,10 +92,37 @@ interface DocxPreviewPayload {
   hasPageBorder?: boolean;
   totalPages: number;
   totalWords: number;
+  tablesCount?: number;
+  imagesCount?: number;
+  equationsCount?: number;
   isLocked: boolean;
   previewLimit: number;
   hiddenPagesCount: number;
   pages: DocxPreviewPage[];
+}
+
+function resolveGoogleEmbedPreviewUrl(rawUrl: string): string | null {
+  const safe = getSafeExternalUrl(rawUrl);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'docs.google.com') {
+      const m = parsed.pathname.match(/^\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
+      if (m) return `https://docs.google.com/${m[1]}/d/${m[2]}/preview`;
+    }
+    if (host === 'drive.google.com') {
+      const m = parsed.pathname.match(/^\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (m) return `https://drive.google.com/file/d/${m[1]}/preview`;
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]+$/.test(idParam)) {
+        return `https://drive.google.com/file/d/${idParam}/preview`;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function PdfPreviewModal({
@@ -825,6 +884,9 @@ export function PdfPreviewModal({
                     ~{docxPreview.totalWords.toLocaleString('vi-VN')} từ ·{' '}
                     {docxPreview.totalPages} trang ·{' '}
                     {docxPreview.defaultFontFamily || 'Times New Roman'}
+                    {Boolean(docxPreview.tablesCount) && ` · ${docxPreview.tablesCount} bảng`}
+                    {Boolean(docxPreview.imagesCount) && ` · ${docxPreview.imagesCount} hình`}
+                    {Boolean(docxPreview.equationsCount) && ` · ${docxPreview.equationsCount} công thức`}
                   </span>
                 </div>
                 {docxPreview.isLocked ? (
@@ -848,27 +910,53 @@ export function PdfPreviewModal({
                 const isCoverSheet =
                   pageIdx === 0 &&
                   blocks.length <= 16 &&
+                  !blocks.some((b) => b.kind === 'table' && !b.borderless) &&
                   blocks.filter((b) => b.align === 'center').length >= 2;
                 const docFont = docxPreview.defaultFontFamily
                   ? `"${docxPreview.defaultFontFamily}", "Times New Roman", Georgia, serif`
                   : '"Times New Roman", Georgia, serif';
 
-                const renderRuns = (block: DocxPreviewBlock) => {
-                  if (!block.runs || block.runs.length === 0) return block.text;
-                  return block.runs.map((run, rIdx) => (
-                    <span
-                      key={rIdx}
-                      style={{
-                        fontWeight: run.bold ? 700 : undefined,
-                        fontStyle: run.italic ? 'italic' : undefined,
-                        textDecoration: run.underline ? 'underline' : undefined,
-                        color: run.color || undefined,
-                      }}
-                    >
-                      {run.text}
-                    </span>
-                  ));
+                const renderRunList = (runs: DocxPreviewRun[] | undefined, fallbackText: string) => {
+                  if (!runs || runs.length === 0) return fallbackText;
+                  return runs.map((run, rIdx) => {
+                    const style: React.CSSProperties = {
+                      fontWeight: run.bold ? 700 : undefined,
+                      fontStyle: run.italic ? 'italic' : undefined,
+                      textDecoration: [
+                        run.underline ? 'underline' : '',
+                        run.strike ? 'line-through' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || undefined,
+                      color: run.color || undefined,
+                      fontFamily: run.isMath
+                        ? '"Cambria Math", "Times New Roman", Georgia, serif'
+                        : undefined,
+                    };
+                    if (run.sup) {
+                      return (
+                        <sup key={rIdx} style={style}>
+                          {run.text}
+                        </sup>
+                      );
+                    }
+                    if (run.sub) {
+                      return (
+                        <sub key={rIdx} style={style}>
+                          {run.text}
+                        </sub>
+                      );
+                    }
+                    return (
+                      <span key={rIdx} style={style}>
+                        {run.text}
+                      </span>
+                    );
+                  });
                 };
+
+                const renderRuns = (block: DocxPreviewBlock) =>
+                  renderRunList(block.runs, block.text);
 
                 // Detect cover sheet & split into balanced Top / Middle / Bottom zones
                 const coverDateIdx =
@@ -911,6 +999,134 @@ export function PdfPreviewModal({
                       ? 'text-justify'
                       : 'text-left';
 
+                  // Embedded Word Table (<w:tbl>) preserving colSpan, rowSpan, shading, headers & borderless grids
+                  if (block.kind === 'table' && block.rows && block.rows.length > 0) {
+                    const isBorderless = Boolean(block.borderless);
+                    return (
+                      <div key={bIdx} className="my-3.5 overflow-x-auto">
+                        <table
+                          className={`w-full border-collapse text-[13px] sm:text-[13.5px] leading-[1.45] text-slate-900 ${
+                            isBorderless ? '' : 'border border-slate-700/80'
+                          }`}
+                        >
+                          <tbody>
+                            {block.rows.map((row, rIdx) => (
+                              <tr key={rIdx}>
+                                {row.cells.map((cell, cIdx) => {
+                                  const CellTag = cell.isHeader ? 'th' : 'td';
+                                  const cellAlignClass =
+                                    cell.align === 'center'
+                                      ? 'text-center'
+                                      : cell.align === 'right'
+                                      ? 'text-right'
+                                      : cell.align === 'justify'
+                                      ? 'text-justify'
+                                      : 'text-left';
+                                  return (
+                                    <CellTag
+                                      key={cIdx}
+                                      colSpan={cell.colSpan}
+                                      rowSpan={cell.rowSpan}
+                                      style={{
+                                        backgroundColor:
+                                          cell.bgColor ||
+                                          (!isBorderless && cell.isHeader
+                                            ? '#F1F5F9'
+                                            : undefined),
+                                      }}
+                                      className={`align-top whitespace-pre-line break-words ${
+                                        isBorderless
+                                          ? 'px-2 py-1'
+                                          : 'border border-slate-700/75 px-2.5 py-1.5'
+                                      } ${
+                                        cell.isHeader ? 'font-bold text-slate-950' : 'font-normal'
+                                      } ${cellAlignClass}`}
+                                    >
+                                      {cell.paragraphs && cell.paragraphs.length > 0 ? (
+                                        <div className="space-y-1">
+                                          {cell.paragraphs.map((cp, pIdx) => (
+                                            <div
+                                              key={pIdx}
+                                              className={
+                                                cp.align === 'center'
+                                                  ? 'text-center'
+                                                  : cp.align === 'right'
+                                                  ? 'text-right'
+                                                  : cp.align === 'justify'
+                                                  ? 'text-justify'
+                                                  : 'text-left'
+                                              }
+                                            >
+                                              {renderRunList(cp.runs, cp.text)}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        cell.text || '\u00A0'
+                                      )}
+                                    </CellTag>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  }
+
+                  // Embedded Word Figure / Chart Image (<w:drawing> / <v:imagedata>)
+                  if (block.kind === 'image') {
+                    if (block.imageDataUrl && !block.imageRedacted) {
+                      return (
+                        <figure key={bIdx} className="my-3 flex flex-col items-center">
+                          <img
+                            src={block.imageDataUrl}
+                            alt={block.imageAlt || 'Hình ảnh trong tài liệu'}
+                            draggable={false}
+                            decoding="async"
+                            style={{
+                              maxWidth: block.imageWidthPx
+                                ? `${Math.min(680, block.imageWidthPx)}px`
+                                : '100%',
+                            }}
+                            className="w-auto max-w-full max-h-[540px] object-contain border border-zinc-200/80 rounded bg-white"
+                          />
+                        </figure>
+                      );
+                    }
+                    return (
+                      <div
+                        key={bIdx}
+                        style={{
+                          height: block.imageHeightPx
+                            ? `${Math.max(72, Math.min(220, block.imageHeightPx))}px`
+                            : '110px',
+                        }}
+                        className="my-3 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 flex items-center justify-center text-xs font-sans text-zinc-500 px-4 text-center"
+                      >
+                        {block.imageRedacted
+                          ? 'Hình ảnh / Biểu đồ đang được bảo vệ hoặc định dạng Vector EMF/WMF (tải tệp gốc để xem đầy đủ)'
+                          : block.text}
+                      </div>
+                    );
+                  }
+
+                  // Standalone OMML Word Equation (<m:oMathPara>)
+                  if (block.kind === 'equation') {
+                    return (
+                      <div
+                        key={bIdx}
+                        style={{
+                          fontFamily: '"Cambria Math", "Times New Roman", Georgia, serif',
+                        }}
+                        className="my-3 py-2 px-4 rounded-lg bg-slate-50/80 border border-slate-200/70 text-center text-[15px] sm:text-[16px] italic text-slate-900 overflow-x-auto"
+                      >
+                        {renderRuns(block)}
+                      </div>
+                    );
+                  }
+
                   // Table of Contents row with authentic right-aligned dotted leader
                   if (block.kind === 'toc') {
                     return (
@@ -948,12 +1164,15 @@ export function PdfPreviewModal({
                     ? 16
                     : 14.5;
 
-                  // On cover page, render "Label: Value" metadata lines cleanly aligned in 2 columns
+                  // On cover page, render short "Label: Value" metadata lines cleanly aligned in 2 columns
                   if (
                     isCoverSheet &&
+                    block.kind === 'p' &&
                     block.align !== 'center' &&
+                    !block.listMarker &&
+                    block.text.length <= 90 &&
                     block.text.includes(':') &&
-                    block.text.indexOf(':') < 34
+                    block.text.indexOf(':') < 28
                   ) {
                     const colonIdx = block.text.indexOf(':');
                     const labelPart = block.text.slice(0, colonIdx + 1).trim();
@@ -970,6 +1189,34 @@ export function PdfPreviewModal({
                         <span className="font-medium text-slate-900">
                           {valuePart}
                         </span>
+                      </div>
+                    );
+                  }
+
+                  if (block.listMarker) {
+                    const listIndent =
+                      (block.listLevel || 0) * 20 + (block.indentLeftPx ? Math.min(24, block.indentLeftPx) : 8);
+                    return (
+                      <div
+                        key={bIdx}
+                        style={{
+                          fontSize: `${fontPx}px`,
+                          paddingLeft: `${listIndent}px`,
+                          marginTop: block.spaceBeforePx
+                            ? `${block.spaceBeforePx}px`
+                            : undefined,
+                          marginBottom: block.spaceAfterPx
+                            ? `${block.spaceAfterPx}px`
+                            : undefined,
+                        }}
+                        className={`flex items-baseline gap-2 text-slate-900 leading-[1.7] whitespace-pre-line ${
+                          block.bold ? 'font-bold' : ''
+                        } ${alignClass}`}
+                      >
+                        <span className="shrink-0 font-normal text-slate-800 select-none">
+                          {block.listMarker}
+                        </span>
+                        <div className="flex-1 min-w-0">{renderRuns(block)}</div>
                       </div>
                     );
                   }
@@ -995,7 +1242,7 @@ export function PdfPreviewModal({
                           ? `${block.spaceAfterPx}px`
                           : undefined,
                       }}
-                      className={`text-slate-900 ${
+                      className={`text-slate-900 whitespace-pre-line break-words ${
                         block.kind === 'h1' || block.kind === 'h2' || block.bold
                           ? 'font-bold leading-snug'
                           : 'leading-[1.75]'
@@ -1113,7 +1360,38 @@ export function PdfPreviewModal({
             </div>
           )}
 
-          {!isPdf && !isDocx && !isImage && (
+          {!isPdf && !isDocx && !isImage && (() => {
+            const googleEmbedUrl =
+              !isPaymentLockedForViewer && attachment.sourceType === 'url'
+                ? resolveGoogleEmbedPreviewUrl(attachment.fileIdOrUrl)
+                : null;
+            if (googleEmbedUrl) {
+              return (
+                <div className="space-y-3 max-w-5xl mx-auto">
+                  <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden shadow-xs">
+                    <iframe
+                      src={googleEmbedUrl}
+                      title={attachment.name}
+                      className="w-full h-[74vh] min-h-[560px] border-0 bg-white"
+                      sandbox="allow-scripts allow-same-origin allow-popups"
+                    />
+                  </div>
+                  {canDownload && (
+                    <div className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleDownload}
+                        className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Mở trực tiếp trên Google Docs / Drive
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            return (
             <div className="bg-white border border-zinc-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-3">
               <Eye className="w-6 h-6 text-zinc-400 mx-auto" />
               <h4 className="text-sm font-semibold text-slate-900">
@@ -1152,7 +1430,8 @@ export function PdfPreviewModal({
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </div>,

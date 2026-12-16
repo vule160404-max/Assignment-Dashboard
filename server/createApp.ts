@@ -15,6 +15,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { analyzeDocumentIntegrity } from './integrityAnalyzer.js';
+import { buildDocxPreviewPayload } from './docxPreviewParser.js';
 import { runDeepSourcesSearch } from '../src/modules/plagiarism/deep-sources.service.js';
 import {
   ALLOWED_AI_PROVIDERS,
@@ -2557,240 +2558,6 @@ export function createApiApp(): express.Express {
     const isTeamAuthorized = teamAuth.ok;
 
     try {
-      const zip = await JSZip.loadAsync(fileBuffer);
-      const entryNames = Object.keys(zip.files);
-      if (entryNames.length > 500) {
-        res.status(422).json({ error: 'Tệp Word (.docx) vượt quá giới hạn an toàn cấu trúc ZIP.' });
-        return;
-      }
-      if (zip.file('word/vbaProject.bin')) {
-        res.status(422).json({ error: 'Tệp Word chứa Macro VBA không được phép xem trước.' });
-        return;
-      }
-      const docXmlFile = zip.file('word/document.xml');
-      if (!docXmlFile) {
-        res.status(422).json({ error: 'Tệp Word (.docx) không hợp lệ.' });
-        return;
-      }
-      const xml = await docXmlFile.async('string');
-
-      const decodeXml = (s: string) =>
-        s
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"')
-          .replace(/&apos;/g, "'")
-          .replace(/&#(\d+);/g, (m, n) => {
-            const cp = Number.parseInt(n, 10);
-            return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-              ? String.fromCodePoint(cp)
-              : m;
-          })
-          .replace(/&#x([0-9a-fA-F]+);/gi, (m, h) => {
-            const cp = Number.parseInt(h, 16);
-            return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-              ? String.fromCodePoint(cp)
-              : m;
-          })
-          .replace(/&amp;/g, '&');
-
-      type PreviewRun = {
-        text: string;
-        bold?: boolean;
-        italic?: boolean;
-        underline?: boolean;
-        color?: string;
-      };
-
-      type PreviewBlock = {
-        text: string;
-        runs?: PreviewRun[];
-        kind: 'h1' | 'h2' | 'h3' | 'toc' | 'p';
-        leftText?: string;
-        rightText?: string;
-        align?: 'left' | 'center' | 'right' | 'justify';
-        bold?: boolean;
-        fontSizePt?: number;
-        indentLeftPx?: number;
-        firstLineIndentPx?: number;
-        spaceBeforePx?: number;
-        spaceAfterPx?: number;
-        hasBottomBorder?: boolean;
-      };
-
-      // Detect document default font family from styles.xml or document.xml
-      const stylesXml = (await zip.file('word/styles.xml')?.async('string')) || '';
-      const fontMatch =
-        stylesXml.match(/<w:rFonts\b[^>]*w:ascii="([^"]+)"/i) ||
-        xml.match(/<w:rFonts\b[^>]*w:ascii="([^"]+)"/i);
-      const defaultFontFamily = fontMatch?.[1] || 'Times New Roman';
-      const hasPageBorder = /<w:pgBorders\b/i.test(xml);
-
-      const pages: PreviewBlock[][] = [[]];
-      let currentPageWords = 0;
-      let totalWords = 0;
-
-      const pMatches =
-        xml.match(/<w:p(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:p>)/g) || [];
-      for (const pXml of pMatches) {
-        const hasPageBreakBefore =
-          /<w:pageBreakBefore\b/i.test(pXml) ||
-          /<w:br\b[^>]*w:type="page"/i.test(pXml);
-
-        if (hasPageBreakBefore && pages[pages.length - 1].length > 0) {
-          pages.push([]);
-          currentPageWords = 0;
-        }
-
-        const pPrMatch = pXml.match(
-          /<w:pPr(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:pPr>)/
-        );
-        const pPr = pPrMatch?.[0] || '';
-
-        const styleMatch = pPr.match(/<w:pStyle\b[^>]*w:val="([^"]+)"/i);
-        const styleVal = (styleMatch?.[1] || '').toLowerCase();
-        const alignMatch = pPr.match(/<w:jc\b[^>]*w:val="([^"]+)"/i);
-        const rawAlign = (alignMatch?.[1] || '').toLowerCase();
-        const align: PreviewBlock['align'] =
-          rawAlign === 'center'
-            ? 'center'
-            : rawAlign === 'right'
-            ? 'right'
-            : rawAlign === 'both' || rawAlign === 'justify'
-            ? 'justify'
-            : 'left';
-
-        const indMatch = pPr.match(/<w:ind\b[^>]*>/i)?.[0] || '';
-        const indLeftTwips = Number(indMatch.match(/w:left="(\d+)"/i)?.[1] || 0);
-        const indFirstTwips = Number(indMatch.match(/w:firstLine="(\d+)"/i)?.[1] || 0);
-        const indentLeftPx = indLeftTwips > 0 ? Math.min(72, Math.round(indLeftTwips / 15)) : 0;
-        const firstLineIndentPx =
-          indFirstTwips > 0 ? Math.min(48, Math.round(indFirstTwips / 15)) : 0;
-
-        const spacingMatch = pPr.match(/<w:spacing\b[^>]*>/i)?.[0] || '';
-        const beforeTwips = Number(spacingMatch.match(/w:before="(\d+)"/i)?.[1] || 0);
-        const afterTwips = Number(spacingMatch.match(/w:after="(\d+)"/i)?.[1] || 0);
-        const spaceBeforePx = beforeTwips > 0 ? Math.min(28, Math.round(beforeTwips / 20)) : 0;
-        const spaceAfterPx = afterTwips > 0 ? Math.min(24, Math.round(afterTwips / 20)) : 0;
-        const hasBottomBorder = /<w:bottom\b/i.test(pPr);
-
-        // Parse runs (<w:r>) preserving tabs, bold, italic, underline, font size, and color
-        const runMatches =
-          pXml.match(/<w:r(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:r>)/g) || [];
-        const runs: PreviewRun[] = [];
-        let hasTab = false;
-        let leftParts: string[] = [];
-        let rightParts: string[] = [];
-        let maxRunSizeHalfPt = 0;
-        let allBold = true;
-        let hasTextRun = false;
-
-        for (const rXml of runMatches) {
-          const rPr =
-            rXml.match(/<w:rPr(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:rPr>)/)?.[0] || '';
-          const rBold = /<w:b(?:\s|\/|>)/i.test(rPr) && !/<w:b\s+w:val="0"/i.test(rPr);
-          const rItalic = /<w:i(?:\s|\/|>)/i.test(rPr) && !/<w:i\s+w:val="0"/i.test(rPr);
-          const rUnderline =
-            /<w:u\b/i.test(rPr) && !/<w:u\b[^>]*w:val="none"/i.test(rPr);
-          const rColorRaw = rPr.match(/<w:color\b[^>]*w:val="([0-9a-fA-F]{6})"/i)?.[1];
-          const rColor =
-            rColorRaw && rColorRaw.toLowerCase() !== '000000'
-              ? `#${rColorRaw}`
-              : undefined;
-          const szVal = Number(rPr.match(/<w:sz\b[^>]*w:val="(\d+)"/i)?.[1] || 0);
-          if (szVal > maxRunSizeHalfPt) maxRunSizeHalfPt = szVal;
-
-          if (/<w:tab\b/i.test(rXml)) {
-            hasTab = true;
-          }
-
-          const tMatches =
-            rXml.match(/<w:t(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:t>)/g) || [];
-          const runText = tMatches
-            .map((t) => decodeXml(t.replace(/<[^>]+>/g, '')))
-            .join('');
-
-          if (!runText) continue;
-          hasTextRun = true;
-          if (!rBold && runText.trim()) allBold = false;
-
-          if (hasTab) {
-            rightParts.push(runText);
-          } else {
-            leftParts.push(runText);
-          }
-
-          runs.push({
-            text: runText,
-            bold: rBold || undefined,
-            italic: rItalic || undefined,
-            underline: rUnderline || undefined,
-            color: rColor,
-          });
-        }
-
-        const rawText = runs
-          .map((r) => r.text)
-          .join('')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        if (!rawText && !hasBottomBorder) continue;
-
-        const leftText = leftParts.join('').replace(/\s+/g, ' ').trim();
-        const rightText = rightParts.join('').replace(/\s+/g, ' ').trim();
-        const isTocRow =
-          hasTab &&
-          Boolean(leftText) &&
-          Boolean(rightText) &&
-          /^\d{1,3}$/.test(rightText);
-
-        let kind: PreviewBlock['kind'] = 'p';
-        if (isTocRow) {
-          kind = 'toc';
-        } else if (
-          styleVal.includes('heading1') ||
-          styleVal === 'title' ||
-          styleVal === '1'
-        ) {
-          kind = 'h1';
-        } else if (styleVal.includes('heading2') || styleVal === '2') {
-          kind = 'h2';
-        } else if (styleVal.includes('heading3') || styleVal === '3') {
-          kind = 'h3';
-        }
-
-        const fontSizePt =
-          maxRunSizeHalfPt > 0 ? Math.round(maxRunSizeHalfPt / 2) : undefined;
-        const words = rawText.split(/\s+/).filter(Boolean).length;
-        totalWords += words;
-
-        // Auto-paginate around ~360 words per A4 page if no explicit page break
-        if (currentPageWords + words > 380 && pages[pages.length - 1].length > 0) {
-          pages.push([]);
-          currentPageWords = 0;
-        }
-
-        pages[pages.length - 1].push({
-          text: rawText,
-          runs: runs.length > 0 ? runs : undefined,
-          kind,
-          leftText: isTocRow ? leftText : undefined,
-          rightText: isTocRow ? rightText : undefined,
-          align,
-          bold: hasTextRun && allBold,
-          fontSizePt,
-          indentLeftPx: indentLeftPx || undefined,
-          firstLineIndentPx: firstLineIndentPx || undefined,
-          spaceBeforePx: spaceBeforePx || undefined,
-          spaceAfterPx: spaceAfterPx || undefined,
-          hasBottomBorder: hasBottomBorder || undefined,
-        });
-        currentPageWords += words;
-      }
-
-      const nonEmptyPages = pages.filter((pg) => pg.length > 0);
-      const totalPages = nonEmptyPages.length;
       const paymentConfirmed = await isOrderPaymentConfirmed(meta.orderCode);
       const isLockedForViewer =
         !isTeamAuthorized && meta.isLocked && !paymentConfirmed;
@@ -2800,64 +2567,25 @@ export function createApiApp(): express.Express {
         meta.previewMaxPages > 0
           ? Math.floor(meta.previewMaxPages)
           : 3;
-      const clearPageLimit =
-        totalPages === 0
-          ? 0
-          : isLockedForViewer
-            ? rawPreviewLimit >= 999
-              ? totalPages
-              : Math.min(totalPages, rawPreviewLimit)
-            : totalPages;
-      const hiddenPagesCount = Math.max(0, totalPages - clearPageLimit);
 
-      // Server-side irreversible text masking for locked blurred pages so DevTools cannot reveal real content
-      const maskLockedText = (input: string): string => {
-        const glyphs = 'aeiounrstlcdmpbg';
-        let idx = 0;
-        return input.replace(/[A-Za-zÀ-ỹ0-9]/g, (ch) => {
-          idx += 1;
-          const rep = glyphs[(idx * 7 + ch.charCodeAt(0)) % glyphs.length];
-          return ch === ch.toUpperCase() && ch !== ch.toLowerCase()
-            ? rep.toUpperCase()
-            : rep;
-        });
-      };
-
-      const responsePages = nonEmptyPages.map((pg, pageIdx) => {
-        const blurred = isLockedForViewer && pageIdx >= clearPageLimit;
-        if (!blurred) {
-          return { pageNumber: pageIdx + 1, blurred: false, blocks: pg };
-        }
-        return {
-          pageNumber: pageIdx + 1,
-          blurred: true,
-          blocks: pg.map((b) => ({
-            ...b,
-            text: maskLockedText(b.text),
-            leftText: b.leftText ? maskLockedText(b.leftText) : undefined,
-            rightText: b.rightText,
-            runs: b.runs
-              ? b.runs.map((r) => ({ ...r, text: maskLockedText(r.text) }))
-              : undefined,
-          })),
-        };
+      const payload = await buildDocxPreviewPayload({
+        fileBuffer,
+        fileName: meta.originalName,
+        isLockedForViewer,
+        rawPreviewLimit,
       });
 
       res.setHeader('Cache-Control', 'private, no-store');
-      res.json({
-        fileName: meta.originalName,
-        defaultFontFamily,
-        hasPageBorder,
-        totalPages,
-        totalWords,
-        isLocked: isLockedForViewer,
-        previewLimit: clearPageLimit,
-        hiddenPagesCount,
-        pages: responsePages,
-      });
+      res.json(payload);
     } catch (err) {
       console.error('DOCX preview parse error:', err);
-      res.status(500).json({ error: 'Không thể tạo bản xem trước cho tệp Word này.' });
+      const msg =
+        err instanceof Error && err.message.startsWith('Tệp Word')
+          ? err.message
+          : 'Không thể tạo bản xem trước cho tệp Word này.';
+      res.status(err instanceof Error && err.message.startsWith('Tệp Word') ? 422 : 500).json({
+        error: msg,
+      });
     }
   });
 
