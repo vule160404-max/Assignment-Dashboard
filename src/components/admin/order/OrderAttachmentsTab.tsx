@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Eye, Link2, Lock, Trash2, Unlock, Upload } from 'lucide-react';
 import { formatBytes } from '../../../lib/utils';
 import { AttachmentCategory, AttachmentItem } from '../../../types/domain';
@@ -25,6 +26,7 @@ interface OrderAttachmentsTabProps {
   onPreviewAttachment: (att: AttachmentItem) => void;
   onToggleLock: (attId: string) => void;
   onToggleClearPreview: (attId: string) => void;
+  onChangeAttachmentPreviewPages: (attId: string, pages: number) => void;
   onRemoveAttachment: (att: AttachmentItem) => void;
 }
 
@@ -51,8 +53,14 @@ export function OrderAttachmentsTab({
   onPreviewAttachment,
   onToggleLock,
   onToggleClearPreview,
+  onChangeAttachmentPreviewPages,
   onRemoveAttachment,
 }: OrderAttachmentsTabProps) {
+  const [previewPagesDraft, setPreviewPagesDraft] = useState(String(attPreviewPages));
+  useEffect(() => {
+    setPreviewPagesDraft(String(attPreviewPages));
+  }, [attPreviewPages]);
+
   return (
     <div className="space-y-6">
       <div className="border border-zinc-200 rounded-xl p-5 bg-zinc-50/60 space-y-4">
@@ -142,14 +150,29 @@ export function OrderAttachmentsTab({
                     type="number"
                     min={1}
                     max={20}
-                    value={attPreviewPages}
-                    onChange={(e) =>
-                      onChangePreviewPages(
-                        Math.min(20, Math.max(1, Number(e.target.value) || 1))
-                      )
-                    }
+                    value={previewPagesDraft}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPreviewPagesDraft(raw);
+                      const parsed = parseInt(raw, 10);
+                      if (!Number.isNaN(parsed) && parsed >= 1) {
+                        onChangePreviewPages(Math.min(20, parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = parseInt(previewPagesDraft, 10);
+                      const clamped = Number.isNaN(parsed)
+                        ? 2
+                        : Math.min(20, Math.max(1, parsed));
+                      setPreviewPagesDraft(String(clamped));
+                      onChangePreviewPages(clamped);
+                    }}
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-zinc-200 rounded-lg"
                   />
+                  <p className="text-[11px] text-zinc-500 mt-1">
+                    Áp dụng cho tệp mới và tự cập nhật tệp nháp/final đang khóa (1–20 trang).
+                  </p>
                 </div>
               )}
             </div>
@@ -254,7 +277,7 @@ export function OrderAttachmentsTab({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => onPreviewAttachment(att)}
@@ -263,6 +286,35 @@ export function OrderAttachmentsTab({
                   <Eye className="w-3.5 h-3.5" />
                   Xem
                 </button>
+                {att.isPaymentLocked &&
+                  (att.previewMaxPages || 2) < 999 &&
+                  (att.category === 'draft' || att.category === 'final') && (
+                    <label
+                      title="Chỉnh trực tiếp số trang xem trước rõ cho tệp này (1–20 trang)"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-700"
+                    >
+                      <span>Rõ</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={Math.min(20, Math.max(1, att.previewMaxPages || 2))}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          if (!Number.isNaN(parsed)) {
+                            onChangeAttachmentPreviewPages(
+                              att.id,
+                              Math.min(20, Math.max(1, parsed))
+                            );
+                          }
+                        }}
+                        aria-label={`Số trang xem trước rõ cho ${att.name}`}
+                        className="w-12 px-1 py-0.5 text-center font-mono text-xs bg-white border border-zinc-300 rounded focus:outline-none focus:border-[#12489B]"
+                      />
+                      <span>tr</span>
+                    </label>
+                  )}
                 {att.isPaymentLocked &&
                   !isStaffMode &&
                   (att.category === 'draft' || att.category === 'final') && (

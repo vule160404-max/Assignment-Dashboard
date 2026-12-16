@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
-import { Download, ExternalLink, Eye, Lock, X } from 'lucide-react';
+import { Download, ExternalLink, Eye, Lock, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { getSafeExternalUrl } from '../../lib/utils';
 import { getAdminAuthHeaders } from '../../services/firestoreService';
 import { AttachmentItem } from '../../types/domain';
@@ -80,6 +80,9 @@ export function PdfPreviewModal({
   const [previewEndPage, setPreviewEndPage] = useState<number>(0);
   const [imageObjectUrl, setImageObjectUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [renderingMore, setRenderingMore] = useState(false);
+  const [expectedRenderCount, setExpectedRenderCount] = useState(0);
+  const [pdfZoom, setPdfZoom] = useState(100);
   const [error, setError] = useState('');
 
   const isPaymentLockedForViewer =
@@ -135,6 +138,7 @@ export function PdfPreviewModal({
     let cancelled = false;
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     let createdObjectUrl = '';
+    const createdPageUrls: string[] = [];
 
     setPages([]);
     setDocxPreview(null);
@@ -142,6 +146,9 @@ export function PdfPreviewModal({
     setOriginalTotalPages(0);
     setPreviewStartPage(1);
     setPreviewEndPage(0);
+    setRenderingMore(false);
+    setExpectedRenderCount(0);
+    setPdfZoom(100);
     setImageObjectUrl('');
     setError('');
 
@@ -234,29 +241,80 @@ export function PdfPreviewModal({
             setPreviewEndPage(numPages);
           }
 
-          const rendered: RenderedPage[] = [];
+          const totalToRender = Math.max(0, renderToPdfPage - renderFromPdfPage + 1);
+          setExpectedRenderCount(totalToRender);
+          if (totalToRender > 1) {
+            setRenderingMore(true);
+          }
+
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const targetClearPixelWidth = Math.round(920 * Math.max(2, dpr));
+
+          const canvasToObjectUrl = (canvasEl: HTMLCanvasElement): Promise<string> =>
+            new Promise((resolve) => {
+              if (typeof canvasEl.toBlob === 'function') {
+                canvasEl.toBlob(
+                  (blob) => {
+                    if (blob) {
+                      const url = URL.createObjectURL(blob);
+                      createdPageUrls.push(url);
+                      resolve(url);
+                    } else {
+                      resolve(canvasEl.toDataURL('image/png'));
+                    }
+                  },
+                  'image/png'
+                );
+              } else {
+                resolve(canvasEl.toDataURL('image/png'));
+              }
+            });
+
           for (let pageNum = renderFromPdfPage; pageNum <= renderToPdfPage; pageNum++) {
             if (cancelled) return;
             const page = await pdf.getPage(pageNum);
-            const viewport = page.getViewport({ scale: 1.35 });
+            const isBlurredPage = pageNum > clearLimitPdfPage;
+            const baseViewport = page.getViewport({ scale: 1 });
+            // Render clear pages at crisp HiDPI (2.4x–3.0x, ~1800–2200px wide) so text/tables stay razor-sharp even on Retina & zoom
+            const clearScale = Math.min(
+              3.0,
+              Math.max(
+                2.4,
+                targetClearPixelWidth / Math.max(1, baseViewport.width)
+              )
+            );
+            const renderScale = isBlurredPage ? 0.75 : clearScale;
+            const viewport = page.getViewport({ scale: renderScale });
             const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', { alpha: false });
             if (!ctx) continue;
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({
+              canvasContext: ctx,
+              viewport,
+              canvas,
+              intent: 'display',
+            }).promise;
+            const pageUrl = await canvasToObjectUrl(canvas);
+            // Release backing bitmap memory immediately after encoding
+            canvas.width = 0;
+            canvas.height = 0;
+            if (cancelled) return;
             const displayPageNumber = isServerTrimmed
               ? startOffset + pageNum - 1
               : pageNum;
-            rendered.push({
+            const nextPage: RenderedPage = {
               pageNumber: displayPageNumber,
-              dataUrl: canvas.toDataURL('image/png'),
-              blurred: pageNum > clearLimitPdfPage,
-            });
-          }
-
-          if (!cancelled) {
-            setPages(rendered);
+              dataUrl: pageUrl,
+              blurred: isBlurredPage,
+            };
+            setPages((prev) => [...prev, nextPage]);
+            if (pageNum === renderFromPdfPage) {
+              setLoading(false);
+            }
           }
         } catch (err) {
           if (!cancelled) {
@@ -269,6 +327,7 @@ export function PdfPreviewModal({
         } finally {
           if (!cancelled) {
             setLoading(false);
+            setRenderingMore(false);
           }
         }
       };
@@ -404,6 +463,9 @@ export function PdfPreviewModal({
       if (createdObjectUrl) {
         URL.revokeObjectURL(createdObjectUrl);
       }
+      for (const u of createdPageUrls) {
+        URL.revokeObjectURL(u);
+      }
     };
   }, [attachment, isAdmin, isDocx, isImage, isPdf, isPaymentLockedForViewer, isClearPreviewUnlocked, isTurnitinCappedForViewer]);
 
@@ -507,7 +569,7 @@ export function PdfPreviewModal({
       }}
     >
       <div
-        className="modal-panel bg-white border border-zinc-200 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+        className="modal-panel bg-white border border-zinc-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-zinc-200/80 bg-zinc-50/80">
@@ -521,6 +583,36 @@ export function PdfPreviewModal({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {isPdf && pages.length > 0 && (
+              <div className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPdfZoom((z) => Math.max(75, z - 15))}
+                  disabled={pdfZoom <= 75}
+                  aria-label="Thu nhỏ trang PDF"
+                  className="p-1 text-zinc-600 hover:text-slate-900 hover:bg-zinc-100 rounded disabled:opacity-40"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfZoom(100)}
+                  title="Đặt lại 100%"
+                  className="px-1.5 text-[11px] font-mono font-semibold text-slate-700 hover:text-[#12489B] tabular-nums"
+                >
+                  {pdfZoom}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfZoom((z) => Math.min(160, z + 15))}
+                  disabled={pdfZoom >= 160}
+                  aria-label="Phóng to trang PDF"
+                  className="p-1 text-zinc-600 hover:text-slate-900 hover:bg-zinc-100 rounded disabled:opacity-40"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {canDownload && attachment.fileIdOrUrl && (
               <button
                 type="button"
@@ -569,7 +661,10 @@ export function PdfPreviewModal({
             pages.map((p) => (
               <div
                 key={p.pageNumber}
-                className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden mx-auto max-w-3xl shadow-xs"
+                style={{
+                  maxWidth: `${Math.round((860 * pdfZoom) / 100)}px`,
+                }}
+                className="relative bg-white border border-zinc-200 rounded-xl overflow-hidden mx-auto w-full shadow-xs"
               >
                 <div className="px-3.5 py-2 border-b border-zinc-100 bg-zinc-50/70 flex items-center justify-between text-xs text-zinc-500 font-mono tabular-nums">
                   <span>Trang {p.pageNumber}</span>
@@ -585,6 +680,7 @@ export function PdfPreviewModal({
                     src={p.dataUrl}
                     alt={`Trang ${p.pageNumber}`}
                     draggable={false}
+                    decoding="async"
                     className={`w-full block ${
                       p.blurred ? 'blur-md opacity-60 pointer-events-none' : ''
                     }`}
@@ -610,7 +706,13 @@ export function PdfPreviewModal({
               </div>
             ))}
 
-          {isPdf && !loading && hiddenPagesCount > 0 && (
+          {isPdf && renderingMore && pages.length < expectedRenderCount && (
+            <div className="py-4 text-center text-xs font-medium text-zinc-500">
+              Đang dựng nét trang tiếp theo ({pages.length}/{expectedRenderCount})...
+            </div>
+          )}
+
+          {isPdf && !loading && !renderingMore && hiddenPagesCount > 0 && (
             <div className="bg-white border border-amber-200 rounded-xl p-6 max-w-3xl mx-auto text-center space-y-2">
               <Lock className="w-5 h-5 text-[#D97706] mx-auto" />
               <p className="text-sm font-semibold text-slate-900">
