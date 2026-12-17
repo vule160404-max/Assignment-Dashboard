@@ -193,6 +193,7 @@ async function runWalletMutationWithRetry<T>(
 const PAY_PERSONAL_LEDGER_FILE = path.join(UPLOADS_DIR, '.pay-personal-ledger.json');
 const ORDER_CODE_INDEX_FILE = path.join(UPLOADS_DIR, '.order-code-index.json');
 const PROTECTED_ORDER_LINKS_FILE = path.join(UPLOADS_DIR, '.protected-order-links.json');
+const LOCKED_ORDERS_FILE = path.join(UPLOADS_DIR, '.locked-orders.json');
 
 function getR2() {
   return getSharedR2Client();
@@ -1017,9 +1018,115 @@ function normalizeLedgerEntries(
   return normalized;
 }
 
+async function getLockedLookupOrders(): Promise<
+  Record<string, { lockedAt: string }>
+> {
+  const r2 = getR2();
+  if (r2) {
+    try {
+      const resp = await r2.client.send(
+        new GetObjectCommand({
+          Bucket: r2.config.bucket,
+          Key: 'meta/_locked-orders.json',
+        })
+      );
+      const buf = await streamToBuffer(resp.Body);
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, { lockedAt: string }>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = await fs.promises.readFile(LOCKED_ORDERS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, { lockedAt: string }>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setOrderLookupLocked(
+  orderCode: string,
+  locked: boolean
+): Promise<void> {
+  const canonical = canonicalizePaymentOrderCode(orderCode);
+  if (canonical.length < 4) return;
+  const store = await getLockedLookupOrders();
+  const alreadyLocked = Boolean(store[canonical]);
+  if (locked === alreadyLocked) return;
+
+  if (locked) {
+    store[canonical] = { lockedAt: new Date().toISOString() };
+  } else {
+    delete store[canonical];
+  }
+
+  const payload = JSON.stringify(store, null, 2);
+  const r2 = getR2();
+  if (r2) {
+    await r2.client.send(
+      new PutObjectCommand({
+        Bucket: r2.config.bucket,
+        Key: 'meta/_locked-orders.json',
+        Body: payload,
+        ContentType: 'application/json',
+      })
+    );
+    return;
+  }
+  ensureLocalUploadsDir();
+  const tmpPath = `${LOCKED_ORDERS_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, payload, 'utf8');
+  await fs.promises.rename(tmpPath, LOCKED_ORDERS_FILE);
+}
+
+export async function isOrderLookupLocked(
+  rawOrderCode?: string,
+  portal?: PortalPaymentSnapshot | null
+): Promise<boolean> {
+  const canonical = canonicalizePaymentOrderCode(rawOrderCode || '');
+  if (canonical.length < 4) return false;
+  if (
+    portal?.found &&
+    portal.orderStatus === 'completed' &&
+    portal.paymentStatus === 'fully_paid'
+  ) {
+    return true;
+  }
+  const lockedMap = await getLockedLookupOrders();
+  return Boolean(lockedMap[canonical]);
+}
+
+async function isFileOrderLookupLocked(
+  meta: StoredFileMeta,
+  queryOrderCode?: string
+): Promise<boolean> {
+  const cleanMetaCode = String(meta.orderCode || '').trim().toUpperCase();
+  const hasRealMetaCode =
+    Boolean(cleanMetaCode) &&
+    cleanMetaCode !== 'INQUIRY' &&
+    !cleanMetaCode.startsWith('REQ-');
+  if (hasRealMetaCode && (await isOrderLookupLocked(cleanMetaCode))) {
+    return true;
+  }
+  const cleanQueryCode = String(queryOrderCode || '').trim().toUpperCase();
+  if (cleanQueryCode && cleanQueryCode.length >= 4 && cleanQueryCode !== cleanMetaCode) {
+    if (await isOrderLookupLocked(cleanQueryCode)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface PortalPaymentSnapshot {
   found: boolean;
   exactOrderCode: string;
+  orderStatus: string;
   paymentStatus: string;
   totalAmount: number;
   paidAmount: number;
@@ -1060,6 +1167,7 @@ async function fetchPortalPaymentSnapshot(
     return {
       found: false,
       exactOrderCode: '',
+      orderStatus: '',
       paymentStatus: '',
       totalAmount: 0,
       paidAmount: 0,
@@ -1101,6 +1209,7 @@ async function fetchPortalPaymentSnapshot(
           : 0;
       const totalAmount = readNum(json.fields?.totalAmount);
       const paidAmount = readNum(json.fields?.paidAmount);
+      const orderStatus = String(json.fields?.orderStatus?.stringValue || '');
       const paymentStatus = String(json.fields?.paymentStatus?.stringValue || '');
       const rawAtts = json.fields?.attachments?.arrayValue?.values || [];
       const attachmentUrls: string[] = [];
@@ -1113,6 +1222,7 @@ async function fetchPortalPaymentSnapshot(
       return {
         found: true,
         exactOrderCode: String(json.fields?.orderCode?.stringValue || candidate),
+        orderStatus,
         paymentStatus,
         totalAmount,
         paidAmount,
@@ -1126,6 +1236,7 @@ async function fetchPortalPaymentSnapshot(
   return {
     found: false,
     exactOrderCode: '',
+    orderStatus: '',
     paymentStatus: '',
     totalAmount: 0,
     paidAmount: 0,
@@ -3036,6 +3147,13 @@ export function createApiApp(): express.Express {
     try {
       const queryOrderCode =
         typeof req.query.orderCode === 'string' ? req.query.orderCode : undefined;
+      if (!isTeamAuthorized && (await isFileOrderLookupLocked(meta, queryOrderCode))) {
+        res.status(403).json({
+          error: 'Mã đơn hàng đã hoàn tất và được khóa tra cứu.',
+          lookupLocked: true,
+        });
+        return;
+      }
       const paymentConfirmed = await isFileUnlockedByPayment(meta, queryOrderCode);
       const isLockedForViewer =
         !isTeamAuthorized && meta.isLocked && !paymentConfirmed;
@@ -3104,6 +3222,13 @@ export function createApiApp(): express.Express {
     if (!isTeamAuthorized) {
       const queryOrderCode =
         typeof req.query.orderCode === 'string' ? req.query.orderCode : undefined;
+      if (await isFileOrderLookupLocked(meta, queryOrderCode)) {
+        res.status(403).json({
+          error: 'Mã đơn hàng đã hoàn tất và được khóa tra cứu.',
+          lookupLocked: true,
+        });
+        return;
+      }
       const paymentConfirmed = await isFileUnlockedByPayment(meta, queryOrderCode);
       const effectiveLocked =
         !paymentConfirmed &&
@@ -5012,9 +5137,23 @@ export function createApiApp(): express.Express {
     const state = await resolveOrderPaymentState(rawOrderCode, {
       skipFirestoreIfConfirmed: true,
     });
+    const lookupLocked = await isOrderLookupLocked(rawOrderCode, state.portal);
+    if (lookupLocked) {
+      res.json({
+        ok: true,
+        orderCode: state.canonical,
+        lookupLocked: true,
+        paidConfirmed: false,
+        totalReceived: 0,
+        confirmedAt: null,
+        latestTx: null,
+      });
+      return;
+    }
     res.json({
       ok: true,
       orderCode: state.canonical,
+      lookupLocked: false,
       paidConfirmed: state.paidConfirmed,
       totalReceived: state.totalReceived,
       confirmedAt: state.confirmedAt,
@@ -5044,6 +5183,24 @@ export function createApiApp(): express.Express {
     }
 
     const teamAuth = res.locals.teamAuth as VerifyTeamBearerResult | undefined;
+    if (teamAuth?.ok && teamAuth.isAdmin) {
+      const rawOrderStatus =
+        typeof req.body?.orderStatus === 'string' ? req.body.orderStatus.trim() : '';
+      const isFullyPaidFlag = req.body?.isFullyPaid === true;
+      if (
+        rawOrderStatus === 'completed' ||
+        rawOrderStatus === 'active' ||
+        rawOrderStatus === 'cancelled'
+      ) {
+        await setOrderLookupLocked(
+          rawOrderCode,
+          rawOrderStatus === 'completed' && isFullyPaidFlag
+        );
+      } else if (req.body?.isFullyPaid === false) {
+        await setOrderLookupLocked(rawOrderCode, false);
+      }
+    }
+
     if (req.body?.isFullyPaid === true && teamAuth?.ok && teamAuth.isAdmin) {
       const nowIso = new Date().toISOString();
       await withLedgerLock(async () => {

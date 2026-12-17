@@ -119,8 +119,13 @@ export function OrderFinanceSidebar({
             onClick={() =>
               onMarkFullyPaid ? onMarkFullyPaid() : onChangePaidAmount(totalAmount)
             }
-            className="btn-press px-2.5 py-1 text-xs font-medium bg-emerald-50 text-[#16A34A] border border-emerald-200 rounded-md hover:bg-emerald-100"
+            className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors ${
+              totalAmount > 0 && paidAmount >= totalAmount
+                ? 'bg-[#16A34A] text-white border-[#16A34A] shadow-xs'
+                : 'bg-emerald-50 text-[#16A34A] border-emerald-200 hover:bg-emerald-100'
+            }`}
           >
+            {totalAmount > 0 && paidAmount >= totalAmount && <Check className="w-3 h-3" />}
             Đã thanh toán đủ
           </button>
         </div>

@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   FileText,
   LayoutList,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -66,6 +67,7 @@ import {
   formatDateTime,
   formatVnd,
   getStageMeta,
+  parseOrderServiceAndNotes,
 } from '../../lib/utils';
 import {
   AttachmentCategory,
@@ -291,9 +293,9 @@ export function AdminPortalView({
   const [teamInvites, setTeamInvites] = useState<TeamInvite[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
-  // Orders filter & search
+  // Orders filter & search (default to active queue; completed orders live in "Đã hoàn thành")
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<OrderFilter>('all');
+  const [filter, setFilter] = useState<OrderFilter>('active');
 
   // Row copy feedback
   const [copiedOrderCode, setCopiedOrderCode] = useState('');
@@ -522,8 +524,7 @@ export function AdminPortalView({
           continue;
         }
 
-        const alreadyDelivered =
-          ord.stage === 'delivered_revision' && ord.progressPercent >= 100;
+        const awaitingFinal = ord.stage === 'awaiting_final_payment';
 
         try {
           await saveOrder(
@@ -531,7 +532,12 @@ export function AdminPortalView({
               ...ord,
               paymentStatus: 'fully_paid',
               paidAmount: Math.max(ord.paidAmount || 0, ord.totalAmount || 0),
-              ...(alreadyDelivered ? { orderStatus: 'completed' as const } : {}),
+              ...(awaitingFinal
+                ? {
+                    stage: 'delivered_revision' as const,
+                    progressPercent: 100,
+                  }
+                : {}),
               attachments: (ord.attachments || []).map((att) => ({
                 ...att,
                 isPaymentLocked: false,
@@ -875,11 +881,11 @@ export function AdminPortalView({
     } else {
       if (order.paymentStatus === 'fully_paid') {
         nextStage = 'delivered_revision';
-        nextStatus = 'completed';
+        nextStatus = order.orderStatus === 'cancelled' ? 'cancelled' : 'active';
         nextProgress = 100;
         nextNote =
           opts.note ||
-          'Đã hoàn thành và bàn giao bài hoàn chỉnh cho quý khách.';
+          'Đã bàn giao bài hoàn chỉnh. Vui lòng tải xuống các tài liệu đã mở khóa.';
       } else {
         nextStage = 'awaiting_final_payment';
         nextStatus = 'active';
@@ -970,6 +976,9 @@ export function AdminPortalView({
       const info = evaluateDeadline(o.deadlineAt, nowMs, o.orderStatus);
       return info.level === 'urgent' || info.level === 'overdue';
     }).length;
+    const unpaidBalanceCount = orders.filter(
+      (o) => o.orderStatus !== 'cancelled' && o.paymentStatus !== 'fully_paid'
+    ).length;
     const openRevisionsCount = revisions.filter((r) => r.status !== 'resolved').length;
     const receivable = orders
       .filter((o) => o.orderStatus !== 'cancelled')
@@ -979,6 +988,7 @@ export function AdminPortalView({
       activeCount: activeOrders.length,
       completedCount,
       urgentCount,
+      unpaidBalanceCount,
       openRevisionsCount,
       receivable,
     };
@@ -999,15 +1009,32 @@ export function AdminPortalView({
       }
       if (!search.trim()) return true;
       const q = search.toLowerCase();
+      const { serviceMeta } = parseOrderServiceAndNotes(o);
       return (
         o.orderCode.toLowerCase().includes(q) ||
         o.subject.toLowerCase().includes(q) ||
         o.topic.toLowerCase().includes(q) ||
         o.clientDisplayName.toLowerCase().includes(q) ||
-        (o.assignedStaffName || '').toLowerCase().includes(q)
+        (o.assignedStaffName || '').toLowerCase().includes(q) ||
+        serviceMeta.label.toLowerCase().includes(q)
       );
     });
   }, [orders, filter, search, nowMs]);
+
+  const hiddenCompletedMatches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || filter === 'completed' || filter === 'all') return 0;
+    return orders.filter(
+      (o) =>
+        o.orderStatus === 'completed' &&
+        (o.orderCode.toLowerCase().includes(q) ||
+          o.subject.toLowerCase().includes(q) ||
+          o.topic.toLowerCase().includes(q) ||
+          o.clientDisplayName.toLowerCase().includes(q) ||
+          (o.assignedStaffName || '').toLowerCase().includes(q) ||
+          parseOrderServiceAndNotes(o).serviceMeta.label.toLowerCase().includes(q))
+    ).length;
+  }, [orders, filter, search]);
 
   const existingOrderCodes = useMemo(() => orders.map((o) => o.orderCode), [orders]);
 
@@ -1588,28 +1615,59 @@ export function AdminPortalView({
                 <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-lg overflow-x-auto">
                   {(
                     [
-                      ['all', 'Tất cả'],
-                      ['active', 'Đang làm'],
-                      ['urgent', 'Gấp <24h'],
-                      ...(isAdmin ? [['unpaid_balance', 'Còn công nợ'] as const] : []),
-                      ['completed', 'Hoàn thành'],
+                      ['active', 'Đang làm', metrics.activeCount],
+                      ['urgent', 'Gấp <24h', metrics.urgentCount],
+                      ...(isAdmin
+                        ? ([
+                            ['unpaid_balance', 'Còn công nợ', metrics.unpaidBalanceCount],
+                          ] as const)
+                        : []),
+                      ['completed', 'Đã hoàn thành', metrics.completedCount],
+                      ['all', 'Tất cả', orders.length],
                     ] as const
-                  ).map(([key, label]) => (
+                  ).map(([key, label, count]) => (
                     <button
                       key={key}
                       type="button"
                       onClick={() => setFilter(key)}
-                      className={`btn-press px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
+                      className={`btn-press inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
                         filter === key
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-zinc-600 hover:text-slate-900'
                       }`}
                     >
-                      {label}
+                      <span>{label}</span>
+                      <span
+                        className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${
+                          filter === key
+                            ? key === 'completed'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-blue-50 text-[#12489B]'
+                            : 'bg-zinc-200/80 text-zinc-600'
+                        }`}
+                      >
+                        {count}
+                      </span>
                     </button>
                   ))}
                 </div>
               </div>
+
+              {hiddenCompletedMatches > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900">
+                  <span>
+                    Có <strong>{hiddenCompletedMatches}</strong> đơn khớp từ khóa nằm trong danh sách{' '}
+                    <strong>Đã hoàn thành</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('completed')}
+                    className="font-semibold text-emerald-700 hover:underline"
+                  >
+                    Xem danh sách Đã hoàn thành →
+                  </button>
+                </div>
+              )}
 
               {/* Orders Data Grid */}
               <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
@@ -1659,6 +1717,7 @@ export function AdminPortalView({
                       <tbody className="divide-y divide-zinc-100">
                         {filteredOrders.map((ord) => {
                           const stageMeta = getStageMeta(ord.stage);
+                          const { serviceMeta } = parseOrderServiceAndNotes(ord);
                           const rem = Math.max(0, ord.totalAmount - ord.paidAmount);
                           const isCopied = copiedOrderCode === ord.orderCode;
                           return (
@@ -1693,18 +1752,36 @@ export function AdminPortalView({
                                     )}
                                   </button>
                                 </div>
+                                {ord.orderStatus === 'completed' &&
+                                  ord.paymentStatus === 'fully_paid' && (
+                                    <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-[10px] font-medium text-zinc-600">
+                                      <Lock className="w-2.5 h-2.5 text-zinc-500" />
+                                      Đã khóa tra cứu
+                                    </span>
+                                  )}
                               </td>
 
                               <td className="py-3 px-4 max-w-xs">
-                                <p className="font-medium text-slate-900 truncate">
-                                  {ord.topic}
-                                </p>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`shrink-0 px-1.5 py-0.5 text-[10px] font-semibold rounded border ${serviceMeta.badgeClass}`}
+                                  >
+                                    {serviceMeta.shortLabel}
+                                  </span>
+                                  <p className="font-medium text-slate-900 truncate">
+                                    {ord.topic}
+                                  </p>
+                                </div>
                                 <p className="text-xs text-zinc-500 truncate mt-0.5">
-                                  {ord.clientDisplayName} · {ord.subject} ·{' '}
-                                  <span className="font-mono tabular-nums">
-                                    {ord.wordCount.toLocaleString('vi-VN')}w
-                                  </span>{' '}
-                                  · {ord.citationStyle}
+                                  {ord.clientDisplayName} · {ord.subject}
+                                  {ord.wordCount > 0 && (
+                                    <>
+                                      {' · '}
+                                      <span className="font-mono tabular-nums">
+                                        {ord.wordCount.toLocaleString('vi-VN')}w
+                                      </span>
+                                    </>
+                                  )}
                                 </p>
                                 {ord.assignedStaffName && (
                                   <p className="text-[11px] text-[#12489B] font-medium mt-0.5 truncate">

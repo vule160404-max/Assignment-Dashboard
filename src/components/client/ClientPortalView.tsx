@@ -366,7 +366,23 @@ export function ClientPortalView({
     setLoading(true);
     setLookupError('');
 
+    const LOCKED_ORDER_MSG = (code: string) =>
+      `Mã đơn "${code}" đã hoàn thành và thanh toán đủ nên hệ thống đã khóa tra cứu.`;
+
     const unsubPortal = subscribeTrackingPortal(activeCode, (data) => {
+      if (data && data.orderStatus === 'completed' && data.paymentStatus === 'fully_paid') {
+        setPortal(null);
+        setActiveCode('');
+        setLoading(false);
+        setLookupError(LOCKED_ORDER_MSG(data.orderCode));
+        try {
+          sessionStorage.removeItem(ACTIVE_PASSCODE_SESSION_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        window.history.replaceState({}, '', buildClientTabPath('lookup'));
+        return;
+      }
       setPortal(data);
       setLoading(false);
       if (!data) {
@@ -433,6 +449,21 @@ export function ClientPortalView({
       if (!found) {
         setLookupError(`Không tìm thấy đơn hàng với mã "${normalized}".`);
         setLoading(false);
+        return;
+      }
+      if (found.orderStatus === 'completed' && found.paymentStatus === 'fully_paid') {
+        setPortal(null);
+        setActiveCode('');
+        setLoading(false);
+        setLookupError(
+          `Mã đơn "${normalized}" đã hoàn thành và thanh toán đủ nên hệ thống đã khóa tra cứu.`
+        );
+        try {
+          sessionStorage.removeItem(ACTIVE_PASSCODE_SESSION_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        window.history.replaceState({}, '', buildClientTabPath('lookup'));
         return;
       }
       setActiveCode(normalized);
@@ -570,9 +601,25 @@ export function ClientPortalView({
     let cancelled = false;
     const poll = async () => {
       const res = await fetchOrderPayPersonalStatus(portal.orderCode);
-      if (!cancelled && res) {
-        setServerPaymentStatus(res);
+      if (cancelled || !res) return;
+      if (res.lookupLocked) {
+        const lockedCode = portal.orderCode;
+        setServerPaymentStatus(null);
+        setPortal(null);
+        setActiveCode('');
+        setLoading(false);
+        setLookupError(
+          `Mã đơn "${lockedCode}" đã hoàn thành và thanh toán đủ nên hệ thống đã khóa tra cứu.`
+        );
+        try {
+          sessionStorage.removeItem(ACTIVE_PASSCODE_SESSION_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        window.history.replaceState({}, '', buildClientTabPath('lookup'));
+        return;
       }
+      setServerPaymentStatus(res);
     };
     void poll();
     if (portal.paymentStatus === 'fully_paid' || serverPaymentStatus?.paidConfirmed) {
@@ -1412,7 +1459,11 @@ export function ClientPortalView({
                       </>
                     )}
                     <span aria-hidden="true" className="text-zinc-300">·</span>
-                    <span>Trích dẫn {portal.citationStyle}</span>
+                    <span>
+                      {portal.citationStyle === 'Other'
+                        ? 'Trích dẫn theo đề bài'
+                        : `Trích dẫn ${portal.citationStyle}`}
+                    </span>
                   </div>
                   <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
                     {portal.topic}

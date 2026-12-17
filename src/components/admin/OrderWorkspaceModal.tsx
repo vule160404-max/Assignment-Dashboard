@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Copy,
   FileText,
+  Lock,
   Plus,
   Trash2,
   Wand2,
@@ -22,23 +24,28 @@ import {
   buildClientZaloMessage,
   computePaymentStatus,
   copyTextToClipboard,
+  encodeOrderInternalNotes,
   generateOrderCode,
+  getOrderServiceMeta,
   getSafeExternalUrl,
+  inferOrderServiceKeyFromText,
   normalizeOrderCode,
+  parseOrderServiceAndNotes,
 } from '../../lib/utils';
 import {
   AttachmentCategory,
   AttachmentItem,
   BankSettings,
-  CITATION_STYLES,
   CitationStyle,
   CLIENT_TIERS,
   ClientRecord,
   ClientTier,
   FIELD_LIMITS,
+  ORDER_SERVICE_OPTIONS,
   ORDER_STAGES,
   OrderInquiry,
   OrderRecord,
+  OrderServiceKey,
   OrderStage,
   OrderStatus,
   RevisionRequest,
@@ -111,10 +118,14 @@ export function OrderWorkspaceModal({
   const [newClientMajor, setNewClientMajor] = useState('');
   const [newClientTier, setNewClientTier] = useState<ClientTier>('new');
 
+  const [serviceType, setServiceType] = useState<OrderServiceKey>('writing');
+  const [showMoreClientMeta, setShowMoreClientMeta] = useState(false);
+  const [showAdvancedFields, setShowAdvancedFields] = useState(false);
+
   const [subject, setSubject] = useState('');
   const [topic, setTopic] = useState('');
   const [wordCount, setWordCount] = useState(2000);
-  const [citationStyle, setCitationStyle] = useState<CitationStyle>('APA');
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>('Other');
   const [deadlineLocal, setDeadlineLocal] = useState('');
   const [outlineAndInstructions, setOutlineAndInstructions] = useState('');
   const [rubricNotes, setRubricNotes] = useState('');
@@ -223,21 +234,23 @@ export function OrderWorkspaceModal({
     setExternalName('');
 
     if (editingOrder) {
+      const parsedMeta = parseOrderServiceAndNotes(editingOrder);
       setOrderCode(editingOrder.orderCode);
       setClientId(editingOrder.clientId);
       setAssignedStaffUid(editingOrder.assignedStaffUid || '');
       setAssignedStaffName(editingOrder.assignedStaffName || '');
+      setServiceType(parsedMeta.serviceType);
       setSubject(editingOrder.subject);
       setTopic(editingOrder.topic);
       setWordCount(editingOrder.wordCount);
-      setCitationStyle(editingOrder.citationStyle);
+      setCitationStyle(editingOrder.citationStyle || 'Other');
       setDeadlineLocal(toDatetimeLocal(editingOrder.deadlineAt));
       setOutlineAndInstructions(editingOrder.outlineAndInstructions || '');
       setRubricNotes(editingOrder.rubricNotes || '');
       setStage(editingOrder.stage);
       setProgressPercent(editingOrder.progressPercent);
       setPublicStatusNote(editingOrder.publicStatusNote || '');
-      setInternalNotes(editingOrder.internalNotes || '');
+      setInternalNotes(parsedMeta.cleanNotes);
       setOrderStatus(editingOrder.orderStatus);
       setTotalAmount(editingOrder.totalAmount);
       setDepositAmount(editingOrder.depositAmount);
@@ -247,6 +260,14 @@ export function OrderWorkspaceModal({
       setStaffPayoutPaidAt(editingOrder.staffPayoutPaidAt || '');
       setAttachments(editingOrder.attachments || []);
       setShowNewClientInline(false);
+      setShowMoreClientMeta(false);
+      setShowAdvancedFields(
+        Boolean(
+          editingOrder.rubricNotes?.trim() ||
+            editingOrder.publicStatusNote?.trim() ||
+            parsedMeta.cleanNotes.trim()
+        )
+      );
     } else if (prefillInquiry) {
       const contactLower = prefillInquiry.contactInfo.trim().toLowerCase();
       const matchedClient = clients.find(
@@ -279,10 +300,14 @@ export function OrderWorkspaceModal({
       setNewClientSchool('');
       setNewClientMajor('');
       setNewClientTier('new');
+      const inferredSvc = inferOrderServiceKeyFromText(prefillInquiry.serviceType);
+      setServiceType(inferredSvc);
       setSubject(prefillInquiry.subject);
       setTopic(prefillInquiry.topic);
-      setWordCount(prefillInquiry.wordCount || 2000);
-      setCitationStyle(prefillInquiry.citationStyle || 'APA');
+      setWordCount(
+        prefillInquiry.wordCount || (getOrderServiceMeta(inferredSvc).requiresWordCount ? 2000 : 0)
+      );
+      setCitationStyle('Other');
       setDeadlineLocal(
         toDatetimeLocal(
           prefillInquiry.deadlineAt > Date.now()
@@ -313,6 +338,8 @@ export function OrderWorkspaceModal({
       setStaffPayoutStatus('unpaid');
       setStaffPayoutPaidAt('');
       setAttachments(prefillInquiry.attachments || []);
+      setShowMoreClientMeta(false);
+      setShowAdvancedFields(false);
     } else {
       setOrderCode(generateOrderCode(existingOrderCodes));
       setClientId(clients[0]?.id || '');
@@ -325,10 +352,11 @@ export function OrderWorkspaceModal({
       setNewClientSchool('');
       setNewClientMajor('');
       setNewClientTier('new');
+      setServiceType('writing');
       setSubject('');
       setTopic('');
       setWordCount(2000);
-      setCitationStyle('APA');
+      setCitationStyle('Other');
       setDeadlineLocal(toDatetimeLocal(Date.now() + 4 * 24 * 60 * 60 * 1000));
       setOutlineAndInstructions('');
       setRubricNotes('');
@@ -344,6 +372,8 @@ export function OrderWorkspaceModal({
       setStaffPayoutStatus('unpaid');
       setStaffPayoutPaidAt('');
       setAttachments([]);
+      setShowMoreClientMeta(false);
+      setShowAdvancedFields(false);
     }
   }, [isOpen, editingOrder, prefillInquiry, clients, existingOrderCodes]);
 
@@ -406,9 +436,6 @@ export function OrderWorkspaceModal({
     const meta = ORDER_STAGES.find((s) => s.key === newStage);
     if (meta && progressPercent < meta.defaultPercent) {
       setProgressPercent(meta.defaultPercent);
-    }
-    if (newStage === 'delivered_revision' && paymentStatus === 'fully_paid') {
-      setOrderStatus('completed');
     }
   };
 
@@ -634,11 +661,20 @@ export function OrderWorkspaceModal({
       onToast('Mã đơn hàng phải có ít nhất 4 ký tự (chữ in hoa, số, dấu -).');
       return;
     }
-    if (!subject.trim() || !topic.trim()) {
+    const activeServiceMeta = getOrderServiceMeta(serviceType);
+    const requiresExplicitSubject = serviceType === 'writing' || serviceType === 'thesis';
+    if (!topic.trim() || (requiresExplicitSubject && !subject.trim())) {
       setActiveTab('details');
-      onToast('Vui lòng nhập Tên môn học và Chủ đề.');
+      onToast(
+        requiresExplicitSubject
+          ? 'Vui lòng nhập Tên môn học và Chủ đề.'
+          : 'Vui lòng nhập Chủ đề / Yêu cầu đơn hàng.'
+      );
       return;
     }
+    const resolvedSubject = (
+      subject.trim() || activeServiceMeta.defaultSubject
+    ).slice(0, FIELD_LIMITS.subjectMax);
 
     const hasUnsentRevisionReply = revisions.some((rev) => {
       if (rev.status === 'resolved') return false;
@@ -705,17 +741,17 @@ export function OrderWorkspaceModal({
       await saveOrder(
         {
           orderCode: normCode,
-          subject: subject.trim(),
+          subject: resolvedSubject,
           topic: topic.trim(),
           wordCount: Math.min(500000, Math.max(0, Number(wordCount) || 0)),
-          citationStyle,
+          citationStyle: editingOrder ? citationStyle : 'Other',
           outlineAndInstructions: outlineAndInstructions.trim(),
           rubricNotes: rubricNotes.trim(),
           deadlineAt: deadlineMs,
           stage,
           progressPercent,
           publicStatusNote: publicStatusNote.trim(),
-          internalNotes: internalNotes.trim(),
+          internalNotes: encodeOrderInternalNotes(serviceType, internalNotes),
           orderStatus,
           totalAmount: Math.max(0, Number(totalAmount) || 0),
           depositAmount: Math.max(0, Number(depositAmount) || 0),
@@ -886,7 +922,7 @@ export function OrderWorkspaceModal({
         <div className="px-6 py-4 border-b border-zinc-200/80 bg-zinc-50/80 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-base font-bold text-slate-900">
-              {editingOrder ? `Đơn #${editingOrder.orderCode}` : 'Tạo đơn Assignment mới'}
+              {editingOrder ? `Đơn #${editingOrder.orderCode}` : 'Tạo đơn hàng mới'}
             </h2>
             {editingOrder && (
               <DeadlineBadge
@@ -1007,42 +1043,153 @@ export function OrderWorkspaceModal({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left 7 cols: Order specs & outline */}
-              <div className="lg:col-span-7 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Mã đơn hàng
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={32}
-                      disabled={Boolean(editingOrder) || isStaffMode}
-                      value={orderCode}
-                      onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
-                      className={`${inputCls} font-mono uppercase disabled:opacity-70`}
-                    />
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left 7 cols: Streamlined service, specs & client */}
+              <div className="lg:col-span-7 space-y-4">
+                {/* 1. Service Type Selector */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Loại dịch vụ
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Dùng để thống kê doanh thu
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ORDER_SERVICE_OPTIONS.map((opt) => {
+                      const active = serviceType === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          disabled={isStaffMode}
+                          onClick={() => {
+                            setServiceType(opt.key);
+                            if (!editingOrder) {
+                              if (!opt.requiresWordCount && wordCount === 2000) {
+                                setWordCount(0);
+                              } else if (opt.requiresWordCount && wordCount === 0) {
+                                setWordCount(2000);
+                              }
+                            }
+                          }}
+                          className={`btn-press px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-all disabled:opacity-60 ${
+                            active
+                              ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
+                              : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 hover:border-zinc-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Core Order Specs: Topic + WordCount outside, Subject, Deadline, Code */}
+                <div className="border border-zinc-200 rounded-xl p-4 space-y-3.5 bg-white">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-8">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Chủ đề / Yêu cầu *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        disabled={isStaffMode}
+                        maxLength={FIELD_LIMITS.topicMax}
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                        placeholder={getOrderServiceMeta(serviceType).topicPlaceholder}
+                        className={`${inputCls} disabled:opacity-70`}
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Số từ (Words)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500000}
+                        disabled={isStaffMode}
+                        value={wordCount}
+                        onChange={(e) => setWordCount(Number(e.target.value))}
+                        placeholder="0"
+                        className={`${inputCls} font-mono font-semibold tabular-nums text-[#12489B] disabled:opacity-70`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-5">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Môn học / Lĩnh vực
+                        {serviceType === 'writing' || serviceType === 'thesis' ? ' *' : ''}
+                      </label>
+                      <input
+                        type="text"
+                        required={serviceType === 'writing' || serviceType === 'thesis'}
+                        disabled={isStaffMode}
+                        maxLength={FIELD_LIMITS.subjectMax}
+                        value={subject}
+                        onChange={(e) => setSubject(e.target.value)}
+                        placeholder={
+                          serviceType === 'writing' || serviceType === 'thesis'
+                            ? 'VD: Strategic Management'
+                            : getOrderServiceMeta(serviceType).defaultSubject
+                        }
+                        className={`${inputCls} disabled:opacity-70`}
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Deadline
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        disabled={isStaffMode}
+                        value={deadlineLocal}
+                        onChange={(e) => setDeadlineLocal(e.target.value)}
+                        className={`${inputCls} font-mono text-xs disabled:opacity-70`}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Mã đơn
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={32}
+                        disabled={Boolean(editingOrder) || isStaffMode}
+                        value={orderCode}
+                        onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
+                        className={`${inputCls} font-mono text-xs uppercase disabled:opacity-70`}
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Deadline nộp bài
+                      Đề bài / Brief &amp; Quy cách (trích dẫn theo đề bài)
                     </label>
-                    <input
-                      type="datetime-local"
-                      required
+                    <textarea
+                      rows={2}
                       disabled={isStaffMode}
-                      value={deadlineLocal}
-                      onChange={(e) => setDeadlineLocal(e.target.value)}
-                      className={`${inputCls} font-mono disabled:opacity-70`}
+                      maxLength={FIELD_LIMITS.outlineMax}
+                      value={outlineAndInstructions}
+                      onChange={(e) => setOutlineAndInstructions(e.target.value)}
+                      placeholder="Ghi ngắn gọn đề bài, chuẩn trích dẫn theo brief (nếu có) hoặc yêu cầu cụ thể..."
+                      className={`${inputCls} disabled:opacity-70`}
                     />
                   </div>
                 </div>
 
-                {/* Staff Assignee Selector (Admin Only) */}
-                {!isStaffMode && (() => {
+                {/* 3. Compact Client & Staff Assignment Block */}
+                {!isStaffMode ? (() => {
                   const activeStaffMembers = teamMembers.filter(
                     (m) =>
                       m.status === 'active' &&
@@ -1053,170 +1200,134 @@ export function OrderWorkspaceModal({
                     !activeStaffMembers.some((m) => m.uid === assignedStaffUid);
 
                   return (
-                    <div className="border border-zinc-200 rounded-xl p-4 space-y-2 bg-white">
-                      <label className="block text-xs font-semibold text-slate-900">
-                        Nhân sự phụ trách đơn này
-                      </label>
-                      <select
-                        value={assignedStaffUid}
-                        onChange={(e) => {
-                          const uid = e.target.value;
-                          const matched = teamMembers.find((m) => m.uid === uid);
-                          setAssignedStaffUid(uid);
-                          setAssignedStaffName(matched ? matched.displayName : '');
-                        }}
-                        className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                      >
-                        <option value="">-- Chưa phân công (Admin tự xử lý) --</option>
-                        {assignedStaffMissingFromActive && (
-                          <option value={assignedStaffUid}>
-                            {assignedStaffName || 'CTV ngừng HĐ'} (Ngừng HĐ)
-                          </option>
-                        )}
-                        {activeStaffMembers.map((m) => (
-                          <option key={m.uid} value={m.uid}>
-                            {m.displayName} ({m.role === 'staff' ? 'Nhân sự' : 'Admin'})
-                            {m.specialty ? ` · ${m.specialty}` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  );
-                })()}
-
-                {/* Client Selection or Inline New Client */}
-                {!isStaffMode ? (
-                  <div className="border border-zinc-200 rounded-xl p-4 space-y-3 bg-zinc-50/60">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-900">
-                        Khách hàng
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setShowNewClientInline((v) => !v)}
-                        className="btn-press inline-flex items-center gap-1 text-xs font-medium text-[#12489B] hover:underline"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        {showNewClientInline ? 'Chọn khách có sẵn' : 'Thêm khách mới nhanh'}
-                      </button>
-                    </div>
-
-                    {!showNewClientInline ? (
-                      <div className="space-y-2">
-                        <select
-                          value={clientId}
-                          onChange={(e) => setClientId(e.target.value)}
-                          className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                        >
-                          <option value="">-- Chọn khách hàng --</option>
-                          {clients.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.displayName} {c.zaloNumber ? `(${c.zaloNumber})` : ''}
-                            </option>
-                          ))}
-                        </select>
-                        {(() => {
-                          const selectedClient = clients.find((c) => c.id === clientId);
-                          const raw = selectedClient?.schoolMajor?.trim();
-                          if (!raw) return null;
-                          const parts = raw.includes(' · ')
-                            ? raw.split(' · ')
-                            : raw.includes(' / ')
-                              ? raw.split(' / ')
-                              : raw.includes(' - ')
-                                ? raw.split(' - ')
-                                : [raw];
-                          const schoolLabel = parts[0]?.trim() || '';
-                          const majorLabel = parts.slice(1).join(' · ').trim();
-                          return (
-                            <div className="bg-white border border-zinc-200/80 rounded-lg px-3 py-2 text-xs space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-zinc-500">Trường học:</span>
-                                <span className="font-medium text-slate-900">{schoolLabel || '—'}</span>
-                              </div>
-                              {majorLabel && (
-                                <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-1">
-                                  <span className="text-zinc-500">Tên ngành:</span>
-                                  <span className="font-medium text-slate-900">{majorLabel}</span>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                              Tên / Nickname *
+                    <div className="border border-zinc-200 rounded-xl p-3.5 bg-zinc-50/60 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="text-xs font-semibold text-slate-900">
+                              Khách hàng
                             </label>
+                            <button
+                              type="button"
+                              onClick={() => setShowNewClientInline((v) => !v)}
+                              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#12489B] hover:underline"
+                            >
+                              <Plus className="w-3 h-3" />
+                              {showNewClientInline ? 'Chọn có sẵn' : 'Khách mới'}
+                            </button>
+                          </div>
+                          {!showNewClientInline ? (
+                            <select
+                              value={clientId}
+                              onChange={(e) => setClientId(e.target.value)}
+                              className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                            >
+                              <option value="">-- Chọn khách hàng --</option>
+                              {clients.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.displayName} {c.zaloNumber ? `(${c.zaloNumber})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
                             <input
                               type="text"
-                              placeholder="VD: Minh Anh"
+                              placeholder="Tên / Nickname khách *"
                               value={newClientName}
                               onChange={(e) => setNewClientName(e.target.value)}
                               className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                             />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                              Số Zalo
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="VD: 0912345678"
-                              value={newClientZalo}
-                              onChange={(e) => setNewClientZalo(e.target.value)}
-                              className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                            />
-                          </div>
+                          )}
                         </div>
+
                         <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Trường học
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="VD: Đại học Kinh tế Quốc dân (NEU)"
-                            value={newClientSchool}
-                            onChange={(e) => setNewClientSchool(e.target.value)}
-                            className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Tên ngành / Chuyên ngành
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="VD: Quản trị kinh doanh / International Business"
-                            value={newClientMajor}
-                            onChange={(e) => setNewClientMajor(e.target.value)}
-                            className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Phân loại khách hàng
+                          <label className="block text-xs font-semibold text-slate-900 mb-1">
+                            Phụ trách (CTV / Admin)
                           </label>
                           <select
-                            value={newClientTier}
-                            onChange={(e) => setNewClientTier(e.target.value as ClientTier)}
+                            value={assignedStaffUid}
+                            onChange={(e) => {
+                              const uid = e.target.value;
+                              const matched = teamMembers.find((m) => m.uid === uid);
+                              setAssignedStaffUid(uid);
+                              setAssignedStaffName(matched ? matched.displayName : '');
+                            }}
                             className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                           >
-                            {CLIENT_TIERS.map((t) => (
-                              <option key={t.key} value={t.key}>
-                                {t.label}
+                            <option value="">-- Admin tự xử lý --</option>
+                            {assignedStaffMissingFromActive && (
+                              <option value={assignedStaffUid}>
+                                {assignedStaffName || 'CTV ngừng HĐ'} (Ngừng HĐ)
+                              </option>
+                            )}
+                            {activeStaffMembers.map((m) => (
+                              <option key={m.uid} value={m.uid}>
+                                {m.displayName} ({m.role === 'staff' ? 'CTV' : 'Admin'})
                               </option>
                             ))}
                           </select>
                         </div>
                       </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="border border-zinc-200 rounded-xl px-4 py-3 bg-zinc-50/60 flex items-center justify-between text-xs">
+
+                      {showNewClientInline && (
+                        <div className="space-y-2.5 pt-1 border-t border-zinc-200/70">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                              type="text"
+                              placeholder="Số Zalo (VD: 0912345678)"
+                              value={newClientZalo}
+                              onChange={(e) => setNewClientZalo(e.target.value)}
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowMoreClientMeta((v) => !v)}
+                              className="inline-flex items-center justify-between px-3 py-1.5 text-xs text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50"
+                            >
+                              <span>Trường / Ngành / Phân loại (tùy chọn)</span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${
+                                  showMoreClientMeta ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          {showMoreClientMeta && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <input
+                                type="text"
+                                placeholder="Trường học (NEU, RMIT...)"
+                                value={newClientSchool}
+                                onChange={(e) => setNewClientSchool(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Ngành học"
+                                value={newClientMajor}
+                                onChange={(e) => setNewClientMajor(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              />
+                              <select
+                                value={newClientTier}
+                                onChange={(e) => setNewClientTier(e.target.value as ClientTier)}
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              >
+                                {CLIENT_TIERS.map((t) => (
+                                  <option key={t.key} value={t.key}>
+                                    {t.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })() : (
+                  <div className="border border-zinc-200 rounded-xl px-4 py-2.5 bg-zinc-50/60 flex items-center justify-between text-xs">
                     <span className="font-medium text-zinc-600">Khách hàng:</span>
                     <span className="font-semibold text-slate-900">
                       {editingOrder?.clientDisplayName || 'Khách hàng'}
@@ -1224,147 +1335,155 @@ export function OrderWorkspaceModal({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Tên môn học *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      disabled={isStaffMode}
-                      maxLength={FIELD_LIMITS.subjectMax}
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      placeholder="VD: Strategic Management"
-                      className={`${inputCls} disabled:opacity-70`}
+                {/* 4. Collapsible Secondary Notes (Rubric, Public Note, Internal Note) */}
+                <div className="border border-zinc-200 rounded-xl overflow-hidden bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedFields((v) => !v)}
+                    className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+                  >
+                    <span>
+                      Rubric &amp; Ghi chú thêm
+                      {(rubricNotes || publicStatusNote || internalNotes) && (
+                        <span className="ml-1.5 text-[#12489B] font-semibold">• Đã nhập</span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                        showAdvancedFields || isStaffMode ? 'rotate-180' : ''
+                      }`}
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Trích dẫn
-                    </label>
-                    <select
-                      disabled={isStaffMode}
-                      value={citationStyle}
-                      onChange={(e) => setCitationStyle(e.target.value as CitationStyle)}
-                      className={`${inputCls} disabled:opacity-70`}
-                    >
-                      {CITATION_STYLES.map((st) => (
-                        <option key={st} value={st}>
-                          {st === 'Other' ? 'Other (Theo đề bài)' : st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Chủ đề (Topic) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      disabled={isStaffMode}
-                      maxLength={FIELD_LIMITS.topicMax}
-                      value={topic}
-                      onChange={(e) => setTopic(e.target.value)}
-                      placeholder="VD: Porter's Five Forces Analysis of VinFast"
-                      className={`${inputCls} disabled:opacity-70`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Số từ (Words)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={500000}
-                      disabled={isStaffMode}
-                      value={wordCount}
-                      onChange={(e) => setWordCount(Number(e.target.value))}
-                      className={`${inputCls} font-mono tabular-nums disabled:opacity-70`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Đề bài, Dàn ý & Hướng dẫn (Hiển thị cho khách đối chiếu)
-                  </label>
-                  <textarea
-                    rows={3}
-                    disabled={isStaffMode}
-                    maxLength={FIELD_LIMITS.outlineMax}
-                    value={outlineAndInstructions}
-                    onChange={(e) => setOutlineAndInstructions(e.target.value)}
-                    placeholder="Ghi rõ dàn ý, cấu trúc các phần hoặc hướng dẫn đã thống nhất với khách..."
-                    className={`${inputCls} disabled:opacity-70`}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Yêu cầu đặc biệt / Rubric
-                  </label>
-                  <textarea
-                    rows={2}
-                    disabled={isStaffMode}
-                    maxLength={FIELD_LIMITS.rubricMax}
-                    value={rubricNotes}
-                    onChange={(e) => setRubricNotes(e.target.value)}
-                    placeholder="VD: Turnitin < 15%, AI 0%, dùng ít nhất 12 peer-reviewed journals..."
-                    className={`${inputCls} disabled:opacity-70`}
-                  />
+                  </button>
+                  {(showAdvancedFields || isStaffMode) && (
+                    <div className="px-4 pb-4 pt-2 border-t border-zinc-100 space-y-3">
+                      {!isStaffMode && (
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                            Yêu cầu đặc biệt / Rubric
+                          </label>
+                          <textarea
+                            rows={2}
+                            maxLength={FIELD_LIMITS.rubricMax}
+                            value={rubricNotes}
+                            onChange={(e) => setRubricNotes(e.target.value)}
+                            placeholder="VD: Turnitin < 15%, AI 0%, dùng ít nhất 12 peer-reviewed journals..."
+                            className={inputCls}
+                          />
+                        </div>
+                      )}
+                      <div className={`grid grid-cols-1 ${!isStaffMode ? 'sm:grid-cols-2' : ''} gap-3`}>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                            Ghi chú công khai (khách thấy)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={FIELD_LIMITS.publicNoteMax}
+                            value={publicStatusNote}
+                            onChange={(e) => setPublicStatusNote(e.target.value)}
+                            placeholder="VD: Đang xử lý phần phân tích..."
+                            className={inputCls}
+                          />
+                        </div>
+                        {!isStaffMode && (
+                          <div>
+                            <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                              Ghi chú nội bộ (chỉ Admin)
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={FIELD_LIMITS.internalNoteMax - 24}
+                              value={internalNotes}
+                              onChange={(e) => setInternalNotes(e.target.value)}
+                              placeholder="Ghi chú riêng cho bạn..."
+                              className={inputCls}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Right 5 cols: Pipeline, Slider, Finance */}
-              <div className="lg:col-span-5 space-y-5">
-                <div className="border border-zinc-200 rounded-xl p-4 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
+              {/* Right 5 cols: Compact Pipeline + Finance */}
+              <div className="lg:col-span-5 space-y-4">
+                <div className="border border-zinc-200 rounded-xl p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900">
                       Tiến độ thực hiện
                     </h3>
-                    <select
-                      disabled={isStaffMode}
-                      value={orderStatus}
-                      onChange={(e) => setOrderStatus(e.target.value as OrderStatus)}
-                      className="text-xs font-medium px-2.5 py-1 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B] disabled:opacity-70"
+                    <div
+                      role="group"
+                      aria-label="Trạng thái đơn hàng"
+                      className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 border border-zinc-200"
                     >
-                      <option value="active">Đang làm</option>
-                      <option value="completed">Hoàn thành</option>
-                      <option value="cancelled">Đã hủy</option>
-                    </select>
+                      {(
+                        [
+                          { id: 'active', label: 'Đang làm', activeCls: 'bg-white text-[#12489B] shadow-xs' },
+                          { id: 'completed', label: 'Hoàn thành', activeCls: 'bg-emerald-600 text-white shadow-xs' },
+                          { id: 'cancelled', label: 'Đã hủy', activeCls: 'bg-rose-600 text-white shadow-xs' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isStaffMode}
+                          onClick={() => {
+                            setOrderStatus(opt.id);
+                            if (opt.id === 'completed') {
+                              setProgressPercent(100);
+                            }
+                          }}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                            orderStatus === opt.id
+                              ? opt.activeCls
+                              : 'text-zinc-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5">
+                  {!isStaffMode &&
+                    orderStatus === 'completed' &&
+                    paymentStatus === 'fully_paid' && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
+                        <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                        <span>
+                          Đã chọn <strong>Hoàn thành</strong> + <strong>Thanh toán đủ</strong>: sau khi bấm{' '}
+                          <strong>Lưu thay đổi</strong>, mã đơn sẽ tự động <strong>khóa tra cứu</strong> trên cổng khách và chuyển vào danh sách{' '}
+                          <strong>Đã hoàn thành</strong>.
+                        </span>
+                      </div>
+                    )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
                     {ORDER_STAGES.map((st) => (
                       <button
                         key={st.key}
                         type="button"
                         onClick={() => handleStageSelect(st.key)}
-                        className={`btn-press w-full text-left px-3 py-2 text-xs rounded-lg border flex items-center justify-between ${
+                        className={`btn-press text-left px-2.5 py-1.5 text-xs rounded-lg border flex items-center justify-between gap-1 ${
                           stage === st.key
                             ? 'bg-blue-50 border-[#12489B] text-[#12489B] font-semibold'
                             : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
-                        <span>
-                          {st.step}. {st.label}
+                        <span className="truncate">
+                          {st.step}. {st.shortLabel}
                         </span>
-                        {stage === st.key && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        {stage === st.key && <Check className="w-3 h-3 shrink-0" />}
                       </button>
                     ))}
                   </div>
 
-                  <div className="pt-2 border-t border-zinc-100 space-y-2">
+                  <div className="pt-2 border-t border-zinc-100 space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-zinc-700">
-                        Thanh kéo tiến độ (10% – 100%)
+                        Tiến độ ({progressPercent}%)
                       </span>
                       <span className="font-mono font-bold text-[#12489B] tabular-nums">
                         {progressPercent}%
@@ -1380,36 +1499,6 @@ export function OrderWorkspaceModal({
                       className="w-full accent-[#12489B]"
                     />
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Ghi chú công khai cho khách
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={FIELD_LIMITS.publicNoteMax}
-                      value={publicStatusNote}
-                      onChange={(e) => setPublicStatusNote(e.target.value)}
-                      placeholder="VD: Đã xong phần Literature Review, đang phân tích số liệu"
-                      className={inputCls}
-                    />
-                  </div>
-
-                  {!isStaffMode && (
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Ghi chú nội bộ (chỉ Admin thấy)
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={FIELD_LIMITS.internalNoteMax}
-                        value={internalNotes}
-                        onChange={(e) => setInternalNotes(e.target.value)}
-                        placeholder="Ghi chú riêng cho bạn..."
-                        className={inputCls}
-                      />
-                    </div>
-                  )}
                 </div>
 
                 {/* Finance, CTV Payout & 1-Tap Zalo Templates (Admin Only) */}
@@ -1430,7 +1519,11 @@ export function OrderWorkspaceModal({
                       setAttachments((prev) =>
                         prev.map((a) => ({ ...a, isPaymentLocked: false }))
                       );
-                      onToast('Đã đánh dấu thanh toán đủ & mở khóa toàn bộ tệp (bấm Lưu để đồng bộ).');
+                      onToast(
+                        orderStatus === 'completed'
+                          ? 'Đã đánh dấu thanh toán đủ & mở khóa tệp — bấm Lưu để khóa tra cứu và chuyển vào Đã hoàn thành.'
+                          : 'Đã đánh dấu thanh toán đủ & mở khóa toàn bộ tệp (bấm Lưu để đồng bộ).'
+                      );
                     }}
                     onConfirmDepositStageCheck={() => {
                       if (stage === 'quoted') handleStageSelect('research');

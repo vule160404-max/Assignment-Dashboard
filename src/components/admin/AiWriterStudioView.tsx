@@ -1624,7 +1624,11 @@ export function AiWriterStudioView({
       },
     }));
     onToast(
-      `Đã nạp đề bài, số từ (${ord.wordCount}w), chuẩn ${ord.citationStyle} và Rubric từ đơn #${ord.orderCode}.`
+      `Đã nạp đề bài, số từ (${ord.wordCount}w), ${
+        ord.citationStyle === 'Other'
+          ? 'trích dẫn theo đề bài'
+          : `chuẩn ${ord.citationStyle}`
+      } và Rubric từ đơn #${ord.orderCode}.`
     );
   };
 

@@ -3,8 +3,11 @@ import {
   BankSettings,
   FIELD_LIMITS,
   ORDER_CODE_PATTERN,
+  ORDER_SERVICE_OPTIONS,
   ORDER_STAGES,
   OrderRecord,
+  OrderServiceKey,
+  OrderServiceOption,
   OrderStage,
   PaymentStatus,
   TrackingPortalRecord,
@@ -389,10 +392,12 @@ export function buildClientZaloMessage(
       : '';
 
   if (template === 'quote_deposit') {
+    const wcText =
+      order.wordCount > 0 ? ` (${order.wordCount.toLocaleString('vi-VN')} từ)` : '';
     return [
       `Chào ${order.clientDisplayName || 'bạn'}, mình gửi thông tin xác nhận đơn & link theo dõi tiến độ bài làm:`,
       `• Mã đơn: #${order.orderCode}`,
-      `• Môn / Chủ đề: ${order.subject} · ${order.topic} (${order.wordCount.toLocaleString('vi-VN')} từ)`,
+      `• Môn / Chủ đề: ${order.subject} · ${order.topic}${wcText}`,
       `• Deadline: ${formatDateTime(order.deadlineAt)}`,
       `• Tổng chi phí: ${formatVnd(order.totalAmount)} | Cần cọc trước: ${formatVnd(order.depositAmount)}`,
       `• Link theo dõi tiến độ & xem QR cọc: ${trackingUrl}`,
@@ -421,5 +426,88 @@ export function buildClientZaloMessage(
     `• Link tải bài hoàn chỉnh: ${trackingUrl}`,
     `Nếu giảng viên có góp ý hoặc cần điều chỉnh điểm nào, bạn có thể nhắn trực tiếp hoặc bấm nút "Yêu cầu chỉnh sửa" ngay trên link theo dõi để team hỗ trợ nhanh nhất nhé!`,
   ].join('\n');
+}
+
+const VALID_SERVICE_KEYS = new Set<OrderServiceKey>(
+  ORDER_SERVICE_OPTIONS.map((opt) => opt.key)
+);
+
+export function getOrderServiceMeta(key: OrderServiceKey): OrderServiceOption {
+  return (
+    ORDER_SERVICE_OPTIONS.find((opt) => opt.key === key) ||
+    ORDER_SERVICE_OPTIONS[0]
+  );
+}
+
+export function inferOrderServiceKeyFromText(rawText?: string): OrderServiceKey {
+  const s = (rawText || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (!s.trim()) return 'writing';
+  if (/(^|[^a-z])(ha ai|giam ai|humanize|turnitin ai|0% ai)([^a-z]|$)/i.test(s)) {
+    return 'reduce_ai';
+  }
+  if (/(dao van|giam dao van|plagiarism|similarity)/i.test(s)) {
+    return 'reduce_plagiarism';
+  }
+  if (/(slide|powerpoint|pptx|thuyet trinh|canva)/i.test(s)) {
+    return 'slide';
+  }
+  if (/(spss|stata|smartpls|amos|eviews|python|matlab|r studio|chay du lieu|du lieu|khao sat|lap trinh|\bcode\b)/i.test(s)) {
+    return 'data_code';
+  }
+  if (/(luan van|khoa luan|dissertation|thesis|nckh|nghien cuu khoa hoc)/i.test(s)) {
+    return 'thesis';
+  }
+  if (/(sua bai|proofread|chinh sua|format|can chinh)/i.test(s)) {
+    return 'edit_format';
+  }
+  if (/(dich vu.*khac)/i.test(s)) {
+    return 'other';
+  }
+  return 'writing';
+}
+
+export function encodeOrderInternalNotes(
+  serviceType: OrderServiceKey,
+  cleanInternalNote: string
+): string {
+  const prefix = `[SVC:${serviceType}]`;
+  const trimmedNote = (cleanInternalNote || '').trim();
+  const combined = trimmedNote ? `${prefix}\n${trimmedNote}` : prefix;
+  return combined.slice(0, FIELD_LIMITS.internalNoteMax);
+}
+
+export function parseOrderServiceAndNotes(
+  order: Partial<Pick<OrderRecord, 'internalNotes' | 'subject' | 'topic' | 'outlineAndInstructions'>>
+): {
+  serviceType: OrderServiceKey;
+  cleanNotes: string;
+  serviceMeta: OrderServiceOption;
+} {
+  const rawNotes = order.internalNotes || '';
+  const match = rawNotes.match(/^\[SVC:([a-z0-9_]+)\](?:\r?\n)?/i);
+  if (match) {
+    const candidate = match[1].toLowerCase() as OrderServiceKey;
+    const serviceType: OrderServiceKey = VALID_SERVICE_KEYS.has(candidate)
+      ? candidate
+      : 'other';
+    return {
+      serviceType,
+      cleanNotes: rawNotes.slice(match[0].length),
+      serviceMeta: getOrderServiceMeta(serviceType),
+    };
+  }
+
+  const inferred = inferOrderServiceKeyFromText(
+    [order.outlineAndInstructions, order.subject, order.topic].filter(Boolean).join(' ')
+  );
+  return {
+    serviceType: inferred,
+    cleanNotes: rawNotes,
+    serviceMeta: getOrderServiceMeta(inferred),
+  };
 }
 

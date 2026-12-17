@@ -266,6 +266,7 @@ function stripUndefinedDeep<T>(value: T): T {
     syncOrderPaymentMetaToServer({
       orderCode: normalizedCode,
       isFullyPaid,
+      orderStatus: payload.orderStatus,
       paidAmount: payload.paidAmount,
       totalAmount: payload.totalAmount,
       protectedLinks,

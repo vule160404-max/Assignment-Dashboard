@@ -301,6 +301,101 @@ export interface OrderInquiry {
   updatedAt: string;
 }
 
+export type OrderServiceKey =
+  | 'writing'
+  | 'reduce_ai'
+  | 'reduce_plagiarism'
+  | 'slide'
+  | 'data_code'
+  | 'thesis'
+  | 'edit_format'
+  | 'other';
+
+export interface OrderServiceOption {
+  key: OrderServiceKey;
+  label: string;
+  shortLabel: string;
+  defaultSubject: string;
+  topicPlaceholder: string;
+  requiresWordCount: boolean;
+  badgeClass: string;
+}
+
+export const ORDER_SERVICE_OPTIONS: ReadonlyArray<OrderServiceOption> = [
+  {
+    key: 'writing',
+    label: 'Viết bài / Essay',
+    shortLabel: 'Viết bài',
+    defaultSubject: 'Assignment / Essay',
+    topicPlaceholder: "VD: Porter's Five Forces Analysis of VinFast",
+    requiresWordCount: true,
+    badgeClass: 'bg-blue-50 text-[#12489B] border-blue-200',
+  },
+  {
+    key: 'reduce_ai',
+    label: 'Hạ AI',
+    shortLabel: 'Hạ AI',
+    defaultSubject: 'Dịch vụ Hạ AI',
+    topicPlaceholder: 'VD: Hạ AI báo cáo Macroeconomics 3.200 từ xuống 0%',
+    requiresWordCount: true,
+    badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',
+  },
+  {
+    key: 'reduce_plagiarism',
+    label: 'Hạ đạo văn',
+    shortLabel: 'Hạ đạo văn',
+    defaultSubject: 'Giảm đạo văn Turnitin',
+    topicPlaceholder: 'VD: Giảm đạo văn báo cáo từ 40% xuống dưới 15%',
+    requiresWordCount: true,
+    badgeClass: 'bg-teal-50 text-teal-700 border-teal-200',
+  },
+  {
+    key: 'slide',
+    label: 'Làm Slide',
+    shortLabel: 'Làm Slide',
+    defaultSubject: 'Thiết kế Slide thuyết trình',
+    topicPlaceholder: 'VD: Thiết kế 15 slide PowerPoint báo cáo Marketing Plan',
+    requiresWordCount: false,
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  {
+    key: 'data_code',
+    label: 'Chạy dữ liệu / Code',
+    shortLabel: 'Dữ liệu / Code',
+    defaultSubject: 'Phân tích dữ liệu / Code',
+    topicPlaceholder: 'VD: Chạy SPSS Cronbach Alpha + EFA + Hồi quy (n=250)',
+    requiresWordCount: false,
+    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+  },
+  {
+    key: 'thesis',
+    label: 'Luận văn / NCKH',
+    shortLabel: 'Luận văn / NCKH',
+    defaultSubject: 'Luận văn / Khóa luận',
+    topicPlaceholder: 'VD: Khóa luận tốt nghiệp QTKD (12.000 từ + SPSS)',
+    requiresWordCount: true,
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
+  {
+    key: 'edit_format',
+    label: 'Sửa bài / Format',
+    shortLabel: 'Sửa / Format',
+    defaultSubject: 'Chỉnh sửa & Format Word',
+    topicPlaceholder: 'VD: Format mục lục + tài liệu tham khảo & sửa theo góp ý GV',
+    requiresWordCount: false,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  {
+    key: 'other',
+    label: 'Dịch vụ khác',
+    shortLabel: 'Khác',
+    defaultSubject: 'Hỗ trợ học thuật',
+    topicPlaceholder: 'VD: Case study / Bảng tính Excel / Hỗ trợ thuyết trình',
+    requiresWordCount: false,
+    badgeClass: 'bg-zinc-100 text-zinc-700 border-zinc-200',
+  },
+];
+
 export const ORDER_INQUIRY_SERVICES: string[] = [
   'Viết mới Assignment / Essay / Report',
   'Luận văn / Dissertation / Khóa luận',

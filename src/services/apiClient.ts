@@ -316,6 +316,7 @@ export interface PayPersonalWebhookConfigDto {
 export interface PayPersonalOrderStatusDto {
   ok: boolean;
   orderCode: string;
+  lookupLocked?: boolean;
   paidConfirmed: boolean;
   totalReceived: number;
   confirmedAt?: string | null;
@@ -346,6 +347,7 @@ export async function fetchOrderPayPersonalStatus(
 export async function syncOrderPaymentMetaToServer(params: {
   orderCode: string;
   isFullyPaid: boolean;
+  orderStatus?: string;
   paidAmount?: number;
   totalAmount?: number;
   protectedLinks: Record<string, string>;
