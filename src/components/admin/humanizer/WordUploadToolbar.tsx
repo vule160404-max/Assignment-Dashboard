@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FileText, ShieldCheck, Upload } from 'lucide-react';
+import { FileText, Layers, ShieldCheck, Upload, Zap } from 'lucide-react';
 import { HixBypassMode, HixTabInfo } from '../../../lib/hixBridgeClient';
 import {
   TYPING_SPEED_OPTIONS,
@@ -16,6 +16,7 @@ interface WordUploadToolbarProps {
   completedCount: number;
   onUploadFiles: (files: File[]) => Promise<void>;
   onCreateFromPaste: (title: string, body: string) => Promise<void>;
+  onOpenMultipleHixTabs?: (count: number) => void;
   onUpdateSessionConfig: (
     sessionId: string,
     patch: Partial<
@@ -26,6 +27,8 @@ interface WordUploadToolbarProps {
         | 'hixMode'
         | 'protectedTermsInput'
         | 'preferredTabId'
+        | 'multiTabEnabled'
+        | 'maxParallelTabs'
         | 'typingSpeed'
       >
     >
@@ -39,6 +42,7 @@ export function WordUploadToolbar({
   completedCount,
   onUploadFiles,
   onCreateFromPaste,
+  onOpenMultipleHixTabs,
   onUpdateSessionConfig,
 }: WordUploadToolbarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,30 +102,108 @@ export function WordUploadToolbar({
 
         {activeSession && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            {hixTabs.length > 0 && (
-              <select
-                value={
-                  typeof activeSession.preferredTabId === 'number'
-                    ? String(activeSession.preferredTabId)
-                    : 'auto'
-                }
-                onChange={(e) => {
-                  const val = e.target.value;
-                  onUpdateSessionConfig(activeSession.sessionId, {
-                    preferredTabId: val === 'auto' ? undefined : Number(val),
-                  });
-                }}
+            {/* Single-Tab vs Multi-Tab Parallel Mode Switcher */}
+            <div
+              role="group"
+              aria-label="Chế độ số tab HIX cho bài này"
+              className="inline-flex items-center p-0.5 bg-zinc-100 border border-zinc-200 rounded-lg"
+            >
+              <button
+                type="button"
                 disabled={isRunning}
-                aria-label="Chọn tab HIX Bypass cho bài này"
-                className="px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-slate-800 font-mono"
+                onClick={() =>
+                  onUpdateSessionConfig(activeSession.sessionId, {
+                    multiTabEnabled: false,
+                  })
+                }
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                  !activeSession.multiTabEnabled
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
               >
-                <option value="auto">Tab HIX: Tự động chọn tab rảnh</option>
-                {hixTabs.map((t, idx) => (
-                  <option key={t.tabId} value={String(t.tabId)}>
-                    Chỉ chạy trên Tab HIX #{idx + 1}
+                1 Tab (Tuần tự)
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() =>
+                  onUpdateSessionConfig(activeSession.sessionId, {
+                    multiTabEnabled: true,
+                    preferredTabId: undefined,
+                  })
+                }
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                  activeSession.multiTabEnabled
+                    ? 'bg-[#12489B] text-white shadow-xs'
+                    : 'text-zinc-600 hover:text-slate-900'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                <span>Nhiều Tab (Tăng tốc)</span>
+              </button>
+            </div>
+
+            {activeSession.multiTabEnabled ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={String(activeSession.maxParallelTabs || 0)}
+                  onChange={(e) =>
+                    onUpdateSessionConfig(activeSession.sessionId, {
+                      maxParallelTabs: Number(e.target.value),
+                    })
+                  }
+                  disabled={isRunning}
+                  aria-label="Số tab HIX chạy song song tối đa cho bài này"
+                  className="px-2.5 py-1.5 bg-indigo-50/70 border border-indigo-200 rounded-lg text-xs text-indigo-900 font-semibold"
+                >
+                  <option value="0">
+                    Chia đều tất cả tab rảnh ({hixTabs.length} tab)
                   </option>
-                ))}
-              </select>
+                  {[2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={String(n)}>
+                      Chạy tối đa {n} tab song song
+                    </option>
+                  ))}
+                </select>
+                {hixTabs.length <= 1 && onOpenMultipleHixTabs && (
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => onOpenMultipleHixTabs(2)}
+                    className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg whitespace-nowrap"
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span>+ Mở thêm 2 tab HIX</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              hixTabs.length > 0 && (
+                <select
+                  value={
+                    typeof activeSession.preferredTabId === 'number'
+                      ? String(activeSession.preferredTabId)
+                      : 'auto'
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onUpdateSessionConfig(activeSession.sessionId, {
+                      preferredTabId: val === 'auto' ? undefined : Number(val),
+                    });
+                  }}
+                  disabled={isRunning}
+                  aria-label="Chọn tab HIX Bypass cho bài này"
+                  className="px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-slate-800 font-mono"
+                >
+                  <option value="auto">Tab HIX: Tự động chọn tab rảnh</option>
+                  {hixTabs.map((t, idx) => (
+                    <option key={t.tabId} value={String(t.tabId)}>
+                      Chỉ chạy trên Tab HIX #{idx + 1}
+                    </option>
+                  ))}
+                </select>
+              )
             )}
 
             <select

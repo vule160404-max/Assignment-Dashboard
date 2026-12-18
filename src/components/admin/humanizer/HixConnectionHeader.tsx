@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Plus, RefreshCw } from 'lucide-react';
+import { Download, ExternalLink, Layers, Plus, RefreshCw } from 'lucide-react';
 import {
   EXPECTED_EXTENSION_VERSION,
   HixBridgeStatus,
@@ -12,6 +12,7 @@ interface HixConnectionHeaderProps {
   showInstallGuide: boolean;
   onRefreshBridge: () => void;
   onDownloadExtension: () => void;
+  onOpenMultipleHixTabs?: (count: number) => void;
   onToggleInstallGuide: () => void;
 }
 
@@ -23,6 +24,7 @@ export function HixConnectionHeader({
   showInstallGuide,
   onRefreshBridge,
   onDownloadExtension,
+  onOpenMultipleHixTabs,
   onToggleInstallGuide,
 }: HixConnectionHeaderProps) {
   const isOutdatedExtension =
@@ -32,7 +34,7 @@ export function HixConnectionHeader({
   let extStatusClass = 'font-medium text-[#D97706]';
   let extStatusLabel = 'Extension: Chưa cài đặt trên Chrome';
   if (bridgeStatus.extensionInstalled && isOutdatedExtension) {
-    extStatusLabel = `Extension: Bản cũ (${bridgeStatus.extensionVersion || '1.0.0'}) — cập nhật lên ${EXPECTED_EXTENSION_VERSION} để chạy nhiều tab & chống khựng`;
+    extStatusLabel = `Extension: Bản cũ (${bridgeStatus.extensionVersion || '1.0.0'}) — cập nhật lên ${EXPECTED_EXTENSION_VERSION} để mở nhanh nhiều tab HIX`;
   } else if (bridgeStatus.extensionInstalled) {
     extStatusClass = 'font-medium text-[#16A34A]';
     extStatusLabel = `Extension: Đã kết nối (v${bridgeStatus.extensionVersion})`;
@@ -43,10 +45,10 @@ export function HixConnectionHeader({
   let tabStatusLabel = 'Tab HIX Bypass: Chưa mở trong Chrome';
   if (hixCount === 1) {
     tabStatusClass = 'font-medium text-[#16A34A]';
-    tabStatusLabel = 'Tab HIX Bypass: Đang mở 1 tab (mở thêm tab để chạy song song)';
+    tabStatusLabel = 'Tab HIX Bypass: Đang mở 1 tab (mở thêm 2–4 tab để tăng tốc bài dài)';
   } else if (hixCount > 1) {
     tabStatusClass = 'font-medium text-[#16A34A]';
-    tabStatusLabel = `Tab HIX Bypass: Đang mở ${hixCount} tab (sẵn sàng chạy ${hixCount} bài song song)`;
+    tabStatusLabel = `Tab HIX Bypass: Đang mở ${hixCount} tab (chạy song song cho 1 bài dài hoặc nhiều bài)`;
   }
 
   return (
@@ -86,6 +88,18 @@ export function HixConnectionHeader({
             <span>{hixCount > 0 ? 'Mở thêm tab HIX' : 'Mở HIX Bypass'}</span>
             <ExternalLink className="w-3 h-3" />
           </a>
+
+          {onOpenMultipleHixTabs && (
+            <button
+              type="button"
+              onClick={() => onOpenMultipleHixTabs(3)}
+              title="Mở nhanh 3 tab hixbypass.com chạy nền để chia đoạn chạy song song"
+              className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>+ Mở 3 tab HIX</span>
+            </button>
+          )}
 
           <button
             type="button"

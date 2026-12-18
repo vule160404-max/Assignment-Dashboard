@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import { HixTabInfo } from '../../../lib/hixBridgeClient';
 import { TypingSpeedPreset } from '../../../lib/humanTypewriter';
 import {
   HumanizeChunk,
@@ -16,6 +17,8 @@ interface WordPaperCanvasProps {
   chunkResults: Record<string, ChunkResult>;
   playbackStatus: PlaybackStatus;
   currentChunkIdx: number;
+  activeChunkTabs?: Record<string, number>;
+  hixTabs?: HixTabInfo[];
   refSectionIdx: number;
   excludedParaIndices: number[];
   cleanPresentationMode: boolean;
@@ -34,6 +37,8 @@ export function WordPaperCanvas({
   chunkResults,
   playbackStatus,
   currentChunkIdx,
+  activeChunkTabs,
+  hixTabs = [],
   refSectionIdx,
   excludedParaIndices,
   cleanPresentationMode,
@@ -137,7 +142,10 @@ export function WordPaperCanvas({
     }
   }, [playbackStatus, currentChunkIdx, activeChunk?.id]);
 
+  const parallelActiveCount = activeChunkTabs ? Object.keys(activeChunkTabs).length : 0;
+
   useEffect(() => {
+    if (parallelActiveCount > 1) return;
     if (
       (playbackStatus === 'highlighting' ||
         playbackStatus === 'processing_hix' ||
@@ -149,7 +157,7 @@ export function WordPaperCanvas({
         block: 'center',
       });
     }
-  }, [playbackStatus, currentChunkIdx]);
+  }, [playbackStatus, currentChunkIdx, parallelActiveCount]);
 
   return (
     <div className="bg-white border border-zinc-200 rounded-xl max-w-[780px] mx-auto px-6 sm:px-14 py-9 sm:py-12 shadow-[0_8px_28px_rgb(15,23,42,0.04)] space-y-5">
@@ -246,13 +254,18 @@ export function WordPaperCanvas({
 
             const isFirstSeg = slice.segmentIdx === 0;
             const isLastSeg = slice.segmentIdx === slice.totalSegments - 1;
+            const parallelTabId = activeChunkTabs?.[chk.id];
+            const isParallelActive =
+              typeof parallelTabId === 'number' && !chunkResults[chk.id]?.accepted;
             const isCurrentActive =
-              activeChunk?.id === chk.id &&
-              (playbackStatus === 'highlighting' ||
-                playbackStatus === 'processing_hix' ||
-                playbackStatus === 'review_glitch' ||
-                playbackStatus === 'pasting' ||
-                playbackStatus === 'paused');
+              (parallelActiveCount === 0 &&
+                activeChunk?.id === chk.id &&
+                (playbackStatus === 'highlighting' ||
+                  playbackStatus === 'processing_hix' ||
+                  playbackStatus === 'review_glitch' ||
+                  playbackStatus === 'pasting' ||
+                  playbackStatus === 'paused')) ||
+              isParallelActive;
 
             const doneResult = chunkResults[chk.id];
             const splitParts = doneResult?.accepted
@@ -260,7 +273,7 @@ export function WordPaperCanvas({
               : null;
             const segmentOutputText = splitParts ? (splitParts[slice.segmentIdx] ?? '') : '';
 
-            if (isCurrentActive && playbackStatus === 'pasting' && doneResult?.accepted) {
+            if (isCurrentActive && playbackStatus === 'pasting' && doneResult?.accepted && !isParallelActive) {
               const isTypingAnimated = typingSpeed !== 'instant';
               const chunkSkipNonce =
                 skipTypingChunk.chunkId === chk.id ? skipTypingChunk.nonce : 0;
@@ -316,14 +329,19 @@ export function WordPaperCanvas({
                 </span>
               );
             } else if (
-              isCurrentActive &&
-              (playbackStatus === 'highlighting' ||
-                playbackStatus === 'processing_hix' ||
-                playbackStatus === 'review_glitch' ||
-                playbackStatus === 'paused')
+              isParallelActive ||
+              (isCurrentActive &&
+                (playbackStatus === 'highlighting' ||
+                  playbackStatus === 'processing_hix' ||
+                  playbackStatus === 'review_glitch' ||
+                  playbackStatus === 'paused'))
             ) {
               let actionBadge = 'Đang tạm dừng';
-              if (playbackStatus === 'highlighting') {
+              if (isParallelActive) {
+                const tabIdx = hixTabs.findIndex((t) => t.tabId === parallelTabId);
+                actionBadge =
+                  tabIdx >= 0 ? `Tab #${tabIdx + 1} · Humanizing...` : 'Humanizing...';
+              } else if (playbackStatus === 'highlighting') {
                 actionBadge = 'AI đang tô đen';
               } else if (playbackStatus === 'processing_hix') {
                 actionBadge = 'Humanizing...';
@@ -331,8 +349,8 @@ export function WordPaperCanvas({
                 actionBadge = 'Chờ kiểm duyệt';
               }
 
-              const isProcessingHix = playbackStatus === 'processing_hix';
-              const isHighlighting = playbackStatus === 'highlighting';
+              const isProcessingHix = isParallelActive || playbackStatus === 'processing_hix';
+              const isHighlighting = !isParallelActive && playbackStatus === 'highlighting';
 
               nodes.push(
                 <span

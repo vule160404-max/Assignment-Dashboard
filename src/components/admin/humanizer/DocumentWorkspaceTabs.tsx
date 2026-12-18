@@ -37,6 +37,15 @@ export function DocumentWorkspaceTabs({
   }).length;
 
   const getTabBadgeLabel = (session: HumanizerSession): string => {
+    if (session.multiTabEnabled) {
+      const runningTabsCount = session.activeTabIds?.length || 0;
+      if (runningTabsCount > 1) {
+        return `${runningTabsCount} tab song song`;
+      }
+      return session.maxParallelTabs > 0
+        ? `Nhiều tab (≤${session.maxParallelTabs})`
+        : 'Nhiều tab';
+    }
     const targetId = session.preferredTabId ?? session.assignedTabId;
     if (typeof targetId === 'number') {
       const idx = hixTabs.findIndex((t) => t.tabId === targetId);

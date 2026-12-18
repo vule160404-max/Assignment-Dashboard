@@ -1,6 +1,6 @@
 export type HixBypassMode = 'Fast' | 'Balanced' | 'Aggressive';
 
-export const EXPECTED_EXTENSION_VERSION = '1.5.0';
+export const EXPECTED_EXTENSION_VERSION = '1.6.0';
 
 export interface HixTabInfo {
   tabId: number;
@@ -37,6 +37,7 @@ interface ExtensionMessageResponse {
   hixTabUrl?: string;
   hixTabs?: HixTabInfo[];
   tabId?: number;
+  openedCount?: number;
   jobId?: string;
   status?: 'running' | 'done' | 'error';
   step?: string;
@@ -66,6 +67,7 @@ function sendBridgeRequest(
     mode?: HixBypassMode;
     jobId?: string;
     tabId?: number;
+    count?: number;
     globalStop?: boolean;
   },
   timeoutMs: number
@@ -353,4 +355,36 @@ export async function cancelHixExtensionRun(
   globalStop = false
 ): Promise<void> {
   await abortHixCurrentRun(tabId, jobId, globalStop);
+}
+
+export async function openMultipleHixTabs(count: number): Promise<{
+  ok: boolean;
+  openedCount: number;
+  usedExtension: boolean;
+  error?: string;
+}> {
+  const safeCount = Math.min(8, Math.max(1, Math.floor(count || 1)));
+  try {
+    const resp = await sendBridgeRequest(
+      { type: 'OPEN_HIX_TABS', count: safeCount },
+      3500
+    );
+    if (resp.ok && Number(resp.openedCount || 0) > 0) {
+      return {
+        ok: true,
+        openedCount: Number(resp.openedCount),
+        usedExtension: true,
+      };
+    }
+  } catch {
+    // Older extension or bridge unavailable — fall back below
+  }
+  if (typeof window !== 'undefined') {
+    window.open('https://hixbypass.com/', '_blank', 'noopener,noreferrer');
+  }
+  return {
+    ok: true,
+    openedCount: 1,
+    usedExtension: false,
+  };
 }

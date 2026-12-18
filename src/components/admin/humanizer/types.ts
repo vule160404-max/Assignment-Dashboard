@@ -49,6 +49,14 @@ export interface HumanizerSession {
   preferredTabId?: number;
   /** Chrome tabId currently bound/last used by this session */
   assignedTabId?: number;
+  /** Enable splitting 1 long article's chunks concurrently across all idle HIX Bypass tabs */
+  multiTabEnabled: boolean;
+  /** Max concurrent HIX tabs for this article (0 = use all idle HIX tabs) */
+  maxParallelTabs: number;
+  /** All Chrome tabIds currently executing chunks for this session */
+  activeTabIds: number[];
+  /** Currently active chunk IDs mapped to the Chrome tabId executing each chunk */
+  activeChunkTabs: Record<string, number>;
   playbackStatus: PlaybackStatus;
   currentChunkIdx: number;
   playbackError: string;

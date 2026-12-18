@@ -193,7 +193,7 @@ function handleBridgeMessage(message, sender, sendResponse) {
       sendResponse({
         ok: true,
         extensionReady: true,
-        extensionVersion: chrome.runtime.getManifest?.().version || '1.5.0',
+        extensionVersion: chrome.runtime.getManifest?.().version || '1.6.0',
         appTabOpen: (appTabs || []).length > 0,
         appTabCount: (appTabs || []).length,
         hixTabOpen: tabs.length > 0,
@@ -215,6 +215,39 @@ function handleBridgeMessage(message, sender, sendResponse) {
         hixTabOpen: false,
         hixTabs: [],
         error: err instanceof Error ? err.message : 'Lỗi kiểm tra tab HIX Bypass.',
+      });
+    });
+    return true;
+  }
+
+  if (message.type === 'OPEN_HIX_TABS') {
+    const requested = Math.min(8, Math.max(1, Math.floor(Number(message.count) || 2)));
+    (async () => {
+      const opened = [];
+      for (let i = 0; i < requested; i += 1) {
+        const created = await chrome.tabs.create({
+          url: 'https://hixbypass.com/',
+          active: false,
+        });
+        if (created && typeof created.id === 'number') {
+          chrome.tabs.update(created.id, { autoDiscardable: false }).catch(() => undefined);
+          opened.push({
+            tabId: created.id,
+            title: created.title || 'HIX Bypass',
+            url: created.url || 'https://hixbypass.com/',
+            active: false,
+          });
+        }
+      }
+      sendResponse({
+        ok: true,
+        openedCount: opened.length,
+        opened,
+      });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Không thể mở thêm tab hixbypass.com.',
       });
     });
     return true;

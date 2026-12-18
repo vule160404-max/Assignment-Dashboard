@@ -86,6 +86,7 @@ export function WordHumanizerView({
     handleDownloadDocx,
     handleAttachToOrder,
     handleDownloadExtensionZip,
+    handleOpenMultipleHixTabs,
     handleDeleteCheckpoint,
     handleClearAllCheckpoints,
   } = useHumanizerSessions({
@@ -167,7 +168,18 @@ export function WordHumanizerView({
   let statusHeadline = 'Sẵn sàng trình chiếu';
   if (activeSession) {
     const idx = activeSession.currentChunkIdx;
-    if (activeSession.playbackStatus === 'highlighting') {
+    const parallelActiveTabsCount = activeSession.activeTabIds?.length || 0;
+    const parallelActiveChunksCount = Object.keys(activeSession.activeChunkTabs || {}).length;
+    if (
+      activeSession.multiTabEnabled &&
+      isRunning &&
+      (parallelActiveTabsCount > 1 || parallelActiveChunksCount > 1)
+    ) {
+      statusHeadline = `Chế độ Nhiều Tab: đang chạy ${Math.max(
+        parallelActiveTabsCount,
+        parallelActiveChunksCount
+      )} tab HIX song song · Đã xong ${completedCount}/${chunks.length} đoạn`;
+    } else if (activeSession.playbackStatus === 'highlighting') {
       statusHeadline = `AI đang tô đen đoạn ${idx + 1}/${chunks.length}...`;
     } else if (activeSession.playbackStatus === 'processing_hix') {
       statusHeadline = `Đoạn ${idx + 1}/${chunks.length}: ${
@@ -201,6 +213,7 @@ export function WordHumanizerView({
             setShowInstallGuide(true);
             void handleDownloadExtensionZip();
           }}
+          onOpenMultipleHixTabs={(cnt) => void handleOpenMultipleHixTabs(cnt)}
           onToggleInstallGuide={() => setShowInstallGuide((v) => !v)}
         />
       )}
@@ -228,6 +241,7 @@ export function WordHumanizerView({
             await handleUploadFiles(files);
           }}
           onCreateFromPaste={handleCreateFromPaste}
+          onOpenMultipleHixTabs={(cnt) => void handleOpenMultipleHixTabs(cnt)}
           onUpdateSessionConfig={(sid, patch) =>
             mutateSession(sid, (cur) => ({ ...cur, ...patch }))
           }
@@ -645,6 +659,8 @@ export function WordHumanizerView({
             chunkResults={activeSession.chunkResults}
             playbackStatus={activeSession.playbackStatus}
             currentChunkIdx={activeSession.currentChunkIdx}
+            activeChunkTabs={activeSession.activeChunkTabs}
+            hixTabs={bridgeStatus.hixTabs}
             refSectionIdx={activeSession.refSectionIdx}
             excludedParaIndices={activeSession.excludedParaIndices}
             cleanPresentationMode={cleanPresentationMode}

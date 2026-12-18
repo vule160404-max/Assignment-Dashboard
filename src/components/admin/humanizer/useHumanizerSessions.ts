@@ -7,6 +7,7 @@ import {
   abortHixCurrentRun,
   checkHixBridgeStatus,
   humanizeChunkViaExtension,
+  openMultipleHixTabs,
 } from '../../../lib/hixBridgeClient';
 import {
   TypingSpeedPreset,
@@ -65,6 +66,8 @@ interface PersistedHumanizerIdbRecord {
   hixMode: HixBypassMode;
   selectedOrderCode: string;
   preferredTabId?: number;
+  multiTabEnabled?: boolean;
+  maxParallelTabs?: number;
   currentChunkIdx: number;
   showOverwriteTint: boolean;
   typingSpeed?: TypingSpeedPreset;
@@ -155,12 +158,18 @@ async function deleteHumanizerIdbRecord(sessionId: string): Promise<void> {
   });
 }
 
-function getSessionHixTabId(sess?: HumanizerSessionWithTab | null): number | undefined {
-  if (!sess) return undefined;
-  if (typeof sess.hixTabId === 'number') return sess.hixTabId;
-  if (typeof sess.assignedTabId === 'number') return sess.assignedTabId;
-  if (typeof sess.preferredTabId === 'number') return sess.preferredTabId;
-  return undefined;
+function getSessionAllHixTabIds(sess?: HumanizerSessionWithTab | null): number[] {
+  if (!sess) return [];
+  const ids = new Set<number>();
+  if (Array.isArray(sess.activeTabIds)) {
+    sess.activeTabIds.forEach((tid) => {
+      if (typeof tid === 'number') ids.add(tid);
+    });
+  }
+  if (typeof sess.hixTabId === 'number') ids.add(sess.hixTabId);
+  if (typeof sess.assignedTabId === 'number') ids.add(sess.assignedTabId);
+  if (typeof sess.preferredTabId === 'number') ids.add(sess.preferredTabId);
+  return Array.from(ids);
 }
 
 type GlitchDecision =
@@ -173,6 +182,7 @@ interface SessionControl {
   paused: boolean;
   aborted: boolean;
   abortController: AbortController | null;
+  glitchMutex: Promise<void>;
   glitchResolver: ((decision: GlitchDecision) => void) | null;
   typingChunkId: string | null;
   typingResolver: (() => void) | null;
@@ -201,7 +211,7 @@ function computeIdbSyncDigest(sess: HumanizerSession): string {
       return `${k}=${r?.accepted ? 1 : 0}:${computeTextChecksum(out)}`;
     })
     .join(',');
-  return `${chunkDigest}|${sess.currentChunkIdx}|${sess.excludedParaIndices.join(',')}|${sess.maxWordsPerChunk}|${sess.hixMode}|${sess.selectedOrderCode}|${sess.protectedTermsInput}|${sess.preferredTabId ?? ''}|${sess.showOverwriteTint}|${sess.typingSpeed}|${sess.refSectionIdx}`;
+  return `${chunkDigest}|${sess.currentChunkIdx}|${sess.excludedParaIndices.join(',')}|${sess.maxWordsPerChunk}|${sess.hixMode}|${sess.selectedOrderCode}|${sess.protectedTermsInput}|${sess.preferredTabId ?? ''}|${sess.multiTabEnabled}|${sess.maxParallelTabs}|${sess.showOverwriteTint}|${sess.typingSpeed}|${sess.refSectionIdx}`;
 }
 
 export function useHumanizerSessions(params: {
@@ -233,7 +243,7 @@ export function useHumanizerSessions(params: {
   const activeSessionIdRef = useRef<string>('');
   const controlsRef = useRef<Map<string, SessionControl>>(new Map());
   /** Synchronously reserves tabIds during async bridge startup so rapid multi-clicks cannot collide */
-  const claimingTabsRef = useRef<Map<string, number>>(new Map());
+  const claimingTabsRef = useRef<Map<string, Set<number>>>(new Map());
   const orderCodeRef = useRef<string>(initialOrderCode);
   const idbHydratedRef = useRef(false);
   const idbSyncDigestRef = useRef<Map<string, string>>(new Map());
@@ -296,6 +306,7 @@ export function useHumanizerSessions(params: {
       paused: false,
       aborted: false,
       abortController: null,
+      glitchMutex: Promise.resolve(),
       glitchResolver: null,
       typingChunkId: null,
       typingResolver: null,
@@ -375,6 +386,11 @@ export function useHumanizerSessions(params: {
                 hixMode: rec.hixMode || 'Balanced',
                 selectedOrderCode: rec.selectedOrderCode || orderCodeRef.current,
                 preferredTabId: rec.preferredTabId,
+                multiTabEnabled: Boolean(rec.multiTabEnabled),
+                maxParallelTabs:
+                  typeof rec.maxParallelTabs === 'number' ? rec.maxParallelTabs : 0,
+                activeTabIds: [],
+                activeChunkTabs: {},
                 playbackStatus: 'ready',
                 currentChunkIdx: rec.currentChunkIdx || 0,
                 playbackError: '',
@@ -496,6 +512,8 @@ export function useHumanizerSessions(params: {
           hixMode: sess.hixMode,
           selectedOrderCode: sess.selectedOrderCode,
           preferredTabId: sess.preferredTabId,
+          multiTabEnabled: sess.multiTabEnabled,
+          maxParallelTabs: sess.maxParallelTabs,
           currentChunkIdx: sess.currentChunkIdx,
           showOverwriteTint: sess.showOverwriteTint,
           typingSpeed: sess.typingSpeed,
@@ -514,8 +532,11 @@ export function useHumanizerSessions(params: {
   const busyTabIds = useMemo(() => {
     const set = new Set<number>();
     sessions.forEach((s) => {
-      if (isSessionRunning(s.playbackStatus) && typeof s.assignedTabId === 'number') {
-        set.add(s.assignedTabId);
+      if (isSessionRunning(s.playbackStatus) || s.playbackStatus === 'review_glitch') {
+        if (typeof s.assignedTabId === 'number') {
+          set.add(s.assignedTabId);
+        }
+        s.activeTabIds?.forEach((tid) => set.add(tid));
       }
     });
     return set;
@@ -589,6 +610,10 @@ export function useHumanizerSessions(params: {
           maxWordsPerChunk: existingCp.maxWordsPerChunk,
           hixMode: existingCp.hixMode,
           selectedOrderCode: orderCodeRef.current,
+          multiTabEnabled: false,
+          maxParallelTabs: 0,
+          activeTabIds: [],
+          activeChunkTabs: {},
           playbackStatus: 'paused',
           currentChunkIdx: 0,
           playbackError: '',
@@ -621,6 +646,10 @@ export function useHumanizerSessions(params: {
           maxWordsPerChunk: 115,
           hixMode: 'Balanced',
           selectedOrderCode: orderCodeRef.current,
+          multiTabEnabled: false,
+          maxParallelTabs: 0,
+          activeTabIds: [],
+          activeChunkTabs: {},
           playbackStatus: 'ready',
           currentChunkIdx: 0,
           playbackError: '',
@@ -709,16 +738,34 @@ export function useHumanizerSessions(params: {
   );
 
   const waitForGlitchDecision = useCallback(
-    (sessionId: string, payload: GlitchReviewPayload): Promise<GlitchDecision> => {
+    async (sessionId: string, payload: GlitchReviewPayload): Promise<GlitchDecision> => {
       const ctrl = getOrCreateControl(sessionId);
-      mutateSession(sessionId, (s) => ({
-        ...s,
-        glitchReview: payload,
-        playbackStatus: 'review_glitch',
-      }));
-      return new Promise((resolve) => {
-        ctrl.glitchResolver = resolve;
+      let releaseMutex!: () => void;
+      const nextLock = new Promise<void>((res) => {
+        releaseMutex = res;
       });
+      const prevLock = ctrl.glitchMutex;
+      ctrl.glitchMutex = prevLock.then(() => nextLock);
+      await prevLock;
+
+      if (ctrl.aborted || ctrl.paused) {
+        releaseMutex();
+        return { action: 'abort' };
+      }
+
+      try {
+        return await new Promise<GlitchDecision>((resolve) => {
+          ctrl.glitchResolver = resolve;
+          mutateSession(sessionId, (s) => ({
+            ...s,
+            glitchReview: payload,
+            playbackStatus: 'review_glitch',
+          }));
+        });
+      } finally {
+        ctrl.glitchResolver = null;
+        releaseMutex();
+      }
     },
     [getOrCreateControl, mutateSession]
   );
@@ -747,11 +794,11 @@ export function useHumanizerSessions(params: {
 
       // Synchronously reserve forcedTabId or known preferredTabId immediately before async bridge check
       if (typeof forcedTabId === 'number') {
-        claimingTabsRef.current.set(sessionId, forcedTabId);
-      } else if (typeof currentSess.preferredTabId === 'number') {
-        claimingTabsRef.current.set(sessionId, currentSess.preferredTabId);
+        claimingTabsRef.current.set(sessionId, new Set([forcedTabId]));
+      } else if (!currentSess.multiTabEnabled && typeof currentSess.preferredTabId === 'number') {
+        claimingTabsRef.current.set(sessionId, new Set([currentSess.preferredTabId]));
       } else {
-        claimingTabsRef.current.set(sessionId, -1);
+        claimingTabsRef.current.set(sessionId, new Set());
       }
 
       try {
@@ -789,22 +836,303 @@ export function useHumanizerSessions(params: {
         sessionsRef.current.forEach((other) => {
           if (
             other.sessionId !== sessionId &&
-            isSessionRunning(other.playbackStatus) &&
-            typeof other.assignedTabId === 'number'
+            (isSessionRunning(other.playbackStatus) || other.playbackStatus === 'review_glitch')
           ) {
-            otherBusyTabs.add(other.assignedTabId);
+            if (typeof other.assignedTabId === 'number') {
+              otherBusyTabs.add(other.assignedTabId);
+            }
+            other.activeTabIds?.forEach((tid) => otherBusyTabs.add(tid));
           }
         });
-        claimingTabsRef.current.forEach((claimedTid, claimedSessId) => {
-          if (claimedSessId !== sessionId && claimedTid >= 0) {
-            otherBusyTabs.add(claimedTid);
+        claimingTabsRef.current.forEach((claimedSet, claimedSessId) => {
+          if (claimedSessId !== sessionId) {
+            claimedSet.forEach((tid) => {
+              if (tid >= 0) otherBusyTabs.add(tid);
+            });
           }
         });
 
+        const latestSess =
+          sessionsRef.current.find((s) => s.sessionId === sessionId) || currentSess;
+        const useMultiTabPool =
+          latestSess.multiTabEnabled && typeof forcedTabId !== 'number';
+
+        if (useMultiTabPool) {
+          const idleTabs = statusNow.hixTabs.filter((t) => !otherBusyTabs.has(t.tabId));
+          if (idleTabs.length === 0) {
+            mutateSession(sessionId, (s) => ({
+              ...s,
+              playbackStatus: 'paused',
+              playbackError: `Cả ${statusNow.hixTabs.length} tab HIX Bypass đang mở đều đang bận chạy bài khác. Hãy bấm "Mở thêm tab HIX" để chạy song song.`,
+            }));
+            return;
+          }
+
+          // Pre-accept any under-minimum (< 50w) chunks so the parallel pool only feeds real chunks
+          const liveChunks = computeSessionChunks(latestSess);
+          const preAcceptedResults = { ...latestSess.chunkResults };
+          let autoMarkedAny = false;
+          for (let i = 0; i < liveChunks.length; i += 1) {
+            const c = liveChunks[i];
+            if (!preAcceptedResults[c.id]?.accepted && countHixWords(c.text) < MIN_HIX_CHUNK_WORDS) {
+              preAcceptedResults[c.id] = {
+                outputText: c.text,
+                accepted: true,
+              };
+              autoMarkedAny = true;
+            }
+          }
+
+          const pendingIndices: number[] = [];
+          for (let i = 0; i < liveChunks.length; i += 1) {
+            if (!preAcceptedResults[liveChunks[i].id]?.accepted) {
+              pendingIndices.push(i);
+            }
+          }
+          // Order queue starting from startIdx wrapping around earlier unaccepted chunks if any
+          const orderedQueue = [
+            ...pendingIndices.filter((i) => i >= startIdx),
+            ...pendingIndices.filter((i) => i < startIdx),
+          ];
+
+          if (orderedQueue.length === 0) {
+            mutateSession(sessionId, (s) => ({
+              ...s,
+              ...(autoMarkedAny ? { chunkResults: preAcceptedResults } : {}),
+              activeTabIds: [],
+              activeChunkTabs: {},
+              playbackStatus: 'completed',
+              playbackError: '',
+            }));
+            onToast(`Đã hoàn tất Humanize bài "${latestSess.wordDoc.fileName}"!`);
+            return;
+          }
+
+          const tabCap =
+            latestSess.maxParallelTabs > 0 ? latestSess.maxParallelTabs : idleTabs.length;
+          const workerCount = Math.max(
+            1,
+            Math.min(tabCap, idleTabs.length, orderedQueue.length)
+          );
+          const workerTabIds = idleTabs.slice(0, workerCount).map((t) => t.tabId);
+
+          claimingTabsRef.current.set(sessionId, new Set(workerTabIds));
+          ctrl.abortController?.abort();
+          const poolAbort = new AbortController();
+          ctrl.abortController = poolAbort;
+
+          mutateSession(sessionId, (s) => ({
+            ...s,
+            ...(autoMarkedAny ? { chunkResults: preAcceptedResults } : {}),
+            assignedTabId: workerTabIds[0],
+            activeTabIds: workerTabIds,
+            activeChunkTabs: {},
+            playbackStatus: 'processing_hix',
+            playbackError: '',
+            hixStepText:
+              workerTabIds.length > 1
+                ? `Đang chạy song song trên ${workerTabIds.length} tab HIX...`
+                : 'Humanizing...',
+            glitchReview: null,
+            inspectChunkId: null,
+          }));
+          claimingTabsRef.current.delete(sessionId);
+
+          let queueCursor = 0;
+          let fatalPoolError = false;
+
+          const runPoolWorker = async (workerTabId: number) => {
+            while (!fatalPoolError) {
+              const liveCtrl = controlsRef.current.get(sessionId);
+              const sessNow = sessionsRef.current.find((s) => s.sessionId === sessionId);
+              if (
+                !sessNow ||
+                !liveCtrl ||
+                liveCtrl.runId !== myRunId ||
+                liveCtrl.aborted ||
+                liveCtrl.paused
+              ) {
+                return;
+              }
+              if (queueCursor >= orderedQueue.length) {
+                return;
+              }
+              const chunkIdx = orderedQueue[queueCursor];
+              queueCursor += 1;
+
+              const currentChunks = computeSessionChunks(sessNow);
+              const chunk = currentChunks[chunkIdx];
+              if (!chunk || sessNow.chunkResults[chunk.id]?.accepted) {
+                continue;
+              }
+
+              mutateSession(sessionId, (s) => ({
+                ...s,
+                currentChunkIdx: chunkIdx,
+                playbackStatus:
+                  s.playbackStatus === 'review_glitch' ? 'review_glitch' : 'processing_hix',
+                activeChunkTabs: {
+                  ...(s.activeChunkTabs || {}),
+                  [chunk.id]: workerTabId,
+                },
+                hixStepText:
+                  workerTabIds.length > 1
+                    ? `Đang chạy song song trên ${workerTabIds.length} tab HIX`
+                    : 'Humanizing...',
+              }));
+
+              let attempt = 0;
+              let doneChunk = false;
+              while (!doneChunk && !fatalPoolError) {
+                if (
+                  liveCtrl.runId !== myRunId ||
+                  liveCtrl.aborted ||
+                  liveCtrl.paused ||
+                  !sessionsRef.current.some((s) => s.sessionId === sessionId)
+                ) {
+                  return;
+                }
+
+                const res = await humanizeChunkViaExtension(chunk.text, sessNow.hixMode, {
+                  preferredTabId: workerTabId,
+                  signal: poolAbort.signal,
+                });
+
+                if (liveCtrl.runId !== myRunId || liveCtrl.aborted || liveCtrl.paused) {
+                  return;
+                }
+
+                if (!res.ok || !res.outputText) {
+                  if ((res.retryable || res.errorCode === 'TIMEOUT') && attempt < 1) {
+                    attempt += 1;
+                    await sleep(500);
+                    continue;
+                  }
+                  const errMsg =
+                    res.error ||
+                    'HIX Bypass không trả về văn bản hợp lệ. Vui lòng kiểm tra tab hixbypass.com.';
+                  fatalPoolError = true;
+                  liveCtrl.paused = true;
+                  poolAbort.abort();
+                  liveCtrl.glitchResolver?.({ action: 'abort' });
+                  workerTabIds.forEach((tid) => {
+                    if (tid !== workerTabId) {
+                      void abortHixCurrentRun(tid);
+                    }
+                  });
+                  mutateSession(sessionId, (s) => ({
+                    ...s,
+                    activeTabIds: [],
+                    activeChunkTabs: {},
+                    hixStepText: '',
+                    glitchReview: null,
+                    playbackError: errMsg,
+                    playbackStatus: 'paused',
+                  }));
+                  onToast(`[${sessNow.wordDoc.fileName}] ${errMsg}`);
+                  return;
+                }
+
+                const beforeGlitchSess =
+                  sessionsRef.current.find((s) => s.sessionId === sessionId) || sessNow;
+                const protectedTerms = beforeGlitchSess.protectedTermsInput
+                  .split(/[,;\n]+/)
+                  .map((t) => t.trim())
+                  .filter((t) => t.length >= 2);
+
+                const candidateOutputText: string = res.outputText || '';
+                const glitchCheck = detectHixGlitch(
+                  chunk.text,
+                  candidateOutputText,
+                  protectedTerms
+                );
+
+                let finalOutputText = candidateOutputText;
+                if (glitchCheck.hasGlitch) {
+                  const decision = await waitForGlitchDecision(sessionId, {
+                    chunk,
+                    rawOutput: candidateOutputText,
+                    editedOutput: candidateOutputText,
+                    check: glitchCheck,
+                  });
+                  if (
+                    liveCtrl.runId !== myRunId ||
+                    liveCtrl.aborted ||
+                    decision.action === 'abort'
+                  ) {
+                    return;
+                  }
+                  if (decision.action === 'retry') {
+                    attempt = 0;
+                    continue;
+                  }
+                  finalOutputText = decision.text.trim();
+                }
+
+                mutateSession(sessionId, (s) => {
+                  const nextActiveMap = { ...(s.activeChunkTabs || {}) };
+                  delete nextActiveMap[chunk.id];
+                  const nextResults = {
+                    ...s.chunkResults,
+                    [chunk.id]: {
+                      outputText: finalOutputText,
+                      accepted: true,
+                    },
+                  };
+                  const remainingCount = Object.keys(nextActiveMap).length;
+                  return {
+                    ...s,
+                    activeChunkTabs: nextActiveMap,
+                    chunkResults: nextResults,
+                    playbackStatus:
+                      s.playbackStatus === 'review_glitch'
+                        ? 'review_glitch'
+                        : remainingCount > 0 || queueCursor < orderedQueue.length
+                          ? 'processing_hix'
+                          : s.playbackStatus,
+                    glitchReview:
+                      s.glitchReview?.chunk.id === chunk.id ? null : s.glitchReview,
+                  };
+                });
+                doneChunk = true;
+              }
+            }
+          };
+
+          await Promise.all(workerTabIds.map((tid) => runPoolWorker(tid)));
+
+          const finalSess = sessionsRef.current.find((s) => s.sessionId === sessionId);
+          if (
+            ctrl.runId === myRunId &&
+            !ctrl.aborted &&
+            !ctrl.paused &&
+            !fatalPoolError &&
+            finalSess
+          ) {
+            const finalChunks = computeSessionChunks(finalSess);
+            const firstStillPending = finalChunks.findIndex(
+              (c) => !finalSess.chunkResults[c.id]?.accepted
+            );
+            mutateSession(sessionId, (s) => ({
+              ...s,
+              activeTabIds: [],
+              activeChunkTabs: {},
+              hixStepText: '',
+              ...(firstStillPending >= 0
+                ? { currentChunkIdx: firstStillPending, playbackStatus: 'paused' }
+                : { playbackStatus: 'completed' }),
+            }));
+            if (firstStillPending < 0) {
+              onToast(
+                `Đã hoàn tất Humanize bài "${finalSess.wordDoc.fileName}" (${workerTabIds.length} tab song song)!`
+              );
+            }
+          }
+          return;
+        }
+
         let targetTabId: number | undefined = forcedTabId;
         if (targetTabId === undefined) {
-          const latestSess =
-            sessionsRef.current.find((s) => s.sessionId === sessionId) || currentSess;
           if (typeof latestSess.preferredTabId === 'number') {
             const found = statusNow.hixTabs.find(
               (t) => t.tabId === latestSess.preferredTabId
@@ -842,10 +1170,12 @@ export function useHumanizerSessions(params: {
           }
         }
 
-        claimingTabsRef.current.set(sessionId, targetTabId);
+        claimingTabsRef.current.set(sessionId, new Set([targetTabId]));
         mutateSession(sessionId, (s) => ({
           ...s,
           assignedTabId: targetTabId,
+          activeTabIds: [targetTabId!],
+          activeChunkTabs: {},
           playbackStatus: 'highlighting',
           playbackError: '',
           glitchReview: null,
@@ -886,11 +1216,8 @@ export function useHumanizerSessions(params: {
               chunkResults: {
                 ...s.chunkResults,
                 [chunk.id]: {
-                  chunkId: chunk.id,
                   outputText: chunk.text,
                   accepted: true,
-                  attempts: 0,
-                  completedAt: new Date().toISOString(),
                 },
               },
             }));
@@ -905,15 +1232,19 @@ export function useHumanizerSessions(params: {
             sessionsRef.current.forEach((other) => {
               if (
                 other.sessionId !== sessionId &&
-                isSessionRunning(other.playbackStatus) &&
-                typeof other.assignedTabId === 'number'
+                (isSessionRunning(other.playbackStatus) || other.playbackStatus === 'review_glitch')
               ) {
-                set.add(other.assignedTabId);
+                if (typeof other.assignedTabId === 'number') {
+                  set.add(other.assignedTabId);
+                }
+                other.activeTabIds?.forEach((tid) => set.add(tid));
               }
             });
-            claimingTabsRef.current.forEach((claimedTid, claimedSessId) => {
-              if (claimedSessId !== sessionId && claimedTid >= 0) {
-                set.add(claimedTid);
+            claimingTabsRef.current.forEach((claimedSet, claimedSessId) => {
+              if (claimedSessId !== sessionId) {
+                claimedSet.forEach((tid) => {
+                  if (tid >= 0) set.add(tid);
+                });
               }
             });
             return set;
@@ -926,6 +1257,8 @@ export function useHumanizerSessions(params: {
               ctrl.paused = true;
               mutateSession(sessionId, (s) => ({
                 ...s,
+                activeTabIds: [],
+                activeChunkTabs: {},
                 playbackStatus: 'paused',
                 playbackError:
                   'Tab HIX Bypass của bài này hiện đang bận chạy bài khác trong lúc chờ duyệt lỗi.',
@@ -947,6 +1280,8 @@ export function useHumanizerSessions(params: {
               ctrl.paused = true;
               mutateSession(sessionId, (s) => ({
                 ...s,
+                activeTabIds: [],
+                activeChunkTabs: {},
                 playbackStatus: 'paused',
                 playbackError:
                   'Không còn tab HIX Bypass rảnh để chạy lại đoạn vừa duyệt lỗi.',
@@ -954,7 +1289,11 @@ export function useHumanizerSessions(params: {
               return;
             }
             chunkTargetTabId = fallbackIdle.tabId;
-            mutateSession(sessionId, (s) => ({ ...s, assignedTabId: chunkTargetTabId }));
+            mutateSession(sessionId, (s) => ({
+              ...s,
+              assignedTabId: chunkTargetTabId,
+              activeTabIds: [chunkTargetTabId],
+            }));
           }
 
           mutateSession(sessionId, (s) => ({
@@ -1126,7 +1465,12 @@ export function useHumanizerSessions(params: {
 
         if (ctrl.runId === myRunId && !ctrl.aborted) {
           const doneSess = sessionsRef.current.find((s) => s.sessionId === sessionId);
-          mutateSession(sessionId, (s) => ({ ...s, playbackStatus: 'completed' }));
+          mutateSession(sessionId, (s) => ({
+            ...s,
+            activeTabIds: [],
+            activeChunkTabs: {},
+            playbackStatus: 'completed',
+          }));
           onToast(
             `Đã hoàn tất Humanize bài "${doneSess?.wordDoc.fileName || 'Word'}"!`
           );
@@ -1179,12 +1523,13 @@ export function useHumanizerSessions(params: {
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
       settleTypingWaiter(ctrl);
-      const targetTabId = getSessionHixTabId(sess);
-      if (typeof targetTabId === 'number') {
-        void abortHixCurrentRun(targetTabId);
-      }
+      getSessionAllHixTabIds(sess).forEach((tid) => {
+        void abortHixCurrentRun(tid);
+      });
       mutateSession(sessionId, (s) => ({
         ...s,
+        activeTabIds: [],
+        activeChunkTabs: {},
         hixStepText: '',
         glitchReview: null,
         playbackStatus: 'paused',
@@ -1193,7 +1538,7 @@ export function useHumanizerSessions(params: {
         onToast(`Đã tạm dừng bài "${sess.wordDoc.fileName}".`);
       }
     },
-    [getOrCreateControl, mutateSession, onToast]
+    [getOrCreateControl, mutateSession, onToast, settleTypingWaiter]
   );
 
   const handleStopAndReset = useCallback(
@@ -1206,15 +1551,16 @@ export function useHumanizerSessions(params: {
       ctrl.glitchResolver?.({ action: 'abort' });
       ctrl.glitchResolver = null;
       settleTypingWaiter(ctrl);
-      const targetTabId = getSessionHixTabId(sess);
-      if (typeof targetTabId === 'number') {
-        void abortHixCurrentRun(targetTabId);
-      }
+      getSessionAllHixTabIds(sess).forEach((tid) => {
+        void abortHixCurrentRun(tid);
+      });
       if (sess?.docFingerprint) {
         removeCheckpoint(sess.docFingerprint);
       }
       mutateSession(sessionId, (s) => ({
         ...s,
+        activeTabIds: [],
+        activeChunkTabs: {},
         chunkResults: {},
         currentChunkIdx: 0,
         playbackError: '',
@@ -1225,7 +1571,7 @@ export function useHumanizerSessions(params: {
         playbackStatus: 'ready',
       }));
     },
-    [getOrCreateControl, mutateSession]
+    [getOrCreateControl, mutateSession, settleTypingWaiter]
   );
 
   const handleRunAllParallel = useCallback(async () => {
@@ -1237,14 +1583,15 @@ export function useHumanizerSessions(params: {
 
     const activeBusy = new Set<number>();
     sessionsRef.current.forEach((s) => {
-      if (isSessionRunning(s.playbackStatus) && typeof s.assignedTabId === 'number') {
-        activeBusy.add(s.assignedTabId);
+      if (isSessionRunning(s.playbackStatus) || s.playbackStatus === 'review_glitch') {
+        if (typeof s.assignedTabId === 'number') activeBusy.add(s.assignedTabId);
+        s.activeTabIds?.forEach((tid) => activeBusy.add(tid));
       }
     });
-    claimingTabsRef.current.forEach((claimedTid) => {
-      if (claimedTid >= 0) {
-        activeBusy.add(claimedTid);
-      }
+    claimingTabsRef.current.forEach((claimedSet) => {
+      claimedSet.forEach((claimedTid) => {
+        if (claimedTid >= 0) activeBusy.add(claimedTid);
+      });
     });
 
     const availableTabs = statusNow.hixTabs.filter((t) => !activeBusy.has(t.tabId));
@@ -1330,9 +1677,15 @@ export function useHumanizerSessions(params: {
         settleTypingWaiter(ctrl);
         controlsRef.current.delete(sessionId);
       }
-      const targetTabId = getSessionHixTabId(target);
-      if (target && isSessionRunning(target.playbackStatus) && typeof targetTabId === 'number') {
-        void abortHixCurrentRun(targetTabId);
+      const allTabIds = getSessionAllHixTabIds(target);
+      if (
+        target &&
+        (isSessionRunning(target.playbackStatus) || target.playbackStatus === 'review_glitch') &&
+        allTabIds.length > 0
+      ) {
+        allTabIds.forEach((tid) => {
+          void abortHixCurrentRun(tid);
+        });
       }
       idbSyncDigestRef.current.delete(sessionId);
       void deleteHumanizerIdbRecord(sessionId);
@@ -1445,6 +1798,22 @@ export function useHumanizerSessions(params: {
     [onAttachDocxToOrder, onToast, orders]
   );
 
+  const handleOpenMultipleHixTabs = useCallback(
+    async (count = 3) => {
+      const res = await openMultipleHixTabs(count);
+      await sleep(500);
+      await refreshBridge();
+      if (res.usedExtension) {
+        onToast(`Đã mở thêm ${res.openedCount} tab hixbypass.com chạy nền.`);
+      } else {
+        onToast(
+          'Extension bản cũ chỉ hỗ trợ mở 1 tab mỗi lần — hãy cập nhật Extension v1.6.0 để mở 1 lúc nhiều tab nền.'
+        );
+      }
+    },
+    [onToast, refreshBridge]
+  );
+
   const handleDownloadExtensionZip = useCallback(async () => {
     setDownloadingExt(true);
     try {
@@ -1511,6 +1880,7 @@ export function useHumanizerSessions(params: {
     handleDownloadDocx,
     handleAttachToOrder,
     handleDownloadExtensionZip,
+    handleOpenMultipleHixTabs,
     handleDeleteCheckpoint,
     handleClearAllCheckpoints,
   };

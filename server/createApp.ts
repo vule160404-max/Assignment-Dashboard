@@ -2348,7 +2348,7 @@ export function createApiApp(): express.Express {
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader(
         'Content-Disposition',
-        'attachment; filename="assignmart-hix-bridge-v1.5.0.zip"'
+        'attachment; filename="assignmart-hix-bridge-v1.6.0.zip"'
       );
       res.send(buffer);
     } catch {

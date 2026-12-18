@@ -1,5 +1,5 @@
 (() => {
-  const EXT_VERSION = '1.5.0';
+  const EXT_VERSION = '1.6.0';
   document.documentElement.setAttribute('data-assigntrack-hix-bridge', EXT_VERSION);
   document.documentElement.setAttribute('data-assignmart-hix-bridge', EXT_VERSION);
 
@@ -30,6 +30,7 @@
           mode: payload.mode,
           jobId: payload.jobId || requestId,
           tabId: typeof payload.tabId === 'number' ? payload.tabId : undefined,
+          count: typeof payload.count === 'number' ? payload.count : undefined,
           globalStop: Boolean(payload.globalStop),
           reinject: Boolean(payload.reinject),
           requestId,

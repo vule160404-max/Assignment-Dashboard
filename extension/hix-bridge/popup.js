@@ -20,7 +20,7 @@ function renderStatus(resp) {
     hixCard.className = hixCount > 0 ? 'card ok' : 'card warn';
     hixText.textContent =
       hixCount > 1
-        ? `Sẵn sàng ${hixCount} tab hixbypass.com (chạy song song nhiều bài).`
+        ? `Sẵn sàng ${hixCount} tab hixbypass.com (chạy song song 1 bài dài hoặc nhiều bài).`
         : hixCount === 1
           ? 'Đã kết nối 1 tab hixbypass.com.'
           : 'Chưa thấy tab hixbypass.com. Hãy mở và đăng nhập.';

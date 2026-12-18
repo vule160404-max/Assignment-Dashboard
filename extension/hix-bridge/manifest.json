@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AssignMart HIX Bypass Bridge",
-  "version": "1.5.0",
-  "description": "Kết nối an toàn & chạy song song nhiều tab hixbypass.com ở chế độ nền cho AssignMart (assignmart.forum).",
+  "version": "1.6.0",
+  "description": "Kết nối an toàn & chạy song song nhiều tab hixbypass.com cho 1 bài dài hoặc nhiều bài trên AssignMart (assignmart.forum).",
   "permissions": ["tabs", "scripting"],
   "host_permissions": [
     "https://hixbypass.com/*",
@@ -42,7 +42,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "AssignMart HIX Bridge (v1.5.0)",
+    "default_title": "AssignMart HIX Bridge (v1.6.0)",
     "default_popup": "popup.html"
   },
   "content_scripts": [
