@@ -18,6 +18,10 @@ import { analyzeDocumentIntegrity } from './integrityAnalyzer.js';
 import { buildDocxPreviewPayload } from './docxPreviewParser.js';
 import { runDeepSourcesSearch } from '../src/modules/plagiarism/deep-sources.service.js';
 import {
+  SECOND_BRAIN_MAX_PAYLOAD_BYTES,
+  validateSecondBrainSnapshotPayload,
+} from '../src/lib/secondBrain/vaultConnector.js';
+import {
   ALLOWED_AI_PROVIDERS,
   type AiProviderKeyName,
   type StoredAiProviderSecrets,
@@ -47,6 +51,8 @@ const UPLOADS_DIR = process.env.VERCEL
 const META_FILE = path.join(UPLOADS_DIR, '.file-meta.json');
 const PAY_PERSONAL_CONFIG_FILE = path.join(UPLOADS_DIR, '.pay-personal-config.json');
 const WALLET_LEDGER_FILE = path.join(UPLOADS_DIR, '.wallet-ledger.json');
+const SECOND_BRAIN_INDEX_FILE = path.join(UPLOADS_DIR, '.second-brain-index.json');
+const SECOND_BRAIN_R2_KEY = 'second-brain/global-vault-index.json';
 const TURNITIN_CHECK_PRICE_VND = 20_000;
 
 interface WalletTransactionRecord {
@@ -5690,6 +5696,121 @@ export function createApiApp(): express.Express {
       });
     }
   });
+
+  // --- Obsidian Second Brain Cloud Index Mirror (R2 + Local Fallback) ---
+  app.get(
+    '/api/second-brain/index',
+    requireTeamAuth,
+    async (_req: Request, res: Response) => {
+      const r2 = getR2();
+      if (r2) {
+        try {
+          const resp = await r2.client.send(
+            new GetObjectCommand({
+              Bucket: r2.config.bucket,
+              Key: SECOND_BRAIN_R2_KEY,
+            })
+          );
+          const buf = await streamToBuffer(resp.Body);
+          const parsed = JSON.parse(buf.toString('utf8')) as unknown;
+          res.json({ snapshot: parsed });
+          return;
+        } catch (err) {
+          const errName = (err as { name?: string } | undefined)?.name || '';
+          const statusCode = (
+            err as { $metadata?: { httpStatusCode?: number } } | undefined
+          )?.$metadata?.httpStatusCode;
+          if (errName === 'NoSuchKey' || statusCode === 404) {
+            res.json({ snapshot: null });
+            return;
+          }
+          // Fall through to local cache on transient R2 read failure
+        }
+      }
+
+      try {
+        const raw = await fs.promises.readFile(SECOND_BRAIN_INDEX_FILE, 'utf8');
+        res.json({ snapshot: JSON.parse(raw) as unknown });
+      } catch {
+        res.json({ snapshot: null });
+      }
+    }
+  );
+
+  app.put(
+    '/api/second-brain/index',
+    requireAdminAuth,
+    async (req: Request, res: Response) => {
+      const body = req.body as { snapshot?: unknown } | undefined;
+      const snapshot = body?.snapshot;
+      const check = validateSecondBrainSnapshotPayload(
+        snapshot,
+        SECOND_BRAIN_MAX_PAYLOAD_BYTES
+      );
+      if (!check.ok) {
+        res.status(check.statusCode || 400).json({
+          ok: false,
+          error: check.error || 'Chỉ mục Second Brain không hợp lệ.',
+        });
+        return;
+      }
+
+      const payload = JSON.stringify(snapshot);
+      const snapObj = snapshot as {
+        noteCount?: number;
+        chunkCount?: number;
+        syncedAt?: string;
+        notes?: unknown[];
+      };
+
+      const r2 = getR2();
+      if (r2) {
+        try {
+          await r2.client.send(
+            new PutObjectCommand({
+              Bucket: r2.config.bucket,
+              Key: SECOND_BRAIN_R2_KEY,
+              Body: Buffer.from(payload, 'utf8'),
+              ContentType: 'application/json',
+            })
+          );
+        } catch (err) {
+          res.status(500).json({
+            ok: false,
+            error:
+              err instanceof Error
+                ? `Lỗi lưu chỉ mục Second Brain lên R2: ${err.message}`
+                : 'Không thể lưu chỉ mục Second Brain lên R2.',
+          });
+          return;
+        }
+      }
+
+      try {
+        ensureLocalUploadsDir();
+        const tmpPath = `${SECOND_BRAIN_INDEX_FILE}.${crypto
+          .randomBytes(4)
+          .toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmpPath, payload, 'utf8');
+        await fs.promises.rename(tmpPath, SECOND_BRAIN_INDEX_FILE);
+      } catch {
+        // Non-fatal if R2 succeeded in read-only environment
+      }
+
+      res.json({
+        ok: true,
+        noteCount:
+          typeof snapObj.noteCount === 'number'
+            ? snapObj.noteCount
+            : Array.isArray(snapObj.notes)
+              ? snapObj.notes.length
+              : 0,
+        chunkCount:
+          typeof snapObj.chunkCount === 'number' ? snapObj.chunkCount : 0,
+        syncedAt: snapObj.syncedAt || new Date().toISOString(),
+      });
+    }
+  );
 
   // Multer & upload validation error handler
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
