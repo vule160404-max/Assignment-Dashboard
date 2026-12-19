@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BookOpen,
   Bot,
+  Brain,
   Check,
   Download,
   FilePlus2,
@@ -29,6 +30,7 @@ interface WriterWorkspaceTabsProps {
   exportingAll: boolean;
   cloudSyncState: CloudSyncState;
   enabledSkillsCount: number;
+  secondBrainCount?: number;
   activeModelName: string;
   hasApiKey: boolean;
   linkedOrder: OrderRecord | null;
@@ -48,6 +50,7 @@ interface WriterWorkspaceTabsProps {
   onExportAllDocx: () => void;
   onLoadFromOrder: (orderCode: string) => void;
   onOpenSkills: () => void;
+  onOpenSecondBrain?: () => void;
   onOpenApiSettings: () => void;
   onAttachToLinkedOrder?: () => void;
   onPushToHumanizer?: () => void;
@@ -84,6 +87,7 @@ export function WriterWorkspaceTabs({
   exportingAll,
   cloudSyncState,
   enabledSkillsCount,
+  secondBrainCount,
   activeModelName,
   hasApiKey,
   linkedOrder,
@@ -103,6 +107,7 @@ export function WriterWorkspaceTabs({
   onExportAllDocx,
   onLoadFromOrder,
   onOpenSkills,
+  onOpenSecondBrain,
   onOpenApiSettings,
   onAttachToLinkedOrder,
   onPushToHumanizer,
@@ -187,6 +192,17 @@ export function WriterWorkspaceTabs({
             <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
             <span>Skills ({enabledSkillsCount})</span>
           </button>
+          {onOpenSecondBrain && (
+            <button
+              type="button"
+              onClick={onOpenSecondBrain}
+              title="Kết nối & quản lý Bộ não thứ 2 (Obsidian Vault)"
+              className="px-3.5 py-1.5 text-[11.5px] font-semibold rounded-md text-zinc-600 hover:text-[#12489B] hover:bg-zinc-50 inline-flex items-center gap-1.5"
+            >
+              <Brain className="w-3.5 h-3.5 text-[#12489B]" />
+              <span>Bộ não Obsidian ({secondBrainCount ?? 0})</span>
+            </button>
+          )}
         </div>
 
         {/* Right: system status & API only */}
@@ -200,6 +216,17 @@ export function WriterWorkspaceTabs({
             <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
             <span>{enabledSkillsCount}</span>
           </button>
+          {onOpenSecondBrain && (
+            <button
+              type="button"
+              onClick={onOpenSecondBrain}
+              title="Bộ não Obsidian"
+              className="sm:hidden btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-slate-700 hover:bg-zinc-50"
+            >
+              <Brain className="w-3.5 h-3.5 text-[#12489B]" />
+              <span>{secondBrainCount ?? 0}</span>
+            </button>
+          )}
 
           <span
             title={

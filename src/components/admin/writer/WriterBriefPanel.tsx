@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Brain,
   Check,
   Copy,
   FileText,
@@ -10,6 +11,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import type { SecondBrainIndexSnapshot } from '../../../lib/secondBrain/types';
+import { resolveSessionSecondBrainMatches } from '../../../lib/aiWriterClient';
 import { CITATION_STYLES, CitationStyle } from '../../../types/domain';
 import {
   compressImageToContextItem,
@@ -95,6 +98,8 @@ interface WriterBriefPanelProps {
   onRunFullAuto?: () => void;
   onRewriteNewPerspective?: () => void;
   fullAutoRunning?: boolean;
+  secondBrainIndex?: SecondBrainIndexSnapshot;
+  onOpenSecondBrain?: (tab?: 'sync' | 'inspector' | 'distill') => void;
 }
 
 export function WriterBriefPanel({
@@ -106,6 +111,8 @@ export function WriterBriefPanel({
   onRunFullAuto,
   onRewriteNewPerspective,
   fullAutoRunning = false,
+  secondBrainIndex,
+  onOpenSecondBrain,
 }: WriterBriefPanelProps) {
   const contextFileInputRef = useRef<HTMLInputElement | null>(null);
   const contextImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,6 +123,29 @@ export function WriterBriefPanel({
     loadSubjectSourceBank()
   );
   const [showSubjectBankList, setShowSubjectBankList] = useState(false);
+
+  const secondBrainMatch = useMemo(() => {
+    if (!secondBrainIndex) return null;
+    return resolveSessionSecondBrainMatches(
+      session,
+      'outline',
+      undefined,
+      secondBrainIndex
+    );
+  }, [session, secondBrainIndex]);
+
+  const topMatchedTitles = useMemo(() => {
+    if (!secondBrainMatch) return [];
+    const seen = new Set<string>();
+    const titles: string[] = [];
+    for (const chunk of secondBrainMatch.matchedChunks) {
+      if (seen.has(chunk.noteId)) continue;
+      seen.add(chunk.noteId);
+      titles.push(chunk.noteTitle);
+      if (titles.length >= 3) break;
+    }
+    return titles;
+  }, [secondBrainMatch]);
 
   useEffect(() => {
     setSubjectBank(loadSubjectSourceBank());
@@ -671,6 +701,61 @@ export function WriterBriefPanel({
           </div>
         )}
       </div>
+
+      {/* ── Obsidian Second Brain live topic match strip ── */}
+      {secondBrainIndex && (
+        <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Brain className="w-3.5 h-3.5 text-[#12489B] shrink-0" />
+              <span className="text-[11.5px] font-bold text-[#0B2559] truncate">
+                Bộ não Obsidian ({secondBrainMatch?.matchedNoteIds.length || 0} ghi chú khớp đề tài)
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-600 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={session.secondBrain?.enabled !== false}
+                onChange={(e) =>
+                  onUpdateSession((prev) => ({
+                    ...prev,
+                    secondBrain: {
+                      enabled: e.target.checked,
+                      pinnedNoteIds: prev.secondBrain?.pinnedNoteIds || [],
+                      mutedNoteIds: prev.secondBrain?.mutedNoteIds || [],
+                    },
+                  }))
+                }
+                className="rounded border-zinc-300 text-[#12489B]"
+              />
+              <span>{session.secondBrain?.enabled !== false ? 'Đang bật' : 'Đã tắt'}</span>
+            </label>
+          </div>
+
+          {session.secondBrain?.enabled !== false && topMatchedTitles.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {topMatchedTitles.map((title) => (
+                <span
+                  key={title}
+                  className="px-2 py-0.5 rounded-md bg-white border border-blue-200/80 text-[10.5px] font-medium text-[#12489B] truncate max-w-full"
+                >
+                  {title}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {onOpenSecondBrain && (
+            <button
+              type="button"
+              onClick={() => onOpenSecondBrain('inspector')}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-white border border-blue-200 text-[#12489B] hover:bg-blue-50 text-[11px] font-semibold transition-colors"
+            >
+              Xem &amp; Ghim kiến thức ({secondBrainIndex.noteCount} ghi chú trong Vault)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ── Action buttons ── */}
       {(onRunFullAuto || onSwitchToOutlineWithAi) && (

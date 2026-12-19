@@ -16,6 +16,7 @@ import {
   buildCrossrefVerifiedReferences,
   calibratePaperWordCount,
   countSectionEffectiveWords,
+  distillSessionToObsidianNoteWithAi,
   extractBriefStructuralRequirements,
   fixReferencesTargetedWithAi,
   generateOutlineWithAi,
@@ -32,6 +33,7 @@ import {
   researchSourcesWithPerplexity,
   resolveEffectiveSessionForAnalysis,
   resolveEffectiveWriterConfig,
+  resolveSessionSecondBrainMatches,
   resolveThesisTypeFromEvidence,
   reviseOrCompleteSectionWithAi,
   runAiPaperAudit,
@@ -123,6 +125,17 @@ import {
   WriterPaperCanvas,
 } from './writer/WriterPaperCanvas';
 import { WriterSkillLibraryModal } from './writer/WriterSkillLibraryModal';
+import {
+  type SecondBrainModalTab,
+  WriterSecondBrainModal,
+} from './writer/WriterSecondBrainModal';
+import type { SecondBrainIndexSnapshot } from '../../lib/secondBrain/types';
+import {
+  type VaultConnectionState,
+  loadCachedSecondBrainIndex,
+  pullSecondBrainIndexFromCloud,
+  resyncConnectedObsidianDirectory,
+} from '../../lib/secondBrain/vaultConnector';
 import { WriterWordRibbon } from './writer/WriterWordRibbon';
 import {
   WriterWorkspaceTabs,
@@ -370,6 +383,55 @@ export function AiWriterStudioView({
   const [focusPaperMode, setFocusPaperMode] = useState(false);
   const [showApiModal, setShowApiModal] = useState(false);
   const [showSkillModal, setShowSkillModal] = useState(false);
+  const [showSecondBrainModal, setShowSecondBrainModal] = useState(false);
+  const [secondBrainModalTab, setSecondBrainModalTab] =
+    useState<SecondBrainModalTab>('sync');
+  const [secondBrainIndex, setSecondBrainIndex] =
+    useState<SecondBrainIndexSnapshot>(() => loadCachedSecondBrainIndex());
+  const [secondBrainConnState, setSecondBrainConnState] =
+    useState<VaultConnectionState>('starter_only');
+  const [distillingSecondBrain, setDistillingSecondBrain] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const localRes = await resyncConnectedObsidianDirectory(
+          loadCachedSecondBrainIndex()
+        );
+        if (cancelled) return;
+        if (localRes.state === 'connected' && localRes.snapshot) {
+          setSecondBrainIndex(localRes.snapshot);
+          setSecondBrainConnState('connected');
+          return;
+        }
+        if (localRes.state === 'needs_permission') {
+          setSecondBrainConnState('needs_permission');
+        }
+        const cloudRes = await pullSecondBrainIndexFromCloud();
+        if (cancelled) return;
+        if (cloudRes.ok && cloudRes.snapshot) {
+          const current = loadCachedSecondBrainIndex();
+          const cloudTime = Date.parse(cloudRes.snapshot.syncedAt || '') || 0;
+          const localTime = Date.parse(current.syncedAt || '') || 0;
+          if (
+            current.vaultName === 'AssignMart Starter Vault' ||
+            cloudTime >= localTime
+          ) {
+            setSecondBrainIndex(cloudRes.snapshot);
+            if (localRes.state !== 'needs_permission') {
+              setSecondBrainConnState('cloud_mirror');
+            }
+          }
+        }
+      } catch {
+        // Keep starter / cached index silently
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [showCoverModal, setShowCoverModal] = useState(false);
   const [showDeliverModal, setShowDeliverModal] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
@@ -1871,6 +1933,25 @@ export function AiWriterStudioView({
           `Đang lập dàn ý chuẩn ${sess.citationStyle} (${sess.targetWordCount} từ)...`
         );
       }
+      const sbMatch = resolveSessionSecondBrainMatches(
+        preparedSess,
+        'outline',
+        undefined,
+        secondBrainIndex
+      );
+      if (sbMatch.matchedNoteIds.length > 0) {
+        const matchedTitles = Array.from(
+          new Set(sbMatch.matchedChunks.map((c) => c.noteTitle))
+        ).slice(0, 4);
+        pushActivityLog(
+          'success',
+          `Bộ não Obsidian: Đã nạp ${sbMatch.matchedNoteIds.length} ghi chú liên quan`,
+          matchedTitles.join(' · '),
+          'Second Brain',
+          undefined,
+          targetSessionId
+        );
+      }
       outlineLogId = pushActivityLog(
         'running',
         'Đang lập dàn ý học thuật',
@@ -2052,6 +2133,28 @@ export function AiWriterStudioView({
       if (!preparedSession || isStale()) return;
       if (activeSessionIdRef.current === targetSessionId) {
         setCurrentStepLabel(`Đang viết mục: ${secLabel}...`);
+      }
+      const secCue = targetSecObj
+        ? `${targetSecObj.title}\n${targetSecObj.guidanceNotes || ''}`
+        : undefined;
+      const secSbMatch = resolveSessionSecondBrainMatches(
+        preparedSession,
+        'body',
+        secCue,
+        secondBrainIndex
+      );
+      if (secSbMatch.matchedNoteIds.length > 0) {
+        const matchedTitles = Array.from(
+          new Set(secSbMatch.matchedChunks.map((c) => c.noteTitle))
+        ).slice(0, 3);
+        pushActivityLog(
+          'success',
+          `Bộ não Obsidian (${secSbMatch.detectedSectionRole}): Đã nạp ${secSbMatch.matchedNoteIds.length} ghi chú liên quan`,
+          matchedTitles.join(' · '),
+          'Second Brain',
+          undefined,
+          targetSessionId
+        );
       }
       secLogId = pushActivityLog(
         'running',
@@ -4533,6 +4636,7 @@ export function AiWriterStudioView({
         exportingAll={exportingAllDocx}
         cloudSyncState={cloudSyncState}
         enabledSkillsCount={enabledSkillsCount}
+        secondBrainCount={secondBrainIndex.noteCount}
         activeModelName={activeModelDisplayName}
         hasApiKey={hasEffectiveApiKey}
         linkedOrder={linkedOrder}
@@ -4552,6 +4656,10 @@ export function AiWriterStudioView({
         onExportAllDocx={() => void handleExportAllDraftedDocx()}
         onLoadFromOrder={handleLoadFromOrder}
         onOpenSkills={() => setShowSkillModal(true)}
+        onOpenSecondBrain={() => {
+          setSecondBrainModalTab('sync');
+          setShowSecondBrainModal(true);
+        }}
         onOpenApiSettings={() => setShowApiModal(true)}
         onAttachToLinkedOrder={
           linkedOrder && onAttachDocxToOrder
@@ -4668,6 +4776,11 @@ export function AiWriterStudioView({
               </div>
               <WriterBriefPanel
                 session={activeSession}
+                secondBrainIndex={secondBrainIndex}
+                onOpenSecondBrain={(tab) => {
+                  setSecondBrainModalTab(tab || 'inspector');
+                  setShowSecondBrainModal(true);
+                }}
                 onUpdateSession={(updater) => {
                   let addedImagesToCompress: SessionContextImage[] = [];
                   let targetSessionIdForCompress = activeSession.id;
@@ -4996,6 +5109,11 @@ export function AiWriterStudioView({
               {leftTab === 'brief' ? (
                 <WriterBriefPanel
                   session={activeSession}
+                  secondBrainIndex={secondBrainIndex}
+                  onOpenSecondBrain={(tab) => {
+                    setSecondBrainModalTab(tab || 'inspector');
+                    setShowSecondBrainModal(true);
+                  }}
                   onUpdateSession={(updater) => {
                     let addedImagesToCompress: SessionContextImage[] = [];
                     let targetSessionIdForCompress = activeSession.id;
@@ -5356,6 +5474,48 @@ export function AiWriterStudioView({
         skills={skills}
         onUpdateSkills={handleUpdateSkills}
         onClose={() => setShowSkillModal(false)}
+        onToast={onToast}
+      />
+
+      <WriterSecondBrainModal
+        isOpen={showSecondBrainModal}
+        initialTab={secondBrainModalTab}
+        onClose={() => setShowSecondBrainModal(false)}
+        session={activeSession}
+        indexSnapshot={secondBrainIndex}
+        connectionState={secondBrainConnState}
+        onIndexUpdated={(snap, nextState) => {
+          setSecondBrainIndex(snap);
+          if (nextState) setSecondBrainConnState(nextState);
+        }}
+        onUpdateSession={mutateActiveSession}
+        distilling={distillingSecondBrain}
+        onDistillCurrentPaper={async (targetCategory) => {
+          const eff = resolveEffectiveWriterConfig(aiSettings);
+          if (!hasEffectiveApiKey) {
+            onToast('Vui lòng cấu hình API Key trước khi dùng AI Đúc kết.');
+            return null;
+          }
+          setDistillingSecondBrain(true);
+          try {
+            const res = await distillSessionToObsidianNoteWithAi(
+              activeSession,
+              eff.profile,
+              targetCategory
+            );
+            onToast(`Đã đúc kết xong ghi chú: "${res.title}"`);
+            return res;
+          } catch (err) {
+            onToast(
+              err instanceof Error
+                ? `Lỗi đúc kết bài viết: ${err.message}`
+                : 'Không thể đúc kết bài viết.'
+            );
+            return null;
+          } finally {
+            setDistillingSecondBrain(false);
+          }
+        }}
         onToast={onToast}
       />
 
