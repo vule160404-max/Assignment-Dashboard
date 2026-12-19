@@ -17,6 +17,7 @@ export interface GoogleFormQuestion {
   required: boolean;
   options: string[];
   allowOther?: boolean;
+  maxSelections?: number;
   scaleMin?: number;
   scaleMax?: number;
   scaleMinLabel?: string;
@@ -137,8 +138,9 @@ export const DEFAULT_FORM_QUESTIONS: GoogleFormQuestion[] = [
 
 export type RawAiRespondentRow = {
   respondentLabel?: string;
+  personaTag?: string;
   respondentEmail?: string;
-  answers?: Record<string, GoogleFormAnswerValue>;
+  answers?: Record<string, unknown>;
 };
 
 function sanitizeJsonStringLiterals(input: string): string {
@@ -556,6 +558,7 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
   title: string;
   type: GoogleFormQuestionType | null;
   required: boolean;
+  maxSelections?: number;
   scaleMin?: number;
   scaleMax?: number;
 } {
@@ -574,6 +577,18 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
   const parenChunks = Array.from(title.matchAll(/[(\[]([^)\]]+)[)\]]/g))
     .map((m) => m[1].toLowerCase())
     .join(' | ');
+
+  // Detect optional max checkbox selections e.g. "Chọn tối đa 3 phương án"
+  let maxSelections: number | undefined;
+  const maxSelMatch =
+    title.match(/(?:chọn\s+)?tối\s+đa\s+(\d+)/i) ||
+    title.match(/(?:max(?:imum)?|up\s+to)\s+(\d+)\s+(?:options?|choices?|items?)/i);
+  if (maxSelMatch) {
+    const parsedMax = Number(maxSelMatch[1]);
+    if (Number.isFinite(parsedMax) && parsedMax >= 1) {
+      maxSelections = parsedMax;
+    }
+  }
 
   // Detect optional scale bounds e.g. "(1-7)", "(0-10)", "thang 1–7"
   let scaleMin: number | undefined;
@@ -655,7 +670,7 @@ function detectQuestionTypeAndCleanTitle(rawTitleLine: string): {
     .replace(/\s*\(Hộp\s+kiểm\)\s*$/i, '')
     .trim();
 
-  return { title, type: detectedType, required, scaleMin, scaleMax };
+  return { title, type: detectedType, required, maxSelections, scaleMin, scaleMax };
 }
 
 function buildQuestionFromLines(
@@ -667,6 +682,7 @@ function buildQuestionFromLines(
     title,
     type: hintedType,
     required,
+    maxSelections,
     scaleMin,
     scaleMax,
   } = detectQuestionTypeAndCleanTitle(lines[0]);
@@ -749,6 +765,7 @@ function buildQuestionFromLines(
         : ['Lựa chọn 1', 'Lựa chọn 2']
       : [],
     allowOther: resolvedType === 'multiple_choice' || resolvedType === 'checkboxes' ? allowOther : false,
+    maxSelections: resolvedType === 'checkboxes' ? maxSelections : undefined,
     scaleMin: resolvedType === 'linear_scale' ? (scaleMin ?? 1) : undefined,
     scaleMax: resolvedType === 'linear_scale' ? (scaleMax ?? 5) : undefined,
     scaleMinLabel:
@@ -849,6 +866,7 @@ export function parseSingleQuestionPaste(rawText: string): {
   optionsRaw: string;
   rowsRaw: string;
   colsRaw: string;
+  maxSelections?: number;
 } | null {
   const lines = rawText
     .replace(/\r\n/g, '\n')
@@ -866,5 +884,266 @@ export function parseSingleQuestionPaste(rawText: string): {
     optionsRaw: q.options.join('\n'),
     rowsRaw: (q.gridRows || []).join('\n'),
     colsRaw: (q.gridColumns || []).join('\n'),
+    maxSelections: q.maxSelections,
   };
+}
+
+function normalizeOpenKey(raw: string): string {
+  return raw.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+export function resolveOptionChoice(
+  rawItem: unknown,
+  options: string[],
+  allowOther?: boolean
+): string | null {
+  if (options.length === 0 && !allowOther) return null;
+  if (typeof rawItem === 'number' && Number.isInteger(rawItem)) {
+    if (rawItem >= 0 && rawItem < options.length) {
+      return options[rawItem];
+    }
+    return null;
+  }
+  if (typeof rawItem === 'string') {
+    const trimmed = rawItem.trim();
+    if (!trimmed) return null;
+    if (options.includes(trimmed)) return trimmed;
+    if (/^\d+$/.test(trimmed)) {
+      const idx = Number(trimmed);
+      if (idx >= 0 && idx < options.length) {
+        return options[idx];
+      }
+    }
+    const lower = trimmed.toLowerCase();
+    const ciMatch = options.find((o) => o.trim().toLowerCase() === lower);
+    if (ciMatch) return ciMatch;
+    if (allowOther && (lower.startsWith('khác:') || lower.startsWith('other:'))) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+const SKIP_OPEN_ANSWER_RE =
+  /^(?:n\/a|na|none|null|trống|không|không\s+có(?:\s+ý\s+kiến|\s+góp\s+ý(?:\s+gì)?(?:\s+thêm)?)?|chưa\s+có\s+góp\s+ý)[.!]*$/i;
+
+export function decodeAiRespondentAnswer(
+  q: GoogleFormQuestion,
+  rawVal: unknown,
+  respondentIndex: number,
+  usedOpenTexts: Set<string>
+): GoogleFormAnswerValue {
+  if (q.type === 'multiple_choice' || q.type === 'dropdown') {
+    const matched = resolveOptionChoice(rawVal, q.options, q.allowOther);
+    if (matched) return matched;
+    if (!q.required && (rawVal === '' || rawVal === null || rawVal === undefined)) {
+      return '';
+    }
+    return q.options[respondentIndex % Math.max(1, q.options.length)] || '';
+  }
+
+  if (q.type === 'checkboxes') {
+    const rawList = Array.isArray(rawVal)
+      ? rawVal
+      : rawVal !== undefined && rawVal !== null && rawVal !== ''
+      ? [rawVal]
+      : [];
+    const resolved: string[] = [];
+    for (const item of rawList) {
+      const choice = resolveOptionChoice(item, q.options, q.allowOther);
+      if (choice && !resolved.includes(choice)) {
+        resolved.push(choice);
+      }
+    }
+    const cap =
+      q.maxSelections && q.maxSelections > 0
+        ? Math.min(q.maxSelections, Math.max(1, q.options.length))
+        : q.options.length;
+    if (resolved.length > 0) {
+      return resolved.slice(0, cap);
+    }
+    if (!q.required) return [];
+    return q.options.length > 0
+      ? [q.options[respondentIndex % q.options.length]]
+      : [];
+  }
+
+  if (q.type === 'linear_scale') {
+    const min = q.scaleMin ?? 1;
+    const max = q.scaleMax ?? 5;
+    const num = Number(rawVal);
+    if (Number.isFinite(num)) {
+      return Math.max(min, Math.min(max, Math.round(num)));
+    }
+    if (!q.required && (rawVal === '' || rawVal === null || rawVal === undefined)) {
+      return '';
+    }
+    return Math.round((min + max) / 2);
+  }
+
+  if (q.type === 'multiple_choice_grid') {
+    const rows = q.gridRows || [];
+    const cols = q.gridColumns || [];
+    const obj: Record<string, string> = {};
+    if (Array.isArray(rawVal)) {
+      rows.forEach((r, rIdx) => {
+        const chosen = resolveOptionChoice(rawVal[rIdx], cols, false);
+        obj[r] = chosen || cols[(respondentIndex + rIdx) % Math.max(1, cols.length)] || '';
+      });
+      return obj;
+    }
+    const srcObj =
+      rawVal && typeof rawVal === 'object'
+        ? (rawVal as Record<string, unknown>)
+        : {};
+    rows.forEach((r, rIdx) => {
+      const rawCell = srcObj[r] !== undefined ? srcObj[r] : srcObj[String(rIdx)];
+      const chosen = resolveOptionChoice(rawCell, cols, false);
+      obj[r] = chosen || cols[(respondentIndex + rIdx) % Math.max(1, cols.length)] || '';
+    });
+    return obj;
+  }
+
+  if (q.type === 'checkbox_grid') {
+    const rows = q.gridRows || [];
+    const cols = q.gridColumns || [];
+    const obj: Record<string, string[]> = {};
+    const srcIsArr = Array.isArray(rawVal);
+    const srcObj =
+      !srcIsArr && rawVal && typeof rawVal === 'object'
+        ? (rawVal as Record<string, unknown>)
+        : {};
+    rows.forEach((r, rIdx) => {
+      const cellRaw = srcIsArr
+        ? (rawVal as unknown[])[rIdx]
+        : srcObj[r] !== undefined
+        ? srcObj[r]
+        : srcObj[String(rIdx)];
+      const arr = Array.isArray(cellRaw)
+        ? cellRaw
+        : cellRaw !== undefined && cellRaw !== null
+        ? [cellRaw]
+        : [];
+      const chosen = Array.from(
+        new Set(
+          arr
+            .map((c) => resolveOptionChoice(c, cols, false))
+            .filter((x): x is string => Boolean(x))
+        )
+      );
+      obj[r] =
+        chosen.length > 0
+          ? chosen
+          : cols.length > 0
+          ? [cols[(respondentIndex + rIdx) % cols.length]]
+          : [];
+    });
+    return obj;
+  }
+
+  if (q.type === 'date') {
+    const strVal = typeof rawVal === 'string' ? rawVal.trim() : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(strVal)) return strVal;
+    if (!q.required && !strVal) return '';
+    return new Date(Date.now() - respondentIndex * 86400000).toISOString().slice(0, 10);
+  }
+
+  // short_answer | paragraph
+  const cleaned = (typeof rawVal === 'string' ? rawVal : String(rawVal ?? ''))
+    .replace(/\s*\((?:#\d+|Ý kiến phản hồi #\d+)\)\s*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || (!q.required && SKIP_OPEN_ANSWER_RE.test(cleaned))) {
+    return '';
+  }
+
+  const key = normalizeOpenKey(cleaned);
+  if (usedOpenTexts.has(key)) {
+    // Never fabricate off-topic filler; skip duplicate on optional questions
+    if (!q.required) return '';
+    return cleaned;
+  }
+  usedOpenTexts.add(key);
+  return cleaned;
+}
+
+export function formatCleanRespondentLabel(
+  respNum: number,
+  rawLabel?: string,
+  rawPersonaTag?: string
+): string {
+  const candidate = (rawPersonaTag || rawLabel || '').trim();
+  if (!candidate) return `Người trả lời #${respNum}`;
+
+  // Strip any AI-invented "Người trả lời #X" prefix or wrapper parentheses
+  let tag = candidate
+    .replace(/^(?:người\s+trả\s+lời|respondent|phiếu)\s*#?\d*\s*[:·\-–]?\s*/i, '')
+    .trim();
+  if (tag.startsWith('(') && tag.endsWith(')')) {
+    tag = tag.slice(1, -1).trim();
+  }
+  tag = tag.replace(/^#?\d+\s*[:·\-–]\s*/, '').trim();
+  if (!tag) return `Người trả lời #${respNum}`;
+  return `Người trả lời #${respNum} (${tag})`;
+}
+
+/**
+ * Generates chronological, realistic human submission timestamps across daytime/evening hours
+ * (07:35–23:25 local time) with organic clustering and pauses instead of robotic fixed intervals.
+ */
+export function generateRealisticSurveyTimestamps(
+  count: number,
+  nowMs: number = Date.now()
+): string[] {
+  if (count <= 0) return [];
+
+  // Deterministic-yet-organic intervals in seconds (mix of 3–14 min bursts after sharing & 35–165 min gaps)
+  const intervalsMs: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const seed = Math.sin((i + 1) * 12.9898 + count * 4.1414) * 43758.5453;
+    const r1 = seed - Math.floor(seed);
+    const seed2 = Math.sin((i + 7) * 78.233) * 19341.731;
+    const r2 = seed2 - Math.floor(seed2);
+
+    // ~60% burst responses (3 to 19 minutes), ~40% wider gaps (28 to 145 minutes)
+    const minutes =
+      r1 < 0.62
+        ? 3 + r2 * 16
+        : 28 + r2 * 117;
+    const secondsJitter = Math.floor(((r1 * 97) % 1) * 59);
+    intervalsMs.push(Math.round(minutes * 60 * 1000 + secondsJitter * 1000));
+  }
+
+  // Build backwards from `nowMs - 4 minutes`, snapping overnight timestamps (00:15..07:30) back to previous evening
+  const timestampsMs: number[] = new Array(count);
+  let cursor = nowMs - (4 * 60 + 17) * 1000;
+
+  const snapOutOfDeadNight = (ms: number): number => {
+    const d = new Date(ms);
+    const h = d.getHours();
+    const m = d.getMinutes();
+    if (h >= 0 && (h < 7 || (h === 7 && m < 30))) {
+      // Shift back into 21:40–23:25 of the previous evening
+      const prevEvening = new Date(ms);
+      prevEvening.setDate(prevEvening.getDate() - 1);
+      prevEvening.setHours(22, 15 + (m % 40), d.getSeconds(), 0);
+      return prevEvening.getTime();
+    }
+    return ms;
+  };
+
+  cursor = snapOutOfDeadNight(cursor);
+  timestampsMs[count - 1] = cursor;
+
+  for (let i = count - 2; i >= 0; i--) {
+    cursor -= intervalsMs[i];
+    const snapped = snapOutOfDeadNight(cursor);
+    if (snapped < cursor) {
+      cursor = snapped;
+    }
+    timestampsMs[i] = cursor;
+  }
+
+  return timestampsMs.map((ms) => new Date(ms).toLocaleString('vi-VN'));
 }
