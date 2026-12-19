@@ -22,6 +22,12 @@ import {
   repairJsonTrailingCommas,
   sanitizeSurgicalReplacement,
 } from './surgicalRevision';
+import { retrieveSecondBrainContext } from './secondBrain/retrievalEngine';
+import { loadCachedSecondBrainIndex } from './secondBrain/vaultConnector';
+import type {
+  SecondBrainIndexSnapshot,
+  SecondBrainRetrievalResult,
+} from './secondBrain/types';
 
 const AI_SETTINGS_STORAGE_KEY = 'assigntrack_ai_writer_settings_v1';
 const SKILL_LIBRARY_STORAGE_KEY = 'assigntrack_ai_skill_library_v1';
@@ -421,6 +427,15 @@ export function sanitizeWriterSession(session: WriterSession): WriterSession {
   if (!session) return session;
   return {
     ...session,
+    secondBrain: {
+      enabled: session.secondBrain?.enabled !== false,
+      pinnedNoteIds: Array.isArray(session.secondBrain?.pinnedNoteIds)
+        ? session.secondBrain.pinnedNoteIds
+        : [],
+      mutedNoteIds: Array.isArray(session.secondBrain?.mutedNoteIds)
+        ? session.secondBrain.mutedNoteIds
+        : [],
+    },
     outline: (session.outline || []).map((sec) => ({
       ...sec,
       content: stripDuplicateLeadingHeading(
@@ -2469,11 +2484,68 @@ export function buildPrioritizedContextBlock(
   return parts.length > 0 ? `\n\n${parts.join('\n\n')}` : '';
 }
 
+function extractSessionUniversityHint(session: WriterSession): string {
+  const parts: string[] = [];
+  const coverUni = session.format?.coverPage?.universityName?.trim();
+  if (coverUni && session.format?.coverPage?.enabled) {
+    parts.push(coverUni);
+  }
+  const combined = `${session.instructions || ''}\n${session.rubricNotes || ''}`;
+  const uniPatterns = combined.match(
+    /(?:RMIT(?:\s+University)?|Đại học Văn Lang|VLU|Van Lang University|UEH|Đại học Kinh tế TP\.?\s?HCM|NEU|Đại học Kinh tế Quốc dân|FTU|Đại học Ngoại thương|BUV|British University Vietnam|FPT University|Đại học FPT|Đại học Hoa Sen|HSU)/gi
+  );
+  if (uniPatterns && uniPatterns.length > 0) {
+    parts.push(...uniPatterns);
+  }
+  return Array.from(new Set(parts)).join(' ');
+}
+
+export function resolveSessionSecondBrainMatches(
+  session: WriterSession,
+  mode: 'outline' | 'body' = 'body',
+  currentSectionCue?: string,
+  customIndex?: SecondBrainIndexSnapshot | null
+): SecondBrainRetrievalResult {
+  if (session.secondBrain?.enabled === false) {
+    return {
+      matchedChunks: [],
+      matchedNoteIds: [],
+      verifiedCitations: [],
+      detectedSectionRole: 'general',
+      usedChars: 0,
+      promptBlock: '',
+    };
+  }
+
+  const index =
+    customIndex !== undefined ? customIndex : loadCachedSecondBrainIndex();
+  const cueLines = (currentSectionCue || '').split(/\r?\n/);
+  const sectionTitle = cueLines[0]?.trim() || undefined;
+  const sectionGuidance = cueLines.slice(1).join('\n').trim() || undefined;
+
+  return retrieveSecondBrainContext(index, {
+    subject: session.subject || '',
+    topic: session.topic || '',
+    documentType: session.documentType,
+    writingLanguage: session.writingLanguage,
+    instructions: session.instructions || '',
+    rubricNotes: session.rubricNotes || '',
+    universityName: extractSessionUniversityHint(session),
+    mode: mode === 'outline' ? 'outline' : 'section',
+    sectionTitle,
+    sectionGuidance,
+    pinnedNoteIds: session.secondBrain?.pinnedNoteIds || [],
+    mutedNoteIds: session.secondBrain?.mutedNoteIds || [],
+    maxCharsBudget: mode === 'outline' ? 9_000 : 7_500,
+  });
+}
+
 export function buildSkillsAndContextSystemPrompt(
   session: WriterSession,
   skills: SkillDocument[],
   mode: 'outline' | 'body' = 'body',
-  currentSectionCue?: string
+  currentSectionCue?: string,
+  customSecondBrainIndex?: SecondBrainIndexSnapshot | null
 ): string {
   const briefReqs = extractBriefStructuralRequirements(session);
   const activeSkills = skills.filter((s) => s.enabled && s.content.trim());
@@ -2487,6 +2559,16 @@ export function buildSkillsAndContextSystemPrompt(
           )
           .join('\n\n')
       : 'Use high-distinction academic writing standards.';
+
+  const secondBrainResult = resolveSessionSecondBrainMatches(
+    session,
+    mode,
+    currentSectionCue,
+    customSecondBrainIndex
+  );
+  const secondBrainBlock = secondBrainResult.promptBlock
+    ? `\n\n${secondBrainResult.promptBlock}`
+    : '';
 
   const checklistLines: string[] = [];
   if (briefReqs.tasks.length > 0) {
@@ -2616,7 +2698,7 @@ ${compactSources}`
 IMPORTANT PRIORITY RULE: Whenever the Assignment Brief / Uploaded Rubric specifies language register (e.g., "simple, clear English"), heading style (e.g., "short headings that follow the tasks"), applied focus ("do not write a dictionary answer"), or assumption rules, those Brief directives ALWAYS take precedence over generic prose/skill defaults.
 
 ${briefChecklistBlock}=== ACTIVE SKILL FILES & SYSTEM INSTRUCTIONS ===
-${skillBlock}${contextBlock}${contextImagesBlock}${courseResourcesBlock}${researchedSourcesBlock}${vietnameseRulesBlock}${cohortAntiSimilarityBlock}
+${skillBlock}${secondBrainBlock}${contextBlock}${contextImagesBlock}${courseResourcesBlock}${researchedSourcesBlock}${vietnameseRulesBlock}${cohortAntiSimilarityBlock}
 
 === ASSIGNMENT BRIEF & FORMATTING RULES ===
 - Document Type: ${docTypeLabel}
@@ -9561,4 +9643,94 @@ export function alignThesisTypeWording(text: string, type: 'doctoral' | 'master'
     .replace(/\b[Dd]octoral (thesis|dissertation)\b/g, (m, w) => (m[0] === 'D' ? `Master's ${w}` : `master's ${w}`))
     .replace(/\bPh\.?\s?D\.? (thesis|dissertation)\b/g, "Master's $1")
     .replace(/luận án tiến sĩ/gi, 'luận văn thạc sĩ');
+}
+
+function slugifyDistilledFileName(text: string): string {
+  const cleaned = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .replace(/[^a-zA-Z0-9\s_-]/g, ' ')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 64);
+  return cleaned || `Distilled_Note_${Date.now()}`;
+}
+
+export async function distillSessionToObsidianNoteWithAi(
+  session: WriterSession,
+  profile: AiProviderProfile,
+  targetCategory: 'exemplar' | 'framework' | 'method' | 'playbook' = 'exemplar',
+  signal?: AbortSignal
+): Promise<{ suggestedVaultPath: string; markdownContent: string; title: string }> {
+  const folderByCategory: Record<typeof targetCategory, string> = {
+    exemplar: '06_Distilled_Exemplars',
+    framework: '02_Theories_Frameworks',
+    method: '03_Research_Methods',
+    playbook: '01_Writing_Playbooks',
+  };
+
+  const outlineSummary = (session.outline || [])
+    .map((sec, i) => {
+      const snippet = (sec.content || sec.guidanceNotes || '').trim().slice(0, 900);
+      return `### ${i + 1}. ${sec.title}\n${snippet}`;
+    })
+    .join('\n\n')
+    .slice(0, 12_000);
+
+  const systemPrompt = `You are an Academic Knowledge Architect distilling a completed paper into a clean, reusable atomic Obsidian Markdown note for an academic Second Brain vault.
+STRICT PRIVACY & REUSABILITY RULES:
+1. NEVER copy verbatim student paragraphs, student names, student IDs, instructor names, or fictional company filler.
+2. Extract ONLY reusable academic assets: theoretical framework structure, variable/scale matrices, research method thresholds, argumentation blueprint, Markdown table templates, and verified scholarly citations (Author, Year, Title, Journal/Publisher).
+3. Output ONLY raw Markdown starting with valid YAML frontmatter (--- ... ---). Do NOT wrap the whole output in triple backticks.
+4. Required YAML keys: id, title, aliases, category (${targetCategory}), doc_types, languages, subjects, keywords, universities, citation_keys, priority (7), status (active).
+5. Include relevant Obsidian [[wikilinks]] to related frameworks/methods and organize body with clear ## H2 headings.`;
+
+  const userPrompt = `Distill the following academic work into a reusable Obsidian note (${targetCategory}):
+- Subject: ${session.subject || 'General Academic'}
+- Topic: ${session.topic || session.title}
+- Document Type: ${session.documentType || 'essay'}
+- Language: ${session.writingLanguage}
+- Citation Style: ${session.citationStyle}
+
+=== PAPER OUTLINE & KEY EXCERPTS ===
+${outlineSummary || '(No drafted sections yet; distill from topic and instructions below.)'}
+
+=== INSTRUCTIONS / RUBRIC ===
+${(session.instructions || '').slice(0, 2000)}
+${(session.rubricNotes || '').slice(0, 1000)}`;
+
+  const rawOutput = await callAiChatbot({
+    profile,
+    systemPrompt,
+    userPrompt,
+    enableWebSearch: false,
+    maxOutputTokens: 2800,
+    reasoningEffort: 'medium',
+    signal,
+  });
+
+  const markdownContent = rawOutput
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\r?\n/i, '')
+    .replace(/\r?\n```\s*$/i, '')
+    .trim();
+
+  const titleMatch = markdownContent.match(/^title:\s*(.+)$/m);
+  const h1Match = markdownContent.match(/^#\s+(.+)$/m);
+  const title = (
+    titleMatch?.[1]?.replace(/^["']|["']$/g, '').trim() ||
+    h1Match?.[1]?.trim() ||
+    session.topic ||
+    session.title ||
+    'Distilled Academic Note'
+  );
+
+  const suggestedVaultPath = `${folderByCategory[targetCategory]}/${slugifyDistilledFileName(title)}.md`;
+
+  return {
+    suggestedVaultPath,
+    markdownContent,
+    title,
+  };
 }

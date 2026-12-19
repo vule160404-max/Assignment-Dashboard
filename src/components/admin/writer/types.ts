@@ -329,6 +329,12 @@ export interface CohortCloneMeta {
   needsDistinctOutline?: boolean;
 }
 
+export interface SessionSecondBrainConfig {
+  enabled: boolean;
+  pinnedNoteIds: string[];
+  mutedNoteIds: string[];
+}
+
 export interface WriterSession {
   id: string;
   title: string;
@@ -355,6 +361,7 @@ export interface WriterSession {
   researchedSourcesTopic?: string;
   sourceRotationCount?: number;
   cohortMeta?: CohortCloneMeta;
+  secondBrain?: SessionSecondBrainConfig;
   historyStack: string[];
   historyIndex: number;
   updatedAt: string;
