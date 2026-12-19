@@ -586,150 +586,45 @@ export function WriterBriefPanel({
         )}
       </div>
 
-      {/* ── Subject Source Bank (Reusable Verified Sources per Subject) ── */}
-      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/35 p-3 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5 text-emerald-700" />
-            <span className="text-[11px] font-bold text-emerald-950">
-              Kho nguồn theo Mã môn ({subjectBank.length})
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            {session.researchedSources?.trim() && session.subject?.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  const saved = saveSubjectSourceToBank(
-                    session.subject,
-                    session.citationStyle,
-                    session.researchedSources || ''
-                  );
-                  if (saved) {
-                    setSubjectBank(loadSubjectSourceBank());
-                  }
-                }}
-                className="btn-press px-2 py-0.5 text-[10px] font-bold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded-md"
-              >
-                + Lưu nguồn môn này
-              </button>
-            )}
-            {subjectBank.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowSubjectBankList((v) => !v)}
-                className="btn-press px-2 py-0.5 text-[10px] font-semibold bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 rounded-md"
-              >
-                {showSubjectBankList ? 'Ẩn danh sách' : 'Xem kho'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {matchedSubjectBank ? (
-          <div className="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5 text-[11px]">
-            <div className="min-w-0">
-              <div className="font-semibold text-emerald-900 truncate">
-                Khớp môn: {matchedSubjectBank.subjectLabel}
-              </div>
-              <div className="text-[10px] text-emerald-700">
-                ~{matchedSubjectBank.sourceCount} nguồn ({matchedSubjectBank.citationStyle})
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const topicKey = (session.topic || session.title || '').trim();
-                onUpdateSession((s) => ({
-                  ...s,
-                  researchedSources: matchedSubjectBank.dossier,
-                  researchedSourcesTopic: topicKey,
-                }));
-              }}
-              className="btn-press px-2.5 py-1 text-[10.5px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-md shrink-0"
-            >
-              Nạp ngay
-            </button>
-          </div>
-        ) : (
-          <p className="text-[10px] text-emerald-800/80 leading-snug">
-            Khi AI tra cứu nguồn cho 1 môn (VD: MBA701, Digital Marketing), hệ thống tự lưu lại để các đơn cùng môn tái sử dụng ngay, tiết kiệm API Perplexity.
-          </p>
-        )}
-
-        {showSubjectBankList && subjectBank.length > 0 && (
-          <div className="space-y-1 max-h-[150px] overflow-y-auto pt-1">
-            {subjectBank.map((entry) => (
-              <div
-                key={entry.key}
-                className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-[10.5px]"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-800 truncate">
-                    {entry.subjectLabel}
-                  </div>
-                  <div className="text-[9.5px] text-zinc-500">
-                    ~{entry.sourceCount} nguồn · {entry.citationStyle}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const topicKey = (session.topic || session.title || '').trim();
-                      onUpdateSession((s) => ({
-                        ...s,
-                        researchedSources: entry.dossier,
-                        researchedSourcesTopic: topicKey,
-                      }));
-                    }}
-                    className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold hover:bg-emerald-100"
-                  >
-                    Nạp
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSubjectBank(deleteSubjectSourceEntry(entry.key))}
-                    className="p-0.5 text-zinc-400 hover:text-rose-600"
-                    title="Xóa khỏi kho"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
       {/* ── Obsidian Second Brain live topic match strip ── */}
       {secondBrainIndex && (
-        <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3 space-y-2">
+        <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <Brain className="w-3.5 h-3.5 text-[#12489B] shrink-0" />
-              <span className="text-[11.5px] font-bold text-[#0B2559] truncate">
-                Bộ não Obsidian ({secondBrainMatch?.matchedNoteIds.length || 0} ghi chú khớp đề tài)
+              <span className="text-[11px] font-bold text-[#0B2559] truncate">
+                Bộ não Obsidian ({secondBrainMatch?.matchedNoteIds.length || 0} khớp)
               </span>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-600 cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={session.secondBrain?.enabled !== false}
-                onChange={(e) =>
-                  onUpdateSession((prev) => ({
-                    ...prev,
-                    secondBrain: {
-                      enabled: e.target.checked,
-                      pinnedNoteIds: prev.secondBrain?.pinnedNoteIds || [],
-                      mutedNoteIds: prev.secondBrain?.mutedNoteIds || [],
-                    },
-                  }))
-                }
-                className="rounded border-zinc-300 text-[#12489B]"
-              />
-              <span>{session.secondBrain?.enabled !== false ? 'Đang bật' : 'Đã tắt'}</span>
-            </label>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenSecondBrain && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSecondBrain('inspector')}
+                  className="text-[10.5px] font-semibold text-[#12489B] hover:underline"
+                >
+                  Xem/Ghim ({secondBrainIndex.noteCount})
+                </button>
+              )}
+              <label className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-zinc-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={session.secondBrain?.enabled !== false}
+                  onChange={(e) =>
+                    onUpdateSession((prev) => ({
+                      ...prev,
+                      secondBrain: {
+                        enabled: e.target.checked,
+                        pinnedNoteIds: prev.secondBrain?.pinnedNoteIds || [],
+                        mutedNoteIds: prev.secondBrain?.mutedNoteIds || [],
+                      },
+                    }))
+                  }
+                  className="rounded border-zinc-300 text-[#12489B]"
+                />
+                <span>{session.secondBrain?.enabled !== false ? 'Bật' : 'Tắt'}</span>
+              </label>
+            </div>
           </div>
 
           {session.secondBrain?.enabled !== false && topMatchedTitles.length > 0 && (
@@ -737,22 +632,105 @@ export function WriterBriefPanel({
               {topMatchedTitles.map((title) => (
                 <span
                   key={title}
-                  className="px-2 py-0.5 rounded-md bg-white border border-blue-200/80 text-[10.5px] font-medium text-[#12489B] truncate max-w-full"
+                  className="px-1.5 py-0.5 rounded bg-white border border-blue-200/80 text-[10px] font-medium text-[#12489B] truncate max-w-full"
                 >
                   {title}
                 </span>
               ))}
             </div>
           )}
+        </div>
+      )}
 
-          {onOpenSecondBrain && (
+      {/* ── Legacy Subject Source Bank (collapsed by default — Obsidian 05_Verified_Sources replaces it) ── */}
+      {(subjectBank.length > 0 || matchedSubjectBank || (session.researchedSources?.trim() && session.subject?.trim())) && (
+        <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[10.5px]">
             <button
               type="button"
-              onClick={() => onOpenSecondBrain('inspector')}
-              className="w-full py-1.5 px-2.5 rounded-lg bg-white border border-blue-200 text-[#12489B] hover:bg-blue-50 text-[11px] font-semibold transition-colors"
+              onClick={() => setShowSubjectBankList((v) => !v)}
+              className="inline-flex items-center gap-1.5 font-semibold text-zinc-600 hover:text-slate-900 min-w-0 truncate"
             >
-              Xem &amp; Ghim kiến thức ({secondBrainIndex.noteCount} ghi chú trong Vault)
+              <BookOpen className="w-3 h-3 text-emerald-700 shrink-0" />
+              <span className="truncate">
+                Kho nguồn cục bộ cũ ({subjectBank.length})
+                {matchedSubjectBank ? ` · Khớp ${matchedSubjectBank.subjectLabel}` : ''}
+              </span>
             </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {matchedSubjectBank && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const topicKey = (session.topic || session.title || '').trim();
+                    onUpdateSession((s) => ({
+                      ...s,
+                      researchedSources: matchedSubjectBank.dossier,
+                      researchedSourcesTopic: topicKey,
+                    }));
+                  }}
+                  className="px-2 py-0.5 text-[10px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded"
+                >
+                  Nạp
+                </button>
+              )}
+              {session.researchedSources?.trim() && session.subject?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const saved = saveSubjectSourceToBank(
+                      session.subject,
+                      session.citationStyle,
+                      session.researchedSources || ''
+                    );
+                    if (saved) setSubjectBank(loadSubjectSourceBank());
+                  }}
+                  className="px-1.5 py-0.5 text-[10px] font-semibold bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-100 rounded"
+                  title="Lưu tạm nguồn vào localStorage trình duyệt"
+                >
+                  + Lưu
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showSubjectBankList && subjectBank.length > 0 && (
+            <div className="space-y-1 max-h-[130px] overflow-y-auto pt-1 border-t border-zinc-200/70">
+              {subjectBank.map((entry) => (
+                <div
+                  key={entry.key}
+                  className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded px-2 py-1 text-[10px]"
+                >
+                  <span className="truncate font-medium text-slate-800">
+                    {entry.subjectLabel} (~{entry.sourceCount} · {entry.citationStyle})
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const topicKey = (session.topic || session.title || '').trim();
+                        onUpdateSession((s) => ({
+                          ...s,
+                          researchedSources: entry.dossier,
+                          researchedSourcesTopic: topicKey,
+                        }));
+                      }}
+                      className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold"
+                    >
+                      Nạp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubjectBank(deleteSubjectSourceEntry(entry.key))}
+                      className="p-0.5 text-zinc-400 hover:text-rose-600"
+                      title="Xóa khỏi kho"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

@@ -175,22 +175,13 @@ export function WriterWorkspaceTabs({
           </span>
         </div>
 
-        {/* Center: main navigation tab group – inspired by reference */}
+        {/* Center: main navigation tab group – Obsidian Second Brain replaces separate Skills tab prominence */}
         <div className="hidden sm:flex items-center bg-white rounded-lg border border-zinc-200/90 p-0.5 shadow-2xs">
           <button
             type="button"
             className="px-3.5 py-1.5 text-[11.5px] font-bold rounded-md bg-[#12489B] text-white"
           >
             Soạn thảo & Trích dẫn
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSkills}
-            title="Mở thư viện File Skill quy chuẩn học thuật"
-            className="px-3.5 py-1.5 text-[11.5px] font-semibold rounded-md text-zinc-600 hover:text-[#12489B] hover:bg-zinc-50 inline-flex items-center gap-1.5"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
-            <span>Skills ({enabledSkillsCount})</span>
           </button>
           {onOpenSecondBrain && (
             <button
@@ -205,16 +196,16 @@ export function WriterWorkspaceTabs({
           )}
         </div>
 
-        {/* Right: system status & API only */}
+        {/* Right: compact built-in rules toggle, cloud sync & API */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenSkills}
-            title="Mở thư viện File Skill quy chuẩn học thuật"
-            className="sm:hidden btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-slate-700 hover:bg-zinc-50"
+            title={`Quy tắc viết cốt lõi (${enabledSkillsCount} đang bật) — mở nếu cần chỉnh luật hệ thống`}
+            className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-zinc-500 hover:text-slate-800 hover:bg-zinc-50"
           >
-            <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
-            <span>{enabledSkillsCount}</span>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span className="font-mono text-[10.5px]">{enabledSkillsCount}</span>
           </button>
           {onOpenSecondBrain && (
             <button
