@@ -58,3 +58,51 @@ export interface RawVaultFileInput {
   content: string;
   lastModified?: number;
 }
+
+export type SecondBrainSectionRole =
+  | 'general'
+  | 'introduction'
+  | 'literature_review'
+  | 'methodology'
+  | 'findings_analysis'
+  | 'recommendations'
+  | 'conclusion';
+
+export interface SecondBrainQuery {
+  subject: string;
+  topic: string;
+  documentType?: WriterDocumentType;
+  writingLanguage?: SecondBrainLanguage;
+  instructions?: string;
+  rubricNotes?: string;
+  universityName?: string;
+  mode: 'outline' | 'section';
+  sectionTitle?: string;
+  sectionGuidance?: string;
+  pinnedNoteIds?: string[];
+  mutedNoteIds?: string[];
+  maxCharsBudget?: number;
+  maxChunks?: number;
+}
+
+export interface MatchedSecondBrainChunk {
+  noteId: string;
+  noteTitle: string;
+  vaultPath: string;
+  category: SecondBrainCategory;
+  chunkId: string;
+  heading: string;
+  content: string;
+  score: number;
+  matchReasons: string[];
+  viaWikilinkFrom?: string;
+}
+
+export interface SecondBrainRetrievalResult {
+  matchedChunks: MatchedSecondBrainChunk[];
+  matchedNoteIds: string[];
+  verifiedCitations: string[];
+  detectedSectionRole: SecondBrainSectionRole;
+  usedChars: number;
+  promptBlock: string;
+}
