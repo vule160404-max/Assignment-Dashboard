@@ -836,13 +836,11 @@ ${JSON.stringify(questionSpec, null, 2)}`;
     const headers = [
       'Dấu thời gian',
       ...(collectEmail ? ['Địa chỉ email'] : []),
-      'Đối tượng',
       ...questions.map((q) => q.title),
     ];
     const rows = responses.map((r) => [
       r.submittedAt,
       ...(collectEmail ? [r.respondentEmail || ''] : []),
-      r.respondentLabel,
       ...questions.map((q) => formatAnswerDisplay(q, r.answers[q.id])),
     ]);
     return { headers, rows };
@@ -3160,7 +3158,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                     {formTitle} (Câu trả lời) — Google Sheets Preview
                   </div>
                   <div className="text-[11px] text-[#5F6368]">
-                    {responses.length} dòng × {questions.length + (collectEmail ? 3 : 2)} cột
+                    {responses.length} dòng × {questions.length + (collectEmail ? 2 : 1)} cột
                   </div>
                 </div>
               </div>

@@ -1076,14 +1076,23 @@ export function formatCleanRespondentLabel(
   const candidate = (rawPersonaTag || rawLabel || '').trim();
   if (!candidate) return `Người trả lời #${respNum}`;
 
-  // Strip any AI-invented "Người trả lời #X" prefix or wrapper parentheses
+  // Strip any AI-invented "Người trả lời #X" or "Dữ liệu mô phỏng #X" prefix or wrapper parentheses
   let tag = candidate
-    .replace(/^(?:người\s+trả\s+lời|respondent|phiếu)\s*#?\d*\s*[:·\-–]?\s*/i, '')
+    .replace(
+      /^(?:người\s+trả\s+lời|respondent|phiếu|dữ\s+liệu\s+mô\s+phỏng|mô\s+phỏng|simulated(?:\s+data|\s+respondent)?)\s*#?\d*\s*[:·\-–—]?\s*/gi,
+      ''
+    )
     .trim();
   if (tag.startsWith('(') && tag.endsWith(')')) {
     tag = tag.slice(1, -1).trim();
   }
-  tag = tag.replace(/^#?\d+\s*[:·\-–]\s*/, '').trim();
+  tag = tag
+    .replace(
+      /^(?:dữ\s+liệu\s+mô\s+phỏng|mô\s+phỏng|người\s+trả\s+lời|phiếu)\s*#?\d*\s*[:·\-–—]?\s*/gi,
+      ''
+    )
+    .replace(/^#?\d+\s*[:·\-–—]\s*/, '')
+    .trim();
   if (!tag) return `Người trả lời #${respNum}`;
   return `Người trả lời #${respNum} (${tag})`;
 }
