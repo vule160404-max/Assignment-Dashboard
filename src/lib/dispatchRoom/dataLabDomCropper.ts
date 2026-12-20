@@ -39,7 +39,7 @@ export async function cropDataLabTables(
   const host = document.createElement('div');
   host.setAttribute('data-dispatch-capture-host', '1');
   host.style.cssText =
-    'position:fixed;left:-20000px;top:0;width:1120px;padding:12px;background:#ffffff;pointer-events:none;z-index:-1;';
+    "position:fixed;left:-20000px;top:0;width:1120px;padding:12px;background:#ffffff;font-family:'Segoe UI',Roboto,Arial,sans-serif;pointer-events:none;z-index:-1;";
   const inner = document.createElement('div');
   inner.className = 'space-y-5';
   host.appendChild(inner);
@@ -66,6 +66,7 @@ export async function cropDataLabTables(
         pixelRatio,
         backgroundColor: '#ffffff',
         cacheBust: false,
+        skipFonts: true,
       });
       const rect = node.getBoundingClientRect();
       out.push({
