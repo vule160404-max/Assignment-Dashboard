@@ -285,6 +285,187 @@ export interface ClarificationQuestion {
   allowCustomText?: boolean;
 }
 
+export interface BriefConstraints {
+  /** Brief forbids screenshots from SPSS/Stata/R/Excel -> construct editable Markdown tables & embed ONLY chart PNGs */
+  forbidStatisticalTableScreenshots: boolean;
+  /** Require editable Markdown tables for summary stats & regression results */
+  requireEditableMarkdownTables: boolean;
+  /** Minimum number of meaningful chart visualizations (histogram, group bar, regression beta, etc.) */
+  requiredVisualizationsCount: number;
+  /** Brief asks to attach the primary survey questionnaire in the appendix */
+  requireQuestionnaireAppendix: boolean;
+  /** Avoid inserting unrequested templates (e.g. SMART KPI matrix) unless explicitly required */
+  forbidUnsolicitedTemplates: boolean;
+  /** Human-readable variable names required instead of raw codes like fl_sc */
+  requireReadableVariableNames: boolean;
+  /** Explicit rules quoted/synthesized from the brief */
+  specialRules: string[];
+}
+
+export interface BlueprintSectionSpec {
+  id: string;
+  title: string;
+  headingLevel: 'h1' | 'h2' | 'h3';
+  markWeight?: number;
+  targetWords: number;
+  mandatoryElements: string[];
+}
+
+export interface BlueprintDataModelPlan {
+  title: string;
+  sampleSize: number;
+  likertScale: 5 | 7;
+  targetAdjRSquare: number;
+  demographics: Array<{ code: string; label: string; options: string[] }>;
+  constructs: Array<{
+    code: string;
+    name: string;
+    role: 'independent' | 'dependent';
+    items: string[];
+    expectedSign?: '+' | '-';
+    targetBeta?: number;
+    targetSupported?: boolean;
+  }>;
+}
+
+export interface RoleTaskTicket {
+  role: DispatchAgentRole;
+  objective: string;
+  inputsRequired: string[];
+  deliverables: string[];
+  acceptanceCriteria: string[];
+  forbiddenPatterns: string[];
+}
+
+export interface MissionBlueprint {
+  academicTitle: string;
+  courseName?: string;
+  chosenTopicArea?: string;
+  narrowedTopic: string;
+  researchQuestion: string;
+  hypotheses: string[];
+  writingLanguage: 'English' | 'Vietnamese' | 'Bilingual';
+  targetWordCount: number;
+  citationStyle: CitationStyle;
+  dataStrategy:
+    | 'none'
+    | 'primary_survey_spss'
+    | 'google_form'
+    | 'both'
+    | 'uploaded_csv';
+  dataModelPlan?: BlueprintDataModelPlan;
+  briefConstraints: BriefConstraints;
+  exactSections: BlueprintSectionSpec[];
+  scholarlySearchQueries: string[];
+  delegatedTickets: Partial<Record<DispatchAgentRole, RoleTaskTicket>>;
+  rationaleSummary: string;
+  analyzedByLlm: boolean;
+}
+
+export interface RoleModelAssignment {
+  provider: AiProviderType;
+  model: string;
+}
+
+export type RoleModelRoutingMap = Partial<
+  Record<DispatchAgentRole, RoleModelAssignment>
+>;
+
+export interface RecommendedRoleApiSpec {
+  role: DispatchAgentRole;
+  requiresLlm: boolean;
+  primaryProvider: AiProviderType | 'built_in_free';
+  primaryModel: string;
+  alternativeLabel: string;
+  why: string;
+}
+
+export const RECOMMENDED_ROLE_APIS: Record<
+  DispatchAgentRole,
+  RecommendedRoleApiSpec
+> = {
+  chief_dispatcher: {
+    role: 'chief_dispatcher',
+    requiresLlm: true,
+    primaryProvider: 'openai',
+    primaryModel: 'gpt-4.1',
+    alternativeLabel: 'Anthropic claude-sonnet-4 / Gemini 2.5 Pro',
+    why: 'Tư duy phân tách đề bài phức tạp, đọc ràng buộc rubric, chọn chiến lược dữ liệu & giao ticket chuẩn xác cho từng phòng ban.',
+  },
+  knowledge_curator: {
+    role: 'knowledge_curator',
+    requiresLlm: false,
+    primaryProvider: 'built_in_free',
+    primaryModel: 'Obsidian Local BM25 + Wikilinks',
+    alternativeLabel: 'Gemini 2.5 Flash (khi đúc kết ghi chú mới về Vault)',
+    why: 'Truy xuất nội bộ 0 đồng cực nhanh từ kho Obsidian; chỉ dùng LLM nhẹ khi tổng kết bài hoàn chỉnh thành ghi chú mới.',
+  },
+  data_specialist: {
+    role: 'data_specialist',
+    requiresLlm: false,
+    primaryProvider: 'gemini',
+    primaryModel: 'gemini-2.5-flash',
+    alternativeLabel: 'OpenAI gpt-4.1-mini + StatsEngine nội bộ (Miễn phí)',
+    why: 'Toán học Cronbach/Pearson/OLS/Biểu đồ PNG chạy hoàn toàn bằng StatsEngine nội bộ 100% chính xác; dùng Gemini Flash để sinh phiếu Google Form hoặc mô hình thang đo nhanh, rẻ.',
+  },
+  source_hunter: {
+    role: 'source_hunter',
+    requiresLlm: false,
+    primaryProvider: 'perplexity',
+    primaryModel: 'pro-search',
+    alternativeLabel: 'Crossref + OpenAlex API (tích hợp sẵn MIỄN PHÍ 100%)',
+    why: 'Kết hợp Crossref + OpenAlex miễn phí (bài báo khoa học có DOI thật) cùng Perplexity Pro Search để săn tài liệu mới nhất 2023–2026.',
+  },
+  outline_architect: {
+    role: 'outline_architect',
+    requiresLlm: true,
+    primaryProvider: 'openai',
+    primaryModel: 'gpt-4.1',
+    alternativeLabel: 'Anthropic claude-sonnet-4 / Gemini 2.5 Pro',
+    why: 'Ánh xạ chính xác từng câu hỏi/trọng số điểm, phân bổ số từ và gài đúng vị trí bảng/hình vào khung dàn ý.',
+  },
+  academic_writer: {
+    role: 'academic_writer',
+    requiresLlm: true,
+    primaryProvider: 'anthropic',
+    primaryModel: 'claude-sonnet-4-20250514',
+    alternativeLabel: 'OpenAI gpt-4.1 / Perplexity glm-5.3 / Gemini 2.5 Pro',
+    why: 'Văn phong học thuật tiếng Anh & tiếng Việt tự nhiên, lập luận sâu, bám sát số liệu Data Lab & không cắt xén nội dung.',
+  },
+  rubric_auditor: {
+    role: 'rubric_auditor',
+    requiresLlm: true,
+    primaryProvider: 'openai',
+    primaryModel: 'gpt-4.1',
+    alternativeLabel: 'Anthropic claude-sonnet-4 / Gemini 2.5 Pro',
+    why: 'Thanh tra lỗi nghiêm ngặt (chặn triệt để bảng trống "To calculate", sai số liệu N/Beta, thiếu phụ lục, trích dẫn lệch) và vá phẫu thuật.',
+  },
+  integrity_humanizer: {
+    role: 'integrity_humanizer',
+    requiresLlm: false,
+    primaryProvider: 'built_in_free',
+    primaryModel: 'AssignMart Check AI + HIX Bridge Extension',
+    alternativeLabel: 'Miễn phí nội bộ',
+    why: 'Quét AI/đạo văn bằng engine nội bộ và đẩy tự động các đoạn AI cao sang HIX Bypass đa luồng.',
+  },
+  word_formatter: {
+    role: 'word_formatter',
+    requiresLlm: false,
+    primaryProvider: 'built_in_free',
+    primaryModel: 'OpenXML Word Engine (Miễn phí 0 API)',
+    alternativeLabel: 'Không cần API Key',
+    why: 'Xử lý cấu trúc Word OpenXML trực tiếp (A4, Heading, Mục lục tự động, nhúng hình PNG nét cao, bảng chuẩn APA) không tốn token.',
+  },
+  slide_architect: {
+    role: 'slide_architect',
+    requiresLlm: true,
+    primaryProvider: 'gemini',
+    primaryModel: 'gemini-2.5-pro',
+    alternativeLabel: 'OpenAI gpt-4.1 / Anthropic claude-sonnet-4',
+    why: 'Tóm lược bài nghiên cứu thành bộ slide 16:9 trực quan, có biểu đồ và kịch bản thuyết trình súc tích.',
+  },
+};
+
 export interface DataRequirementSpec {
   required: boolean;
   mode: 'none' | 'google_form' | 'spss_quantitative' | 'both' | 'uploaded_csv';
@@ -324,6 +505,8 @@ export interface DispatchWorkOrder {
   knowledgeMatches: SecondBrainNoteMatch[];
   knowledgeCoverageScore: number;
   knowledgeConfirmedByUser: boolean;
+  /** Structured cognitive decomposition created by Chief Dispatcher */
+  blueprint?: MissionBlueprint;
 }
 
 export interface DispatchReadinessResult {
@@ -351,6 +534,10 @@ export interface AgentActivityState {
   errorMsg?: string;
   logs: string[];
   artifactCount: number;
+  /** Delegated task contract from Chief Dispatcher */
+  assignedTicket?: RoleTaskTicket;
+  /** Active provider/model serving this employee */
+  assignedModelLabel?: string;
 }
 
 export interface DispatchPacketHandoff {
@@ -383,6 +570,10 @@ export interface DataArtifactBundle {
   csvFileName: string;
   csvContent: string;
   apaReportText: string;
+  /** Ready-to-embed editable APA Markdown tables (Variable Desc, Summary Stats N/Mean/SD/Min/Max, Pearson, OLS Regression) */
+  markdownTablesBlock?: string;
+  /** Ready-to-embed Appendix A: Survey Instrument (Questionnaire) */
+  questionnaireAppendixMarkdown?: string;
   croppedAssets: CroppedVisualAsset[];
   contextImages: SessionContextImage[];
   zipFileName?: string;

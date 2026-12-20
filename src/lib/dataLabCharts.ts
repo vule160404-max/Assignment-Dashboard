@@ -417,3 +417,224 @@ export function renderDemographicChart(
     height: CHART_H,
   };
 }
+
+/**
+ * Renders a distribution histogram of the dependent variable's composite mean scores
+ * with a vertical dashed Mean reference line (ideal for Q2 summary visualizations).
+ */
+export function renderDependentHistogramChart(
+  project: DataLabChartProject,
+  analysis: FullStatsAnalysis,
+  lang: 'en' | 'vi' = 'vi'
+): GeneratedDataChart | null {
+  const dep = project.constructs.find((c) => c.role === 'dependent');
+  if (!dep || dep.items.length === 0 || project.rows.length < 10) return null;
+
+  const scores: number[] = [];
+  for (const row of project.rows) {
+    const vals = dep.items
+      .map((it) => row.values[it.code])
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (vals.length === dep.items.length) {
+      scores.push(vals.reduce((a, b) => a + b, 0) / vals.length);
+    }
+  }
+  if (scores.length < 10) return null;
+
+  const maxScale = project.likertMax || project.likertScale || 5;
+  const binCount = maxScale === 7 ? 12 : 8;
+  const binWidth = (maxScale - 1) / binCount;
+  const counts = new Array<number>(binCount).fill(0);
+  for (const s of scores) {
+    const idx = Math.min(binCount - 1, Math.max(0, Math.floor((s - 1) / binWidth)));
+    counts[idx] += 1;
+  }
+  const maxCount = Math.max(5, ...counts);
+  const depDesc = analysis.constructDescriptives.find((d) => d.code === dep.code);
+  const meanVal =
+    depDesc?.mean ?? scores.reduce((a, b) => a + b, 0) / scores.length;
+  const sdVal = depDesc?.sd ?? 0;
+
+  const { canvas, ctx } = createCanvas();
+  drawChartHeader(
+    ctx,
+    lang === 'en'
+      ? `Distribution of ${dep.name} Scores (Histogram)`
+      : `Phân phối điểm ${dep.name} (Biểu đồ Histogram)`,
+    lang === 'en'
+      ? `N = ${scores.length} · Mean = ${fmtNum(meanVal, 2)} · SD = ${fmtNum(sdVal, 2)} · Scale 1–${maxScale}`
+      : `N = ${scores.length} · Trung bình = ${fmtNum(meanVal, 2)} · Độ lệch chuẩn = ${fmtNum(sdVal, 2)} · Thang Likert 1–${maxScale}`
+  );
+
+  const plotLeft = 100;
+  const plotRight = CHART_W - 64;
+  const plotTop = 140;
+  const plotBottom = CHART_H - 105;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+  const yCeiling = Math.ceil((maxCount * 1.18) / 5) * 5;
+
+  // Horizontal grid lines
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.5;
+  ctx.font = '600 15px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#64748B';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 5; i += 1) {
+    const val = (yCeiling / 5) * i;
+    const y = plotBottom - (val / yCeiling) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, y);
+    ctx.lineTo(plotRight, y);
+    ctx.stroke();
+    ctx.fillText(String(Math.round(val)), plotLeft - 14, y + 5);
+  }
+
+  const slotW = plotW / binCount;
+  const barW = Math.max(24, slotW - 10);
+
+  counts.forEach((cnt, idx) => {
+    const lo = 1 + idx * binWidth;
+    const hi = lo + binWidth;
+    const bx = plotLeft + idx * slotW + (slotW - barW) / 2;
+    const bh = Math.max(2, (cnt / yCeiling) * plotH);
+    const by = plotBottom - bh;
+
+    ctx.fillStyle = '#12489B';
+    drawRoundedRect(ctx, bx, by, barW, bh, 6);
+
+    if (cnt > 0) {
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 15px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(cnt), bx + barW / 2, by - 10);
+    }
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 13px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${lo.toFixed(1)}–${hi.toFixed(1)}`, bx + barW / 2, plotBottom + 28);
+  });
+
+  // Mean dashed reference line
+  const meanX = plotLeft + ((meanVal - 1) / (maxScale - 1)) * plotW;
+  ctx.save();
+  ctx.strokeStyle = '#EA580C';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  ctx.moveTo(meanX, plotTop);
+  ctx.lineTo(meanX, plotBottom);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = '#EA580C';
+  ctx.font = '700 16px "JetBrains Mono", monospace';
+  ctx.textAlign = meanX > plotRight - 180 ? 'right' : 'left';
+  ctx.fillText(
+    `Mean = ${fmtNum(meanVal, 2)}`,
+    meanX + (meanX > plotRight - 180 ? -10 : 10),
+    plotTop + 22
+  );
+
+  return {
+    id: 'chart_dep_histogram',
+    fileName: `Chart_Histogram_${dep.code}.png`,
+    caption:
+      lang === 'en'
+        ? `Distribution of ${dep.name} composite scores (N = ${scores.length}, Mean = ${fmtNum(meanVal, 2)}, SD = ${fmtNum(sdVal, 2)})`
+        : `Biểu đồ phân phối điểm tổng hợp ${dep.name} (N = ${scores.length}, Mean = ${fmtNum(meanVal, 2)}, SD = ${fmtNum(sdVal, 2)})`,
+    dataUrl: canvas.toDataURL('image/png'),
+    width: CHART_W,
+    height: CHART_H,
+  };
+}
+
+/**
+ * Renders a group mean comparison bar chart (Mean dependent variable by demographic
+ * or top-predictor quartile group) for Q2 exploratory visualization.
+ */
+export function renderGroupComparisonBarChart(
+  project: DataLabChartProject,
+  analysis: FullStatsAnalysis,
+  lang: 'en' | 'vi' = 'vi'
+): GeneratedDataChart | null {
+  const dep = project.constructs.find((c) => c.role === 'dependent');
+  if (!dep) return null;
+
+  const gd =
+    analysis.groupDifferences.find((g) => g.groups.length >= 2) || null;
+  if (!gd) return null;
+
+  const maxScale = project.likertMax || project.likertScale || 5;
+  const { canvas, ctx } = createCanvas();
+  drawChartHeader(
+    ctx,
+    lang === 'en'
+      ? `Mean ${dep.name} by ${gd.demographicLabel}`
+      : `Điểm trung bình ${dep.name} theo nhóm ${gd.demographicLabel}`,
+    lang === 'en'
+      ? `${gd.testType.toUpperCase()} (${gd.statLabel} = ${fmtNum(gd.statValue, 2)}, p = ${fmtP(gd.pValue)}) · N = ${analysis.validN}`
+      : `Kiểm định ${gd.testType.toUpperCase()} (${gd.statLabel} = ${fmtNum(gd.statValue, 2)}, Sig. = ${fmtP(gd.pValue)}) · N = ${analysis.validN}`
+  );
+
+  const plotLeft = 100;
+  const plotRight = CHART_W - 64;
+  const plotTop = 140;
+  const plotBottom = CHART_H - 110;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.5;
+  ctx.font = '600 15px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#64748B';
+  ctx.textAlign = 'right';
+  for (let tick = 0; tick <= maxScale; tick += 1) {
+    const y = plotBottom - (tick / maxScale) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, y);
+    ctx.lineTo(plotRight, y);
+    ctx.stroke();
+    ctx.fillText(String(tick), plotLeft - 14, y + 5);
+  }
+
+  const palette = ['#0B2559', '#12489B', '#0284C7', '#0D9488', '#D97706'];
+  const slotW = plotW / gd.groups.length;
+  const barW = Math.min(125, Math.max(50, slotW * 0.5));
+
+  gd.groups.forEach((grp, idx) => {
+    const cx = plotLeft + idx * slotW + slotW / 2;
+    const bh = Math.max(4, (grp.mean / maxScale) * plotH);
+    const bx = cx - barW / 2;
+    const by = plotBottom - bh;
+
+    ctx.fillStyle = palette[idx % palette.length];
+    drawRoundedRect(ctx, bx, by, barW, bh, 10);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 18px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(fmtNum(grp.mean, 2), cx, by - 26);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 14px "JetBrains Mono", monospace';
+    ctx.fillText(`n=${grp.n}, SD=${fmtNum(grp.sd, 2)}`, cx, by - 8);
+
+    ctx.fillStyle = '#1E293B';
+    ctx.font = '600 15px "DM Sans", system-ui, sans-serif';
+    ctx.fillText(fitCanvasText(ctx, grp.name, Math.max(90, slotW - 16)), cx, plotBottom + 36);
+  });
+
+  return {
+    id: 'chart_group_comparison',
+    fileName: `Chart_GroupComparison_${gd.demographicCode}.png`,
+    caption:
+      lang === 'en'
+        ? `Mean ${dep.name} across ${gd.demographicLabel} groups (N = ${analysis.validN})`
+        : `So sánh điểm trung bình ${dep.name} theo ${gd.demographicLabel} (N = ${analysis.validN})`,
+    dataUrl: canvas.toDataURL('image/png'),
+    width: CHART_W,
+    height: CHART_H,
+  };
+}

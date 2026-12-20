@@ -14,7 +14,10 @@ import {
   type DispatchReadinessResult,
   type DispatchServiceCategory,
   type DispatchWorkOrder,
+  type MissionBlueprint,
+  type RoleTaskTicket,
 } from './types';
+import { isGenericCommandPrompt } from './cognitiveDispatcher';
 
 export interface UploadedDispatchInputFile {
   id: string;
@@ -421,10 +424,12 @@ export function buildWorkOrderFromPromptAndFiles(params: {
   linkedOrderCode?: string;
   vaultSnapshot?: SecondBrainIndexSnapshot | null;
   pauseAfterOutline?: boolean;
+  blueprint?: MissionBlueprint;
 }): DispatchWorkOrder {
   const files = params.uploadedFiles || [];
   const filesCombinedText = files.map((f) => f.textContent).join('\n\n');
   const combinedText = `${params.prompt}\n\n${filesCombinedText}`;
+  const bp = params.blueprint;
 
   const {
     serviceCategory,
@@ -433,21 +438,55 @@ export function buildWorkOrderFromPromptAndFiles(params: {
     runIntegrityCheck,
   } = detectServiceAndPlaybook(params.prompt, files);
 
-  const topic = extractCleanTopicHeadline(params.prompt, files);
-  const targetWordCount = parseTargetWordCount(combinedText);
-  const writingLanguage = parseWritingLanguage(params.prompt, filesCombinedText);
-  const citationStyle = parseCitationStyle(combinedText);
+  const fallbackTopic =
+    isGenericCommandPrompt(params.prompt) && files.length > 0
+      ? files[0].name.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ')
+      : extractCleanTopicHeadline(params.prompt, files);
+  const topic = bp?.academicTitle || fallbackTopic;
+  const targetWordCount = bp?.targetWordCount ?? parseTargetWordCount(combinedText);
+  const writingLanguage =
+    bp?.writingLanguage ?? parseWritingLanguage(params.prompt, filesCombinedText);
+  const citationStyle = bp?.citationStyle ?? parseCitationStyle(combinedText);
   const universityPresetId = parseUniversityPreset(combinedText);
   const documentType = parseDocumentType(combinedText);
   const slideCount = parseSlideCount(combinedText);
-  const dataSpec = parseDataRequirement(params.prompt, files);
-  const extractedTasks = parseExtractedTasks(combinedText, targetWordCount);
 
+  let dataSpec = parseDataRequirement(params.prompt, files);
+  if (bp && bp.dataStrategy !== 'none') {
+    const mappedMode: DataRequirementSpec['mode'] =
+      bp.dataStrategy === 'primary_survey_spss'
+        ? 'spss_quantitative'
+        : bp.dataStrategy;
+    dataSpec = {
+      ...dataSpec,
+      required: true,
+      mode: mappedMode,
+      sampleSize: bp.dataModelPlan?.sampleSize ?? dataSpec.sampleSize ?? 250,
+      likertScale: bp.dataModelPlan?.likertScale ?? dataSpec.likertScale ?? 5,
+      targetAdjRSquare: bp.dataModelPlan?.targetAdjRSquare ?? 0.64,
+      constructHints:
+        bp.dataModelPlan?.constructs.map((c) => `${c.code}: ${c.name}`) ||
+        dataSpec.constructHints,
+    };
+  }
+
+  const extractedTasks =
+    bp && bp.exactSections.length > 0
+      ? bp.exactSections
+          .filter((s) => s.targetWords > 0)
+          .map((s) => ({
+            label: s.title,
+            weightPct: s.markWeight,
+            targetWords: s.targetWords,
+          }))
+      : parseExtractedTasks(combinedText, targetWordCount);
+
+  const topicProbe = bp?.narrowedTopic || params.prompt;
   const retrieval = retrieveSecondBrainContext(params.vaultSnapshot || null, {
     topic,
-    subject: '',
+    subject: bp?.courseName || '',
     documentType,
-    instructions: combinedText.slice(0, 3000),
+    instructions: `${topicProbe}\n${combinedText.slice(0, 2800)}`,
     mode: 'outline',
     maxChunks: 12,
     maxCharsBudget: 9000,
@@ -468,12 +507,9 @@ export function buildWorkOrderFromPromptAndFiles(params: {
       });
     }
   }
-  // Playbooks/MOCs/universities are generic guides. A domain note only counts as topical
-  // coverage when its own metadata (title/keywords/aliases/subjects/tags) shares a
-  // distinctive token with the user's topic (BM25 alone always returns *something*).
   const topicTokens = Array.from(
     new Set(
-      tokenizeAcademicText(params.prompt).filter(
+      tokenizeAcademicText(topicProbe).filter(
         (t) => t.length >= 4 && !GENERIC_TOPIC_TOKENS.has(t)
       )
     )
@@ -483,6 +519,13 @@ export function buildWorkOrderFromPromptAndFiles(params: {
       const note = noteIndex.get(m.noteId);
       const cat = note?.category || m.category;
       if (cat === 'moc' || cat === 'playbook' || cat === 'university') return false;
+      if (
+        bp?.briefConstraints.forbidUnsolicitedTemplates &&
+        cat === 'exemplar' &&
+        /smart|kpi/i.test(note?.id || m.noteId)
+      ) {
+        return false;
+      }
       if (!note) return false;
       const meta = new Set(
         tokenizeAcademicText(
@@ -511,9 +554,10 @@ export function buildWorkOrderFromPromptAndFiles(params: {
 
   return {
     id: `wo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    title: topic.slice(0, 100),
+    title: bp?.academicTitle || topic.slice(0, 140),
     topic,
     subject:
+      bp?.courseName ||
       knowledgeMatches[0]?.title ||
       (documentType === 'vn_thesis' ? 'Khóa luận / Luận văn' : 'Học thuật'),
     linkedOrderCode: (params.linkedOrderCode || '').trim(),
@@ -536,6 +580,7 @@ export function buildWorkOrderFromPromptAndFiles(params: {
     knowledgeMatches,
     knowledgeCoverageScore: topScore,
     knowledgeConfirmedByUser: false,
+    ...(bp ? { blueprint: bp } : {}),
   };
 }
 
@@ -773,7 +818,8 @@ export function applyClarificationAnswers(
 }
 
 export function createInitialAgentStates(
-  assignedRoster: DispatchAgentRole[]
+  assignedRoster: DispatchAgentRole[],
+  delegatedTickets?: Partial<Record<DispatchAgentRole, RoleTaskTicket>>
 ): Record<DispatchAgentRole, AgentActivityState> {
   const assignedSet = new Set(assignedRoster);
   const record = {} as Record<DispatchAgentRole, AgentActivityState>;
@@ -781,18 +827,24 @@ export function createInitialAgentStates(
   for (const role of OFFICE_ROLES_ORDERED) {
     const seat = OFFICE_ROSTER[role];
     const isAssigned = assignedSet.has(role);
+    const ticket = delegatedTickets?.[role];
     record[role] = {
       role,
       status: isAssigned ? 'idle' : 'skipped',
       progressPct: 0,
       speechBubble: isAssigned
-        ? `Sẵn sàng tại ${seat.roomCode}`
+        ? ticket
+          ? ticket.objective.slice(0, 60)
+          : `Sẵn sàng tại ${seat.roomCode}`
         : 'Không cần điều động cho đơn này',
       lastActionSummary: isAssigned
-        ? 'Đang trực tại bàn làm việc'
+        ? ticket
+          ? `Đã nhận phiếu việc: ${ticket.objective.slice(0, 80)}`
+          : 'Đang trực tại bàn làm việc'
         : 'Nghỉ trực (Tối ưu nhân sự)',
       logs: [],
       artifactCount: 0,
+      ...(ticket ? { assignedTicket: ticket } : {}),
     };
   }
   return record;

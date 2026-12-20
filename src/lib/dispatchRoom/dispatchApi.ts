@@ -6,6 +6,7 @@ import type {
 } from '../../components/admin/writer/types';
 import type { PaperAuditIssue } from '../aiWriterClient';
 import type { WordFormatterConfig } from '../wordFormatter/typesAndPresets';
+import type { DispatchAgentRole } from './types';
 
 export interface IntegrityLite {
   overallAiPercent: number;
@@ -35,7 +36,9 @@ export interface DispatchApi {
     systemPrompt: string;
     userPrompt: string;
     maxOutputTokens?: number;
+    role?: DispatchAgentRole;
   }): Promise<string>;
+  getRoleModelLabel?(role: DispatchAgentRole): string;
   researchSources(session: WriterSession): Promise<string>;
   generateOutline(session: WriterSession): Promise<WriterOutlineSection[]>;
   generateSection(

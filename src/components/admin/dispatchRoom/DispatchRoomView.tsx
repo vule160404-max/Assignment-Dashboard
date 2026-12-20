@@ -3,8 +3,11 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  Box,
   Brain,
   CheckCircle2,
+  ClipboardList,
+  Cpu,
   Download,
   FileText,
   History,
@@ -46,8 +49,13 @@ import {
   createInitialAgentStates,
   type UploadedDispatchInputFile,
 } from '../../../lib/dispatchRoom/chiefDispatcher';
-import { createLiveDispatchApi } from '../../../lib/dispatchRoom/liveDispatchApi';
 import {
+  createLiveDispatchApi,
+  loadRoleModelRouting,
+  saveRoleModelRouting,
+} from '../../../lib/dispatchRoom/liveDispatchApi';
+import {
+  createMissionCognitively,
   createMissionFromInput,
   resolveMissionClarifications,
   runMissionPipeline,
@@ -62,11 +70,15 @@ import { createSessionFromWorkOrder } from '../../../lib/dispatchRoom/specialist
 import {
   OFFICE_ROLES_ORDERED,
   OFFICE_ROSTER,
+  RECOMMENDED_ROLE_APIS,
   type ClarificationQuestion,
   type DispatchAgentRole,
   type DispatchMission,
+  type RoleModelRoutingMap,
 } from '../../../lib/dispatchRoom/types';
 import { VirtualOffice2DView } from './VirtualOffice2DView';
+import { VirtualOffice3DView } from './VirtualOffice3DView';
+import { RoleApiMatrixModal } from './RoleApiMatrixModal';
 import {
   ClarificationGateCard,
   DeliveryDeskCard,
@@ -135,6 +147,7 @@ export function DispatchRoomView({
     () => loadLocalMissions()[0]?.id || ''
   );
   const [stageTab, setStageTab] = useState<StageTab>('office');
+  const [officeViewMode, setOfficeViewMode] = useState<'3d' | '2d'>('3d');
   const [selectedRole, setSelectedRole] =
     useState<DispatchAgentRole>('chief_dispatcher');
   const [showHistoryRail, setShowHistoryRail] = useState(false);
@@ -144,8 +157,16 @@ export function DispatchRoomView({
   const [linkedOrderCode, setLinkedOrderCode] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedDispatchInputFile[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [analyzingBrief, setAnalyzingBrief] = useState(false);
   const [runningMissionId, setRunningMissionId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Per-role API/Model routing
+  const [roleRouting, setRoleRouting] = useState<RoleModelRoutingMap>(() =>
+    loadRoleModelRouting()
+  );
+  const [showRoleMatrixModal, setShowRoleMatrixModal] = useState(false);
 
   // AI Settings & API Key Readiness
   const [aiSettings, setAiSettings] = useState<AiChatbotSettingsStore>(() =>
@@ -290,7 +311,8 @@ export function DispatchRoomView({
     }
   };
 
-  const handleCreateBrief = () => {
+  const handleCreateBrief = async () => {
+    if (analyzingBrief) return;
     if (!promptText.trim() && pendingFiles.length === 0) {
       onToast('Hãy nhập yêu cầu hoặc tải lên tài liệu đề bài trước.');
       return;
@@ -300,18 +322,47 @@ export function DispatchRoomView({
       ? `${promptText.trim()}\n[Đơn hàng #${orderObj.orderCode} · Môn: ${orderObj.subject} · Đề tài: ${orderObj.topic} · Số từ: ${orderObj.wordCount} từ · Chuẩn: ${orderObj.citationStyle}]\n${orderObj.outlineAndInstructions || ''}`.trim()
       : promptText.trim();
 
-    const mission = createMissionFromInput({
-      prompt: enrichedPrompt,
-      uploadedFiles: pendingFiles,
-      linkedOrderCode,
-      vaultSnapshot: vaultIndex,
-    });
-    upsertMission(mission, true);
-    setActiveMissionId(mission.id);
-    setSelectedRole('chief_dispatcher');
-    setStageTab('office');
-    setPromptText('');
-    setPendingFiles([]);
+    setAnalyzingBrief(true);
+    try {
+      const skills = loadGlobalSkillLibrary();
+      const liveApi = createLiveDispatchApi(aiSettings, skills, undefined, {
+        roleRouting,
+        serverKeysConfigured: serverKeys,
+      });
+
+      const mission = await createMissionCognitively({
+        prompt: enrichedPrompt,
+        uploadedFiles: pendingFiles,
+        linkedOrderCode,
+        vaultSnapshot: vaultIndex,
+        callAi: anyProviderReady
+          ? ({ systemPrompt, userPrompt, maxOutputTokens }) =>
+              liveApi.callAi({
+                systemPrompt,
+                userPrompt,
+                maxOutputTokens,
+                role: 'chief_dispatcher',
+              })
+          : undefined,
+      });
+      upsertMission(mission, true);
+      setActiveMissionId(mission.id);
+      setSelectedRole('chief_dispatcher');
+      setStageTab('office');
+      setPromptText('');
+      setPendingFiles([]);
+      onToast(
+        mission.workOrder.blueprint?.analyzedByLlm
+          ? `Trưởng phòng đã đọc sâu đề bài và lập kế hoạch "${mission.title.slice(0, 48)}..."`
+          : `Trưởng phòng đã phân tách xong hồ sơ "${mission.title.slice(0, 48)}..."`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Lỗi phân tích hồ sơ đề bài.'
+      );
+    } finally {
+      setAnalyzingBrief(false);
+    }
   };
 
   const handleClarificationSubmit = (
@@ -352,7 +403,10 @@ export function DispatchRoomView({
     setStageTab('office');
     try {
       const skills = loadGlobalSkillLibrary();
-      const api = createLiveDispatchApi(aiSettings, skills);
+      const api = createLiveDispatchApi(aiSettings, skills, undefined, {
+        roleRouting,
+        serverKeysConfigured: serverKeys,
+      });
       const finished = await runMissionPipeline(missionToRun, {
         api,
         vaultSnapshot: vaultIndex,
@@ -402,8 +456,8 @@ export function DispatchRoomView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#12489B] text-[11px] font-bold">
-              <Users className="w-3.5 h-3.5" />
-              <span>Phòng Điều Phối Học Thuật Đa Tác Tử · Văn phòng 2D</span>
+              <Box className="w-3.5 h-3.5" />
+              <span>Phòng Điều Phối Học Thuật Đa Tác Tử · Văn phòng 3D / 2D</span>
             </div>
             <h1 className="text-lg font-bold text-[#0B2559]">
               Trung tâm Điều phối Trợ lý &amp; 10 Phòng ban Chuyên trách
@@ -411,6 +465,47 @@ export function DispatchRoomView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* 2D / 3D Switcher (ClawExperts Style) */}
+            <div className="inline-flex items-center p-0.5 rounded-full bg-slate-100 border border-zinc-200 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setOfficeViewMode('2d');
+                  setStageTab('office');
+                }}
+                className={`px-3 py-1 rounded-full transition-colors ${
+                  officeViewMode === '2d'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOfficeViewMode('3d');
+                  setStageTab('office');
+                }}
+                className={`px-3 py-1 rounded-full transition-colors ${
+                  officeViewMode === '3d'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                3D
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRoleMatrixModal(true)}
+              className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-[#0B2559]"
+            >
+              <Cpu className="w-3.5 h-3.5 text-[#12489B]" />
+              <span>API theo Chức vụ</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowHistoryRail((v) => !v)}
@@ -720,10 +815,11 @@ export function DispatchRoomView({
             )}
 
             <textarea
+              ref={promptInputRef}
               rows={3}
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Mô tả nhiệm vụ (VD: Chạy SPSS 120 phiếu SERVQUAL + cắt ảnh bảng Data Lab, hoặc Format Word chuẩn NEU, hoặc Viết tiểu luận 2500 từ)..."
+              placeholder="Mô tả nhiệm vụ hoặc tải thẳng PDF/Word đề bài rồi gõ 'Làm bài assignment này' — Trưởng phòng AI sẽ tự đọc đề, chọn dữ liệu & chia ticket cho cả phòng..."
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs text-slate-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#12489B] resize-none"
             />
 
@@ -750,11 +846,16 @@ export function DispatchRoomView({
 
               <button
                 type="button"
-                onClick={handleCreateBrief}
-                className="btn-press inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold shadow-xs"
+                disabled={analyzingBrief}
+                onClick={() => void handleCreateBrief()}
+                className="btn-press inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] disabled:opacity-60 text-white text-xs font-bold shadow-xs"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Gửi Trưởng phòng phân tích</span>
+                <span>
+                  {analyzingBrief
+                    ? 'Trưởng phòng đang đọc đề...'
+                    : 'Gửi Trưởng phòng phân tích'}
+                </span>
               </button>
             </div>
           </div>
@@ -768,7 +869,7 @@ export function DispatchRoomView({
           <div className="bg-white border border-zinc-200/90 rounded-2xl p-1.5 flex flex-wrap gap-1 shadow-2xs">
             {(
               [
-                { id: 'office', label: 'Văn phòng 2D', icon: Users },
+                { id: 'office', label: `Văn phòng ${officeViewMode.toUpperCase()}`, icon: Users },
                 {
                   id: 'data',
                   label: `Bảng biểu & CSV (${activeMission?.blackboard.dataBundle?.croppedAssets.length || 0})`,
@@ -811,18 +912,40 @@ export function DispatchRoomView({
             })}
           </div>
 
-          {/* TAB 1: 2D Virtual Office + Selected Employee Live Inspector */}
+          {/* TAB 1: Interactive 3D / 2D Virtual Office + Live Employee Workstation Inspector */}
           {stageTab === 'office' && (
             <div className="space-y-3">
-              <VirtualOffice2DView
-                agents={currentAgents}
-                activeHandoffs={currentHandoffs}
-                selectedRole={selectedRole}
-                onSelectRole={setSelectedRole}
-              />
+              {officeViewMode === '3d' ? (
+                <VirtualOffice3DView
+                  agents={currentAgents}
+                  activeHandoffs={currentHandoffs}
+                  selectedRole={selectedRole}
+                  onSelectRole={setSelectedRole}
+                  onFocusComposer={() => promptInputRef.current?.focus()}
+                  activityFeed={
+                    activeMission
+                      ? OFFICE_ROLES_ORDERED.flatMap((role) =>
+                          currentAgents[role].logs.map((ln, idx) => ({
+                            id: `${role}_${idx}`,
+                            role,
+                            text: ln,
+                            time: activeMission.updatedAt.slice(11, 19),
+                          }))
+                        )
+                      : []
+                  }
+                />
+              ) : (
+                <VirtualOffice2DView
+                  agents={currentAgents}
+                  activeHandoffs={currentHandoffs}
+                  selectedRole={selectedRole}
+                  onSelectRole={setSelectedRole}
+                />
+              )}
 
-              {/* Selected Employee Inspector Card */}
-              <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-2.5">
+              {/* Selected Employee Live Workstation Inspector Card */}
+              <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <div
@@ -840,23 +963,61 @@ export function DispatchRoomView({
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-bold text-slate-700">
-                    Tiến độ: {inspectedAgent.progressPct}% · Trạng thái: {inspectedAgent.status}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowRoleMatrixModal(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[11px] font-bold text-[#12489B]"
+                    >
+                      <Cpu className="w-3 h-3" />
+                      <span>
+                        {inspectedAgent.assignedModelLabel ||
+                          (roleRouting[selectedRole]
+                            ? `${roleRouting[selectedRole]!.provider.toUpperCase()} · ${roleRouting[selectedRole]!.model}`
+                            : RECOMMENDED_ROLE_APIS[selectedRole].requiresLlm
+                              ? `${activeProvider.toUpperCase()} · ${effectiveConfig.profile.model.replace(/^perplexity\//, '')}`
+                              : RECOMMENDED_ROLE_APIS[selectedRole].primaryModel)}
+                      </span>
+                    </button>
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-bold text-slate-700">
+                      {inspectedAgent.progressPct}% · {inspectedAgent.status}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-600">{inspectedSeat.description}</p>
 
+                {/* Delegated Task Ticket assigned by Chief Dispatcher */}
+                {inspectedAgent.assignedTicket && (
+                  <div className="rounded-xl bg-blue-50/50 border border-blue-200/80 p-3 space-y-1.5 text-[11.5px]">
+                    <div className="flex items-center gap-1.5 font-bold text-[#0B2559]">
+                      <ClipboardList className="w-3.5 h-3.5 text-[#12489B]" />
+                      <span>Phiếu giao việc từ Trưởng phòng (Task Ticket):</span>
+                    </div>
+                    <div className="text-slate-800">
+                      <strong>Mục tiêu:</strong> {inspectedAgent.assignedTicket.objective}
+                    </div>
+                    <div className="text-slate-700">
+                      <strong>Sản phẩm bàn giao:</strong>{' '}
+                      {inspectedAgent.assignedTicket.deliverables.join(' · ')}
+                    </div>
+                    <div className="text-emerald-800">
+                      <strong>Tiêu chí nghiệm thu:</strong>{' '}
+                      {inspectedAgent.assignedTicket.acceptanceCriteria.join(' · ')}
+                    </div>
+                  </div>
+                )}
+
                 <div className="rounded-xl bg-slate-50 border border-zinc-200/80 p-3 space-y-1">
                   <div className="text-[11px] font-bold text-slate-700">
-                    Nhật ký thao tác tại bàn ({inspectedAgent.logs.length} bước):
+                    Nhật ký thao tác trực tiếp tại bàn ({inspectedAgent.logs.length} bước):
                   </div>
                   {inspectedAgent.logs.length === 0 ? (
                     <div className="text-xs text-zinc-400">
                       {inspectedAgent.lastActionSummary}
                     </div>
                   ) : (
-                    <ul className="space-y-1 text-[11.5px] text-slate-700 max-h-28 overflow-y-auto">
+                    <ul className="space-y-1 text-[11.5px] text-slate-700 max-h-32 overflow-y-auto">
                       {inspectedAgent.logs.map((ln, idx) => (
                         <li key={idx} className="flex items-start gap-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
@@ -1096,6 +1257,25 @@ export function DispatchRoomView({
           )}
         </section>
       </div>
+
+      {/* Per-Role API & Model Routing Modal */}
+      <RoleApiMatrixModal
+        isOpen={showRoleMatrixModal}
+        routing={roleRouting}
+        serverKeysConfigured={serverKeys}
+        activeDefaultProvider={activeProvider}
+        activeDefaultModel={effectiveConfig.profile.model}
+        onSaveRouting={(next) => {
+          setRoleRouting(next);
+          saveRoleModelRouting(next);
+          onToast('Đã lưu cấu hình API/Model riêng cho từng chức vụ nhân viên!');
+        }}
+        onOpenApiKeysModal={() => {
+          setShowRoleMatrixModal(false);
+          setShowApiModal(true);
+        }}
+        onClose={() => setShowRoleMatrixModal(false)}
+      />
 
       {/* API Settings Modal */}
       <WriterApiSettingsModal

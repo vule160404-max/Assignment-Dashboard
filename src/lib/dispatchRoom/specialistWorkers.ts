@@ -19,7 +19,9 @@ import {
   type UniversityPresetId,
   type WordFormatterConfig,
 } from '../wordFormatter/typesAndPresets';
+import { isGenericCommandPrompt } from './cognitiveDispatcher';
 import type { DispatchApi } from './dispatchApi';
+import { searchFreeScholarlySources } from './scholarlySearchClient';
 import type {
   AuditArtifactSummary,
   DispatchBlackboard,
@@ -129,6 +131,19 @@ export function createSessionFromWorkOrder(
   }
 
   if (
+    blackboard.dataBundle?.markdownTablesBlock?.trim() &&
+    !contextFiles.some((f) => f.id === 'datalab_markdown_tables')
+  ) {
+    contextFiles.push({
+      id: 'datalab_markdown_tables',
+      name: `Editable_APA_Tables_N${blackboard.dataBundle.sampleSize}.md`,
+      content: `=== READY-TO-USE EDITABLE STATISTICAL TABLES (COPY THESE EXACT REAL COMPUTED NUMBERS DIRECTLY INTO YOUR REPORT TABLES) ===\n\n${blackboard.dataBundle.markdownTablesBlock}`,
+      wordCount: countWords(blackboard.dataBundle.markdownTablesBlock),
+      uploadedAt: nowIso,
+    });
+  }
+
+  if (
     blackboard.dataBundle?.apaReportText?.trim() &&
     !contextFiles.some((f) => f.id === 'datalab_apa_report')
   ) {
@@ -154,17 +169,55 @@ export function createSessionFromWorkOrder(
     });
   }
 
-  const contextImages = blackboard.dataBundle?.contextImages || [];
+  const bp = order.blueprint;
+  const allDataImages = blackboard.dataBundle?.contextImages || [];
+  const contextImages = bp?.briefConstraints.forbidStatisticalTableScreenshots
+    ? allDataImages.filter((img) => img.insertIntoPaper)
+    : allDataImages;
   const lang = order.writingLanguage || 'Vietnamese';
+  const cleanTitle =
+    bp?.academicTitle && !isGenericCommandPrompt(bp.academicTitle)
+      ? bp.academicTitle
+      : !isGenericCommandPrompt(order.title)
+        ? order.title
+        : 'Empirical Academic Research Report';
+  const cleanTopic =
+    bp?.narrowedTopic && !isGenericCommandPrompt(bp.narrowedTopic)
+      ? bp.narrowedTopic
+      : cleanTitle;
+
+  const instructionsParts: string[] = [];
+  if (bp) {
+    instructionsParts.push(
+      `=== CHIEF DISPATCHER EXECUTION BLUEPRINT ===`,
+      `Academic Title: ${bp.academicTitle}`,
+      ...(bp.chosenTopicArea ? [`Chosen Topic Area: ${bp.chosenTopicArea}`] : []),
+      `Research Question: ${bp.researchQuestion}`,
+      `Hypotheses:\n${bp.hypotheses.map((h) => `- ${h}`).join('\n')}`,
+      `MANDATORY BRIEF CONSTRAINTS:\n${bp.briefConstraints.specialRules.map((r) => `- ${r}`).join('\n')}`
+    );
+    if (bp.delegatedTickets.academic_writer) {
+      const tk = bp.delegatedTickets.academic_writer;
+      instructionsParts.push(
+        `DELEGATED WRITER CONTRACT:\nObjective: ${tk.objective}\nDeliverables: ${tk.deliverables.join('; ')}\nFORBIDDEN: ${tk.forbiddenPatterns.join(', ')}`
+      );
+    }
+  } else if (order.rawPrompt.trim()) {
+    instructionsParts.push(order.rawPrompt.trim());
+  }
+
+  const mutedNoteIds = bp?.briefConstraints.forbidUnsolicitedTemplates
+    ? ['ex-smart-kpi-action-plan']
+    : [];
 
   return {
     id: `ws_dispatch_${order.id}`,
     title: order.linkedOrderCode
-      ? `${order.linkedOrderCode} · ${order.title}`
-      : order.title,
+      ? `${order.linkedOrderCode} · ${cleanTitle}`
+      : cleanTitle,
     linkedOrderCode: order.linkedOrderCode || '',
-    subject: order.subject || 'Học thuật',
-    topic: order.topic,
+    subject: bp?.courseName || order.subject || 'Học thuật',
+    topic: cleanTopic,
     documentType: order.documentType,
     targetWordCount: wordCount,
     citationStyle: order.citationStyle,
@@ -173,7 +226,7 @@ export function createSessionFromWorkOrder(
       lang === 'English'
         ? 'High Distinction (HD) University Scholarly Tone'
         : 'Văn phong Nghiên cứu Khoa học / Học thuật Đại học Chuẩn mực',
-    instructions: order.rawPrompt,
+    instructions: instructionsParts.join('\n\n'),
     rubricNotes:
       order.extractedTasks.length > 0
         ? order.extractedTasks
@@ -185,7 +238,7 @@ export function createSessionFromWorkOrder(
         : '',
     format: {
       ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
-      runningHeader: order.topic.slice(0, 60),
+      runningHeader: cleanTitle.slice(0, 62),
     },
     outline: defaultOutline,
     contextFiles,
@@ -195,11 +248,11 @@ export function createSessionFromWorkOrder(
     fullPaperOverride: '',
     batchStatus: 'idle',
     researchedSources: blackboard.sourceBundle?.formattedSourcesBlock,
-    researchedSourcesTopic: blackboard.sourceBundle ? order.topic : undefined,
+    researchedSourcesTopic: blackboard.sourceBundle ? cleanTopic : undefined,
     secondBrain: {
       enabled: true,
       pinnedNoteIds: blackboard.matchedNotes.map((m) => m.noteId),
-      mutedNoteIds: [],
+      mutedNoteIds,
     },
     historyStack: [],
     historyIndex: -1,
@@ -272,53 +325,90 @@ export async function runSourceHunterWorker(
   obsidianCitations: string[] = [],
   onProgress?: (pct: number, msg: string) => void
 ): Promise<SourceArtifactBundle> {
-  onProgress?.(15, 'Tổng hợp nguồn học thuật từ Obsidian & Crossref/Perplexity...');
+  onProgress?.(15, 'Truy vấn song song Crossref + OpenAlex (miễn phí) & Perplexity...');
   const tempSession = createSessionFromWorkOrder(order, blackboard);
+  const queries =
+    order.blueprint?.scholarlySearchQueries &&
+    order.blueprint.scholarlySearchQueries.length > 0
+      ? order.blueprint.scholarlySearchQueries
+      : [tempSession.topic];
 
-  let liveDossier = '';
-  let perplexityUsed = false;
-  try {
-    onProgress?.(45, 'Đang săn bài báo DOI thật qua Perplexity + Crossref...');
-    liveDossier = (await api.researchSources(tempSession)) || '';
-    perplexityUsed = liveDossier.trim().length > 0;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Lỗi truy vấn nguồn';
-    if (obsidianCitations.length === 0) {
-      throw new Error(`Chuyên viên Săn nguồn gặp lỗi: ${msg}`);
-    }
+  // 1. Run FREE OpenAlex + Crossref search AND Perplexity research in parallel!
+  const [freeResult, perplexityResult] = await Promise.all([
+    searchFreeScholarlySources({
+      queries,
+      citationStyle: order.citationStyle,
+      maxResults: 14,
+    }).catch(() => ({ papers: [], formattedDossier: '' })),
+    api
+      .researchSources(tempSession)
+      .then((text) => ({ ok: true as const, text: text || '' }))
+      .catch((err) => ({
+        ok: false as const,
+        text: '',
+        error: err instanceof Error ? err.message : 'Lỗi Perplexity',
+      })),
+  ]);
+
+  const liveDossier = perplexityResult.ok ? perplexityResult.text : '';
+  const perplexityUsed = liveDossier.trim().length > 0;
+
+  if (
+    freeResult.papers.length === 0 &&
+    !perplexityUsed &&
+    obsidianCitations.length === 0
+  ) {
+    throw new Error(
+      `Chuyên viên Săn nguồn không thu thập được nguồn học thuật nào (${
+        !perplexityResult.ok ? perplexityResult.error : 'trống'
+      }).`
+    );
   }
 
   const blocks: string[] = [];
+  if (freeResult.formattedDossier.trim()) {
+    blocks.push(
+      `=== VERIFIED PEER-REVIEWED JOURNAL SOURCES (OPENALEX + CROSSREF DOI — ${freeResult.papers.length} PAPERS) ===\n` +
+        freeResult.formattedDossier.trim()
+    );
+  }
+  if (liveDossier.trim()) {
+    blocks.push(
+      '=== LIVE WEB & SCHOLARLY DOSSIER (PERPLEXITY) ===\n' +
+        liveDossier.trim()
+    );
+  }
   if (obsidianCitations.length > 0) {
     blocks.push(
       '=== VERIFIED CITATIONS FROM OBSIDIAN SECOND BRAIN ===\n' +
         obsidianCitations.map((c, i) => `[OB${i + 1}] ${c}`).join('\n')
     );
   }
-  if (liveDossier.trim()) {
-    blocks.push(
-      '=== LIVE SCHOLARLY DOSSIER (PERPLEXITY + CROSSREF DOI) ===\n' +
-        liveDossier.trim()
-    );
-  }
+
   const formattedSourcesBlock = blocks.join('\n\n');
-  const urlOrDoiMatches = formattedSourcesBlock.match(/https?:\/\/[^\s)]+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/g) || [];
+  const urlOrDoiMatches =
+    formattedSourcesBlock.match(
+      /https?:\/\/[^\s)]+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/g
+    ) || [];
   const numberedLines = formattedSourcesBlock
     .split('\n')
     .filter((l) => /^\s*(?:\[\w+\]|\d+[.)]|[-•])\s+.{25,}/.test(l)).length;
   const sourceCount = Math.max(
-    obsidianCitations.length,
+    freeResult.papers.length + obsidianCitations.length,
     urlOrDoiMatches.length,
     numberedLines
   );
 
-  onProgress?.(100, `Đã khóa ${sourceCount} nguồn học thuật`);
+  onProgress?.(
+    100,
+    `Đã khóa ${sourceCount} nguồn học thuật (${freeResult.papers.length} bài báo DOI thật)`
+  );
   return {
     formattedSourcesBlock,
     sourceCount,
     obsidianCitationsUsed: obsidianCitations,
     perplexityUsed,
-    summaryHeadline: `${sourceCount} nguồn học thuật (${obsidianCitations.length} từ Obsidian${perplexityUsed ? ' + Crossref/Perplexity' : ''})`,
+    summaryHeadline: `${sourceCount} nguồn học thuật (${freeResult.papers.length} OpenAlex/Crossref DOI · ${obsidianCitations.length} Obsidian${perplexityUsed ? ' + Perplexity' : ''})`,
   };
 }
 
@@ -343,25 +433,65 @@ export async function runOutlineArchitectWorker(
     status: 'idle',
   }));
 
-  // Inject [FIGURE: IMG_X] placement cues into results/analysis section when Data Lab images exist
-  const images = blackboard.dataBundle?.contextImages || [];
+  // Ensure Appendix A exists if BriefConstraints requires primary survey questionnaire
+  const needsAppendix = Boolean(
+    order.blueprint?.briefConstraints.requireQuestionnaireAppendix &&
+      blackboard.dataBundle?.questionnaireAppendixMarkdown
+  );
+  if (
+    needsAppendix &&
+    !outline.some((s) => /appendix|phụ\s+lục/i.test(s.title))
+  ) {
+    outline.push({
+      id: 'sec_appendix_a',
+      order: outline.length + 1,
+      title:
+        order.writingLanguage === 'English'
+          ? 'Appendix A: Survey Instrument (Questionnaire)'
+          : 'Phụ lục A: Bảng hỏi khảo sát',
+      headingLevel: 'h1',
+      targetWords: 0,
+      guidanceNotes:
+        'Full primary survey questionnaire matching every demographic and Likert item used in Data Lab.',
+      content: '',
+      status: 'idle',
+    });
+  }
+
+  // Inject ONLY paper-eligible [FIGURE: IMG_X] placement cues into Data/Results sections
+  const images = session.contextImages || [];
   if (images.length > 0 && outline.length > 0) {
+    const dataSecIdx = outline.findIndex(
+      (s) =>
+        !isReferencesSectionTitle(s.title) &&
+        !/appendix|phụ\s+lục/i.test(s.title) &&
+        /(data\s+collection|summary\s+statistics|visualization|dữ\s+liệu|thống\s+kê\s+mô\s+tả)/i.test(
+          `${s.title} ${s.guidanceNotes}`
+        )
+    );
     const analysisIdx = outline.findIndex(
       (s) =>
         !isReferencesSectionTitle(s.title) &&
-        /(kết\s+quả|phân\s+tích|dữ\s+liệu|thống\s+kê|khảo\s+sát|spss|findings|results|analysis|data|empirical)/i.test(
+        !/appendix|phụ\s+lục/i.test(s.title) &&
+        /(kết\s+quả|phân\s+tích|dữ\s+liệu|thống\s+kê|khảo\s+sát|spss|findings|results|estimation|analysis|data|empirical)/i.test(
           `${s.title} ${s.guidanceNotes}`
         )
     );
     const bodyIndices = outline
       .map((s, idx) => ({ s, idx }))
-      .filter((x) => !isReferencesSectionTitle(x.s.title));
+      .filter(
+        (x) =>
+          !isReferencesSectionTitle(x.s.title) &&
+          !/appendix|phụ\s+lục/i.test(x.s.title)
+      );
     const targetIdx =
-      analysisIdx >= 0
-        ? analysisIdx
-        : bodyIndices.length > 1
-          ? bodyIndices[Math.floor(bodyIndices.length / 2)].idx
-          : 0;
+      dataSecIdx >= 0
+        ? dataSecIdx
+        : analysisIdx >= 0
+          ? analysisIdx
+          : bodyIndices.length > 1
+            ? bodyIndices[Math.floor(bodyIndices.length / 2)].idx
+            : 0;
 
     const tagsBlock = images
       .map((img) => `[FIGURE: ${img.tag}] (${img.caption})`)
@@ -370,7 +500,7 @@ export async function runOutlineArchitectWorker(
     if (!curNotes.includes('[FIGURE:')) {
       outline[targetIdx] = {
         ...outline[targetIdx],
-        guidanceNotes: `${curNotes}\nBẮT BUỘC chèn chính xác các thẻ ảnh bảng biểu Data Lab sau vào đúng đoạn phân tích số liệu: ${tagsBlock}. Đối chiếu đúng cỡ mẫu N = ${blackboard.dataBundle?.sampleSize}.`.trim(),
+        guidanceNotes: `${curNotes}\nMANDATORY: Embed ONLY these exact real figure tags: ${tagsBlock}. Cite exact real statistics for N = ${blackboard.dataBundle?.sampleSize} from Editable_APA_Tables_N${blackboard.dataBundle?.sampleSize}.md. NEVER invent [FIGURE: ...] descriptions or write "To calculate".`.trim(),
       };
     }
   }
@@ -410,7 +540,13 @@ export async function runAcademicWriterWorker(
       `Đang viết (${i + 1}/${total}): ${sec.title.slice(0, 48)}`
     );
 
-    const text = await api.generateSection(session, sec.id);
+    const isQuestionnaireAppendix =
+      /appendix|phụ\s+lục/i.test(sec.title) &&
+      Boolean(blackboard.dataBundle?.questionnaireAppendixMarkdown);
+
+    const text = isQuestionnaireAppendix
+      ? blackboard.dataBundle!.questionnaireAppendixMarkdown!
+      : await api.generateSection(session, sec.id);
     const updatedOutline = session.outline.map((item) =>
       item.id === sec.id
         ? { ...item, content: text, status: 'completed' as const }
@@ -458,6 +594,9 @@ export async function runAcademicWriterWorker(
 // ============================================================================
 // 5. Rubric & Data Consistency Auditor + Surgical Patcher
 // ============================================================================
+const FORBIDDEN_PLACEHOLDER_RE =
+  /\b(to calculate|not estimated|not available|dataset was not supplied|no compiled dataset was provided|cannot establish whether|remains unanswered|pending data compilation|tbd|\[insert\s+(?:table|figure|data)[^\]]*\])\b/i;
+
 export async function runRubricAuditorWorker(
   order: DispatchWorkOrder,
   blackboard: DispatchBlackboard,
@@ -467,17 +606,117 @@ export async function runRubricAuditorWorker(
   let session =
     blackboard.writerSession || createSessionFromWorkOrder(order, blackboard);
 
-  onProgress?.(20, 'Kiểm tra trích dẫn, DOI và cấu trúc bài viết...');
+  onProgress?.(20, 'Thanh tra trích dẫn, DOI, lỗi bảng trống (Zero-Placeholder) & cấu trúc bài...');
   const auditRes = await api.auditPaper(session);
   const issues: PaperAuditIssue[] = [...(auditRes.issues || [])];
   const notes: string[] = [];
 
-  // Deterministic Data-to-Prose consistency verification
+  // 1. Running Header & Title Guard (NEVER ship "Làm bài assignment này")
+  if (isGenericCommandPrompt(session.format.runningHeader)) {
+    const safeHeader =
+      order.blueprint?.academicTitle ||
+      (!isGenericCommandPrompt(order.title) ? order.title : 'Empirical Research Report');
+    session = {
+      ...session,
+      title: isGenericCommandPrompt(session.title) ? safeHeader : session.title,
+      format: {
+        ...session.format,
+        runningHeader: safeHeader.slice(0, 62),
+      },
+    };
+    notes.push(`Đã chuẩn hóa tiêu đề & Running Header thành "${safeHeader.slice(0, 50)}".`);
+  }
+
+  // 2. Broken [FIGURE: ...] Tag Repair & Zero-Placeholder Detection
+  const validPaperImages = session.contextImages || [];
+  const validTagSet = new Set(validPaperImages.map((img) => img.tag.toUpperCase()));
+  let figCursor = 0;
+
+  session = {
+    ...session,
+    outline: session.outline.map((sec) => {
+      if (isReferencesSectionTitle(sec.title) || /appendix|phụ\s+lục/i.test(sec.title)) {
+        return sec;
+      }
+      let content = sec.content || '';
+
+      // Repair any invented [FIGURE: Revenue-growth histogram] tags to real [FIGURE: IMG_X]
+      content = content.replace(/\[FIGURE:\s*([^\]]+)\]/gi, (full, inner: string) => {
+        const cleanTag = inner.trim().toUpperCase();
+        if (validTagSet.has(cleanTag)) return `[FIGURE: ${cleanTag}]`;
+        if (validPaperImages.length > 0) {
+          const replacement =
+            validPaperImages[figCursor % validPaperImages.length];
+          figCursor += 1;
+          notes.push(
+            `Đã sửa thẻ hình lỗi "${full}" thành ảnh thật [FIGURE: ${replacement.tag}].`
+          );
+          return `[FIGURE: ${replacement.tag}]\n*${replacement.caption}*`;
+        }
+        notes.push(`Đã xóa thẻ hình hỏng không có ảnh thật: "${full}".`);
+        return '';
+      });
+
+      // Flag any forbidden incomplete placeholder text ("To calculate", "Not estimated", etc.)
+      const phMatch = content.match(FORBIDDEN_PLACEHOLDER_RE);
+      if (phMatch) {
+        issues.push({
+          id: `zero_placeholder_${sec.id}`,
+          severity: 'critical',
+          category: 'completeness',
+          title: `Phát hiện bảng trống / placeholder cấm ("${phMatch[0]}")`,
+          detail: `Mục "${sec.title}" chứa nội dung chưa tính toán ("${phMatch[0]}"). BẮT BUỘC thay thế toàn bộ bằng số liệu thực từ Data Lab (N = ${blackboard.dataBundle?.sampleSize || 'N/A'}) và bảng Markdown APA đầy đủ.`,
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          autoFixable: true,
+          fixHint: blackboard.dataBundle?.markdownTablesBlock
+            ? `Use the exact real computed statistics and editable Markdown tables from Editable_APA_Tables_N${blackboard.dataBundle.sampleSize}.md. NEVER output "To calculate", "Not estimated", or "Not available".`
+            : 'Replace every placeholder with concrete, evidence-grounded analysis.',
+          matchSnippet: phMatch[0],
+        });
+        notes.push(
+          `Chặn lỗi nghiêm trọng tại "${sec.title}": phát hiện placeholder "${phMatch[0]}" — kích hoạt vá phẫu thuật bằng số liệu Data Lab thật.`
+        );
+      }
+
+      return { ...sec, content };
+    }),
+  };
+
+  // 3. Ensure Appendix A Questionnaire exists if required by BriefConstraints
+  if (
+    order.blueprint?.briefConstraints.requireQuestionnaireAppendix &&
+    blackboard.dataBundle?.questionnaireAppendixMarkdown &&
+    !session.outline.some((s) => /appendix|phụ\s+lục/i.test(s.title))
+  ) {
+    session = {
+      ...session,
+      outline: [
+        ...session.outline,
+        {
+          id: 'sec_appendix_a',
+          order: session.outline.length + 1,
+          title:
+            order.writingLanguage === 'English'
+              ? 'Appendix A: Survey Instrument (Questionnaire)'
+              : 'Phụ lục A: Bảng hỏi khảo sát',
+          headingLevel: 'h1',
+          targetWords: 0,
+          guidanceNotes: 'Auto-attached primary survey questionnaire from Data Lab.',
+          content: blackboard.dataBundle.questionnaireAppendixMarkdown,
+          status: 'completed',
+        },
+      ],
+    };
+    notes.push('Đã tự động gắn Phụ lục A (Bảng hỏi khảo sát đầy đủ) đúng yêu cầu đề bài.');
+  }
+
+  // 4. Deterministic Data-to-Prose consistency verification
   let dataConsistencyChecked = false;
   if (blackboard.dataBundle) {
     dataConsistencyChecked = true;
     const allBodyText = session.outline
-      .filter((s) => !isReferencesSectionTitle(s.title))
+      .filter((s) => !isReferencesSectionTitle(s.title) && !/appendix|phụ\s+lục/i.test(s.title))
       .map((s) => s.content)
       .join('\n\n');
     const validN =
@@ -490,17 +729,18 @@ export async function runRubricAuditorWorker(
     } else {
       notes.push(`Khớp số liệu cỡ mẫu N = ${validN} giữa Data Lab và bản thảo.`);
     }
-    const missingTags = blackboard.dataBundle.contextImages
+    const missingTags = validPaperImages
       .filter((img) => !allBodyText.includes(`[FIGURE: ${img.tag}]`))
       .map((img) => img.tag);
     if (missingTags.length > 0) {
       notes.push(
-        `Tự bổ sung chú thích tham chiếu ảnh bảng biểu chưa được nhúng: ${missingTags.join(', ')}.`
+        `Tự bổ sung chú thích tham chiếu biểu đồ thật chưa được nhúng: ${missingTags.join(', ')}.`
       );
       const targetIdx = session.outline.findIndex(
         (s) =>
           !isReferencesSectionTitle(s.title) &&
-          /(kết\s+quả|phân\s+tích|dữ\s+liệu|khảo\s+sát|results|findings|analysis)/i.test(
+          !/appendix|phụ\s+lục/i.test(s.title) &&
+          /(data\s+collection|visualization|kết\s+quả|phân\s+tích|dữ\s+liệu|khảo\s+sát|results|findings|analysis)/i.test(
             s.title
           )
       );
@@ -508,7 +748,7 @@ export async function runRubricAuditorWorker(
       if (session.outline[idx]) {
         const appendedTags = missingTags
           .map((tag) => {
-            const img = blackboard.dataBundle!.contextImages.find((x) => x.tag === tag);
+            const img = validPaperImages.find((x) => x.tag === tag);
             return `\n\n[FIGURE: ${tag}]\n*${img?.caption || tag}*`;
           })
           .join('');
@@ -519,8 +759,10 @@ export async function runRubricAuditorWorker(
           ),
         };
       }
-    } else {
-      notes.push('100% ảnh bảng biểu Data Lab đã được gắn thẻ [FIGURE: IMG_X] trong bài.');
+    } else if (validPaperImages.length > 0) {
+      notes.push(
+        `100% biểu đồ PNG (${validPaperImages.length} hình) đã được gắn thẻ [FIGURE: IMG_X] khớp trong bài.`
+      );
     }
   }
 

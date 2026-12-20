@@ -1110,7 +1110,7 @@ export function AdminPortalView({
       group: 'Vận hành',
     },
     { key: 'calendar', label: 'Lịch Deadline', icon: Calendar, group: 'Vận hành' },
-    { key: 'dispatch_room', label: 'Phòng Điều Phối 2D', icon: Bot, group: 'AI & Công cụ' },
+    { key: 'dispatch_room', label: 'Phòng Điều Phối 3D', icon: Bot, group: 'AI & Công cụ' },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3, group: 'AI & Công cụ' },

@@ -6,6 +6,7 @@ import {
   evaluateDispatchReadiness,
   type UploadedDispatchInputFile,
 } from './chiefDispatcher';
+import { analyzeBriefCognitively } from './cognitiveDispatcher';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
 import type { DispatchApi } from './dispatchApi';
@@ -27,6 +28,7 @@ import {
   type DispatchMission,
   type DispatchPacketHandoff,
   type ExportArtifactItem,
+  type MissionBlueprint,
 } from './types';
 
 function makeMsg(
@@ -61,6 +63,7 @@ export function createMissionFromInput(params: {
   linkedOrderCode?: string;
   vaultSnapshot?: SecondBrainIndexSnapshot | null;
   pauseAfterOutline?: boolean;
+  blueprint?: MissionBlueprint;
 }): DispatchMission {
   const uploadedFiles = params.uploadedFiles || [];
   const uploadedWords = uploadedFiles.reduce((s, f) => s + (f.wordCount || 0), 0);
@@ -70,6 +73,7 @@ export function createMissionFromInput(params: {
     linkedOrderCode: params.linkedOrderCode,
     vaultSnapshot: params.vaultSnapshot,
     pauseAfterOutline: params.pauseAfterOutline,
+    blueprint: params.blueprint,
   });
   const readiness = evaluateDispatchReadiness(
     workOrder,
@@ -77,7 +81,10 @@ export function createMissionFromInput(params: {
     uploadedWords
   );
   const nowIso = new Date().toISOString();
-  const agents = createInitialAgentStates(workOrder.assignedRoster);
+  const agents = createInitialAgentStates(
+    workOrder.assignedRoster,
+    workOrder.blueprint?.delegatedTickets
+  );
 
   const messages: DispatchChatMessage[] = [
     makeMsg(
@@ -87,6 +94,14 @@ export function createMissionFromInput(params: {
     ),
   ];
 
+  const bpIntro = workOrder.blueprint
+    ? `\n• Đề tài chuẩn hóa: "${workOrder.blueprint.academicTitle}"${
+        workOrder.blueprint.chosenTopicArea
+          ? `\n• Chủ đề đã chọn: ${workOrder.blueprint.chosenTopicArea}`
+          : ''
+      }\n• Kế hoạch chiến lược: ${workOrder.blueprint.rationaleSummary}`
+    : '';
+
   if (!readiness.ready) {
     agents.chief_dispatcher = {
       ...agents.chief_dispatcher,
@@ -94,12 +109,15 @@ export function createMissionFromInput(params: {
       progressPct: 45,
       speechBubble: `Cần xác nhận ${readiness.questions.length} thông tin trước khi điều động`,
       lastActionSummary: readiness.blockingReasons.join(' · '),
-      logs: [`Phát hiện thiếu thông tin đầu vào: ${readiness.blockingReasons.join('; ')}`],
+      logs: [
+        `Đã phân tích đề bài: ${workOrder.title}`,
+        `Phát hiện thiếu thông tin đầu vào: ${readiness.blockingReasons.join('; ')}`,
+      ],
     };
     messages.push(
       makeMsg(
         'chief_dispatcher',
-        `Tôi đã đọc kỹ yêu cầu và kiểm tra kho Obsidian Second Brain (${readiness.knowledgeCoverage.summary}). Trước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
+        `Tôi đã đọc kỹ tài liệu đề bài và kiểm tra kho Obsidian Second Brain (${readiness.knowledgeCoverage.summary}).${bpIntro}\n\nTrước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
         'clarification_gate'
       )
     );
@@ -108,14 +126,17 @@ export function createMissionFromInput(params: {
       ...agents.chief_dispatcher,
       status: 'idle',
       progressPct: 30,
-      speechBubble: `Đội hình ${workOrder.assignedRoster.length} nhân sự đã sẵn sàng!`,
+      speechBubble: `Đội hình ${workOrder.assignedRoster.length} nhân sự đã nhận phiếu việc!`,
       lastActionSummary: `Chế độ: ${workOrder.playbookId}`,
-      logs: [`Đã phân tích yêu cầu và chọn kịch bản ${workOrder.playbookId}.`],
+      logs: [
+        `Đã phân tích đề bài: ${workOrder.title}`,
+        `Phân bổ phiếu việc (ticket) cho ${workOrder.assignedRoster.length} phòng ban.`,
+      ],
     };
     messages.push(
       makeMsg(
         'chief_dispatcher',
-        `Hồ sơ đã đầy đủ! Tôi đề xuất phân bổ đội hình gồm ${workOrder.assignedRoster.length} nhân sự (${workOrder.assignedRoster.map((r) => OFFICE_ROSTER[r].shortTitle).join(' → ')}). Bấm "Phê duyệt & Bắt đầu chạy" để cả phòng bắt tay thực hiện.`,
+        `Hồ sơ đã được phân tách chi tiết!${bpIntro}\n\nĐội hình đề xuất gồm ${workOrder.assignedRoster.length} nhân sự (${workOrder.assignedRoster.map((r) => OFFICE_ROSTER[r].shortTitle).join(' → ')}). Bấm vào từng nhân viên trên Văn phòng 3D để xem phiếu giao việc chi tiết, hoặc bấm "Phê duyệt & Bắt đầu chạy" để khởi động.`,
         'work_order_plan'
       )
     );
@@ -141,6 +162,53 @@ export function createMissionFromInput(params: {
     messages,
     nextWaveIndex: 0,
   };
+}
+
+/**
+ * Cognitive async entrypoint: Chief Dispatcher reads the FULL uploaded brief PDF/DOCX
+ * via its assigned reasoning model (with smart deterministic fallback) to extract a
+ * real academic title, quantitative data strategy, exact brief constraints, and
+ * per-employee delegated task tickets BEFORE presenting the work order.
+ */
+export async function createMissionCognitively(params: {
+  prompt: string;
+  uploadedFiles?: UploadedDispatchInputFile[];
+  linkedOrderCode?: string;
+  vaultSnapshot?: SecondBrainIndexSnapshot | null;
+  pauseAfterOutline?: boolean;
+  callAi?: (args: {
+    systemPrompt: string;
+    userPrompt: string;
+    maxOutputTokens?: number;
+  }) => Promise<string>;
+}): Promise<DispatchMission> {
+  const uploadedFiles = params.uploadedFiles || [];
+  const prelimOrder = buildWorkOrderFromPromptAndFiles({
+    prompt: params.prompt,
+    uploadedFiles,
+    linkedOrderCode: params.linkedOrderCode,
+    vaultSnapshot: params.vaultSnapshot,
+  });
+
+  // Skip heavy academic blueprint for simple 1-agent Word formatting or integrity-only checks
+  if (
+    prelimOrder.playbookId === 'express_format' ||
+    prelimOrder.playbookId === 'integrity_shield'
+  ) {
+    return createMissionFromInput(params);
+  }
+
+  const blueprint = await analyzeBriefCognitively({
+    prompt: params.prompt,
+    uploadedFiles,
+    vaultSnapshot: params.vaultSnapshot,
+    callAi: params.callAi,
+  });
+
+  return createMissionFromInput({
+    ...params,
+    blueprint,
+  });
 }
 
 export function resolveMissionClarifications(
@@ -308,16 +376,18 @@ export async function runMissionPipeline(
       await Promise.all(
         waveRoles.map(async (role) => {
           const startedAt = Date.now();
+          const modelLabel = api.getRoleModelLabel?.(role);
           setAgent(
             role,
             {
               status: 'running',
               progressPct: 10,
               startedAt: new Date(startedAt).toISOString(),
-              speechBubble: `Đang bắt đầu nhiệm vụ tại ${OFFICE_ROSTER[role].roomCode}...`,
+              speechBubble: `Đang thực thi tại ${OFFICE_ROSTER[role].roomCode}...`,
               errorMsg: undefined,
+              ...(modelLabel ? { assignedModelLabel: modelLabel } : {}),
             },
-            `Bắt đầu đợt ${wIdx + 1}/${waves.length}`
+            `Bắt đầu đợt ${wIdx + 1}/${waves.length}${modelLabel ? ` (${modelLabel})` : ''}`
           );
 
           const onProgress = (pct: number, msg: string) => {
@@ -402,7 +472,12 @@ export async function runMissionPipeline(
               },
               {
                 callAi: ({ systemPrompt, userPrompt }) =>
-                  api.callAi({ systemPrompt, userPrompt, maxOutputTokens: 4500 }),
+                  api.callAi({
+                    systemPrompt,
+                    userPrompt,
+                    maxOutputTokens: 4500,
+                    role: 'data_specialist',
+                  }),
                 onProgress,
                 ...dataDepsOverride,
               }

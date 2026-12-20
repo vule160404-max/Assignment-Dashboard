@@ -143,6 +143,42 @@ export function WorkOrderApprovalCard({
         </span>
       </div>
 
+      {workOrder.blueprint && (
+        <div className="rounded-xl bg-white border border-blue-200/80 p-3 space-y-1.5 text-[11px]">
+          <div className="font-bold text-[#0B2559]">
+            Đề tài đã chuẩn hóa: {workOrder.blueprint.academicTitle}
+          </div>
+          {workOrder.blueprint.chosenTopicArea && (
+            <div className="text-slate-700">
+              <strong>Chủ đề chọn lọc:</strong> {workOrder.blueprint.chosenTopicArea}
+            </div>
+          )}
+          <div className="text-slate-600">
+            <strong>Câu hỏi nghiên cứu:</strong> {workOrder.blueprint.researchQuestion}
+          </div>
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {workOrder.blueprint.briefConstraints.forbidStatisticalTableScreenshots && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[10px]">
+                ✓ Tự kẻ bảng Markdown APA (Không dán ảnh bảng SPSS)
+              </span>
+            )}
+            {workOrder.blueprint.briefConstraints.requireQuestionnaireAppendix && (
+              <span className="px-2 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-800 font-bold text-[10px]">
+                ✓ Tự gắn Phụ lục A: Bảng hỏi khảo sát
+              </span>
+            )}
+            {workOrder.blueprint.briefConstraints.requiredVisualizationsCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 font-bold text-[10px]">
+                ✓ Vẽ ≥ {workOrder.blueprint.briefConstraints.requiredVisualizationsCount} biểu đồ PNG trực quan
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[10px]">
+              ✓ Chặn 100% bảng trống "To calculate"
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-1.5">
         {workOrder.assignedRoster.map((role) => (
           <span
