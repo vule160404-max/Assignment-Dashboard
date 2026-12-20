@@ -1,0 +1,741 @@
+import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
+import {
+  applyClarificationAnswers,
+  buildWorkOrderFromPromptAndFiles,
+  createInitialAgentStates,
+  evaluateDispatchReadiness,
+  type UploadedDispatchInputFile,
+} from './chiefDispatcher';
+import type { DataSpecialistDeps } from './dataSpecialistWorker';
+import { runDataSpecialist } from './dataSpecialistWorker';
+import type { DispatchApi } from './dispatchApi';
+import {
+  runAcademicWriterWorker,
+  runIntegrityHumanizerWorker,
+  runKnowledgeCurator,
+  runOutlineArchitectWorker,
+  runRubricAuditorWorker,
+  runSlideArchitectWorker,
+  runSourceHunterWorker,
+  runWordFormatterWorker,
+} from './specialistWorkers';
+import {
+  OFFICE_ROSTER,
+  type ClarificationQuestion,
+  type DispatchAgentRole,
+  type DispatchChatMessage,
+  type DispatchMission,
+  type DispatchPacketHandoff,
+  type ExportArtifactItem,
+} from './types';
+
+function makeMsg(
+  sender: DispatchChatMessage['sender'],
+  text: string,
+  cardType?: DispatchChatMessage['cardType']
+): DispatchChatMessage {
+  return {
+    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    sender,
+    createdAt: new Date().toISOString(),
+    text,
+    cardType,
+  };
+}
+
+function toBase64Utf8(text: string): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(text, 'utf8').toString('base64');
+  }
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+export function createMissionFromInput(params: {
+  prompt: string;
+  uploadedFiles?: UploadedDispatchInputFile[];
+  linkedOrderCode?: string;
+  vaultSnapshot?: SecondBrainIndexSnapshot | null;
+  pauseAfterOutline?: boolean;
+}): DispatchMission {
+  const uploadedFiles = params.uploadedFiles || [];
+  const uploadedWords = uploadedFiles.reduce((s, f) => s + (f.wordCount || 0), 0);
+  const workOrder = buildWorkOrderFromPromptAndFiles({
+    prompt: params.prompt,
+    uploadedFiles,
+    linkedOrderCode: params.linkedOrderCode,
+    vaultSnapshot: params.vaultSnapshot,
+    pauseAfterOutline: params.pauseAfterOutline,
+  });
+  const readiness = evaluateDispatchReadiness(
+    workOrder,
+    params.vaultSnapshot,
+    uploadedWords
+  );
+  const nowIso = new Date().toISOString();
+  const agents = createInitialAgentStates(workOrder.assignedRoster);
+
+  const messages: DispatchChatMessage[] = [
+    makeMsg(
+      'user',
+      params.prompt.trim() ||
+        `Đã gửi ${uploadedFiles.length} tài liệu: ${uploadedFiles.map((f) => f.name).join(', ')}`
+    ),
+  ];
+
+  if (!readiness.ready) {
+    agents.chief_dispatcher = {
+      ...agents.chief_dispatcher,
+      status: 'waiting_user',
+      progressPct: 45,
+      speechBubble: `Cần xác nhận ${readiness.questions.length} thông tin trước khi điều động`,
+      lastActionSummary: readiness.blockingReasons.join(' · '),
+      logs: [`Phát hiện thiếu thông tin đầu vào: ${readiness.blockingReasons.join('; ')}`],
+    };
+    messages.push(
+      makeMsg(
+        'chief_dispatcher',
+        `Tôi đã đọc kỹ yêu cầu và kiểm tra kho Obsidian Second Brain (${readiness.knowledgeCoverage.summary}). Trước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
+        'clarification_gate'
+      )
+    );
+  } else {
+    agents.chief_dispatcher = {
+      ...agents.chief_dispatcher,
+      status: 'idle',
+      progressPct: 30,
+      speechBubble: `Đội hình ${workOrder.assignedRoster.length} nhân sự đã sẵn sàng!`,
+      lastActionSummary: `Chế độ: ${workOrder.playbookId}`,
+      logs: [`Đã phân tích yêu cầu và chọn kịch bản ${workOrder.playbookId}.`],
+    };
+    messages.push(
+      makeMsg(
+        'chief_dispatcher',
+        `Hồ sơ đã đầy đủ! Tôi đề xuất phân bổ đội hình gồm ${workOrder.assignedRoster.length} nhân sự (${workOrder.assignedRoster.map((r) => OFFICE_ROSTER[r].shortTitle).join(' → ')}). Bấm "Phê duyệt & Bắt đầu chạy" để cả phòng bắt tay thực hiện.`,
+        'work_order_plan'
+      )
+    );
+  }
+
+  return {
+    id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: workOrder.title,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    status: readiness.ready ? 'ready_to_dispatch' : 'awaiting_clarification',
+    workOrder,
+    readiness,
+    agents,
+    activeHandoffs: [],
+    blackboard: {
+      uploadedFiles,
+      contextFiles: [],
+      obsidianContextBlock: '',
+      matchedNotes: workOrder.knowledgeMatches,
+      exports: [],
+    },
+    messages,
+    nextWaveIndex: 0,
+  };
+}
+
+export function resolveMissionClarifications(
+  mission: DispatchMission,
+  answers: Partial<Record<ClarificationQuestion['field'], string>>,
+  vaultSnapshot?: SecondBrainIndexSnapshot | null
+): DispatchMission {
+  const uploadedWords = mission.blackboard.uploadedFiles.reduce(
+    (s, f) => s + (f.wordCount || 0),
+    0
+  );
+  const nextOrder = applyClarificationAnswers(mission.workOrder, answers);
+  const nextReadiness = evaluateDispatchReadiness(
+    nextOrder,
+    vaultSnapshot,
+    uploadedWords
+  );
+  const nextAgents = createInitialAgentStates(nextOrder.assignedRoster);
+
+  const summaryParts = Object.entries(answers)
+    .filter(([, v]) => Boolean(v && v.trim()))
+    .map(([k, v]) => `${k}: ${v}`);
+
+  const nextMessages = [
+    ...mission.messages,
+    makeMsg('user', `Đã xác nhận thông số: ${summaryParts.join(' · ')}`),
+    makeMsg(
+      'chief_dispatcher',
+      nextReadiness.ready
+        ? `Cảm ơn bạn đã xác nhận! Đội hình ${nextOrder.assignedRoster.length} nhân sự đã vào vị trí (${nextOrder.assignedRoster.map((r) => OFFICE_ROSTER[r].shortTitle).join(' → ')}). Sẵn sàng khởi chạy.`
+        : `Vẫn còn ${nextReadiness.questions.length} thông tin cần bổ sung trước khi điều động.`,
+      nextReadiness.ready ? 'work_order_plan' : 'clarification_gate'
+    ),
+  ];
+
+  nextAgents.chief_dispatcher = {
+    ...nextAgents.chief_dispatcher,
+    status: nextReadiness.ready ? 'idle' : 'waiting_user',
+    progressPct: nextReadiness.ready ? 35 : 45,
+    speechBubble: nextReadiness.ready
+      ? `Sẵn sàng phát lệnh (${nextOrder.assignedRoster.length} nhân sự)`
+      : 'Đang chờ bổ sung thông tin',
+    lastActionSummary: 'Đã cập nhật thông số từ khách hàng',
+    logs: [...mission.agents.chief_dispatcher.logs, `Cập nhật: ${summaryParts.join(', ')}`],
+  };
+
+  return {
+    ...mission,
+    updatedAt: new Date().toISOString(),
+    status: nextReadiness.ready ? 'ready_to_dispatch' : 'awaiting_clarification',
+    workOrder: nextOrder,
+    readiness: nextReadiness,
+    agents: nextAgents,
+    messages: nextMessages,
+    nextWaveIndex: 0,
+  };
+}
+
+export interface RunMissionPipelineOptions {
+  api: DispatchApi;
+  vaultSnapshot?: SecondBrainIndexSnapshot | null;
+  onMissionUpdate?: (mission: DispatchMission) => void;
+  dataDepsOverride?: Partial<DataSpecialistDeps>;
+}
+
+export async function runMissionPipeline(
+  initialMission: DispatchMission,
+  options: RunMissionPipelineOptions
+): Promise<DispatchMission> {
+  const { api, vaultSnapshot = null, onMissionUpdate, dataDepsOverride } = options;
+
+  // Deep-ish clone top-level mutable containers so React state updates cleanly
+  let mission: DispatchMission = {
+    ...initialMission,
+    status: 'running',
+    updatedAt: new Date().toISOString(),
+    agents: { ...initialMission.agents },
+    activeHandoffs: [],
+    blackboard: {
+      ...initialMission.blackboard,
+      exports: [...initialMission.blackboard.exports],
+    },
+    messages: [...initialMission.messages],
+  };
+
+  let obsidianCitationsCache: string[] = [];
+
+  const emit = () => {
+    mission = { ...mission, updatedAt: new Date().toISOString() };
+    onMissionUpdate?.(mission);
+  };
+
+  const setAgent = (
+    role: DispatchAgentRole,
+    patch: Partial<DispatchMission['agents'][DispatchAgentRole]>,
+    appendLog?: string
+  ) => {
+    const prev = mission.agents[role];
+    mission = {
+      ...mission,
+      agents: {
+        ...mission.agents,
+        [role]: {
+          ...prev,
+          ...patch,
+          logs: appendLog ? [...prev.logs, appendLog] : prev.logs,
+        },
+      },
+    };
+    emit();
+  };
+
+  const pushMessage = (
+    sender: DispatchChatMessage['sender'],
+    text: string,
+    cardType?: DispatchChatMessage['cardType']
+  ) => {
+    mission = {
+      ...mission,
+      messages: [...mission.messages, makeMsg(sender, text, cardType)],
+    };
+    emit();
+  };
+
+  const appendExports = (items: ExportArtifactItem[]) => {
+    if (items.length === 0) return;
+    mission = {
+      ...mission,
+      blackboard: {
+        ...mission.blackboard,
+        exports: [...mission.blackboard.exports, ...items],
+      },
+    };
+    emit();
+  };
+
+  const waves = mission.workOrder.estimatedWaves;
+  let lastActiveRoles: DispatchAgentRole[] = ['chief_dispatcher'];
+
+  emit();
+
+  try {
+    for (let wIdx = mission.nextWaveIndex; wIdx < waves.length; wIdx += 1) {
+      const waveRoles = waves[wIdx];
+
+      // Create animated packet handoffs into the 2D Virtual Office
+      const handoffs: DispatchPacketHandoff[] = [];
+      for (const targetRole of waveRoles) {
+        const fromRole =
+          lastActiveRoles.find((r) => r !== targetRole) || 'chief_dispatcher';
+        if (fromRole !== targetRole) {
+          handoffs.push({
+            id: `ho_${wIdx}_${fromRole}_${targetRole}_${Date.now()}`,
+            fromRole,
+            toRole: targetRole,
+            label: `Bàn giao sang ${OFFICE_ROSTER[targetRole].roomCode}`,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+      mission = { ...mission, activeHandoffs: handoffs };
+      emit();
+
+      // Execute all roles in this wave concurrently via Promise.all
+      await Promise.all(
+        waveRoles.map(async (role) => {
+          const startedAt = Date.now();
+          setAgent(
+            role,
+            {
+              status: 'running',
+              progressPct: 10,
+              startedAt: new Date(startedAt).toISOString(),
+              speechBubble: `Đang bắt đầu nhiệm vụ tại ${OFFICE_ROSTER[role].roomCode}...`,
+              errorMsg: undefined,
+            },
+            `Bắt đầu đợt ${wIdx + 1}/${waves.length}`
+          );
+
+          const onProgress = (pct: number, msg: string) => {
+            setAgent(
+              role,
+              {
+                status: 'running',
+                progressPct: Math.min(99, Math.max(5, pct)),
+                speechBubble: msg,
+                lastActionSummary: msg,
+              },
+              msg
+            );
+          };
+
+          if (role === 'chief_dispatcher') {
+            onProgress(
+              60,
+              `Phát lệnh điều phối (${mission.workOrder.assignedRoster.length} nhân sự)...`
+            );
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: 'Đã giao phiếu việc cho các phòng ban!',
+                lastActionSummary: `Điều phối ${waves.length} đợt xử lý`,
+                artifactCount: 1,
+              },
+              'Hoàn tất phát lệnh điều phối'
+            );
+            return;
+          }
+
+          if (role === 'knowledge_curator') {
+            const res = await runKnowledgeCurator(
+              mission.workOrder,
+              mission.blackboard,
+              vaultSnapshot,
+              onProgress
+            );
+            obsidianCitationsCache = res.verifiedCitations;
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                obsidianContextBlock: res.promptBlock,
+                matchedNotes: res.matchedNotes,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Đã trích ${res.matchedNotes.length} ghi chú Obsidian!`,
+                lastActionSummary: `${res.matchedNotes.length} ghi chú · ${res.verifiedCitations.length} nguồn xác thực`,
+                artifactCount: res.matchedNotes.length,
+              },
+              `Nạp xong ${res.matchedNotes.length} ghi chú Obsidian`
+            );
+            return;
+          }
+
+          if (role === 'data_specialist') {
+            const uploadedCsv = mission.blackboard.uploadedFiles.find((f) =>
+              /\.csv$/i.test(f.name)
+            );
+            const dataBundle = await runDataSpecialist(
+              mission.workOrder,
+              {
+                obsidianContext: mission.blackboard.obsidianContextBlock,
+                briefText: [
+                  mission.workOrder.rawPrompt,
+                  ...mission.blackboard.uploadedFiles.map((f) => f.textContent),
+                ].join('\n\n'),
+                uploadedCsvText: uploadedCsv?.textContent,
+              },
+              {
+                callAi: ({ systemPrompt, userPrompt }) =>
+                  api.callAi({ systemPrompt, userPrompt, maxOutputTokens: 4500 }),
+                onProgress,
+                ...dataDepsOverride,
+              }
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                dataBundle,
+              },
+            };
+
+            const dataExports: ExportArtifactItem[] = [];
+            if (dataBundle.csvContent) {
+              dataExports.push({
+                id: `exp_csv_${Date.now()}`,
+                label: `Dữ liệu khảo sát (${dataBundle.sampleSize} phiếu .CSV)`,
+                fileName: dataBundle.csvFileName,
+                mimeType: 'text/csv',
+                dataUrl: `data:text/csv;charset=utf-8;base64,${toBase64Utf8(
+                  dataBundle.csvContent.startsWith('\uFEFF')
+                    ? dataBundle.csvContent
+                    : `\uFEFF${dataBundle.csvContent}`
+                )}`,
+                sizeBytes: new TextEncoder().encode(dataBundle.csvContent).byteLength,
+                createdBy: 'data_specialist',
+              });
+            }
+            if (dataBundle.zipBase64DataUrl && dataBundle.zipFileName) {
+              dataExports.push({
+                id: `exp_data_zip_${Date.now()}`,
+                label: `Trọn bộ ${dataBundle.croppedAssets.length} ảnh bảng biểu + CSV (.ZIP)`,
+                fileName: dataBundle.zipFileName,
+                mimeType: 'application/zip',
+                dataUrl: dataBundle.zipBase64DataUrl,
+                sizeBytes: Math.floor((dataBundle.zipBase64DataUrl.length * 3) / 4),
+                createdBy: 'data_specialist',
+              });
+            }
+            appendExports(dataExports);
+
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Xong Data Lab: ${dataBundle.croppedAssets.length} ảnh + CSV!`,
+                lastActionSummary: dataBundle.summaryHeadline,
+                artifactCount: dataBundle.croppedAssets.length + dataExports.length,
+              },
+              `Hoàn tất Data Lab: ${dataBundle.summaryHeadline}`
+            );
+            pushMessage(
+              'data_specialist',
+              `Đã chạy xong dữ liệu (${dataBundle.summaryHeadline}) và đồng bộ trực tiếp vào tab Khảo sát & Dữ liệu (Data Lab).`,
+              'wave_handoff'
+            );
+            return;
+          }
+
+          if (role === 'source_hunter') {
+            const sourceBundle = await runSourceHunterWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              obsidianCitationsCache,
+              onProgress
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                sourceBundle,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Chốt ${sourceBundle.sourceCount} nguồn có DOI!`,
+                lastActionSummary: sourceBundle.summaryHeadline,
+                artifactCount: sourceBundle.sourceCount,
+              },
+              `Đã săn xong ${sourceBundle.sourceCount} nguồn`
+            );
+            return;
+          }
+
+          if (role === 'outline_architect') {
+            const sessionWithOutline = await runOutlineArchitectWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              onProgress
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                writerSession: sessionWithOutline,
+                outlineSections: sessionWithOutline.outline,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Đã chốt dàn ý ${sessionWithOutline.outline.length} chương mục!`,
+                lastActionSummary: `${sessionWithOutline.outline.length} mục chuẩn phân bổ từ`,
+                artifactCount: sessionWithOutline.outline.length,
+              },
+              `Dựng xong dàn ý ${sessionWithOutline.outline.length} mục`
+            );
+            return;
+          }
+
+          if (role === 'academic_writer') {
+            const writtenSession = await runAcademicWriterWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              onProgress
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                writerSession: writtenSession,
+                outlineSections: writtenSession.outline,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Hoàn tất toàn bộ ${writtenSession.outline.length} phần bài viết!`,
+                lastActionSummary: `Đã viết ${writtenSession.outline.length} chương mục`,
+                artifactCount: writtenSession.outline.length,
+              },
+              `Hoàn tất viết bài`
+            );
+            return;
+          }
+
+          if (role === 'rubric_auditor') {
+            const { session: auditedSession, summary } =
+              await runRubricAuditorWorker(
+                mission.workOrder,
+                mission.blackboard,
+                api,
+                onProgress
+              );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                writerSession: auditedSession,
+                outlineSections: auditedSession.outline,
+                auditSummary: summary,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Đã kiểm định & vá ${summary.patchedCount} điểm!`,
+                lastActionSummary: `${summary.wordCountActual.toLocaleString('vi-VN')}w · Vá ${summary.patchedCount}/${summary.totalIssuesFound} mục`,
+                artifactCount: summary.notes.length,
+              },
+              `Hoàn tất thanh tra Rubric`
+            );
+            return;
+          }
+
+          if (role === 'integrity_humanizer') {
+            const integritySummary = await runIntegrityHumanizerWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              onProgress
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                integritySummary,
+              },
+            };
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `AI ${integritySummary.aiPercent}% · Đạo văn ${integritySummary.plagiarismPercent}%`,
+                lastActionSummary: integritySummary.summaryHeadline,
+                artifactCount: integritySummary.hixEligibleParagraphs.length,
+              },
+              integritySummary.summaryHeadline
+            );
+            return;
+          }
+
+          if (role === 'word_formatter') {
+            const formattedExports = await runWordFormatterWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              onProgress
+            );
+            appendExports(formattedExports);
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Đã chế bản & xuất ${formattedExports.length} tệp Word!`,
+                lastActionSummary: formattedExports.map((e) => e.fileName).join(', '),
+                artifactCount: formattedExports.length,
+              },
+              `Xuất ${formattedExports.length} tệp Word`
+            );
+            return;
+          }
+
+          if (role === 'slide_architect') {
+            const { deck, exports: slideExports } = await runSlideArchitectWorker(
+              mission.workOrder,
+              mission.blackboard,
+              api,
+              onProgress
+            );
+            mission = {
+              ...mission,
+              blackboard: {
+                ...mission.blackboard,
+                slideDeck: deck,
+              },
+            };
+            appendExports(slideExports);
+            setAgent(
+              role,
+              {
+                status: 'completed',
+                progressPct: 100,
+                completedAt: new Date().toISOString(),
+                durationMs: Date.now() - startedAt,
+                speechBubble: `Xong bộ ${deck.slides.length} slide thuyết trình!`,
+                lastActionSummary: `${deck.slides.length} slide + Speaker Notes`,
+                artifactCount: deck.slides.length,
+              },
+              `Hoàn tất ${deck.slides.length} slide`
+            );
+          }
+        })
+      );
+
+      lastActiveRoles = waveRoles;
+      mission = { ...mission, nextWaveIndex: wIdx + 1, activeHandoffs: [] };
+
+      // Optional checkpoint right after Outline Architect
+      if (
+        mission.workOrder.pauseAfterOutline &&
+        waveRoles.includes('outline_architect') &&
+        wIdx + 1 < waves.length
+      ) {
+        mission = {
+          ...mission,
+          status: 'awaiting_outline_approval',
+        };
+        pushMessage(
+          'outline_architect',
+          `Tôi đã dựng xong dàn ý gồm ${mission.blackboard.outlineSections?.length || 0} mục. Bạn kiểm tra nhanh các mục rồi bấm "Duyệt dàn ý & Giao Chấp bút" để đội viết bài triển khai nhé!`,
+          'outline_checkpoint'
+        );
+        return mission;
+      }
+    }
+
+    mission = {
+      ...mission,
+      status: 'completed',
+      activeHandoffs: [],
+    };
+    pushMessage(
+      'chief_dispatcher',
+      `Toàn bộ phòng ban đã hoàn thành nhiệm vụ "${mission.title}" với ${mission.blackboard.exports.length} tệp bàn giao sẵn sàng tải xuống ngay bên dưới.`,
+      'delivery_desk'
+    );
+    return mission;
+  } catch (err) {
+    const errMsg =
+      err instanceof Error ? err.message : 'Lỗi không xác định trong quá trình điều phối.';
+    // Mark any currently-running agents as error
+    const updatedAgents = { ...mission.agents };
+    for (const key of Object.keys(updatedAgents) as DispatchAgentRole[]) {
+      if (updatedAgents[key].status === 'running') {
+        updatedAgents[key] = {
+          ...updatedAgents[key],
+          status: 'error',
+          errorMsg: errMsg,
+          speechBubble: `Gặp lỗi: ${errMsg.slice(0, 64)}`,
+          logs: [...updatedAgents[key].logs, `LỖI: ${errMsg}`],
+        };
+      }
+    }
+    mission = {
+      ...mission,
+      status: 'error',
+      agents: updatedAgents,
+      activeHandoffs: [],
+    };
+    pushMessage(
+      'chief_dispatcher',
+      `Quá trình thực thi tạm dừng do gặp sự cố: ${errMsg}. Bạn có thể kiểm tra lại API Key hoặc bấm Chạy lại từ đợt đang dang dở.`
+    );
+    return mission;
+  }
+}

@@ -506,6 +506,9 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
         updatedAt: nowIso,
       })
     );
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('assigntrack:datalab-updated'));
+    }
   }
 
   const croppedAssets = retag([...tableAssets, ...chartAssets, ...formAssets]);

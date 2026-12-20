@@ -53,6 +53,9 @@ const PAY_PERSONAL_CONFIG_FILE = path.join(UPLOADS_DIR, '.pay-personal-config.js
 const WALLET_LEDGER_FILE = path.join(UPLOADS_DIR, '.wallet-ledger.json');
 const SECOND_BRAIN_INDEX_FILE = path.join(UPLOADS_DIR, '.second-brain-index.json');
 const SECOND_BRAIN_R2_KEY = 'second-brain/global-vault-index.json';
+const DISPATCH_MISSIONS_FILE = path.join(UPLOADS_DIR, '.dispatch-room-missions.json');
+const DISPATCH_MISSIONS_R2_KEY = 'dispatch-room/missions-v1.json';
+const DISPATCH_MISSIONS_MAX_BYTES = 5 * 1024 * 1024;
 const TURNITIN_CHECK_PRICE_VND = 20_000;
 
 interface WalletTransactionRecord {
@@ -5809,6 +5812,102 @@ export function createApiApp(): express.Express {
           typeof snapObj.chunkCount === 'number' ? snapObj.chunkCount : 0,
         syncedAt: snapObj.syncedAt || new Date().toISOString(),
       });
+    }
+  );
+
+  // --- Academic Dispatch Room Missions Mirror (R2 + Local Fallback) ---
+  app.get(
+    '/api/dispatch-room/missions',
+    requireTeamAuth,
+    async (_req: Request, res: Response) => {
+      const r2 = getR2();
+      if (r2) {
+        try {
+          const resp = await r2.client.send(
+            new GetObjectCommand({
+              Bucket: r2.config.bucket,
+              Key: DISPATCH_MISSIONS_R2_KEY,
+            })
+          );
+          const buf = await streamToBuffer(resp.Body);
+          const parsed = JSON.parse(buf.toString('utf8')) as unknown;
+          res.json({ missions: Array.isArray(parsed) ? parsed : [] });
+          return;
+        } catch (err) {
+          const errName = (err as { name?: string } | undefined)?.name || '';
+          const statusCode = (
+            err as { $metadata?: { httpStatusCode?: number } } | undefined
+          )?.$metadata?.httpStatusCode;
+          if (errName === 'NoSuchKey' || statusCode === 404) {
+            res.json({ missions: [] });
+            return;
+          }
+        }
+      }
+
+      try {
+        const raw = await fs.promises.readFile(DISPATCH_MISSIONS_FILE, 'utf8');
+        const parsed = JSON.parse(raw) as unknown;
+        res.json({ missions: Array.isArray(parsed) ? parsed : [] });
+      } catch {
+        res.json({ missions: [] });
+      }
+    }
+  );
+
+  app.put(
+    '/api/dispatch-room/missions',
+    requireAdminAuth,
+    async (req: Request, res: Response) => {
+      const body = req.body as { missions?: unknown } | undefined;
+      if (!Array.isArray(body?.missions)) {
+        res.status(400).json({ ok: false, error: 'Danh sách nhiệm vụ không hợp lệ.' });
+        return;
+      }
+      const payload = JSON.stringify(body.missions.slice(0, 20));
+      if (Buffer.byteLength(payload, 'utf8') > DISPATCH_MISSIONS_MAX_BYTES) {
+        res.status(413).json({
+          ok: false,
+          error: 'Dữ liệu Phòng Điều Phối vượt giới hạn 5 MB.',
+        });
+        return;
+      }
+
+      const r2 = getR2();
+      if (r2) {
+        try {
+          await r2.client.send(
+            new PutObjectCommand({
+              Bucket: r2.config.bucket,
+              Key: DISPATCH_MISSIONS_R2_KEY,
+              Body: Buffer.from(payload, 'utf8'),
+              ContentType: 'application/json',
+            })
+          );
+        } catch (err) {
+          res.status(500).json({
+            ok: false,
+            error:
+              err instanceof Error
+                ? `Lỗi lưu nhiệm vụ lên R2: ${err.message}`
+                : 'Không thể lưu nhiệm vụ lên R2.',
+          });
+          return;
+        }
+      }
+
+      try {
+        ensureLocalUploadsDir();
+        const tmpPath = `${DISPATCH_MISSIONS_FILE}.${crypto
+          .randomBytes(4)
+          .toString('hex')}.tmp`;
+        await fs.promises.writeFile(tmpPath, payload, 'utf8');
+        await fs.promises.rename(tmpPath, DISPATCH_MISSIONS_FILE);
+      } catch {
+        // Non-fatal if R2 succeeded
+      }
+
+      res.json({ ok: true, count: body.missions.length });
     }
   );
 

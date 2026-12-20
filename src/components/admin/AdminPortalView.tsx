@@ -3,6 +3,7 @@ import { User, signOut } from 'firebase/auth';
 import {
   AlertCircle,
   BarChart3,
+  Bot,
   Calendar,
   Check,
   ClipboardCheck,
@@ -95,6 +96,11 @@ import { OrderWorkspaceModal } from './OrderWorkspaceModal';
 import { TeamManagementView } from './TeamManagementView';
 import type { PendingAutoHumanizeJob } from './WordHumanizerView';
 
+const DispatchRoomView = lazy(() =>
+  import('./dispatchRoom/DispatchRoomView').then((m) => ({
+    default: m.DispatchRoomView,
+  }))
+);
 const AiWriterStudioView = lazy(() =>
   import('./AiWriterStudioView').then((m) => ({
     default: m.AiWriterStudioView,
@@ -136,6 +142,7 @@ type OrderFilter = 'all' | 'active' | 'urgent' | 'unpaid_balance' | 'completed';
 
 const ADMIN_TAB_STORAGE_KEY = 'assigntrack_admin_tab_v1';
 const HEAVY_ADMIN_TABS: ReadonlySet<AdminTab> = new Set([
+  'dispatch_room',
   'ai_writer',
   'grader',
   'data_lab',
@@ -145,6 +152,7 @@ const HEAVY_ADMIN_TABS: ReadonlySet<AdminTab> = new Set([
 const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
   'calendar',
+  'dispatch_room',
   'ai_writer',
   'grader',
   'data_lab',
@@ -361,6 +369,7 @@ export function AdminPortalView({
       isStaff &&
       activeTab !== 'orders' &&
       activeTab !== 'calendar' &&
+      activeTab !== 'dispatch_room' &&
       activeTab !== 'ai_writer' &&
       activeTab !== 'grader' &&
       activeTab !== 'data_lab' &&
@@ -1101,6 +1110,7 @@ export function AdminPortalView({
       group: 'Vận hành',
     },
     { key: 'calendar', label: 'Lịch Deadline', icon: Calendar, group: 'Vận hành' },
+    { key: 'dispatch_room', label: 'Phòng Điều Phối 2D', icon: Bot, group: 'AI & Công cụ' },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3, group: 'AI & Công cụ' },
@@ -1456,7 +1466,7 @@ export function AdminPortalView({
 
         <main
           className={`p-4 sm:p-6 w-full mx-auto space-y-6 am-page-enter ${
-            activeTab === 'ai_writer'
+            activeTab === 'ai_writer' || activeTab === 'dispatch_room'
               ? 'max-w-[1720px]'
               : activeTab === 'grader' ||
                   activeTab === 'data_lab' ||
@@ -1929,6 +1939,28 @@ export function AdminPortalView({
                         : `Đã mở "${file.name}"!`
                     );
                   }}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {visitedHeavyTabs.has('dispatch_room') && (
+            <div
+              className={activeTab === 'dispatch_room' ? 'block' : 'hidden'}
+              aria-hidden={activeTab !== 'dispatch_room'}
+            >
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
+                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
+                  </div>
+                }
+              >
+                <DispatchRoomView
+                  orders={orders}
+                  onOpenDataLab={() => setActiveTab('data_lab')}
+                  onOpenAiWriter={() => setActiveTab('ai_writer')}
                   onToast={onToast}
                 />
               </Suspense>

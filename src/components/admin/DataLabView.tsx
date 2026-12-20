@@ -91,6 +91,16 @@ function loadSavedProject(): DataLabProject {
 
 export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
   const [project, setProject] = useState<DataLabProject>(loadSavedProject);
+
+  useEffect(() => {
+    const onExternalUpdate = () => {
+      setProject(loadSavedProject());
+      setSubTab('stats');
+    };
+    window.addEventListener('assigntrack:datalab-updated', onExternalUpdate);
+    return () =>
+      window.removeEventListener('assigntrack:datalab-updated', onExternalUpdate);
+  }, []);
   const [subTab, setSubTab] = useState<DataLabSubTab>(() => {
     try {
       const saved = localStorage.getItem(DATA_LAB_SUBTAB_KEY) as DataLabSubTab | null;

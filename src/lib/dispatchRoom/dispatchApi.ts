@@ -1,0 +1,74 @@
+import type {
+  AiProviderProfile,
+  SkillDocument,
+  WriterOutlineSection,
+  WriterSession,
+} from '../../components/admin/writer/types';
+import type { PaperAuditIssue } from '../aiWriterClient';
+import type { WordFormatterConfig } from '../wordFormatter/typesAndPresets';
+
+export interface IntegrityLite {
+  overallAiPercent: number;
+  overallSimilarityPercent: number;
+  totalWords: number;
+  sentences: Array<{
+    paragraphIndex: number;
+    text: string;
+    aiLevel: 'human' | 'mixed' | 'ai_high';
+  }>;
+}
+
+export interface BuiltFile {
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
+
+/**
+ * Every capability the Dispatch Office delegates to the existing AssignMart tools.
+ * The live implementation (dispatchApi.ts) calls the SAME functions the AI Writer
+ * Studio uses; tests inject deterministic fakes.
+ */
+export interface DispatchApi {
+  callAi(args: {
+    systemPrompt: string;
+    userPrompt: string;
+    maxOutputTokens?: number;
+  }): Promise<string>;
+  researchSources(session: WriterSession): Promise<string>;
+  generateOutline(session: WriterSession): Promise<WriterOutlineSection[]>;
+  generateSection(
+    session: WriterSession,
+    sectionId: string,
+    onPartial?: (text: string) => void
+  ): Promise<string>;
+  calibrateWordCount(
+    session: WriterSession,
+    onAdjusted: (sectionId: string, text: string) => void
+  ): Promise<{ adjusted: boolean; beforeBodyWords: number; afterBodyWords: number }>;
+  auditPaper(session: WriterSession): Promise<{ issues: PaperAuditIssue[] }>;
+  patchSection(
+    session: WriterSession,
+    sectionId: string,
+    issues: PaperAuditIssue[]
+  ): Promise<{ applied: boolean; content: string; fixedCount: number }>;
+  analyzeIntegrity(text: string, title: string): Promise<IntegrityLite>;
+  buildDocx(session: WriterSession): Promise<BuiltFile>;
+  formatRawDocx(
+    file: { name: string; base64: string },
+    config: WordFormatterConfig
+  ): Promise<BuiltFile & { auditNotes: string[]; risContent?: string; bibContent?: string }>;
+  formatPlainTextToDocx(
+    text: string,
+    fileName: string,
+    config: WordFormatterConfig
+  ): Promise<BuiltFile & { auditNotes: string[] }>;
+  distillNote(
+    session: WriterSession
+  ): Promise<{ title: string; suggestedVaultPath: string; markdownContent: string }>;
+  /** Server vault keys present for the active provider (transparency in the UI) */
+  profile: AiProviderProfile;
+  researchProfile: AiProviderProfile;
+  skills: SkillDocument[];
+}

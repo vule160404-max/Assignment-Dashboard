@@ -504,5 +504,7 @@ export interface DispatchMission {
   activeHandoffs: DispatchPacketHandoff[];
   blackboard: DispatchBlackboard;
   messages: DispatchChatMessage[];
+  /** Index into workOrder.estimatedWaves of the next wave to execute (resume cursor) */
+  nextWaveIndex: number;
   configuredProviders?: Partial<Record<AiProviderType, boolean>>;
 }
