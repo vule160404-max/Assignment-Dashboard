@@ -62,12 +62,21 @@ const FOCUSABLE_SELECTOR =
 
 type RouteKey = 'lookup' | 'checker' | 'formatter' | 'samples';
 
+interface DesktopNavSubItem {
+  label: string;
+  description: string;
+  href: string;
+  route: RouteKey;
+  badge?: string;
+}
+
 interface DesktopNavItem {
   label: string;
-  href: string;
+  href?: string;
   sectionId?: string;
   matchSections?: string[];
   route?: RouteKey;
+  children?: DesktopNavSubItem[];
 }
 
 interface DrawerNavItem {
@@ -81,26 +90,37 @@ interface DrawerNavItem {
 
 const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
   {
+    label: 'Dịch vụ',
+    href: '/#cam-ket',
+    sectionId: 'cam-ket',
+    matchSections: ['cam-ket', 'dich-vu', 'dich-vu-nhanh', 'bao-chung'],
+  },
+  {
     label: 'Quy trình',
     href: '/#quy-trinh',
     sectionId: 'quy-trinh',
     matchSections: ['ban-thao', 'quy-trinh'],
   },
   {
-    label: 'Đội ngũ & Bảo mật',
-    href: '/#bao-chung',
-    sectionId: 'bao-chung',
-    matchSections: ['bao-chung'],
+    label: 'Công cụ',
+    children: [
+      {
+        label: 'Check AI & Đạo văn',
+        description: 'Quét tỷ lệ trùng lặp & văn phong AI',
+        href: '/check-ai',
+        route: 'checker',
+        badge: 'Miễn phí',
+      },
+      {
+        label: 'Format Word tự động',
+        description: 'Chuẩn hóa lề, mục lục, đánh số trang & TLTK',
+        href: '/format-word',
+        route: 'formatter',
+        badge: 'Miễn phí',
+      },
+    ],
   },
-  {
-    label: 'Gói & Dịch vụ',
-    href: '/#cam-ket',
-    sectionId: 'cam-ket',
-    matchSections: ['cam-ket', 'dich-vu', 'dich-vu-nhanh'],
-  },
-  { label: 'Check AI miễn phí', href: '/check-ai', route: 'checker' },
-  { label: 'Chuẩn hóa Word Free', href: '/format-word', route: 'formatter' },
-  { label: 'Kho bài mẫu', href: '/samples', route: 'samples' },
+  { label: 'Bài mẫu', href: '/samples', route: 'samples' },
   {
     label: 'Hỏi đáp',
     href: '/#faq',
@@ -190,6 +210,7 @@ export function PublicTopNav({
 }: PublicTopNavProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [passcodeDraft, setPasscodeDraft] = useState('');
   const [recentCodes, setRecentCodes] = useState<string[]>([]);
   const [scrolled, setScrolled] = useState(false);
@@ -203,6 +224,7 @@ export function PublicTopNav({
   const headerRef = useRef<HTMLElement | null>(null);
   const popoverInputRef = useRef<HTMLInputElement | null>(null);
   const lookupTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
@@ -212,23 +234,16 @@ export function PublicTopNav({
   const navId = useId();
   const drawerId = `${navId}-nav-menu`;
   const lookupPopoverId = `${navId}-lookup-popover`;
+  const toolsMenuId = `${navId}-tools-menu`;
 
   const isHome = activeNav === 'home';
 
-  // Logged-in headers carry extra account controls, so they need a wider viewport
-  // before the full feature navigation can appear without clipping the order CTA.
-  const wideDesktop = Boolean(currentUser);
-  const desktopNavVisibility = wideDesktop
-    ? 'hidden min-[1460px]:inline-flex'
-    : 'hidden min-[1320px]:inline-flex';
-  const hideOnDesktop = wideDesktop ? 'min-[1460px]:hidden' : 'min-[1320px]:hidden';
-  const compactHomeVisibility = wideDesktop
-    ? 'hidden sm:inline-flex min-[1460px]:hidden!'
-    : 'hidden sm:inline-flex min-[1320px]:hidden!';
-  const headerMaxWidth = wideDesktop
-    ? 'max-w-7xl min-[1460px]:max-w-[1440px]'
-    : 'max-w-[1380px]';
-  const drawerCloseDesktopMinWidth = wideDesktop ? 1460 : 1320;
+  // Simplified 5-item nav fits cleanly from 1280px (xl) whether signed in or out.
+  const desktopNavVisibility = 'hidden xl:inline-flex';
+  const hideOnDesktop = 'xl:hidden';
+  const compactHomeVisibility = 'hidden sm:inline-flex xl:hidden!';
+  const headerMaxWidth = 'max-w-[1380px]';
+  const drawerCloseDesktopMinWidth = 1280;
 
   useEffect(() => {
     activeSectionIdRef.current = activeSectionId;
@@ -270,6 +285,25 @@ export function PublicTopNav({
     mq.addEventListener?.('change', handleChange);
     return () => mq.removeEventListener?.('change', handleChange);
   }, [drawerCloseDesktopMinWidth]);
+
+  // Close the tools dropdown on outside click or Escape.
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(event.target as Node)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setToolsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [toolsMenuOpen]);
 
   // Quick lookup: focus the input on open, close on outside click / Escape,
   // and return focus to the trigger when Escape is used.
@@ -433,6 +467,7 @@ export function PublicTopNav({
 
   const closeOverlays = () => {
     setPopoverOpen(false);
+    setToolsMenuOpen(false);
     setMobileMenuOpen(false);
   };
 
@@ -533,10 +568,91 @@ export function PublicTopNav({
           )}
 
           <nav
-            aria-label="Điều hướng tính năng cốt lõi"
-            className={`${desktopNavVisibility} ml-1 items-center gap-0.5`}
+            aria-label="Điều hướng chính"
+            className={`${desktopNavVisibility} ml-3 items-center gap-1`}
           >
             {DESKTOP_NAV_ITEMS.map((item) => {
+              if (item.children && item.children.length > 0) {
+                const anyChildActive = item.children.some((child) => isRouteActive(child.route));
+                return (
+                  <div
+                    key={item.label}
+                    ref={toolsMenuRef}
+                    className="relative"
+                    onMouseEnter={() => setToolsMenuOpen(true)}
+                    onMouseLeave={() => setToolsMenuOpen(false)}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        setToolsMenuOpen((v) => !v);
+                      }}
+                      aria-expanded={toolsMenuOpen}
+                      aria-haspopup="menu"
+                      aria-controls={toolsMenuId}
+                      aria-current={anyChildActive ? 'page' : undefined}
+                      className="am-nav-link am-focus-ring gap-1 cursor-pointer"
+                    >
+                      <span>{item.label}</span>
+                      <svg
+                        viewBox="0 0 12 12"
+                        className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                          toolsMenuOpen ? 'rotate-180' : ''
+                        }`}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M2.5 4.5L6 8l3.5-3.5" />
+                      </svg>
+                    </button>
+
+                    {toolsMenuOpen && (
+                      <div
+                        id={toolsMenuId}
+                        role="menu"
+                        className="popover-enter absolute left-0 top-full z-50 w-[290px] pt-1.5"
+                      >
+                        <div className="rounded-2xl border border-[#DCE6F7] bg-white p-1.5 shadow-[0_18px_40px_rgba(11,37,89,0.12)]">
+                          {item.children.map((sub) => {
+                            const subActive = isRouteActive(sub.route);
+                            return (
+                              <a
+                                key={sub.route}
+                                role="menuitem"
+                                href={sub.href}
+                                onClick={(event) => handleRouteClick(event, sub.route)}
+                                className={`am-focus-ring flex flex-col gap-0.5 rounded-xl px-3 py-2.5 transition-colors ${
+                                  subActive
+                                    ? 'bg-[#EBF2FE] text-[#0B2559]'
+                                    : 'text-[#0A162E] hover:bg-[#F4F8FE]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-semibold">{sub.label}</span>
+                                  {sub.badge && (
+                                    <span className="rounded-full bg-[#E6F7F2] px-2 py-0.5 text-[10px] font-bold text-[#0F766E]">
+                                      {sub.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11.5px] font-normal text-[#586882]">
+                                  {sub.description}
+                                </span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               const active = item.sectionId
                 ? isSectionActive(item.sectionId, item.matchSections)
                 : isRouteActive(item.route);
@@ -558,17 +674,19 @@ export function PublicTopNav({
             })}
           </nav>
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <button
               ref={lookupTriggerRef}
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
+                setToolsMenuOpen(false);
                 setPopoverOpen((value) => !value);
               }}
               aria-expanded={popoverOpen}
               aria-haspopup="dialog"
               aria-controls={lookupPopoverId}
+              title="Tra cứu đơn hàng"
               className={`am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold whitespace-nowrap transition-colors ${
                 popoverOpen || activeNav === 'lookup'
                   ? 'bg-[#EBF2FE] text-[#12489B]'
@@ -576,7 +694,7 @@ export function PublicTopNav({
               }`}
             >
               <PasscodeKeySvg className="h-3.5 w-3.5 shrink-0" />
-              <span>Tra cứu đơn</span>
+              <span>Tra cứu</span>
             </button>
 
             {currentUser ? (
@@ -588,7 +706,7 @@ export function PublicTopNav({
                       closeOverlays();
                       onSelectAdmin();
                     }}
-                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3 text-[12.5px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
+                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3.5 text-[13px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
                   >
                     Khu làm việc
                   </button>
@@ -599,9 +717,9 @@ export function PublicTopNav({
                       closeOverlays();
                       onOpenClientPortal();
                     }}
-                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3 text-[12.5px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
+                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3.5 text-[13px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
                   >
-                    Cổng Khách hàng
+                    Cổng KH
                   </button>
                 ) : null}
                 <button
@@ -610,7 +728,7 @@ export function PublicTopNav({
                     closeOverlays();
                     onOpenAccountSettings?.();
                   }}
-                  className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] max-w-[128px] items-center gap-1.5 rounded-full border border-[#D3E0F4] bg-white px-3 text-[12.5px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
+                  className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] max-w-[180px] items-center gap-1.5 rounded-full border border-[#D3E0F4] bg-white px-3.5 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
                 >
                   <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
                   <span className="truncate">
@@ -629,7 +747,7 @@ export function PublicTopNav({
                   if (onOpenAuth) onOpenAuth();
                   else onSelectAdmin();
                 }}
-                className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center rounded-full border border-[#D3E0F4] bg-white px-3.5 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
+                className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center rounded-full border border-[#D3E0F4] bg-white px-4 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
               >
                 Đăng nhập
               </button>
