@@ -144,6 +144,15 @@ const AI_PHRASE_PATTERNS: {
   { phrase: 'bên cạnh đó,', regex: /^\s*bên\s+cạnh\s+đó,/gim, category: 'transition', weight: 14 },
   { phrase: 'đáng chú ý là', regex: /đáng\s+chú\s+ý\s+là/gi, category: 'hedging', weight: 16 },
   { phrase: 'không chỉ ... mà còn', regex: /không\s+chỉ\s+[^.]{3,60}\s+mà\s+còn/gi, category: 'cliche', weight: 14 },
+  { phrase: 'trong bối cảnh hiện nay', regex: /trong\s+bối\s+cảnh\s+(?:hiện\s+nay|toàn\s+cầu\s+hóa|chuyển\s+đổi\s+số|hội\s+nhập)/gi, category: 'cliche', weight: 20 },
+  { phrase: 'không thể phủ nhận rằng', regex: /không\s+thể\s+phủ\s+nhận\s+rằng/gi, category: 'hedging', weight: 22 },
+  { phrase: 'một cách toàn diện', regex: /một\s+cách\s+(?:toàn\s+diện|hiệu\s+quả|sâu\s+sắc|bền\s+vững)/gi, category: 'cliche', weight: 18 },
+  { phrase: 'từ đó có thể thấy', regex: /(?:từ\s+đó|qua\s+đó|trên\s+cơ\s+sở\s+đó),?\s+có\s+thể\s+(?:thấy|khẳng\s+định|nhận\s+thấy)/gi, category: 'transition', weight: 20 },
+  { phrase: 'mang lại nhiều lợi ích', regex: /mang\s+lại\s+nhiều\s+(?:lợi\s+ích|giá\s+trị|cơ\s+hội)/gi, category: 'cliche', weight: 18 },
+  { phrase: 'mở ra nhiều cơ hội', regex: /mở\s+ra\s+nhiều\s+cơ\s+hội/gi, category: 'cliche', weight: 18 },
+  { phrase: 'đặt ra nhiều thách thức', regex: /đặt\s+ra\s+(?:nhiều|không\s+ít)\s+thách\s+thức/gi, category: 'cliche', weight: 18 },
+  { phrase: 'là một trong những yếu tố', regex: /là\s+một\s+trong\s+những\s+(?:yếu\s+tố|nhân\s+tố|giải\s+pháp)\s+(?:quan\s+trọng|cốt\s+lõi|then\s+chốt)/gi, category: 'cliche', weight: 20 },
+  { phrase: 'góp phần quan trọng', regex: /góp\s+phần\s+(?:quan\s+trọng|tích\s+cực|to\s+lớn)\s+(?:vào|trong)/gi, category: 'cliche', weight: 16 },
 ];
 
 const COMMON_STOPWORDS = new Set([

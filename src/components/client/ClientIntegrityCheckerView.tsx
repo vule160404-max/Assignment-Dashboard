@@ -40,6 +40,7 @@ import {
 interface ClientIntegrityCheckerViewProps {
   currentUser?: User | null;
   userProfile?: UserProfile | null;
+  isAdminTab?: boolean;
   onOpenAuth?: (notice?: string) => void;
   onOpenWallet?: () => void;
   onToast: (msg: string) => void;
@@ -299,6 +300,7 @@ function ZeroGptGauge({
 export function ClientIntegrityCheckerView({
   currentUser = null,
   userProfile = null,
+  isAdminTab = false,
   onOpenAuth,
   onOpenWallet,
   onToast,
@@ -325,6 +327,36 @@ export function ClientIntegrityCheckerView({
       (userProfile?.role === 'owner' ||
         userProfile?.role === 'admin' ||
         userProfile?.role === 'staff'));
+
+  const canCustomizeAuthorName = Boolean(isAdminTab || isInternalFree);
+  const defaultAccountAuthor =
+    userProfile?.displayName ||
+    currentUser?.displayName ||
+    currentUser?.email?.split('@')[0] ||
+    'Khách hàng AssignMart';
+  const [customAuthorName, setCustomAuthorName] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('assignmart_admin_checker_author_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const effectiveAuthorLabel =
+    canCustomizeAuthorName && customAuthorName.trim()
+      ? customAuthorName.trim()
+      : defaultAccountAuthor;
+
+  useEffect(() => {
+    try {
+      if (customAuthorName) {
+        sessionStorage.setItem('assignmart_admin_checker_author_v1', customAuthorName);
+      } else {
+        sessionStorage.removeItem('assignmart_admin_checker_author_v1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [customAuthorName]);
 
   useEffect(() => {
     try {
@@ -612,12 +644,7 @@ export function ClientIntegrityCheckerView({
       setHighlightFilter('all');
 
       if (params.fullMode && isAuthenticated) {
-        const authorLabel =
-          userProfile?.displayName ||
-          currentUser?.displayName ||
-          currentUser?.email?.split('@')[0] ||
-          'Khách hàng AssignMart';
-        buildPdfsInBackground(scanResult, authorLabel);
+        buildPdfsInBackground(scanResult, effectiveAuthorLabel);
         onToast('Đã hoàn tất kiểm tra toàn bài.');
       }
 
@@ -753,11 +780,13 @@ export function ClientIntegrityCheckerView({
       return;
     }
 
-    const useFullPaste = isAuthenticated && !pastedIsVietnamese;
+    const useFullPaste = isAuthenticated;
     if (useFullPaste) {
       setPendingScanSpec({
         text: pastedText.trim(),
-        filename: 'English_Essay_Full.txt',
+        filename: pastedIsVietnamese
+          ? 'Van_Ban_Tieng_Viet_Full.txt'
+          : 'English_Essay_Full.txt',
         inputSource: 'file',
         fullMode: true,
         wordCount: pastedWordCount,
@@ -808,9 +837,7 @@ export function ClientIntegrityCheckerView({
     ? result.aiBlockedForVietnameseFile
       ? 'Trùng lặp nguồn mở'
       : 'Văn phong AI'
-    : activeMode === 'file' && pickedFileInfo?.isVietnamese
-      ? 'Trùng lặp nguồn mở'
-      : 'Văn phong AI';
+    : 'Văn phong AI';
 
   const cleanStemForDownload =
     (result?.originalFilename || 'AssignMart')
@@ -833,11 +860,58 @@ export function ClientIntegrityCheckerView({
       >
         <Info className="h-4 w-4 shrink-0 text-[#12489B]" aria-hidden="true" />
         <p>
-          <strong className="font-semibold">Kiểm tra Đạo văn &amp; Văn phong AI:</strong>{' '}
+          <strong className="font-semibold">Kiểm tra Đạo văn &amp; Văn phong AI (Tiếng Anh &amp; Tiếng Việt):</strong>{' '}
           Dán văn bản xem nhanh <strong>miễn phí</strong> (250 từ) · Hoặc tải tệp toàn bài &amp; xuất
           2 báo cáo PDF chuẩn Turnitin ({isInternalFree ? 'Miễn phí nội bộ' : '20.000đ/lượt qua Ví'} · không lưu bài lên kho trường).
         </p>
       </div>
+
+      {canCustomizeAuthorName && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+            <label
+              htmlFor="admin-checker-author-input"
+              className="font-bold text-[#0B2559] whitespace-nowrap"
+            >
+              Tên người check trên PDF:
+            </label>
+            <input
+              id="admin-checker-author-input"
+              type="text"
+              value={customAuthorName}
+              onChange={(e) => setCustomAuthorName(e.target.value)}
+              placeholder={`Mặc định: ${defaultAccountAuthor}`}
+              className="flex-1 min-w-[180px] max-w-xs rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs text-[#111827] placeholder:text-zinc-400 focus:border-[#12489B] focus:outline-none"
+            />
+            {customAuthorName.trim() && (
+              <button
+                type="button"
+                onClick={() => setCustomAuthorName('')}
+                className="rounded-md px-2 py-1 text-[11px] font-semibold text-zinc-500 hover:bg-white hover:text-slate-800"
+              >
+                Xóa
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-600">
+              Hiển thị: <strong className="text-[#0B2559]">{effectiveAuthorLabel}</strong>
+            </span>
+            {result && result.canDownloadPdfs && !buildingPdfs && (
+              <button
+                type="button"
+                onClick={() => {
+                  buildPdfsInBackground(result, effectiveAuthorLabel);
+                  onToast(`Đang cập nhật tên "${effectiveAuthorLabel}" lên báo cáo PDF...`);
+                }}
+                className="ts-press rounded-lg bg-[#0B2559] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#12489B]"
+              >
+                Cập nhật lên PDF
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Split Studio */}
       <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_28px_-14px_rgba(16,24,40,0.08)]">
@@ -1334,37 +1408,17 @@ export function ClientIntegrityCheckerView({
                   </div>
 
                   <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] px-4 py-3 text-xs leading-relaxed text-[#4B5563]">
-                    {pickedFileInfo && pickedFileInfo.isVietnamese ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <strong className="font-semibold text-[#111827]">
-                            Tệp tiếng Việt:
-                          </strong>{' '}
-                          Xuất 1 file PDF Trùng lặp đạo văn (Turnitin không hỗ trợ AI tiếng Việt cho
-                          tệp).
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isScanBusy}
-                          onClick={() => {
-                            setPastedText(pickedFileInfo.text);
-                            setInputMode('paste');
-                            setErrorMsg(null);
-                          }}
-                          className="font-semibold text-[#12489B] hover:underline disabled:opacity-45 disabled:cursor-not-allowed"
-                        >
-                          Dán chữ để check AI VI →
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2 text-[#111827]">
-                        <Check className="h-4 w-4 shrink-0 text-[#16A34A]" />
-                        <span>
-                          <strong>Đã mở khóa toàn bài:</strong> Quét 100% văn bản và xuất trọn bộ 2
-                          file PDF chuẩn Turnitin (Trùng lặp + Văn phong AI).
-                        </span>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2 text-[#111827]">
+                      <Check className="h-4 w-4 shrink-0 text-[#16A34A]" />
+                      <span>
+                        <strong>
+                          {pickedFileInfo?.isVietnamese
+                            ? 'Tệp tiếng Việt — Đã mở khóa toàn bài:'
+                            : 'Đã mở khóa toàn bài:'}
+                        </strong>{' '}
+                        Quét 100% văn bản và xuất trọn bộ 2 file PDF chuẩn Turnitin (Trùng lặp đạo văn + Văn phong AI).
+                      </span>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -1397,7 +1451,7 @@ export function ClientIntegrityCheckerView({
             {/* Bottom Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] bg-[#FAFAFB] px-4 py-3 sm:px-5">
               <div className="flex flex-col gap-1.5">
-                {activeMode === 'file' || (isAuthenticated && !pastedIsVietnamese) ? (
+                {activeMode === 'file' || isAuthenticated ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#4B5563] tabular-nums">
                     <span className="font-semibold text-[#111827]">
                       {wordCount.toLocaleString('vi-VN')} từ
@@ -1894,12 +1948,7 @@ export function ClientIntegrityCheckerView({
                       <button
                         type="button"
                         onClick={() => {
-                          const authorLabel =
-                            userProfile?.displayName ||
-                            currentUser?.displayName ||
-                            currentUser?.email?.split('@')[0] ||
-                            'Khách hàng AssignMart';
-                          buildPdfsInBackground(result, authorLabel);
+                          buildPdfsInBackground(result, effectiveAuthorLabel);
                         }}
                         className="ts-press inline-flex items-center gap-1.5 rounded-lg bg-[#0B2559] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#12489B]"
                       >

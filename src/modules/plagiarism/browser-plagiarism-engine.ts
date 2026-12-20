@@ -10,7 +10,6 @@ import {
 } from "./browser-neural-ai.js";
 import {
   isVietnameseDocumentText,
-  VIETNAMESE_FILE_AI_BLOCKED_MESSAGE,
 } from "./language-utils.js";
 import {
   classifySourceCategoryV3,
@@ -1147,14 +1146,9 @@ export async function runBrowserOpenSourceAndAiScan(params: {
   const textToAnalyze = params.fullMode ? fullText : split.firstLimitText;
   const isVnDoc = isVietnameseDocumentText(fullText);
 
-  // Strict Business Rule:
-  // - Logged-in FILE upload with Vietnamese content -> AI check is STRICTLY BLOCKED.
-  // - Copy-Paste outside (or quick copy-paste tab) -> Vietnamese AI check allowed freely!
-  const aiBlockedForVietnameseFile =
-    params.isAuthenticated && params.inputSource === "file" && isVnDoc;
-  const aiBlockedReason = aiBlockedForVietnameseFile
-    ? VIETNAMESE_FILE_AI_BLOCKED_MESSAGE
-    : null;
+  // Both English and Vietnamese documents now support full AI & Plagiarism analysis + PDF reports
+  const aiBlockedForVietnameseFile = false;
+  const aiBlockedReason: string | null = null;
 
   const blocks: InternalBlock[] =
     params.fullMode && params.richBlocks && params.richBlocks.length > 0
@@ -1469,9 +1463,6 @@ export async function generateBrowserTurnitinSimPdfBlob(params: {
   author: string;
 }): Promise<Blob> {
   const { type, result, author } = params;
-  if (type === "ai" && result.aiBlockedForVietnameseFile) {
-    throw new Error(VIETNAMESE_FILE_AI_BLOCKED_MESSAGE);
-  }
 
   const blocks =
     result.pdfBlocks && result.pdfBlocks.length > 0

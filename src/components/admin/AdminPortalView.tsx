@@ -2048,6 +2048,7 @@ export function AdminPortalView({
                 <ClientIntegrityCheckerView
                   currentUser={user}
                   userProfile={userProfile}
+                  isAdminTab
                   onToast={onToast}
                 />
               </Suspense>
