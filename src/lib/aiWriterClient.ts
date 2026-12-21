@@ -8307,7 +8307,9 @@ function normalizeSurnameToken(raw: string): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-interface CrossrefVerifyResult {
+export interface CrossrefVerifyResult {
+  doi?: string;
+  authors?: string[];
   exists: boolean;
   networkError?: boolean;
   title?: string;
@@ -8315,7 +8317,7 @@ interface CrossrefVerifyResult {
   firstAuthorSurname?: string;
 }
 
-async function verifyDoiWithCrossref(
+export async function verifyDoiWithCrossref(
   doi: string,
   signal?: AbortSignal
 ): Promise<CrossrefVerifyResult> {
@@ -8342,6 +8344,7 @@ async function verifyDoiWithCrossref(
     }
     const json = (await res.json()) as {
       message?: {
+        DOI?: string;
         title?: string[];
         author?: Array<{ family?: string; name?: string }>;
         issued?: { 'date-parts'?: number[][] };
@@ -8360,6 +8363,8 @@ async function verifyDoiWithCrossref(
       exists: true,
       title,
       year,
+      doi: msg?.DOI,
+      authors: msg?.author?.map(a => (a.family || a.name || "").trim()),
       firstAuthorSurname,
     };
   } catch {

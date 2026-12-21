@@ -90,3 +90,20 @@ test('English and Vietnamese decimals, percentages, counts and statistics need e
     assert.equal(result.passed, false);
   }
 });
+
+test('supplement search metadata only with independently matching DOI records', async () => {
+  const { supplementReferenceRecords } = await import('../../src/lib/dispatchRoom/evidenceAudit');
+  const doi = '10.1080/03075070600572090';
+  const title = 'Formative assessment and self-regulated learning: a model and seven principles of good feedback practice';
+  const outline = [{id:'a',title:'Analysis',content:'Feedback (Nicol & Macfarlane-Dick, 2006).'},
+    {id:'r',title:'References',content:`Nicol, D. J., & Macfarlane‐Dick, D. (2006). ${title}. https://doi.org/${doi}`}];
+  const metadata = { exists:true, doi, title, year:2006, authors:['Nicol','Macfarlane‐Dick'] };
+  const records = await supplementReferenceRecords(outline, [smith], async () => metadata);
+  assert.equal(auditEvidence(outline, records).passed, true);
+  assert.equal(records.length, 2);
+  for (const bad of [{doi:'10.9999/other'}, {year:2007}, {title:'Different title'}, {authors:['Nicol']}, {networkError:true}]) {
+    const denied = await supplementReferenceRecords(outline, [smith], async () => ({...metadata,...bad}));
+    assert.equal(auditEvidence(outline, denied).passed, false);
+  }
+  assert.deepEqual(await supplementReferenceRecords(outline, [smith], async () => {throw Error('offline');}), [smith]);
+});

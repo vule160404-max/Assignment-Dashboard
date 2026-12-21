@@ -651,7 +651,7 @@ export async function runMissionPipeline(
           }
 
           if (role === 'rubric_auditor') {
-            const { session: auditedSession, summary } =
+            const { session: auditedSession, summary, records } =
               await runRubricAuditorWorker(
                 mission.workOrder,
                 mission.blackboard,
@@ -662,6 +662,7 @@ export async function runMissionPipeline(
               ...mission,
               blackboard: {
                 ...mission.blackboard,
+                sourceBundle: mission.blackboard.sourceBundle && { ...mission.blackboard.sourceBundle, records },
                 writerSession: auditedSession,
                 outlineSections: auditedSession.outline,
                 auditSummary: summary,
@@ -868,7 +869,7 @@ export async function runMissionPipeline(
       finalAuditFailed
         ? mission.blackboard.auditSummary === undefined
           ? 'Bản nháp chưa kiểm định; không thể xác nhận đạt chuẩn bàn giao. Đã xuất ' + mission.blackboard.exports.length + ' tệp để rà soát.'
-          : `Bản nháp nhiệm vụ "${mission.title}" đã xuất ${mission.blackboard.exports.length} tệp để rà soát, nhưng kiểm định CHƯA ĐẠT (còn lỗi trích dẫn/số liệu/dung lượng). Vui lòng xem bảng cảnh báo trước khi nộp.`
+          : `Bản nháp nhiệm vụ "${mission.title}" đã xuất ${mission.blackboard.exports.length} tệp để rà soát, nhưng kiểm định CHƯA ĐẠT. Xem chi tiết kiểm định bên dưới.`
         : `Toàn bộ phòng ban đã hoàn thành nhiệm vụ "${mission.title}" với ${mission.blackboard.exports.length} tệp bàn giao sẵn sàng tải xuống ngay bên dưới.`,
       'delivery_desk'
     );

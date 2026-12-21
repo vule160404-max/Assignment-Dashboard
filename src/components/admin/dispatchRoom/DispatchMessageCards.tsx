@@ -1,3 +1,4 @@
+import { auditEvidence, supplementReferenceRecords } from '../../../lib/dispatchRoom/evidenceAudit';
 import { useState } from 'react';
 import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
 import {
@@ -349,13 +350,45 @@ export function DeliveryDeskCard({
   onOpenDataLab: () => void;
   onOpenAiWriter: () => void;
 }) {
-  const exports = mission.blackboard.exports;
+  const { exports, auditSummary: audit, sourceBundle, writerSession } = mission.blackboard;
+  const fact = audit?.factAudit;
+  const [checking, setChecking] = useState(false);
+  const [report, setReport] = useState('');
+  const recheck = async () => {
+    if (checking || !writerSession) return;
+    setChecking(true);
+    try {
+      const records = await supplementReferenceRecords(writerSession.outline, sourceBundle?.records ?? []);
+      const result = auditEvidence(writerSession.outline, records);
+      setReport(`Đối chiếu lại: ${result.verifiedCitations}/${result.totalInTextCitations} lượt trích dẫn khớp tác giả và năm. ` +
+        (result.unverifiedCitations.length ? `Chưa khớp: ${result.unverifiedCitations.join('; ')}. ` : '') +
+        'Chỉ kiểm tra thư mục, không thay đổi kết quả kiểm định toàn bài.');
+    } catch {
+      setReport('Không thể đối chiếu lúc này. Kết quả cũ được giữ nguyên.');
+    } finally { setChecking(false); }
+  };
+  const draft = audit?.passed === false;
   return (
-    <div className="mt-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
-      <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
-        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-        <span>Quầy Bàn Giao Sản Phẩm ({exports.length} tệp sẵn sàng)</span>
+    <div className={`mt-2.5 rounded-2xl border p-4 space-y-3 ${draft ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'}`}>
+      <div className="flex items-center gap-2 text-xs font-bold">
+        {draft ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+        <span>{draft ? `Bản nháp cần rà soát (${exports.length} tệp)` : `Quầy Bàn Giao Sản Phẩm (${exports.length} tệp sẵn sàng)`}</span>
       </div>
+      {draft && audit && (
+        <div className="space-y-2 text-xs break-words">
+          <p>Thân bài: {audit.wordCountActual}/{audit.wordCountTarget} từ{audit.wordCountInRange ? ' (trong khoảng cho phép)' : ''}.</p>
+          {!!fact?.unverifiedCitations.length && <p>Chưa khớp nguồn: {fact.unverifiedCitations.join('; ')}</p>}
+          {!!fact?.unresolvedClaimCount && <p>Câu số liệu chưa có nguồn: {fact.unresolvedClaimCount}</p>}
+          {!!audit.notes.length && <details><summary className="cursor-pointer font-semibold">Chi tiết kiểm định</summary>
+            <ul className="list-disc pl-4">{audit.notes.map((note, i) => <li key={i}>{note}</li>)}</ul></details>}
+          {!!fact?.unverifiedCitations.length && writerSession && (
+            <button type="button" className="btn-press rounded-lg px-3 py-2 bg-white border border-amber-400 font-semibold disabled:opacity-60" disabled={checking} onClick={recheck}>
+              {checking ? 'Đang tra Crossref…' : 'Đối chiếu lại DOI với Crossref'}
+            </button>
+          )}
+          <p role="status">{report}</p>
+        </div>
+      )}
 
       {exports.length > 0 && (
         <div className="space-y-1.5">

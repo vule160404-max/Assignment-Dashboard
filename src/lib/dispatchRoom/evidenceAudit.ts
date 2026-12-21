@@ -1,4 +1,4 @@
-import { analyzeInTextCitations, isReferencesSectionTitle } from '../aiWriterClient';
+import { verifyDoiWithCrossref, analyzeInTextCitations, isReferencesSectionTitle } from '../aiWriterClient';
 import type { DataAudit } from './dataAudit';
 import type { EvidenceRecord, FactCitationAuditSummary } from './types';
 
@@ -26,7 +26,7 @@ export interface EvidenceAudit extends FactCitationAuditSummary {
 }
 
 const canonical = (value: string) => value.normalize('NFC').toLowerCase()
-  .replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  .replace(/[‐‑]/g, '-').replace(/’/g, "'").replace(/\s+/g, ' ').trim();
 
 function matchesAuthor(raw: string, author: string): boolean {
   const name = canonical(author);
@@ -123,4 +123,41 @@ export function auditEvidence(
     rewrittenSections: [],
     passed: status === 'verified' && !unresolvedClaims.length && (dataAudit?.passed ?? true),
   };
+}
+
+// Only DOI identifiers leave the browser. Never turn a model-written reference
+// into evidence merely because its URL looks plausible.
+export async function supplementReferenceRecords(
+  sections: readonly { title: string; content: string }[],
+  records: readonly EvidenceRecord[],
+  lookup = verifyDoiWithCrossref,
+): Promise<EvidenceRecord[]> {
+  const normalized = (s: string) => canonical(s).replace(/<[^>]+>/g, '').replace(/[^\p{L}\d]+/gu, ' ').trim();
+  const candidates = new Map<string, string>();
+  for (const section of sections.filter(s => isReferencesSectionTitle(s.title))) {
+    for (const line of section.content.split(/\r?\n/)) {
+      const doi = line.match(/\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i)?.[0].replace(/[.,;]+$/, '').toLowerCase();
+      if (doi && doi.length <= 200 && candidates.size < 12) candidates.set(doi, normalized(line));
+    }
+  }
+  const out = [...records];
+  const entries = [...candidates];
+  for (let i = 0; i < entries.length; i += 3) {
+    const batch = await Promise.allSettled(entries.slice(i, i + 3).map(async ([doi, line]) => {
+      const meta = await lookup(doi);
+      if (!meta.exists || meta.networkError || meta.doi?.toLowerCase() !== doi || !meta.title ||
+          !meta.year || !meta.authors?.length || !normalized(meta.title) || !line.includes(normalized(meta.title)) ||
+          !line.split(' ').includes(String(meta.year)) ||
+          !meta.authors.every(a => normalized(a) && ` ${line} `.includes(` ${normalized(a)} `))) return;
+      return { id: doi, authors: meta.authors, year: meta.year, title: meta.title };
+    }));
+    for (const result of batch) {
+      if (result.status !== 'fulfilled' || !result.value) continue;
+      const record = result.value;
+      const index = out.findIndex(r => r.id.toLowerCase().replace(/^https?:\/\/doi.org\//, '') === record.id);
+      if (index < 0) out.push(record);
+      else out[index] = { ...out[index], ...record };
+    }
+  }
+  return out;
 }

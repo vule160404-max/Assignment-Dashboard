@@ -1,7 +1,7 @@
 import { generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
 import { auditDataClaims } from './dataAudit';
-import { auditEvidence, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
+import { supplementReferenceRecords, auditEvidence, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
 import {
   ACADEMIC_FORMAT_PRESETS,
   type AcademicPresetKey,
@@ -649,7 +649,7 @@ export async function runRubricAuditorWorker(
   blackboard: DispatchBlackboard,
   api: DispatchApi,
   onProgress?: (pct: number, msg: string) => void
-): Promise<{ session: WriterSession; summary: AuditArtifactSummary }> {
+): Promise<{ session: WriterSession; summary: AuditArtifactSummary; records: EvidenceRecord[] }> {
   let session =
     blackboard.writerSession || createSessionFromWorkOrder(order, blackboard);
 
@@ -904,7 +904,10 @@ export async function runRubricAuditorWorker(
   // 5. Fact, Citation & Claim Gate — record-level identity plus excerpt support.
   // Every check is recomputed from the current text; no earlier verdict is reused.
   const rewrittenSections: string[] = [];
-  const evidenceRecords: EvidenceRecord[] = blackboard.sourceBundle?.records ?? [];
+  const initialRecords = blackboard.sourceBundle?.records ?? [];
+  const evidenceRecords = typeof window !== 'undefined' && auditEvidence(session.outline, initialRecords).unverifiedCitations.length
+    ? await supplementReferenceRecords(session.outline, initialRecords)
+    : initialRecords;
   let dataAudit = blackboard.dataBundle
     ? auditDataClaims(session.outline, blackboard.dataBundle)
     : undefined;
@@ -1132,6 +1135,7 @@ export async function runRubricAuditorWorker(
 
   return {
     session,
+    records: evidenceRecords,
     summary: {
       passed,
       totalIssuesFound: issues.length,
