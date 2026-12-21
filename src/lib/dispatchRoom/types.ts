@@ -621,9 +621,146 @@ export interface CroppedVisualAsset {
   sizeBytes: number;
 }
 
+export type SecondaryVariableType = 'numeric' | 'categorical' | 'date' | 'identifier';
+
+export interface SecondaryVariableDefinition {
+  name: string;
+  label: string;
+  type: SecondaryVariableType;
+  role: 'outcome' | 'predictor' | 'group' | 'identifier' | 'descriptive';
+  unit?: string;
+  description?: string;
+}
+
+export interface SecondaryDataSource {
+  kind: 'uploaded_csv' | 'simulated' | 'unknown';
+  fileName: string;
+  description: string;
+  /** The system can never verify how a supplied dataset was collected. */
+  collectionMethodVerified: false;
+  citation?: string;
+}
+
+export interface SecondaryExclusionRule {
+  id: string;
+  column?: string;
+  op: 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'in' | 'notIn' | 'missing' | 'notMissing';
+  value?: string | number | Array<string | number>;
+  rationale: string;
+}
+
+export interface SecondaryExclusionDecision {
+  id: string;
+  rule: string;
+  rationale: string;
+  removedRows: number;
+  remainingRows: number;
+}
+
+export interface SecondaryAnalysisPlan {
+  outcome?: string;
+  predictors: string[];
+  group?: string;
+  method: 'descriptive' | 'correlation' | 'group_comparison' | 'ols';
+}
+
+export interface SecondaryDescriptiveRow {
+  variable: string;
+  unit?: string;
+  n: number;
+  missing: number;
+  mean: number;
+  sd: number;
+  min: number;
+  median: number;
+  max: number;
+}
+
+export interface SecondaryCorrelationRow {
+  a: string;
+  b: string;
+  n: number;
+  r: number;
+}
+
+export interface SecondaryGroupRow {
+  group: string;
+  n: number;
+  mean: number;
+  sd: number;
+}
+
+export interface SecondaryOlsTerm {
+  term: string;
+  b: number;
+  se: number;
+  t: number;
+  p: number;
+  beta?: number;
+}
+
+export interface SecondaryOlsResult {
+  outcome: string;
+  n: number;
+  rSquare: number;
+  adjRSquare: number;
+  terms: SecondaryOlsTerm[];
+}
+
+export interface SecondaryStatistics {
+  inputRows: number;
+  analysedRows: number;
+  descriptives: SecondaryDescriptiveRow[];
+  correlations: SecondaryCorrelationRow[];
+  groupComparison?: {
+    group: string;
+    outcome: string;
+    rows: SecondaryGroupRow[];
+  };
+  regression?: SecondaryOlsResult;
+}
+
+export interface SecondaryReproductionResult {
+  matched: boolean;
+  checkedValues: number;
+  mismatches: string[];
+  toleranceNote: string;
+}
+
+export interface SecondaryDataBundle {
+  kind: 'secondary';
+  language: 'vi' | 'en';
+  /** Normalized raw CSV retained so the same input can be re-analysed. */
+  rawCsv: string;
+  fingerprint: string;
+  source: SecondaryDataSource;
+  dictionary: SecondaryVariableDefinition[];
+  exclusionRules: SecondaryExclusionRule[];
+  exclusions: SecondaryExclusionDecision[];
+  plan: SecondaryAnalysisPlan;
+  statistics: SecondaryStatistics;
+  markdownTablesBlock: string;
+  apaReportText: string;
+  reproduction: SecondaryReproductionResult;
+}
+
+export interface SecondaryAnalysisOptions {
+  language?: 'vi' | 'en';
+  source?: {
+    kind?: 'uploaded_csv' | 'simulated' | 'unknown';
+    fileName?: string;
+    description?: string;
+    citation?: string;
+  };
+  /** Per-variable overrides, matched by column name (case-insensitive). */
+  variableOverrides?: Array<Partial<SecondaryVariableDefinition> & { name: string }>;
+  exclusionRules?: SecondaryExclusionRule[];
+  plan?: Partial<SecondaryAnalysisPlan>;
+}
+
 export interface DataArtifactBundle {
   provenance?: 'simulated' | 'uploaded_csv' | 'unknown';
-  mode: 'google_form' | 'spss_quantitative' | 'both';
+  mode: 'google_form' | 'spss_quantitative' | 'both' | 'secondary_data';
   sampleSize: number;
   csvFileName: string;
   csvContent: string;
@@ -640,6 +777,8 @@ export interface DataArtifactBundle {
   statsAnalysis?: FullStatsAnalysis;
   googleFormQuestions?: GoogleFormQuestion[];
   googleFormResponses?: GoogleFormResponseRow[];
+  /** Separate analysis branch for uploaded secondary/tabular data (never forced into a Likert survey). */
+  secondaryData?: SecondaryDataBundle;
   summaryHeadline: string;
 }
 

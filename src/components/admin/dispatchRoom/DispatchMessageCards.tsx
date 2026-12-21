@@ -1,6 +1,7 @@
 import { deliveryStatus } from '../../../lib/dispatchRoom/manuscriptReview';
 import { formatCriterionOrigin } from '../../../lib/dispatchRoom/briefInterpretation';
 import { auditEvidence, supplementReferenceRecords } from '../../../lib/dispatchRoom/evidenceAudit';
+import { verifySecondaryReproducibility } from '../../../lib/dispatchRoom/secondaryDataLab';
 import { useState } from 'react';
 import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
 import {
@@ -432,6 +433,25 @@ export function DeliveryDeskCard({
   const fact = audit?.factAudit;
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState('');
+  const [checkingSecondary, setCheckingSecondary] = useState(false);
+  const [reproReport, setReproReport] = useState('');
+  const secondary = mission.blackboard.dataBundle?.secondaryData;
+  const recheckSecondary = () => {
+    if (!secondary || checkingSecondary) return;
+    setCheckingSecondary(true);
+    try {
+      const result = verifySecondaryReproducibility(secondary);
+      setReproReport(
+        result.matched
+          ? `Tái lập khớp ${result.checkedValues} giá trị trong sai số làm tròn đã công bố.`
+          : `Không khớp: ${result.mismatches.join('; ')}`
+      );
+    } catch {
+      setReproReport('Không thể chạy lại phân tích lúc này.');
+    } finally {
+      setCheckingSecondary(false);
+    }
+  };
   const recheck = async () => {
     if (checking || !writerSession) return;
     setChecking(true);
@@ -520,6 +540,55 @@ export function DeliveryDeskCard({
           <p>
             Chỉ metadata/DOI xác nhận danh tính tài liệu, không xác nhận nội dung. “Ghi rõ là suy luận” là nhận định của tác giả, không phải bằng chứng trực tiếp từ nguồn.
           </p>
+        </details>
+      )}
+
+      {secondary && (
+        <details className="text-xs space-y-1.5 break-words">
+          <summary className="cursor-pointer font-semibold">Dữ liệu thứ cấp: từ điển biến, nguồn, loại mẫu &amp; tái lập</summary>
+          <p><strong>Nguồn:</strong> {secondary.source.description}{secondary.source.citation ? ` · Trích dẫn: ${secondary.source.citation}` : ''}</p>
+          <p>Phương thức thu thập chưa được xác minh độc lập; dữ liệu tải lên không tự động được coi là quan sát sơ cấp.</p>
+          <div>
+            <strong>Từ điển biến ({secondary.dictionary.length})</strong>
+            <ul className="list-disc pl-4">
+              {secondary.dictionary.map((variable) => (
+                <li key={variable.name}>
+                  {variable.name} — {variable.label} · {variable.type} · {variable.role}
+                  {variable.unit ? ` · ${variable.unit}` : ''}
+                  {variable.description ? ` · ${variable.description}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <strong>Quyết định loại mẫu ({secondary.exclusions.length})</strong>
+            <ul className="list-disc pl-4">
+              {secondary.exclusions.map((decision) => (
+                <li key={decision.id}>
+                  {decision.id}: {decision.rule} — {decision.rationale} (−{decision.removedRows}, còn {decision.remainingRows})
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <strong>Tái lập</strong>
+            <p>
+              Dấu vân tay CSV: <code>{secondary.fingerprint}</code> ·{' '}
+              {secondary.reproduction.matched
+                ? `Khớp ${secondary.reproduction.checkedValues} giá trị trong sai số làm tròn`
+                : 'Chưa khớp bảng đã công bố'}
+            </p>
+            <p>{secondary.reproduction.toleranceNote}</p>
+            <button
+              type="button"
+              className="btn-press rounded-lg px-3 py-1.5 bg-white border border-current/30 font-semibold disabled:opacity-60"
+              disabled={checkingSecondary}
+              onClick={recheckSecondary}
+            >
+              {checkingSecondary ? 'Đang chạy lại…' : 'Chạy lại từ CSV gốc'}
+            </button>
+            <p role="status">{reproReport}</p>
+          </div>
         </details>
       )}
 

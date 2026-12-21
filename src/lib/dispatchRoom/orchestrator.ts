@@ -521,6 +521,7 @@ export async function runMissionPipeline(
                   ...mission.blackboard.uploadedFiles.filter(f => !/\.csv$/i.test(f.name)).map((f) => f.textContent),
                 ].join('\n\n'),
                 uploadedCsvText: uploadedCsv?.textContent,
+                uploadedCsvFileName: uploadedCsv?.name,
               },
               {
                 callAi: ({ systemPrompt, userPrompt }) =>
@@ -546,7 +547,9 @@ export async function runMissionPipeline(
             if (dataBundle.csvContent) {
               dataExports.push({
                 id: `exp_csv_${Date.now()}`,
-                label: `Dữ liệu khảo sát (${dataBundle.sampleSize} phiếu .CSV)`,
+                label: dataBundle.mode === 'secondary_data'
+                  ? `Dữ liệu thứ cấp (${dataBundle.sampleSize} dòng .CSV)`
+                  : `Dữ liệu khảo sát (${dataBundle.sampleSize} phiếu .CSV)`,
                 fileName: dataBundle.csvFileName,
                 mimeType: 'text/csv',
                 dataUrl: `data:text/csv;charset=utf-8;base64,${toBase64Utf8(

@@ -32,10 +32,12 @@ import {
   runFullSurveyAnalysis,
 } from '../statsEngine';
 import type { GeneratedDataChart } from '../dataLabCharts';
+import { buildSecondaryAnalysis, parseDelimitedTable, verifySecondaryReproducibility } from './secondaryDataLab';
 import type {
   CroppedVisualAsset,
   DataArtifactBundle,
   DispatchWorkOrder,
+  SecondaryAnalysisOptions,
 } from './types';
 
 export const DATA_LAB_PROJECT_STORAGE_KEY = 'assigntrack_data_lab_project_v1';
@@ -47,6 +49,9 @@ export interface DataSpecialistContext {
   briefText: string;
   /** Raw CSV text when the client uploaded a real dataset */
   uploadedCsvText?: string;
+  uploadedCsvFileName?: string;
+  /** Optional explicit variable dictionary/source/exclusions/plan for secondary/tabular CSV data. */
+  secondaryData?: SecondaryAnalysisOptions;
 }
 
 export interface DataSpecialistDeps {
@@ -655,6 +660,98 @@ export function assessDataSimulationConsent(args: {
   };
 }
 
+function isSurveyCodeUpload(csvText: string, order: DispatchWorkOrder): boolean {
+  const headers = parseDelimitedTable(csvText).headers.map((header) => header.trim().toLowerCase());
+  if (headers.includes('respondentid') || headers.includes('respondent_id')) return true;
+  const expected = new Set<string>();
+  const fallback = createDefaultSurveyProject();
+  for (const construct of fallback.constructs) {
+    for (const item of construct.items) expected.add(item.code.toLowerCase());
+  }
+  for (const demographic of fallback.demographics) expected.add(demographic.code.toLowerCase());
+  const bp = order.blueprint?.dataModelPlan;
+  if (bp) {
+    for (const construct of bp.constructs) {
+      construct.items.forEach((_, index) => expected.add(`${construct.code}${index + 1}`.toLowerCase()));
+    }
+    for (const demographic of bp.demographics) expected.add(demographic.code.toLowerCase());
+  }
+  return headers.filter((header) => expected.has(header)).length >= 2;
+}
+
+/**
+ * Secondary/tabular data branch: does not design or force a Likert survey, does
+ * not call AI, records source, variable dictionary, sample exclusions and a
+ * deterministic, re-runnable analysis plan. Uploaded data never certifies how it
+ * was collected, and simulated data is labelled as simulated.
+ */
+export async function runSecondaryDataSpecialist(
+  order: DispatchWorkOrder,
+  ctx: DataSpecialistContext,
+  deps: DataSpecialistDeps
+): Promise<DataArtifactBundle> {
+  if (!ctx.uploadedCsvText?.trim()) throw new Error('Chưa có nội dung file CSV tải lên.');
+  const progress = deps.onProgress ?? (() => undefined);
+  const isEn = order.writingLanguage === 'English';
+  const fileName = ctx.uploadedCsvFileName?.trim() || 'uploaded.csv';
+  const options = ctx.secondaryData ?? {};
+  const simulatedHint = /(?:simulat\w*|synthetic|mô phỏng|giả lập)/i.test(`${fileName}\n${order.rawPrompt}`);
+  const provenance: DataProvenance =
+    options.source?.kind === 'simulated' || simulatedHint
+      ? 'simulated'
+      : options.source?.kind === 'unknown'
+        ? 'unknown'
+        : 'uploaded_csv';
+
+  progress(20, 'Đọc CSV thứ cấp, suy ra từ điển biến và nguồn dữ liệu');
+  const built = buildSecondaryAnalysis(ctx.uploadedCsvText, {
+    ...options,
+    language: options.language ?? (isEn ? 'en' : 'vi'),
+    source: {
+      ...options.source,
+      kind: provenance,
+      fileName: options.source?.fileName?.trim() || fileName,
+    },
+  });
+  progress(65, 'Loại mẫu, thống kê mô tả, tương quan và hồi quy OLS');
+  const reproduction = verifySecondaryReproducibility(built);
+  if (!reproduction.matched) {
+    throw new Error(
+      `Không tái lập được bảng phân tích thứ cấp từ đúng dữ liệu đầu vào: ${reproduction.mismatches[0] ?? 'sai lệch không xác định'}.`
+    );
+  }
+  const secondary = { ...built, reproduction };
+  const csvContent = secondary.rawCsv;
+  const csvFileName = `DataLab_secondary_${secondary.statistics.analysedRows}_${secondary.fingerprint.slice(0, 8)}_${provenanceFileTag(provenance)}.csv`;
+  progress(85, 'Đóng gói CSV, bảng phân tích và báo cáo thứ cấp');
+  const zipDataUrl = await buildZip([], csvFileName, csvContent, secondary.apaReportText);
+  const provenanceLabel = provenance === 'simulated'
+    ? (isEn ? 'simulated' : 'mô phỏng')
+    : provenance === 'uploaded_csv'
+      ? (isEn ? 'uploaded CSV' : 'CSV tải lên')
+      : (isEn ? 'unknown source' : 'chưa xác định');
+  const headline = isEn
+    ? `Secondary data (${provenanceLabel}): N = ${secondary.statistics.analysedRows}/${secondary.statistics.inputRows}, ${secondary.dictionary.length} variables, ${secondary.exclusions.length} exclusion decisions, reproducible (${secondary.fingerprint})`
+    : `Dữ liệu thứ cấp (${provenanceLabel}): N = ${secondary.statistics.analysedRows}/${secondary.statistics.inputRows}, ${secondary.dictionary.length} biến, ${secondary.exclusions.length} quyết định loại mẫu, tái lập khớp (${secondary.fingerprint})`;
+  progress(100, 'Hoàn tất phân tích dữ liệu thứ cấp');
+
+  return {
+    provenance,
+    mode: 'secondary_data',
+    sampleSize: secondary.statistics.analysedRows,
+    csvFileName,
+    csvContent,
+    apaReportText: secondary.apaReportText,
+    markdownTablesBlock: secondary.markdownTablesBlock,
+    croppedAssets: [],
+    contextImages: [],
+    zipFileName: `Data_secondary_${secondary.statistics.analysedRows}_${secondary.fingerprint.slice(0, 8)}_${provenanceFileTag(provenance)}.zip`,
+    zipBase64DataUrl: zipDataUrl,
+    secondaryData: secondary,
+    summaryHeadline: headline,
+  };
+}
+
 export async function runDataSpecialist(
   order: DispatchWorkOrder,
   ctx: DataSpecialistContext,
@@ -676,6 +773,13 @@ export async function runDataSpecialist(
   if (provenance === 'simulated') {
     const consent = assessDataSimulationConsent({ prompt: order.rawPrompt, briefText: ctx.briefText, mode });
     if (!consent.allowed) throw new Error(consent.reason);
+  }
+
+  if (mode === 'uploaded_csv') {
+    if (!ctx.uploadedCsvText) throw new Error('Chưa có nội dung file CSV tải lên.');
+    if (!isSurveyCodeUpload(ctx.uploadedCsvText, order)) {
+      return runSecondaryDataSpecialist(order, ctx, deps);
+    }
   }
 
   let questions: GoogleFormQuestion[] = [];

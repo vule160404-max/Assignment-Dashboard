@@ -1102,6 +1102,44 @@ export function DispatchRoomView({
                     </button>
                   </div>
 
+                  {activeMission.blackboard.dataBundle.secondaryData && (() => {
+                    const secondary = activeMission.blackboard.dataBundle!.secondaryData!;
+                    return (
+                      <details open className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs space-y-2">
+                        <summary className="cursor-pointer font-bold text-[#0B2559]">
+                          Dữ liệu thứ cấp: nguồn, từ điển biến ({secondary.dictionary.length}), quyết định loại mẫu ({secondary.exclusions.length}) &amp; tái lập
+                        </summary>
+                        <p><strong>Nguồn:</strong> {secondary.source.description}</p>
+                        <div>
+                          <strong>Từ điển biến</strong>
+                          <ul className="list-disc pl-4">
+                            {secondary.dictionary.map((variable) => (
+                              <li key={variable.name}>
+                                {variable.name} ({variable.label}) · {variable.type} · {variable.role}
+                                {variable.unit ? ` · ${variable.unit}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <strong>Quyết định loại mẫu</strong>
+                          <ul className="list-disc pl-4">
+                            {secondary.exclusions.map((decision) => (
+                              <li key={decision.id}>{decision.id}: {decision.rule} — {decision.rationale} (−{decision.removedRows}, còn {decision.remainingRows})</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <p>
+                          <strong>Tái lập:</strong> mã <code>{secondary.fingerprint}</code> ·{' '}
+                          {secondary.reproduction.matched ? `khớp ${secondary.reproduction.checkedValues} giá trị trong sai số làm tròn` : 'chưa khớp'}
+                        </p>
+                        <pre className="whitespace-pre-wrap font-mono text-[11px] bg-white p-2 rounded border border-indigo-100 overflow-x-auto">
+                          {secondary.markdownTablesBlock}
+                        </pre>
+                      </details>
+                    );
+                  })()}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                     {activeMission.blackboard.dataBundle.croppedAssets.map((asset) => (
                       <div

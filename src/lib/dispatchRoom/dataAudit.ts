@@ -58,8 +58,8 @@ export function auditDataClaims(
     for (const sentence of claimSentences(section.content)) {
       const before = issues.length;
       const report = (code: IssueCode, reason: string) => issues.push({ sectionId, code, detail: `${reason}: ${sentence}` });
-      if (bundle.provenance === 'simulated' && /primary (?:quantitative )?(?:data|survey)|real respondents|khảo sát sơ cấp|dữ liệu sơ cấp/i.test(sentence)
-        && !/(?:not|không phải) (?:a )?(?:primary|khảo sát sơ cấp|dữ liệu sơ cấp)/i.test(sentence)) {
+      if (bundle.provenance === 'simulated' && /primary (?:quantitative )?(?:data|survey)|real respondents|observed (?:data|observations?)|actual observations?|real[- ]world (?:data|observations?)|khảo sát sơ cấp|dữ liệu sơ cấp|dữ liệu (?:quan sát thực|thực tế)|số liệu (?:quan sát thực|thực tế)/i.test(sentence)
+        && !/(?:not|không phải)(?:\s+là)?\s+(?:a\s+)?(?:primary|observed|actual|real[- ]world|khảo sát sơ cấp|dữ liệu sơ cấp|dữ liệu quan sát thực|dữ liệu thực tế|số liệu thực tế)/i.test(sentence)) {
         report('provenance_mismatch', 'Simulated observations presented as collected');
       }
       if (stats?.groupDifferences.length && /operate uniformly|(?:coefficients|slopes|effects) (?:are |were )?(?:identical|equal|uniform|the same) across|hệ số (?:giống nhau|đồng nhất) giữa/i.test(sentence)) {
