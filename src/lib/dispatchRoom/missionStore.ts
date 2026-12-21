@@ -1,6 +1,47 @@
 import { auth } from '../firebase';
 import type { DispatchMission } from './types';
 
+import { applyClarificationAnswers, buildWorkOrderFromPromptAndFiles, createInitialAgentStates, evaluateDispatchReadiness } from './chiefDispatcher';
+import { classifyBrief, separateInstructions } from './briefInterpretation';
+
+// Older orders could activate SPSS from a negated clause even when the planner
+// chose no data. Never infer a change from a potentially truncated attachment.
+function restorePendingGate(m: DispatchMission): DispatchMission {
+  const order = m?.workOrder;
+  if (m?.status !== 'awaiting_clarification' || m.nextWaveIndex !== 0 ||
+      order?.playbookId !== 'full_research_dag' || !order.rawPrompt ||
+      m.blackboard?.uploadedFiles?.length !== 0 || !order.dataSpec?.required ||
+      order.dataSpec.sampleSize || order.dataSpec.mode !== 'spss_quantitative' ||
+      order.blueprint?.dataStrategy !== 'none' || order.blueprint.needsDataset ||
+      !m.readiness?.questions?.some(q => q.field === 'sampleSize')) return m;
+
+  const { required, positive } = separateInstructions(order.rawPrompt);
+  const intent = classifyBrief(required, positive, false);
+  if (intent.needsDataset || intent.dataStrategy !== 'none') return m;
+  const parsed = buildWorkOrderFromPromptAndFiles({ prompt: order.rawPrompt });
+  if (parsed.dataSpec.required) return m;
+
+  const workOrder = applyClarificationAnswers({ ...order, dataSpec: parsed.dataSpec }, {});
+  const readiness = evaluateDispatchReadiness(workOrder);
+  const agents = createInitialAgentStates(workOrder.assignedRoster, workOrder.blueprint?.delegatedTickets);
+  const text = readiness.ready
+    ? 'Đã kiểm tra lại đề: không cần cỡ mẫu. Sẵn sàng điều phối.'
+    : `Đã kiểm tra lại đề: không cần cỡ mẫu. Còn ${readiness.questions.length} thông tin cần xác nhận.`;
+  agents.chief_dispatcher = {
+    ...agents.chief_dispatcher, status: readiness.ready ? 'idle' : 'waiting_user',
+    progressPct: readiness.ready ? 35 : 45, speechBubble: text, lastActionSummary: text,
+    logs: [...m.agents.chief_dispatcher.logs, text],
+  };
+  return {
+    ...m, workOrder, readiness, agents,
+    status: readiness.ready ? 'ready_to_dispatch' : 'awaiting_clarification',
+    messages: [...m.messages, {
+      id: `${m.id}_restore_data_gate`, sender: 'chief_dispatcher', createdAt: m.updatedAt,
+      text, cardType: readiness.ready ? 'work_order_plan' : 'clarification_gate',
+    }],
+  };
+}
+
 export const DISPATCH_MISSIONS_STORAGE_KEY = 'assigntrack_dispatch_missions_v1';
 const MAX_SAVED_MISSIONS = 15;
 const MAX_DATA_URL_PERSIST_CHARS = 180_000;
@@ -60,7 +101,7 @@ export function loadLocalMissions(storage?: StorageLike | null): DispatchMission
     const raw = store.getItem(DISPATCH_MISSIONS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as DispatchMission[]) : [];
+    return Array.isArray(parsed) ? (parsed as DispatchMission[]).map(restorePendingGate) : [];
   } catch {
     return [];
   }
@@ -125,7 +166,7 @@ export async function pullMissionsFromCloud(): Promise<DispatchMission[] | null>
     });
     if (!resp.ok) return null;
     const data = (await resp.json()) as { missions?: unknown };
-    return Array.isArray(data?.missions) ? (data.missions as DispatchMission[]) : null;
+    return Array.isArray(data?.missions) ? (data.missions as DispatchMission[]).map(restorePendingGate) : null;
   } catch {
     return null;
   }
