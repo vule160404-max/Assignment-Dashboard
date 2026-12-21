@@ -274,3 +274,14 @@ test('P0: delivery without an audit cannot claim handoff ready', async () => {
   assert.equal(done.blackboard.auditSummary, undefined);
   assert.ok(done.messages.some(message => message.cardType === 'delivery_desk' && /chưa kiểm định|chưa đạt/i.test(message.text)));
 });
+test('reject a replacement absent from References even when the search returned that author', async () => {
+  const original = 'Feedback can guide revision (Carless, 2007).';
+  const bb = makeBlackboard(original, [{ id:'n', authors:['J Nieminen','A Smith','B Han'], year:2019, title:'Other work' }]);
+  bb.writerSession!.outline.push({ ...bb.writerSession!.outline[0], id:'ref', title:'References', content:'Carless, D. (2007). Learning-oriented assessment.' });
+  const result = await runRubricAuditorWorker(makeOrder(), bb, makeApi({
+    patchSection: async () => ({ applied:true, fixedCount:1, content:'Feedback can guide revision (Nieminen et al., 2019).' }),
+  }));
+  assert.equal(result.session.outline[0].content, original);
+  assert.equal(result.summary.patchedCount, 0);
+  assert.equal(result.summary.factAudit?.passed, false);
+});

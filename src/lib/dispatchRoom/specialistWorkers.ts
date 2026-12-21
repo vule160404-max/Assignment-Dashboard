@@ -996,6 +996,25 @@ export async function runRubricAuditorWorker(
     try {
       const patch = await api.patchSection(session, secId, secIssues);
       if (patch.applied && patch.content.trim()) {
+        // A search hit alone is not permission to substitute a different work.
+        const source = session.outline.find(s => s.id === secId);
+        const bibliography = session.outline.filter(s => isReferencesSectionTitle(s.title));
+        if (source && isBodySection(source) && bibliography.length) {
+          const before = auditEvidence([source], evidenceRecords).citations;
+          const after = auditEvidence([{ ...source, content: patch.content }], evidenceRecords).citations;
+          const normalize = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
+          const lines = bibliography.flatMap(s => s.content.split(/\r?\n/).map(normalize));
+          const unsafe = after.some(c => {
+            if (before.some(b => b.citation === c.citation)) return false;
+            const record = evidenceRecords.find(r => r.id === c.recordId);
+            return !record || !lines.some(line => line.includes(normalize(record.title)) &&
+              line.split(' ').includes(String(record.year)));
+          });
+          if (unsafe || (before.length && !after.length)) {
+            notes.push(`Giữ nguyên mục ${secId}: bản vá xóa trích dẫn hoặc thay bằng nguồn chưa đối chiếu được với danh mục tài liệu.`);
+            continue;
+          }
+        }
         patchedCount += patch.fixedCount || secIssues.length;
         for (const si of secIssues) patchedIssueIds.add(si.id);
         if (secIssues.some((si) => si.id.startsWith('fact_unverified_cite_'))) {
