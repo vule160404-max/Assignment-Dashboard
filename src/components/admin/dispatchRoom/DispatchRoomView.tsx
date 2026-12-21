@@ -4,22 +4,18 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
-  Box,
   Brain,
   CheckCircle2,
   ClipboardList,
-  Cpu,
   Download,
   FileText,
-  History,
-  KeyRound,
   Layers,
   Paperclip,
   Plus,
   Presentation,
   Send,
+  ShieldCheck,
   Sparkles,
-  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -89,9 +85,22 @@ import {
   type ReviewFinding,
   type RoleModelRoutingMap,
 } from '../../../lib/dispatchRoom/types';
+import {
+  MISSION_STATUS_LABEL,
+  type PipelineTargetTab,
+} from '../../../lib/dispatchRoom/workspaceOverview';
 import { VirtualOffice2DView } from './VirtualOffice2DView';
 import { VirtualOffice3DView } from './VirtualOffice3DView';
 import { RoleApiMatrixModal } from './RoleApiMatrixModal';
+import {
+  AgentRosterStrip,
+  DispatchHeroHeader,
+  MissionHistoryRail,
+  MissionPipelineRail,
+  WorkstationInspector,
+  WorkspaceTabBar,
+  type WorkspaceTabItem,
+} from './DispatchWorkspaceChrome';
 import {
   ClarificationGateCard,
   DeliveryDeskCard,
@@ -106,7 +115,7 @@ interface DispatchRoomViewProps {
   onToast: (msg: string) => void;
 }
 
-type StageTab = 'office' | 'data' | 'sources' | 'draft' | 'exports';
+type StageTab = PipelineTargetTab;
 
 const QUICK_SCENARIOS = [
   {
@@ -177,6 +186,7 @@ export function DispatchRoomView({
   const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
 
   // Per-role API/Model routing
   const [roleRouting, setRoleRouting] = useState<RoleModelRoutingMap>(() =>
@@ -211,6 +221,12 @@ export function DispatchRoomView({
     () => missions.find((m) => m.id === activeMissionId) || null,
     [missions, activeMissionId]
   );
+  const activeMessageCount = activeMission?.messages.length ?? 0;
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }, [activeMissionId, activeMessageCount]);
 
   useEffect(() => {
     const retained = new Set([...pendingFiles, ...missions.flatMap(m => m.blackboard.uploadedFiles)]
@@ -282,6 +298,22 @@ export function DispatchRoomView({
   const currentHandoffs = activeMission?.activeHandoffs || [];
   const inspectedAgent = currentAgents[selectedRole];
   const inspectedSeat = OFFICE_ROSTER[selectedRole];
+  const inspectedModelLabel = useMemo(
+    () =>
+      inspectedAgent.assignedModelLabel ||
+      (roleRouting[selectedRole]
+        ? `${roleRouting[selectedRole]!.provider.toUpperCase()} · ${roleRouting[selectedRole]!.model}`
+        : RECOMMENDED_ROLE_APIS[selectedRole].requiresLlm
+          ? `${activeProvider.toUpperCase()} · ${effectiveConfig.profile.model.replace(/^perplexity\//, '')}`
+          : RECOMMENDED_ROLE_APIS[selectedRole].primaryModel),
+    [
+      inspectedAgent.assignedModelLabel,
+      roleRouting,
+      selectedRole,
+      activeProvider,
+      effectiveConfig.profile.model,
+    ]
+  );
 
   const upsertMission = (updated: DispatchMission, pushCloud = false) => {
     setMissions((prev) => {
@@ -773,6 +805,48 @@ export function DispatchRoomView({
     onToast('Đã từ chối đề xuất; phiếu được đánh dấu tác giả bác bỏ.');
   };
 
+  const handleNewMission = () => {
+    setActiveMissionId('');
+    setPromptText('');
+    setPendingFiles([]);
+    setStageTab('office');
+    promptInputRef.current?.focus();
+  };
+
+  const handleSelectMission = (id: string) => {
+    setActiveMissionId(id);
+  };
+
+  const handleDeleteMission = (id: string) => {
+    setMissions((prev) => prev.filter((mission) => mission.id !== id));
+    if (activeMissionId === id) setActiveMissionId('');
+  };
+
+  const handlePickScenario = (prompt: string) => {
+    setPromptText(prompt);
+    promptInputRef.current?.focus();
+  };
+
+  const handleSetOfficeViewMode = (mode: '3d' | '2d') => {
+    setOfficeViewMode(mode);
+    setStageTab('office');
+  };
+
+  const handleOpenPipelineTab = (tab: PipelineTargetTab) => {
+    setStageTab(tab);
+    if (typeof document === 'undefined') return;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document
+      .getElementById('dispatch-workspace')
+      ?.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+  };
+
   const dummyVaultSession: WriterSession = useMemo(() => {
     if (activeMission?.blackboard.writerSession) {
       return activeMission.blackboard.writerSession;
@@ -790,264 +864,209 @@ export function DispatchRoomView({
     return createSessionFromWorkOrder(stub.workOrder, stub.blackboard);
   }, [activeMission, vaultIndex]);
 
+  const workspaceTabs: WorkspaceTabItem[] = [
+    {
+      id: 'office',
+      label: `Văn phòng ${officeViewMode.toUpperCase()}`,
+      shortLabel: 'Văn phòng',
+      icon: Users,
+    },
+    {
+      id: 'data',
+      label: 'Bảng biểu & CSV',
+      shortLabel: 'Dữ liệu',
+      icon: BarChart3,
+      count: activeMission?.blackboard.dataBundle?.croppedAssets.length || 0,
+    },
+    {
+      id: 'sources',
+      label: 'Nguồn & Obsidian',
+      shortLabel: 'Nguồn',
+      icon: Brain,
+      count: activeMission?.blackboard.matchedNotes.length || 0,
+    },
+    {
+      id: 'draft',
+      label: 'Dàn ý & Bản thảo',
+      shortLabel: 'Bản thảo',
+      icon: BookOpen,
+      count: activeMission?.blackboard.outlineSections?.length || 0,
+    },
+    {
+      id: 'exports',
+      label: 'File xuất & Slide',
+      shortLabel: 'Bàn giao',
+      icon: Layers,
+      count: activeMission?.blackboard.exports.length || 0,
+    },
+  ];
+
   return (
-    <div className="space-y-4">
-      {/* Top Command Header + API Key Readiness + Obsidian Status */}
-      <section className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#12489B] text-[11px] font-bold">
-              <Box className="w-3.5 h-3.5" />
-              <span>Phòng Điều Phối Học Thuật Đa Tác Tử · Văn phòng 3D / 2D</span>
-            </div>
-            <h1 className="text-lg font-bold text-[#0B2559]">
-              Trung tâm Điều phối Trợ lý &amp; 10 Phòng ban Chuyên trách
-            </h1>
-          </div>
+    <div className="dispatch-room space-y-4">
+      <DispatchHeroHeader
+        missions={missions}
+        keysLoaded={keysLoaded}
+        activeProvider={activeProvider}
+        activeProviderReady={activeProviderReady}
+        vaultNoteCount={vaultIndex.notes.length}
+        officeViewMode={officeViewMode}
+        historyOpen={showHistoryRail}
+        quickScenarios={QUICK_SCENARIOS}
+        onSetOfficeViewMode={handleSetOfficeViewMode}
+        onOpenRoleMatrix={() => setShowRoleMatrixModal(true)}
+        onToggleHistory={() => setShowHistoryRail((value) => !value)}
+        onOpenVault={() => setShowVaultModal(true)}
+        onOpenApi={() => setShowApiModal(true)}
+        onPickScenario={handlePickScenario}
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* 2D / 3D Switcher (ClawExperts Style) */}
-            <div className="inline-flex items-center p-0.5 rounded-full bg-slate-100 border border-zinc-200 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => {
-                  setOfficeViewMode('2d');
-                  setStageTab('office');
-                }}
-                className={`px-3 py-1 rounded-full transition-colors ${
-                  officeViewMode === '2d'
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                2D
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOfficeViewMode('3d');
-                  setStageTab('office');
-                }}
-                className={`px-3 py-1 rounded-full transition-colors ${
-                  officeViewMode === '3d'
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                3D
-              </button>
-            </div>
+      {activeMission && (
+        <MissionPipelineRail
+          mission={activeMission}
+          activeTab={stageTab}
+          running={runningMissionId === activeMission.id}
+          reviewing={reviewBusyId === activeMission.id}
+          onOpenTab={handleOpenPipelineTab}
+        />
+      )}
 
-            <button
-              type="button"
-              onClick={() => setShowRoleMatrixModal(true)}
-              className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-[#0B2559]"
-            >
-              <Cpu className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>API theo Chức vụ</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowHistoryRail((v) => !v)}
-              className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-zinc-200 text-xs font-semibold text-slate-700"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>Lịch sử ({missions.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowVaultModal(true)}
-              className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs font-bold text-purple-800"
-            >
-              <Brain className="w-3.5 h-3.5" />
-              <span>Obsidian ({vaultIndex.notes.length} ghi chú)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowApiModal(true)}
-              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                activeProviderReady
-                  ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>
-                {!keysLoaded
-                  ? 'Đang kiểm tra API Key...'
-                  : activeProviderReady
-                    ? `API Ready: ${activeProvider.toUpperCase()}`
-                    : `Thiếu API Key (${activeProvider.toUpperCase()})`}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Transparent API Key Status Notice when keys are missing */}
-        {keysLoaded && !activeProviderReady && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Nhà cung cấp AI đang chọn (<strong>{activeProvider.toUpperCase()}</strong>) chưa có API Key trên máy chủ.
-                Các tác vụ <strong>Format Word</strong> và <strong>SPSS + Cắt ảnh bảng Data Lab</strong> vẫn chạy bình thường, nhưng để chạy <strong>Săn nguồn / Viết bài / Google Form AI / Slide</strong> hãy nạp thêm API Key (Perplexity, Gemini, OpenAI hoặc Claude).
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowApiModal(true)}
-              className="btn-press px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px]"
-            >
-              Nạp API Key ngay
-            </button>
-          </div>
-        )}
-
-        {/* Quick-Start Scenarios */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-zinc-500 mr-1">
-            Mẫu giao việc nhanh:
-          </span>
-          {QUICK_SCENARIOS.map((sc) => (
-            <button
-              key={sc.id}
-              type="button"
-              onClick={() => setPromptText(sc.prompt)}
-              className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 border border-zinc-200 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-[#0B2559] transition-colors"
-            >
-              {sc.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Main Split Command Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Optional Collapsible Mission History Sidebar */}
+      <div
+        id="dispatch-workspace"
+        className="grid scroll-mt-24 grid-cols-1 items-start gap-4 xl:grid-cols-12"
+      >
         {showHistoryRail && (
-          <aside className="xl:col-span-3 bg-white border border-zinc-200/90 rounded-2xl p-3 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#0B2559]">
-                Hồ sơ Nhiệm vụ ({missions.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveMissionId('');
-                  setPromptText('');
-                  setPendingFiles([]);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0B2559] text-white text-[11px] font-bold"
-              >
-                <Plus className="w-3 h-3" /> Mới
-              </button>
-            </div>
-            <div className="space-y-1.5 max-h-[540px] overflow-y-auto">
-              {missions.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-4 text-center">
-                  Chưa có nhiệm vụ nào.
-                </p>
-              ) : (
-                missions.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`group rounded-xl border p-2.5 cursor-pointer transition-colors ${
-                      m.id === activeMissionId
-                        ? 'bg-blue-50/70 border-[#12489B]'
-                        : 'bg-white border-zinc-200 hover:bg-slate-50'
-                    }`}
-                    onClick={() => setActiveMissionId(m.id)}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-900 line-clamp-2">
-                        {m.title}
-                      </div>
-                      <button
-                        type="button"
-                        aria-label="Xóa nhiệm vụ"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMissions((prev) => prev.filter((x) => x.id !== m.id));
-                          if (activeMissionId === m.id) setActiveMissionId('');
-                        }}
-                        className="opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-rose-600 p-0.5"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[10.5px] text-zinc-500">
-                      <span>{m.workOrder.playbookId}</span>
-                      <span className="font-semibold text-[#12489B]">{m.status === 'completed' ? deliveryStatus(m).label : m.status}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </aside>
+          <MissionHistoryRail
+            missions={missions}
+            activeMissionId={activeMissionId}
+            onSelectMission={handleSelectMission}
+            onDeleteMission={handleDeleteMission}
+            onNewMission={handleNewMission}
+          />
         )}
 
-        {/* Left/Center Column: Chat with Chief Dispatcher & File Uploader */}
+        {/* Chat with Chief Dispatcher & Briefing Composer */}
         <section
-          className={`${showHistoryRail ? 'xl:col-span-4' : 'xl:col-span-5'} bg-white border border-zinc-200/90 rounded-2xl shadow-2xs flex flex-col overflow-hidden`}
+          className={`${
+            showHistoryRail ? 'xl:col-span-4' : 'xl:col-span-5'
+          } flex min-w-0 flex-col overflow-hidden rounded-3xl border border-[#D5E2F6] bg-white shadow-[0_18px_40px_-30px_rgba(10,22,46,0.45)]`}
         >
-          <div className="px-4 py-3 border-b border-zinc-100 bg-[#F8FAFC] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[#0B2559] text-white flex items-center justify-center text-xs font-bold shrink-0">
-                MQ
+          <div className="flex items-center justify-between gap-2 border-b border-[#E7EEF9] bg-gradient-to-r from-[#F8FBFF] to-white px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="relative shrink-0">
+                <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0B2559] to-[#12489B] text-xs font-bold text-white shadow-sm">
+                  MQ
+                </div>
+                <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900 truncate">
+                <div className="truncate text-[13px] font-bold text-[#0B2559]">
                   Trưởng phòng Minh Quân (HQ-01)
                 </div>
-                <div className="text-[10.5px] text-zinc-500 truncate">
+                <div className="truncate text-[10.5px] text-slate-500">
                   Nhận tài liệu · Kiểm tra Obsidian · Phân bổ nhân sự
                 </div>
               </div>
             </div>
-            {activeMission && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveMissionId('');
-                  setPromptText('');
-                  setPendingFiles([]);
-                }}
-                className="text-[11px] font-bold text-[#12489B] hover:underline shrink-0"
-              >
-                + Việc mới
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeMission && (
+                <span className="hidden rounded-full border border-[#CFE0F7] bg-white px-2.5 py-1 text-[10px] font-bold text-[#12489B] sm:inline-flex">
+                  {MISSION_STATUS_LABEL[activeMission.status]}
+                </span>
+              )}
+              {activeMission && (
+                <button
+                  type="button"
+                  onClick={handleNewMission}
+                  className="btn-press inline-flex items-center gap-1 rounded-xl border border-[#D5E2F6] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#12489B] hover:bg-[#F1F6FD]"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Việc mới</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Conversation Feed */}
-          <div className="p-4 space-y-3 max-h-[520px] overflow-y-auto bg-slate-50/40">
+          <div
+            ref={feedRef}
+            className="dispatch-scroll max-h-[560px] min-h-[260px] space-y-4 overflow-y-auto bg-[linear-gradient(180deg,#F8FBFF_0%,#FFFFFF_100%)] p-4"
+          >
             {!activeMission ? (
-              <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-6 text-center space-y-2">
-                <Sparkles className="w-7 h-7 text-[#12489B] mx-auto" />
-                <div className="text-sm font-bold text-[#0B2559]">
-                  Giao tài liệu hoặc yêu cầu cho Trưởng phòng
+              <div className="space-y-4 rounded-2xl border border-dashed border-[#B6CCEC] bg-white/85 p-5 text-center sm:p-6">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#12489B]">
+                  <Sparkles className="h-6 w-6" />
                 </div>
-                <p className="text-xs text-zinc-500 leading-relaxed">
-                  Gửi đề bài (`.docx`, `.pdf`, `.csv`, `.txt`) hoặc mô tả nhiệm vụ bên dưới. Trưởng phòng sẽ đối chiếu kho Obsidian Second Brain, hỏi xác nhận nếu thiếu thông số rồi trực tiếp điều động đúng phòng ban trên bản đồ 2D.
-                </p>
+                <div className="space-y-1">
+                  <div className="text-sm font-bold text-[#0B2559]">
+                    Giao tài liệu hoặc yêu cầu cho Trưởng phòng
+                  </div>
+                  <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-500">
+                    Gửi đề bài (.docx, .pdf, .csv, .txt) hoặc mô tả nhiệm vụ
+                    bên dưới. Trưởng phòng sẽ đối chiếu kho Obsidian Second
+                    Brain, hỏi xác nhận nếu thiếu thông số rồi điều động đúng
+                    phòng ban trên bản đồ 2D/3D.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2 pt-1 text-left sm:grid-cols-3">
+                  {[
+                    {
+                      step: '1',
+                      title: 'Gửi đề & tài liệu',
+                      detail: 'Kèm rubric, dữ liệu hoặc đơn hàng liên quan.',
+                    },
+                    {
+                      step: '2',
+                      title: 'Xác nhận chỗ thiếu',
+                      detail:
+                        'Trưởng phòng hỏi lại ngắn gọn trước khi giao việc.',
+                    },
+                    {
+                      step: '3',
+                      title: 'Theo dõi & bàn giao',
+                      detail:
+                        'Duyệt dàn ý, xem kiểm định và phản biện độc lập.',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.step}
+                      className="rounded-xl border border-[#E2EAF7] bg-[#F8FBFF] p-2.5"
+                    >
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[#0B2559]">
+                        <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#0B2559] text-[9px] text-white">
+                          {item.step}
+                        </span>
+                        <span>{item.title}</span>
+                      </div>
+                      <p className="mt-1 text-[10.5px] leading-snug text-slate-500">
+                        {item.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : (
               activeMission.messages.map((msg) => {
                 const isUser = msg.sender === 'user';
                 const seat =
                   msg.sender !== 'user' ? OFFICE_ROSTER[msg.sender] : null;
+                const isLast = msg.id === activeMission.messages.at(-1)?.id;
+                const isDeliveryCard = msg.cardType === 'delivery_desk';
+                const showCard = Boolean(msg.cardType);
+                const hasDedicatedCard =
+                  msg.cardType === 'clarification_gate' ||
+                  msg.cardType === 'work_order_plan' ||
+                  msg.cardType === 'outline_checkpoint' ||
+                  msg.cardType === 'delivery_desk';
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                    className={`flex flex-col ${
+                      isUser ? 'items-end' : 'items-start'
+                    }`}
                   >
                     {!isUser && seat && (
-                      <div className="text-[10.5px] font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                      <div className="mb-1 flex items-center gap-1.5 px-1 text-[10.5px] font-bold text-slate-600">
                         <span
-                          className="w-2 h-2 rounded-full"
+                          className="h-2 w-2 rounded-full ring-2 ring-white"
                           style={{ backgroundColor: seat.primaryColor }}
                         />
                         <span>
@@ -1055,67 +1074,101 @@ export function DispatchRoomView({
                         </span>
                       </div>
                     )}
-                    <div
-                      className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                        isUser
-                          ? 'bg-[#0B2559] text-white'
-                          : 'bg-white border border-zinc-200/90 text-slate-800 shadow-2xs'
-                      }`}
-                    >
-                      <div className="whitespace-pre-wrap">{msg.cardType === 'delivery_desk' ? deliveryStatus(activeMission).message : msg.text}</div>
 
-                      {msg.id === activeMission.messages.at(-1)?.id && activeMission.workOrder.blueprint?.fallbackReason && (
-                        <p className="mt-2 text-xs text-amber-900">Phân tích theo quy tắc: {activeMission.workOrder.blueprint.fallbackReason}</p>
-                      )}
-                      {msg.cardType === 'clarification_gate' && msg.id === activeMission.messages.at(-1)?.id &&
-                        activeMission.status === 'awaiting_clarification' && (
-                          <ClarificationGateCard
+                    {showCard ? (
+                      <div className="w-full max-w-[96%] space-y-2.5 text-xs leading-relaxed text-slate-800">
+                        {!isDeliveryCard && msg.text.trim() && (
+                          <div className="rounded-2xl rounded-tl-md border border-[#D5E2F6] bg-white px-3.5 py-2.5 whitespace-pre-wrap text-slate-800 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]">
+                            {msg.text}
+                          </div>
+                        )}
+
+                        {msg.cardType === 'clarification_gate' &&
+                          isLast &&
+                          activeMission.status === 'awaiting_clarification' && (
+                            <ClarificationGateCard
+                              mission={activeMission}
+                              images={previews.current.get(
+                                activeMission.blackboard.uploadedFiles.find(
+                                  (file) =>
+                                    file.requiresImageReview &&
+                                    !file.rubricConfirmed
+                                )?.id || ''
+                              )}
+                              onSubmitAnswers={handleClarificationSubmit}
+                            />
+                          )}
+
+                        {msg.cardType === 'work_order_plan' &&
+                          activeMission.readiness.ready && (
+                            <WorkOrderApprovalCard
+                              mission={activeMission}
+                              running={runningMissionId === activeMission.id}
+                              onTogglePauseAfterOutline={(value) => {
+                                upsertMission({
+                                  ...activeMission,
+                                  workOrder: {
+                                    ...activeMission.workOrder,
+                                    pauseAfterOutline: value,
+                                  },
+                                });
+                              }}
+                              onApproveAndRun={() =>
+                                handleExecuteMission(activeMission)
+                              }
+                            />
+                          )}
+
+                        {msg.cardType === 'outline_checkpoint' && (
+                          <OutlineCheckpointCard
                             mission={activeMission}
-                            images={previews.current.get(activeMission.blackboard.uploadedFiles.find(f => f.requiresImageReview && !f.rubricConfirmed)?.id || '')}
-                            onSubmitAnswers={handleClarificationSubmit}
+                            running={runningMissionId === activeMission.id}
+                            onResumeAfterOutline={() =>
+                              handleExecuteMission(activeMission)
+                            }
                           />
                         )}
 
-                      {msg.cardType === 'work_order_plan' && activeMission.readiness.ready && (
-                        <WorkOrderApprovalCard
-                          mission={activeMission}
-                          running={runningMissionId === activeMission.id}
-                          onTogglePauseAfterOutline={(val) => {
-                            upsertMission({
-                              ...activeMission,
-                              workOrder: {
-                                ...activeMission.workOrder,
-                                pauseAfterOutline: val,
-                              },
-                            });
-                          }}
-                          onApproveAndRun={() => handleExecuteMission(activeMission)}
-                        />
-                      )}
+                        {msg.cardType === 'delivery_desk' && (
+                          <DeliveryDeskCard
+                            mission={activeMission}
+                            onOpenDataLab={onOpenDataLab}
+                            onOpenAiWriter={onOpenAiWriter}
+                            onRunReview={() => void handleIndependentReview()}
+                            onRunAutoRevision={() => void handleAutoRevision()}
+                            onApprovePending={(findingId) =>
+                              void handleApprovePending(findingId)
+                            }
+                            onRejectPending={handleRejectPending}
+                            reviewBusy={reviewBusyId === activeMission.id}
+                          />
+                        )}
 
-                      {msg.cardType === 'outline_checkpoint' && (
-                        <OutlineCheckpointCard
-                          mission={activeMission}
-                          running={runningMissionId === activeMission.id}
-                          onResumeAfterOutline={() =>
-                            handleExecuteMission(activeMission)
-                          }
-                        />
-                      )}
+                        {!hasDedicatedCard && msg.text.trim() && (
+                          <div className="rounded-2xl rounded-tl-md border border-[#D5E2F6] bg-white px-3.5 py-2.5 whitespace-pre-wrap text-slate-800 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]">
+                            {msg.text}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)] ${
+                          isUser
+                            ? 'rounded-br-md bg-gradient-to-br from-[#0B2559] to-[#12489B] text-white'
+                            : 'rounded-tl-md border border-[#D5E2F6] bg-white text-slate-800'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    )}
 
-                      {msg.cardType === 'delivery_desk' && (
-                        <DeliveryDeskCard
-                          mission={activeMission}
-                          onOpenDataLab={onOpenDataLab}
-                          onOpenAiWriter={onOpenAiWriter}
-                          onRunReview={() => void handleIndependentReview()}
-                          onRunAutoRevision={() => void handleAutoRevision()}
-                          onApprovePending={(findingId) => void handleApprovePending(findingId)}
-                          onRejectPending={handleRejectPending}
-                          reviewBusy={reviewBusyId === activeMission.id}
-                        />
+                    {isLast &&
+                      activeMission.workOrder.blueprint?.fallbackReason && (
+                        <p className="mt-2 px-1 text-[11px] text-amber-900">
+                          Phân tích theo quy tắc:{' '}
+                          {activeMission.workOrder.blueprint.fallbackReason}
+                        </p>
                       )}
-                    </div>
                   </div>
                 );
               })
@@ -1123,22 +1176,26 @@ export function DispatchRoomView({
           </div>
 
           {/* Briefing Input Composer */}
-          <div className="p-3.5 border-t border-zinc-200 bg-white space-y-2.5">
+          <div className="space-y-2.5 border-t border-[#E7EEF9] bg-[#F8FBFF] p-3.5 sm:p-4">
             {orders.length > 0 && (
-              <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 rounded-xl border border-[#D5E2F6] bg-white px-3 py-1.5 focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
+                <ClipboardList className="h-3.5 w-3.5 shrink-0 text-[#12489B]" />
+                <span className="sr-only">Liên kết đơn hàng</span>
                 <select
                   value={linkedOrderCode}
                   onChange={(e) => setLinkedOrderCode(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-xl border border-zinc-200 text-xs text-slate-700 bg-slate-50 focus:outline-none focus:border-[#12489B]"
+                  className="w-full min-w-0 bg-transparent text-xs text-slate-700 focus:outline-none"
                 >
-                  <option value="">-- Liên kết đơn hàng #ASG (Tùy chọn) --</option>
+                  <option value="">
+                    -- Liên kết đơn hàng #ASG (Tùy chọn) --
+                  </option>
                   {orders.slice(0, 30).map((o) => (
                     <option key={o.id} value={o.orderCode}>
                       #{o.orderCode} · {o.subject} ({o.wordCount}w)
                     </option>
                   ))}
                 </select>
-              </div>
+              </label>
             )}
 
             {pendingFiles.length > 0 && (
@@ -1146,125 +1203,114 @@ export function DispatchRoomView({
                 {pendingFiles.map((f) => (
                   <span
                     key={f.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0B2559]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CFE0F7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B2559]"
                   >
-                    <FileText className="w-3 h-3" />
+                    <FileText className="h-3 w-3 text-[#12489B]" />
                     <span className="max-w-[160px] truncate">{f.name}</span>
                     <button
                       type="button"
+                      aria-label={`Bỏ tệp ${f.name}`}
                       onClick={() =>
-                        setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))
+                        setPendingFiles((prev) =>
+                          prev.filter((x) => x.id !== f.id)
+                        )
                       }
-                      className="text-zinc-500 hover:text-rose-600"
+                      className="text-slate-400 hover:text-rose-600"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="h-3 w-3" />
                     </button>
                   </span>
                 ))}
               </div>
             )}
 
-            <textarea
-              ref={promptInputRef}
-              rows={3}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Mô tả nhiệm vụ hoặc đính kèm đề. Nếu đề có tiêu chí trong ảnh, hãy đối chiếu và nhập lại khi được hỏi."
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs text-slate-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#12489B] resize-none"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".docx,.pdf,.txt,.md,.csv"
-                  className="hidden"
-                  onChange={(e) => void handleFileUpload(e.target.files)}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingFile || analyzingBrief}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
-                >
-                  <Paperclip className="w-3.5 h-3.5" />
-                  <span>{uploadingFile ? 'Đang đọc...' : 'Đính kèm tài liệu'}</span>
-                </button>
+            <div className="rounded-2xl border border-[#D5E2F6] bg-white shadow-[inset_0_1px_2px_rgba(10,22,46,0.03)] transition-shadow focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
+              <textarea
+                ref={promptInputRef}
+                rows={3}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    (event.ctrlKey || event.metaKey) &&
+                    !analyzingBrief &&
+                    !uploadingFile
+                  ) {
+                    event.preventDefault();
+                    void handleCreateBrief();
+                  }
+                }}
+                placeholder="Mô tả nhiệm vụ hoặc đính kèm đề. Nếu đề có tiêu chí trong ảnh, hãy đối chiếu và nhập lại khi được hỏi."
+                className="w-full resize-none rounded-2xl border-0 bg-transparent px-3.5 py-2.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".docx,.pdf,.txt,.md,.csv"
+                    className="hidden"
+                    onChange={(e) => void handleFileUpload(e.target.files)}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingFile || analyzingBrief}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[#D5E2F6] bg-[#F8FBFF] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#EEF4FF] disabled:opacity-60"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    <span>
+                      {uploadingFile ? 'Đang đọc...' : 'Đính kèm tài liệu'}
+                    </span>
+                  </button>
+                  <span className="hidden text-[10.5px] text-slate-400 md:inline">
+                    .docx · .pdf · .csv · .txt · .md
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-[10px] text-slate-400 sm:inline">
+                    Ctrl/⌘ + Enter
+                  </span>
+                  <button
+                    type="button"
+                    disabled={analyzingBrief || uploadingFile}
+                    onClick={() => void handleCreateBrief()}
+                    className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B2559] to-[#12489B] px-4 py-2 text-xs font-bold text-white shadow-[0_6px_14px_-8px_rgba(18,72,155,0.8)] hover:opacity-95 disabled:opacity-60"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>
+                      {analyzingBrief
+                        ? 'Trưởng phòng đang đọc đề...'
+                        : 'Gửi Trưởng phòng phân tích'}
+                    </span>
+                  </button>
+                </div>
               </div>
-
-              <button
-                type="button"
-                disabled={analyzingBrief || uploadingFile}
-                onClick={() => void handleCreateBrief()}
-                className="btn-press inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] disabled:opacity-60 text-white text-xs font-bold shadow-xs"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>
-                  {analyzingBrief
-                    ? 'Trưởng phòng đang đọc đề...'
-                    : 'Gửi Trưởng phòng phân tích'}
-                </span>
-              </button>
             </div>
           </div>
         </section>
 
-        {/* Right Column: 2D Virtual Office Simulation + Live Blackboard Tabs */}
+        {/* Right Column: Virtual Office + Workspace Panels */}
         <section
-          className={`${showHistoryRail ? 'xl:col-span-5' : 'xl:col-span-7'} space-y-3`}
+          className={`${
+            showHistoryRail ? 'xl:col-span-5' : 'xl:col-span-7'
+          } min-w-0 space-y-3`}
         >
-          {/* Stage Navigation Tabs */}
-          <div className="bg-white border border-zinc-200/90 rounded-2xl p-1.5 flex flex-wrap gap-1 shadow-2xs">
-            {(
-              [
-                { id: 'office', label: `Văn phòng ${officeViewMode.toUpperCase()}`, icon: Users },
-                {
-                  id: 'data',
-                  label: `Bảng biểu & CSV (${activeMission?.blackboard.dataBundle?.croppedAssets.length || 0})`,
-                  icon: BarChart3,
-                },
-                {
-                  id: 'sources',
-                  label: `Nguồn & Obsidian (${activeMission?.blackboard.matchedNotes.length || 0})`,
-                  icon: Brain,
-                },
-                {
-                  id: 'draft',
-                  label: `Dàn ý & Bản thảo (${activeMission?.blackboard.outlineSections?.length || 0})`,
-                  icon: BookOpen,
-                },
-                {
-                  id: 'exports',
-                  label: `File xuất & Slide (${activeMission?.blackboard.exports.length || 0})`,
-                  icon: Layers,
-                },
-              ] as const
-            ).map((t) => {
-              const Icon = t.icon;
-              const active = stageTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setStageTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                    active
-                      ? 'bg-[#0B2559] text-white shadow-2xs'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <WorkspaceTabBar
+            tabs={workspaceTabs}
+            activeTab={stageTab}
+            onSelectTab={setStageTab}
+          />
 
-          {/* TAB 1: Interactive 3D / 2D Virtual Office + Live Employee Workstation Inspector */}
           {stageTab === 'office' && (
-            <div className="space-y-3">
+            <div
+              role="tabpanel"
+              id="dispatch-tabpanel-office"
+              aria-labelledby="dispatch-tab-office"
+              className="dispatch-tab-enter space-y-3"
+            >
               {officeViewMode === '3d' ? (
                 <VirtualOffice3DView
                   agents={currentAgents}
@@ -1294,246 +1340,285 @@ export function DispatchRoomView({
                 />
               )}
 
-              {/* Selected Employee Live Workstation Inspector Card */}
-              <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className="w-9 h-9 rounded-xl text-white flex items-center justify-center text-xs font-bold"
-                      style={{ backgroundColor: inspectedSeat.primaryColor }}
-                    >
-                      {inspectedSeat.roomCode}
-                    </div>
-                    <div>
-                      <div className="text-sm font-bold text-slate-900">
-                        {inspectedSeat.displayName} — {inspectedSeat.shortTitle}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {inspectedSeat.departmentName} · Công cụ: {inspectedSeat.toolLabel}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowRoleMatrixModal(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[11px] font-bold text-[#12489B]"
-                    >
-                      <Cpu className="w-3 h-3" />
-                      <span>
-                        {inspectedAgent.assignedModelLabel ||
-                          (roleRouting[selectedRole]
-                            ? `${roleRouting[selectedRole]!.provider.toUpperCase()} · ${roleRouting[selectedRole]!.model}`
-                            : RECOMMENDED_ROLE_APIS[selectedRole].requiresLlm
-                              ? `${activeProvider.toUpperCase()} · ${effectiveConfig.profile.model.replace(/^perplexity\//, '')}`
-                              : RECOMMENDED_ROLE_APIS[selectedRole].primaryModel)}
-                      </span>
-                    </button>
-                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-bold text-slate-700">
-                      {inspectedAgent.progressPct}% · {inspectedAgent.status}
-                    </span>
-                  </div>
-                </div>
+              <AgentRosterStrip
+                agents={currentAgents}
+                selectedRole={selectedRole}
+                onSelectRole={setSelectedRole}
+              />
 
-                <p className="text-xs text-slate-600">{inspectedSeat.description}</p>
-
-                {/* Live Model & Token Telemetry for this Role */}
-                {inspectedAgent.tokenUsage && (
-                  <div className="rounded-xl bg-slate-900 text-slate-100 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                    <div>
-                      <span className="text-sky-300 font-bold">
-                        {inspectedAgent.tokenUsage.provider.toUpperCase()}
-                      </span>{' '}
-                      · <span>{inspectedAgent.tokenUsage.model}</span> ·{' '}
-                      <span className="text-slate-300">
-                        {inspectedAgent.tokenUsage.callsCount} call(s)
-                      </span>
-                    </div>
-                    <div className="text-emerald-300 font-bold">
-                      In: {inspectedAgent.tokenUsage.promptTokens.toLocaleString('vi-VN')} · Out:{' '}
-                      {inspectedAgent.tokenUsage.completionTokens.toLocaleString('vi-VN')} · Total:{' '}
-                      {inspectedAgent.tokenUsage.totalTokens.toLocaleString('vi-VN')} tok
-                    </div>
-                  </div>
-                )}
-
-                {/* Delegated Task Ticket assigned by Chief Dispatcher */}
-                {inspectedAgent.assignedTicket && (
-                  <div className="rounded-xl bg-blue-50/50 border border-blue-200/80 p-3 space-y-1.5 text-[11.5px]">
-                    <div className="flex items-center gap-1.5 font-bold text-[#0B2559]">
-                      <ClipboardList className="w-3.5 h-3.5 text-[#12489B]" />
-                      <span>Phiếu giao việc từ Trưởng phòng (Task Ticket):</span>
-                    </div>
-                    <div className="text-slate-800">
-                      <strong>Mục tiêu:</strong> {inspectedAgent.assignedTicket.objective}
-                    </div>
-                    <div className="text-slate-700">
-                      <strong>Sản phẩm bàn giao:</strong>{' '}
-                      {inspectedAgent.assignedTicket.deliverables.join(' · ')}
-                    </div>
-                    <div className="text-emerald-800">
-                      <strong>Tiêu chí nghiệm thu:</strong>{' '}
-                      {inspectedAgent.assignedTicket.acceptanceCriteria.join(' · ')}
-                    </div>
-                  </div>
-                )}
-
-                <div className="rounded-xl bg-slate-50 border border-zinc-200/80 p-3 space-y-1">
-                  <div className="text-[11px] font-bold text-slate-700">
-                    Nhật ký thao tác trực tiếp tại bàn ({inspectedAgent.logs.length} bước):
-                  </div>
-                  {inspectedAgent.logs.length === 0 ? (
-                    <div className="text-xs text-zinc-400">
-                      {inspectedAgent.lastActionSummary}
-                    </div>
-                  ) : (
-                    <ul className="space-y-1 text-[11.5px] text-slate-700 max-h-32 overflow-y-auto">
-                      {inspectedAgent.logs.map((ln, idx) => (
-                        <li key={idx} className="flex items-start gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                          <span>{ln}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
+              <WorkstationInspector
+                seat={inspectedSeat}
+                agent={inspectedAgent}
+                modelLabel={inspectedModelLabel}
+                onOpenRoleMatrix={() => setShowRoleMatrixModal(true)}
+              />
             </div>
           )}
 
-          {/* TAB 2: Cropped Data Lab Tables & Google Form Cards Gallery */}
           {stageTab === 'data' && (
-            <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-4">
+            <div
+              role="tabpanel"
+              id="dispatch-tabpanel-data"
+              aria-labelledby="dispatch-tab-data"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+            >
               {!activeMission?.blackboard.dataBundle ? (
-                <div className="py-10 text-center text-xs text-zinc-500">
-                  Chưa có dữ liệu khảo sát/SPSS nào được chạy trong nhiệm vụ này.
+                <div className="flex flex-col items-center gap-2.5 py-10 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#12489B]">
+                    <BarChart3 className="h-5 w-5" />
+                  </div>
+                  <div className="text-sm font-bold text-[#0B2559]">
+                    Chưa có dữ liệu khảo sát/SPSS nào được chạy trong nhiệm vụ
+                    này.
+                  </div>
+                  <p className="max-w-md text-xs leading-relaxed text-slate-500">
+                    Khi Trưởng phòng giao việc cho Chuyên viên Dữ liệu, bảng
+                    biểu, từ điển biến và tệp CSV sẽ xuất hiện tại đây.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenDataLab}
+                    className="btn-press mt-1 inline-flex items-center gap-1.5 rounded-xl border border-[#CFE0F7] bg-[#EEF4FF] px-3 py-1.5 text-xs font-bold text-[#12489B] hover:bg-[#E0ECFF]"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    <span>Mở Data Lab</span>
+                  </button>
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
-                    <div>
-                      <div className="text-sm font-bold text-[#0B2559]">
-                        {activeMission.blackboard.dataBundle.summaryHeadline}
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E7EEF9] pb-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#12489B]">
+                        <BarChart3 className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold tracking-[0.12em] text-[#12489B] uppercase">
+                          Bảng biểu &amp; dữ liệu
+                        </div>
+                        <div className="text-sm font-bold text-[#0B2559]">
+                          {
+                            activeMission.blackboard.dataBundle
+                              .summaryHeadline
+                          }
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                          Toàn bộ ảnh bảng biểu dưới đây được cắt trực tiếp từ
+                          Data Lab / Google Form và đã đồng bộ vào tab Khảo sát
+                          &amp; Dữ liệu.
+                        </p>
                       </div>
-                      <p className="text-[11px] text-zinc-500">
-                        Toàn bộ ảnh bảng biểu dưới đây được cắt trực tiếp từ Data Lab / Google Form và đã đồng bộ vào tab Khảo sát &amp; Dữ liệu.
-                      </p>
                     </div>
                     <button
                       type="button"
                       onClick={onOpenDataLab}
-                      className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B2559] text-white text-xs font-bold"
+                      className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-[#0B2559] px-3 py-2 text-xs font-bold text-white hover:bg-[#12489B]"
                     >
-                      <BarChart3 className="w-3.5 h-3.5" />
+                      <BarChart3 className="h-3.5 w-3.5" />
                       <span>Xem trực tiếp trong Data Lab</span>
                     </button>
                   </div>
 
-                  {activeMission.blackboard.dataBundle.secondaryData && (() => {
-                    const secondary = activeMission.blackboard.dataBundle!.secondaryData!;
-                    return (
-                      <details open className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs space-y-2">
-                        <summary className="cursor-pointer font-bold text-[#0B2559]">
-                          Dữ liệu thứ cấp: nguồn, từ điển biến ({secondary.dictionary.length}), quyết định loại mẫu ({secondary.exclusions.length}) &amp; tái lập
-                        </summary>
-                        <p><strong>Nguồn:</strong> {secondary.source.description}</p>
-                        <div>
-                          <strong>Từ điển biến</strong>
-                          <ul className="list-disc pl-4">
-                            {secondary.dictionary.map((variable) => (
-                              <li key={variable.name}>
-                                {variable.name} ({variable.label}) · {variable.type} · {variable.role}
-                                {variable.unit ? ` · ${variable.unit}` : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div>
-                          <strong>Quyết định loại mẫu</strong>
-                          <ul className="list-disc pl-4">
-                            {secondary.exclusions.map((decision) => (
-                              <li key={decision.id}>{decision.id}: {decision.rule} — {decision.rationale} (−{decision.removedRows}, còn {decision.remainingRows})</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <p>
-                          <strong>Tái lập:</strong> mã <code>{secondary.fingerprint}</code> ·{' '}
-                          {secondary.reproduction.matched ? `khớp ${secondary.reproduction.checkedValues} giá trị trong sai số làm tròn` : 'chưa khớp'}
-                        </p>
-                        <pre className="whitespace-pre-wrap font-mono text-[11px] bg-white p-2 rounded border border-indigo-100 overflow-x-auto">
-                          {secondary.markdownTablesBlock}
-                        </pre>
-                      </details>
-                    );
-                  })()}
+                  {activeMission.blackboard.dataBundle.secondaryData &&
+                    (() => {
+                      const secondary =
+                        activeMission.blackboard.dataBundle!.secondaryData!;
+                      return (
+                        <details
+                          open
+                          className="space-y-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 text-xs"
+                        >
+                          <summary className="cursor-pointer font-bold text-[#0B2559]">
+                            Dữ liệu thứ cấp: nguồn, từ điển biến (
+                            {secondary.dictionary.length}), quyết định loại mẫu
+                            ({secondary.exclusions.length}) &amp; tái lập
+                          </summary>
+                          <div className="rounded-xl border border-indigo-100 bg-white/80 px-3 py-2">
+                            <span className="text-[10px] font-bold tracking-[0.1em] text-indigo-500 uppercase">
+                              Nguồn dữ liệu
+                            </span>
+                            <p className="mt-0.5 text-slate-800">
+                              <strong>Nguồn:</strong>{' '}
+                              {secondary.source.description}
+                            </p>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                              Từ điển biến ({secondary.dictionary.length})
+                            </div>
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {secondary.dictionary.map((variable) => (
+                                <div
+                                  key={variable.name}
+                                  className="rounded-xl border border-indigo-100 bg-white/85 px-2.5 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <code className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-indigo-800">
+                                      {variable.name}
+                                    </code>
+                                    <span className="text-[11px] font-bold text-slate-800">
+                                      {variable.label}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 text-[10.5px] text-slate-500">
+                                    {variable.type} · {variable.role}
+                                    {variable.unit
+                                      ? ` · ${variable.unit}`
+                                      : ''}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                              Quyết định loại mẫu (
+                              {secondary.exclusions.length})
+                            </div>
+                            <ul className="space-y-1.5">
+                              {secondary.exclusions.map((decision) => (
+                                <li
+                                  key={decision.id}
+                                  className="rounded-xl border border-indigo-100 bg-white/85 px-2.5 py-2"
+                                >
+                                  <div className="font-bold text-slate-800">
+                                    {decision.id}: {decision.rule}
+                                  </div>
+                                  <div className="text-[11px] text-slate-600">
+                                    {decision.rationale} (−
+                                    {decision.removedRows}, còn{' '}
+                                    {decision.remainingRows})
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div className="space-y-1 rounded-xl border border-indigo-100 bg-white/85 px-3 py-2">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                              Tái lập
+                            </div>
+                            <p>
+                              <strong>Tái lập:</strong> mã{' '}
+                              <code className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10.5px] text-indigo-800">
+                                {secondary.fingerprint}
+                              </code>{' '}
+                              ·{' '}
+                              {secondary.reproduction.matched
+                                ? `khớp ${secondary.reproduction.checkedValues} giá trị trong sai số làm tròn`
+                                : 'chưa khớp'}
+                            </p>
+                            <pre className="dispatch-scroll max-h-72 overflow-auto rounded-xl border border-indigo-100 bg-white p-2.5 font-mono text-[11px] whitespace-pre-wrap text-slate-700">
+                              {secondary.markdownTablesBlock}
+                            </pre>
+                          </div>
+                        </details>
+                      );
+                    })()}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                    {activeMission.blackboard.dataBundle.croppedAssets.map((asset) => (
-                      <div
-                        key={asset.id}
-                        className="rounded-xl border border-zinc-200 overflow-hidden bg-slate-50 flex flex-col"
-                      >
-                        {asset.dataUrl ? (
-                          <div className="p-2 bg-white">
-                            <img
-                              src={asset.dataUrl}
-                              alt={asset.caption}
-                              className="w-full h-auto rounded-lg border border-zinc-100"
-                            />
-                          </div>
-                        ) : (
-                          <div className="p-6 text-center text-xs text-zinc-400">
-                            Ảnh đã rút gọn khỏi cache — hãy chạy lại hoặc mở Data Lab.
-                          </div>
-                        )}
-                        <div className="p-2.5 flex items-center justify-between gap-2 text-[11px]">
-                          <div className="min-w-0">
-                            <span className="font-mono font-bold text-[#12489B] mr-1.5">
-                              [{asset.tag}]
-                            </span>
-                            <span className="font-semibold text-slate-800">
-                              {asset.caption}
-                            </span>
-                          </div>
-                          {asset.dataUrl && (
-                            <a
-                              href={asset.dataUrl}
-                              download={asset.fileName}
-                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0B2559] text-white font-bold"
-                            >
-                              <Download className="w-3 h-3" /> PNG
-                            </a>
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                    {activeMission.blackboard.dataBundle.croppedAssets.map(
+                      (asset) => (
+                        <div
+                          key={asset.id}
+                          className="flex flex-col overflow-hidden rounded-2xl border border-[#E2EAF7] bg-[#F8FBFF] transition-shadow hover:shadow-[0_12px_26px_-20px_rgba(10,22,46,0.45)]"
+                        >
+                          {asset.dataUrl ? (
+                            <div className="bg-white p-2">
+                              <img
+                                src={asset.dataUrl}
+                                alt={asset.caption}
+                                className="h-auto w-full rounded-xl border border-[#EEF3FB]"
+                              />
+                            </div>
+                          ) : (
+                            <div className="p-6 text-center text-xs text-slate-400">
+                              Ảnh đã rút gọn khỏi cache — hãy chạy lại hoặc mở
+                              Data Lab.
+                            </div>
                           )}
+                          <div className="flex items-center justify-between gap-2 p-2.5 text-[11px]">
+                            <div className="min-w-0">
+                              <span className="mr-1.5 font-mono font-bold text-[#12489B]">
+                                [{asset.tag}]
+                              </span>
+                              <span className="font-semibold text-slate-800">
+                                {asset.caption}
+                              </span>
+                            </div>
+                            {asset.dataUrl && (
+                              <a
+                                href={asset.dataUrl}
+                                download={asset.fileName}
+                                className="btn-press inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0B2559] px-2.5 py-1.5 font-bold text-white hover:bg-[#12489B]"
+                              >
+                                <Download className="h-3 w-3" /> PNG
+                              </a>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    )}
                   </div>
                 </>
               )}
             </div>
           )}
 
-          {/* TAB 3: Obsidian Matches & Verified Sources */}
           {stageTab === 'sources' && (
-            <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-4">
+            <div
+              role="tabpanel"
+              id="dispatch-tabpanel-sources"
+              aria-labelledby="dispatch-tab-sources"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-violet-50 text-violet-700">
+                    <Brain className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-[10px] font-bold tracking-[0.12em] text-violet-600 uppercase">
+                      Nguồn &amp; tri thức
+                    </div>
+                    <div className="text-sm font-bold text-[#0B2559]">
+                      Hồ sơ nguồn học thuật &amp; Obsidian Second Brain
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-[10.5px] font-bold">
+                  <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-violet-800">
+                    {activeMission?.blackboard.matchedNotes.length || 0} ghi chú
+                    khớp
+                  </span>
+                  {activeMission?.blackboard.sourceBundle && (
+                    <span className="rounded-full border border-[#CFE0F7] bg-[#EEF4FF] px-2.5 py-1 text-[#12489B]">
+                      {activeMission.blackboard.sourceBundle.sourceCount} nguồn
+                      học thuật
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <div>
-                <div className="text-xs font-bold text-purple-900 mb-2">
+                <div className="mb-2 text-xs font-bold text-purple-900">
                   Ghi chú tri thức Obsidian Second Brain đã khớp (
                   {activeMission?.blackboard.matchedNotes.length || 0})
                 </div>
-                {!activeMission || activeMission.blackboard.matchedNotes.length === 0 ? (
-                  <p className="text-xs text-zinc-500">
+                {!activeMission ||
+                activeMission.blackboard.matchedNotes.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#D5E2F6] bg-[#F8FBFF] px-3 py-4 text-xs text-slate-500">
                     Chưa có ghi chú chuyên ngành nào được nạp cho nhiệm vụ này.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {activeMission.blackboard.matchedNotes.map((n) => (
                       <div
                         key={n.noteId}
                         className="rounded-xl border border-purple-200/80 bg-purple-50/40 p-2.5 text-xs"
                       >
-                        <div className="font-bold text-slate-900">{n.title}</div>
-                        <div className="text-[10.5px] text-purple-700 font-mono mt-0.5">
+                        <div className="font-bold text-slate-900">
+                          {n.title}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10.5px] text-purple-700">
                           {n.vaultPath} · score {n.score.toFixed(1)}
                         </div>
                       </div>
@@ -1542,108 +1627,180 @@ export function DispatchRoomView({
                 )}
               </div>
 
-              <div className="border-t border-zinc-100 pt-3">
-                <div className="text-xs font-bold text-[#0B2559] mb-2">
-                  Hồ sơ nguồn học thuật (Perplexity + Crossref DOI)
+              <div className="border-t border-[#E7EEF9] pt-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[#0B2559]">
+                    Hồ sơ nguồn học thuật (Perplexity + Crossref DOI)
+                  </div>
+                  {activeMission?.blackboard.sourceBundle
+                    ?.summaryHeadline && (
+                    <span className="text-[10.5px] font-semibold text-slate-500">
+                      {activeMission.blackboard.sourceBundle.summaryHeadline}
+                    </span>
+                  )}
                 </div>
-                <pre className="text-[11px] whitespace-pre-wrap bg-slate-50 border border-zinc-200 rounded-xl p-3 max-h-80 overflow-y-auto text-slate-700">
-                  {activeMission?.blackboard.sourceBundle?.formattedSourcesBlock ||
+                <pre className="dispatch-scroll max-h-96 overflow-y-auto rounded-2xl border border-[#E2EAF7] bg-[#F8FBFF] p-3.5 text-[11px] leading-relaxed whitespace-pre-wrap text-slate-700">
+                  {activeMission?.blackboard.sourceBundle
+                    ?.formattedSourcesBlock ||
                     'Chưa chạy bước Săn nguồn học thuật.'}
                 </pre>
               </div>
             </div>
           )}
 
-          {/* TAB 4: Outline, Draft & Rubric Audit */}
           {stageTab === 'draft' && (
-            <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
+            <div
+              role="tabpanel"
+              id="dispatch-tabpanel-draft"
+              aria-labelledby="dispatch-tab-draft"
+              className="dispatch-tab-enter space-y-3 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#12489B]">
+                    <BookOpen className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-[10px] font-bold tracking-[0.12em] text-[#12489B] uppercase">
+                      Dàn ý &amp; bản thảo
+                    </div>
+                    <div className="text-sm font-bold text-[#0B2559]">
+                      Kiểm định kỹ thuật &amp; nội dung theo mục
+                    </div>
+                  </div>
+                </div>
+                {activeMission?.blackboard.auditSummary && (
+                  <span
+                    className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                      !deliveryStatus(activeMission).draft
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {deliveryStatus(activeMission).label}
+                  </span>
+                )}
+              </div>
+
               {activeMission?.blackboard.auditSummary && (
                 <div
-                  className={`rounded-xl border p-3 text-xs space-y-1 ${
+                  className={`space-y-1.5 rounded-2xl border p-3.5 text-xs ${
                     !deliveryStatus(activeMission).draft
-                      ? 'bg-emerald-50 border-emerald-200'
-                      : 'bg-amber-50 border-amber-300'
+                      ? 'border-emerald-200 bg-emerald-50/70'
+                      : 'border-amber-300 bg-amber-50/70'
                   }`}
                 >
-                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                    {!deliveryStatus(activeMission).draft ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    )}
                     <span>Kết quả Thanh tra Rubric &amp; Fact/Citation:</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                        !deliveryStatus(activeMission).draft
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-amber-600 text-white'
-                      }`}
-                    >
-                      {deliveryStatus(activeMission).label}
-                    </span>
                   </div>
-                  <div className="text-slate-800">
-                    Số từ: {activeMission.blackboard.auditSummary.wordCountActual.toLocaleString('vi-VN')} /{' '}
-                    {activeMission.blackboard.auditSummary.wordCountTarget.toLocaleString('vi-VN')}
-                    {activeMission.blackboard.auditSummary.wordCountInRange === false
+                  <div className="leading-relaxed text-slate-800">
+                    Số từ:{' '}
+                    {activeMission.blackboard.auditSummary.wordCountActual.toLocaleString(
+                      'vi-VN'
+                    )}{' '}
+                    /{' '}
+                    {activeMission.blackboard.auditSummary.wordCountTarget.toLocaleString(
+                      'vi-VN'
+                    )}
+                    {activeMission.blackboard.auditSummary
+                      .wordCountInRange === false
                       ? ' (ngoài khoảng mục tiêu)'
                       : ''}{' '}
-                    · Đã vá {activeMission.blackboard.auditSummary.patchedCount}/
-                    {activeMission.blackboard.auditSummary.totalIssuesFound} mục
+                    · Đã vá {activeMission.blackboard.auditSummary.patchedCount}
+                    /{activeMission.blackboard.auditSummary.totalIssuesFound} mục
                     {activeMission.blackboard.auditSummary.factAudit && (
                       <>
                         {' '}
                         · Trích dẫn khớp thư mục:{' '}
                         <strong>
-                          {activeMission.blackboard.auditSummary.factAudit.verifiedCitations}/
-                          {activeMission.blackboard.auditSummary.factAudit.totalInTextCitations}
+                          {
+                            activeMission.blackboard.auditSummary.factAudit
+                              .verifiedCitations
+                          }
+                          /
+                          {
+                            activeMission.blackboard.auditSummary.factAudit
+                              .totalInTextCitations
+                          }
                         </strong>
                       </>
                     )}
                   </div>
-                  {activeMission.blackboard.auditSummary.notes.map((nt, i) => (
-                    <div key={i} className="text-[11px] text-slate-700">
-                      • {nt}
-                    </div>
-                  ))}
+                  {activeMission.blackboard.auditSummary.notes.length > 0 && (
+                    <ul className="space-y-1 rounded-xl border border-white/70 bg-white/70 p-2.5">
+                      {activeMission.blackboard.auditSummary.notes.map(
+                        (note, index) => (
+                          <li
+                            key={index}
+                            className="flex items-start gap-1.5 text-[11px] text-slate-700"
+                          >
+                            <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                            <span>{note}</span>
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  )}
                 </div>
               )}
 
               {activeMission?.blackboard.integritySummary && (
                 <div
-                  className={`rounded-xl border p-3 text-xs space-y-1 ${
+                  className={`space-y-1.5 rounded-2xl border p-3.5 text-xs ${
                     activeMission.blackboard.integritySummary.passed !== false
-                      ? 'bg-sky-50 border-sky-200'
-                      : 'bg-rose-50 border-rose-200'
+                      ? 'border-sky-200 bg-sky-50/70'
+                      : 'border-rose-200 bg-rose-50/70'
                   }`}
                 >
-                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
-                    <span>Voice Editor &amp; Kiểm tra AI/Đạo văn cục bộ:</span>
-                    <span className="font-mono text-[10.5px] text-slate-600">
-                      {activeMission.blackboard.integritySummary.detectorEngine || 'ai-detector-v3'}
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-900">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="h-4 w-4 text-sky-600" />
+                      <span>Voice Editor &amp; Kiểm tra AI/Đạo văn cục bộ:</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] font-semibold text-slate-600">
+                      {activeMission.blackboard.integritySummary
+                        .detectorEngine || 'ai-detector-v3'}
                     </span>
                   </div>
-                  <div className="text-slate-800">
+                  <div className="leading-relaxed text-slate-800">
                     AI:{' '}
                     <strong>
-                      {activeMission.blackboard.integritySummary.aiBeforePct !== undefined
+                      {activeMission.blackboard.integritySummary.aiBeforePct !==
+                      undefined
                         ? `${activeMission.blackboard.integritySummary.aiBeforePct}% → ${activeMission.blackboard.integritySummary.aiPercent}%`
                         : `${activeMission.blackboard.integritySummary.aiPercent}%`}
                     </strong>{' '}
-                    ({activeMission.blackboard.integritySummary.roundsRun ?? 0}/
-                    {activeMission.blackboard.integritySummary.maxRounds ?? 2} vòng sửa) · Tương đồng:{' '}
+                    (
+                    {activeMission.blackboard.integritySummary.roundsRun ?? 0}/
+                    {activeMission.blackboard.integritySummary.maxRounds ?? 2}{' '}
+                    vòng sửa) · Tương đồng:{' '}
                     <strong>
-                      {activeMission.blackboard.integritySummary.plagiarismStatus === 'measured' ||
-                      (activeMission.blackboard.integritySummary.plagiarismStatus === undefined &&
-                        activeMission.blackboard.integritySummary.plagiarismPercent !== undefined)
+                      {activeMission.blackboard.integritySummary
+                        .plagiarismStatus === 'measured' ||
+                      (activeMission.blackboard.integritySummary
+                        .plagiarismStatus === undefined &&
+                        activeMission.blackboard.integritySummary
+                          .plagiarismPercent !== undefined)
                         ? `${activeMission.blackboard.integritySummary.plagiarismPercent}%`
-                        : activeMission.blackboard.integritySummary.plagiarismStatus === 'error'
+                        : activeMission.blackboard.integritySummary
+                              .plagiarismStatus === 'error'
                           ? 'lỗi quét (chưa đo)'
                           : 'chưa đo'}
                     </strong>
                   </div>
                   {activeMission.blackboard.integritySummary.roundHistory &&
-                    activeMission.blackboard.integritySummary.roundHistory.length > 0 && (
-                      <div className="text-[11px] text-slate-600 font-mono">
+                    activeMission.blackboard.integritySummary.roundHistory
+                      .length > 0 && (
+                      <div className="rounded-xl border border-white/70 bg-white/70 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-slate-600">
                         {activeMission.blackboard.integritySummary.roundHistory
                           .map(
-                            (r) =>
-                              `Vòng ${r.round}: ${r.aiBeforePct}%→${r.aiAfterPct}% (sửa ${r.rewrittenParagraphs}/${r.flaggedParagraphs} đoạn)`
+                            (round) =>
+                              `Vòng ${round.round}: ${round.aiBeforePct}%→${round.aiAfterPct}% (sửa ${round.rewrittenParagraphs}/${round.flaggedParagraphs} đoạn)`
                           )
                           .join(' | ')}
                       </div>
@@ -1652,47 +1809,115 @@ export function DispatchRoomView({
               )}
 
               {!activeMission?.blackboard.outlineSections?.length ? (
-                <p className="py-8 text-center text-xs text-zinc-500">
-                  Chưa có dàn ý hoặc bản thảo nào trong nhiệm vụ này.
-                </p>
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#C9D9F0] bg-[#F8FBFF] px-4 py-10 text-center">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[#12489B] shadow-sm">
+                    <BookOpen className="h-5 w-5" />
+                  </div>
+                  <div className="text-sm font-bold text-[#0B2559]">
+                    Chưa có dàn ý hoặc bản thảo nào trong nhiệm vụ này.
+                  </div>
+                  <p className="max-w-md text-xs leading-relaxed text-slate-500">
+                    Dàn ý, bản thảo từng mục và kết quả kiểm định kỹ thuật sẽ
+                    được hiển thị tại đây sau khi đội ngũ viết hoàn tất.
+                  </p>
+                </div>
               ) : (
-                <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-                  {activeMission.blackboard.outlineSections.map((sec) => (
-                    <div
-                      key={sec.id}
-                      className="rounded-xl border border-zinc-200 p-3 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xs font-bold text-[#0B2559]">
-                          {sec.title}
-                        </h3>
-                        <span className="text-[10.5px] font-mono text-zinc-500">
-                          {countWords(sec.content)} / {sec.targetWords}w
-                        </span>
+                <div className="dispatch-scroll max-h-[540px] space-y-3 overflow-y-auto pr-1">
+                  {activeMission.blackboard.outlineSections.map((sec) => {
+                    const words = countWords(sec.content);
+                    const pct =
+                      sec.targetWords > 0
+                        ? Math.min(
+                            100,
+                            Math.round((words / sec.targetWords) * 100)
+                          )
+                        : 0;
+                    return (
+                      <div
+                        key={sec.id}
+                        className="space-y-2 rounded-2xl border border-[#E2EAF7] bg-white p-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold text-[#0B2559]">
+                            {sec.title}
+                          </h3>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                              pct >= 80
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-[#D5E2F6] bg-[#F8FBFF] text-slate-600'
+                            }`}
+                          >
+                            {words} / {sec.targetWords}w
+                          </span>
+                        </div>
+                        {sec.targetWords > 0 && (
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[#EDF3FC]">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#12489B] to-[#3B82F6]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                        {sec.content ? (
+                          <div className="text-xs leading-relaxed whitespace-pre-wrap text-slate-700">
+                            {sec.content}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-[#D5E2F6] bg-[#F8FBFF] px-3 py-2.5 text-[11px] text-slate-400 italic">
+                            {sec.guidanceNotes || 'Chờ chấp bút...'}
+                          </div>
+                        )}
                       </div>
-                      {sec.content ? (
-                        <div className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                          {sec.content}
-                        </div>
-                      ) : (
-                        <div className="text-[11px] italic text-zinc-400">
-                          {sec.guidanceNotes || 'Chờ chấp bút...'}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 5: Exports & Slide Deck Preview */}
           {stageTab === 'exports' && (
-            <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-4">
-              {!activeMission || activeMission.blackboard.exports.length === 0 ? (
-                <p className="py-8 text-center text-xs text-zinc-500">
-                  Chưa có tệp bàn giao nào. Hãy chạy nhiệm vụ để nhận file Word, CSV, ZIP ảnh hoặc Slide.
-                </p>
+            <div
+              role="tabpanel"
+              id="dispatch-tabpanel-exports"
+              aria-labelledby="dispatch-tab-exports"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#EEF4FF] text-[#12489B]">
+                    <Layers className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-[10px] font-bold tracking-[0.12em] text-[#12489B] uppercase">
+                      Bàn giao
+                    </div>
+                    <div className="text-sm font-bold text-[#0B2559]">
+                      Tệp xuất, kiểm định &amp; phản biện độc lập
+                    </div>
+                  </div>
+                </div>
+                {activeMission && (
+                  <span className="rounded-full border border-[#CFE0F7] bg-[#EEF4FF] px-2.5 py-1 text-[10.5px] font-bold text-[#12489B]">
+                    {activeMission.blackboard.exports.length} tệp
+                  </span>
+                )}
+              </div>
+
+              {!activeMission ||
+              activeMission.blackboard.exports.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#C9D9F0] bg-[#F8FBFF] px-4 py-10 text-center">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[#12489B] shadow-sm">
+                    <Layers className="h-5 w-5" />
+                  </div>
+                  <div className="text-sm font-bold text-[#0B2559]">
+                    Chưa có tệp bàn giao nào.
+                  </div>
+                  <p className="max-w-md text-xs leading-relaxed text-slate-500">
+                    Hãy chạy nhiệm vụ để nhận file Word, CSV, ZIP ảnh hoặc
+                    Slide.
+                  </p>
+                </div>
               ) : (
                 <DeliveryDeskCard
                   mission={activeMission}
@@ -1700,40 +1925,58 @@ export function DispatchRoomView({
                   onOpenAiWriter={onOpenAiWriter}
                   onRunReview={() => void handleIndependentReview()}
                   onRunAutoRevision={() => void handleAutoRevision()}
-                  onApprovePending={(findingId) => void handleApprovePending(findingId)}
+                  onApprovePending={(findingId) =>
+                    void handleApprovePending(findingId)
+                  }
                   onRejectPending={handleRejectPending}
                   reviewBusy={reviewBusyId === activeMission.id}
                 />
               )}
 
               {activeMission?.blackboard.slideDeck && (
-                <div className="space-y-2.5 pt-2 border-t border-zinc-100">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#0B2559]">
-                    <Presentation className="w-4 h-4 text-purple-700" />
-                    <span>
-                      Xem trước {activeMission.blackboard.slideDeck.slides.length} Slide:{' '}
-                      {activeMission.blackboard.slideDeck.deckTitle}
+                <div className="space-y-2.5 border-t border-[#E7EEF9] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#0B2559]">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                        <Presentation className="h-4 w-4" />
+                      </span>
+                      <span>
+                        Xem trước{' '}
+                        {activeMission.blackboard.slideDeck.slides.length}{' '}
+                        Slide:{' '}
+                        {activeMission.blackboard.slideDeck.deckTitle}
+                      </span>
+                    </div>
+                    <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[10.5px] font-bold text-violet-700">
+                      {activeMission.blackboard.slideDeck.slides.length} slide
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-96 overflow-y-auto">
+                  <div className="dispatch-scroll grid max-h-96 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
                     {activeMission.blackboard.slideDeck.slides.map((sl) => (
                       <div
                         key={sl.slideNumber}
-                        className="rounded-xl border border-purple-200/80 bg-gradient-to-br from-white to-purple-50/40 p-3 space-y-1.5 text-xs"
+                        className="space-y-1.5 rounded-2xl border border-violet-200/80 bg-gradient-to-br from-white to-violet-50/50 p-3 text-xs"
                       >
-                        <div className="flex items-center justify-between text-[10px] font-bold text-purple-700 uppercase">
+                        <div className="flex items-center justify-between text-[10px] font-bold tracking-wide text-violet-700 uppercase">
                           <span>Slide {sl.slideNumber}</span>
-                          <span>{sl.layout}</span>
+                          <span className="rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-violet-600">
+                            {sl.layout}
+                          </span>
                         </div>
-                        <div className="font-bold text-slate-900">{sl.title}</div>
-                        <ul className="list-disc pl-4 text-[11px] text-slate-700 space-y-0.5">
-                          {sl.bullets.slice(0, 4).map((b, i) => (
-                            <li key={i}>{b}</li>
+                        <div className="font-bold text-slate-900">
+                          {sl.title}
+                        </div>
+                        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-700">
+                          {sl.bullets.slice(0, 4).map((bullet, index) => (
+                            <li key={index}>{bullet}</li>
                           ))}
                         </ul>
                         {sl.speakerNotes && (
-                          <div className="text-[10.5px] text-zinc-500 bg-white/80 rounded p-1.5 border border-zinc-100">
-                            <strong>Notes:</strong> {sl.speakerNotes}
+                          <div className="rounded-xl border border-violet-100 bg-white/85 p-2 text-[10.5px] leading-relaxed text-slate-500">
+                            <strong className="text-slate-600">
+                              Ghi chú thuyết trình:
+                            </strong>{' '}
+                            {sl.speakerNotes}
                           </div>
                         )}
                       </div>
@@ -1794,7 +2037,10 @@ export function DispatchRoomView({
         onDistillCurrentPaper={async () => {
           setDistillingNote(true);
           try {
-            const api = createLiveDispatchApi(aiSettings, loadGlobalSkillLibrary());
+            const api = createLiveDispatchApi(
+              aiSettings,
+              loadGlobalSkillLibrary()
+            );
             return await api.distillNote(dummyVaultSession);
           } finally {
             setDistillingNote(false);

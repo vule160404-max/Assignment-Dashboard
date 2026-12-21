@@ -1700,3 +1700,89 @@
     animation: none;
   }
 }
+
+/* ── Dispatch Room · Academic Command Center ─────────────────────────── */
+.dispatch-room {
+  --dr-ink: #0a162e;
+  --dr-navy: #0b2559;
+  --dr-royal: #12489b;
+  --dr-line: #d5e2f6;
+}
+
+.dispatch-hero {
+  background:
+    radial-gradient(1100px 420px at 88% -18%, rgba(96, 165, 250, 0.42), transparent 62%),
+    radial-gradient(640px 340px at -6% 112%, rgba(45, 212, 191, 0.2), transparent 66%),
+    linear-gradient(135deg, #051230 0%, #0b2559 50%, #12489b 100%);
+}
+
+.dispatch-hero::before,
+.dispatch-hero::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.dispatch-hero::before {
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 46px 46px;
+  -webkit-mask-image: radial-gradient(ellipse at 28% 0%, #000 0%, transparent 72%);
+  mask-image: radial-gradient(ellipse at 28% 0%, #000 0%, transparent 72%);
+}
+
+.dispatch-hero::after {
+  width: 420px;
+  height: 420px;
+  right: -140px;
+  top: -190px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(147, 197, 253, 0.35), transparent 68%);
+}
+
+.dispatch-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #c7d8f0 transparent;
+}
+
+.dispatch-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dispatch-scroll::-webkit-scrollbar-thumb {
+  background-color: #c7d8f0;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.dispatch-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #9fbbe4;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+.dispatch-tab-enter {
+  animation: dispatchTabIn 240ms var(--ease-out) both;
+}
+
+@keyframes dispatchTabIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dispatch-tab-enter {
+    animation: none;
+  }
+}

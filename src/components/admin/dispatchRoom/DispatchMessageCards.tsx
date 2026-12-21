@@ -480,12 +480,17 @@ export function DeliveryDeskCard({
   const { draft, label, files, state } = deliveryStatus(mission);
   const review = audit?.review;
   return (
-    <div className={`mt-2.5 rounded-2xl border p-4 space-y-3 ${draft ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'}`}>
-      <div className="flex items-center gap-2 text-xs font-bold">
-        {draft ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
-        <span>{label}</span>
+    <div className={`mt-2.5 overflow-hidden rounded-2xl border bg-white shadow-[0_12px_30px_-24px_rgba(10,22,46,0.4)] ${draft ? 'border-amber-300/90' : 'border-emerald-200'}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 ${draft ? 'bg-amber-50/80 text-amber-950' : 'bg-emerald-50/80 text-emerald-950'}`}>
+        <div className="flex items-center gap-2 text-xs font-bold">
+          <span className={`flex h-7 w-7 items-center justify-center rounded-xl ${draft ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
+            {draft ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+          </span>
+          <span>{label}</span>
+        </div>
+        <span className="rounded-full border border-current/10 bg-white/80 px-2.5 py-0.5 text-[10.5px] font-bold">{files}</span>
       </div>
-      <p className="text-xs">{files}</p>
+      <div className={`space-y-3 p-4 text-xs ${draft ? 'text-amber-950' : 'text-emerald-950'}`}>
       {state === 'unchecked' && <p className="text-xs">Cần kiểm định bản thảo trước khi đánh giá chất lượng.</p>}
       {state === 'limited' && <p className="text-xs">Kiểm tra yêu cầu dẫn nguồn của đề. Chưa đủ thông tin để xác nhận trích dẫn khớp thư mục.</p>}
       {!!audit?.blockers?.length && (
@@ -670,6 +675,7 @@ export function DeliveryDeskCard({
             <span>Mở AI Writer Studio</span>
           </button>
         )}
+      </div>
       </div>
     </div>
   );
