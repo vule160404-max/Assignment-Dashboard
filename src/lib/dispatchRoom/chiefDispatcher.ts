@@ -126,7 +126,7 @@ function detectServiceAndPlaybook(
 function parseTargetWordCount(text: string): number | null {
   const normalized = text.replace(/(\d)[.,](\d{3})\b/g, '$1$2');
   const rangeMatch = normalized.match(
-    /(?<![\d.])(\d{3,5})\s*(?:-|–|—|to|đến)\s*(\d{3,5})\s*(?:từ|words?|chữ)(?![\p{L}])/iu
+    /(?<![\d.])(\d{3,5})\s*(?:-|–|—|to|đến)\s*(\d{3,5})\s*-?\s*(?:từ|words?|chữ)(?![\p{L}])/iu
   );
   if (rangeMatch) {
     const a = Number.parseInt(rangeMatch[1], 10);
@@ -137,7 +137,7 @@ function parseTargetWordCount(text: string): number | null {
   }
   const explicitMatch =
     normalized.match(
-      /(?<![\d.])(\d{3,5})\s*(?:từ|words?|chữ)(?![\p{L}])/iu
+      /(?<![\d.])(\d{3,5})\s*-?\s*(?:từ|words?|chữ)(?![\p{L}])/iu
     ) ||
     normalized.match(
       /(?:word\s*count|số\s*từ|độ\s*dài)\s*[:=]?\s*(\d{3,5})(?!\d)/iu

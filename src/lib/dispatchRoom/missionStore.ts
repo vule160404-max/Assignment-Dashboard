@@ -4,6 +4,32 @@ import type { DispatchMission } from './types';
 import { applyClarificationAnswers, buildWorkOrderFromPromptAndFiles, createInitialAgentStates, evaluateDispatchReadiness } from './chiefDispatcher';
 import { classifyBrief, separateInstructions } from './briefInterpretation';
 
+import { buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
+
+function restoreSavedPlan(saved: DispatchMission): DispatchMission {
+  const m = restorePendingGate(saved);
+  const order = m?.workOrder;
+  const old = order?.blueprint;
+  // The legacy planner rejected lengths below 400 and defaulted to 2000.
+  // Only repair an explicit short assignment, never an overridden or started plan.
+  if ((m?.status !== 'ready_to_dispatch' && m?.status !== 'awaiting_clarification') || m.nextWaveIndex !== 0 ||
+      order?.playbookId !== 'full_research_dag' || m.blackboard?.uploadedFiles?.length !== 0 ||
+      order.targetWordCount !== 2000 || old?.targetWordCount !== 2000 || old.wordPolicy ||
+      order.dataSpec.required || !/^\s*(?:write|draft|compose|prepare)\s+(?:an?\s+)?[23]\d\d-word\b/i.test(order.rawPrompt)) return m;
+  const fresh = buildDeterministicBlueprint({ prompt: order.rawPrompt, uploadedFiles: [] });
+  const targetWordCount = fresh.targetWordCount;
+  if (targetWordCount < 250 || targetWordCount >= 400 || fresh.needsDataset || fresh.dataStrategy !== 'none') return m;
+  const blueprint = { ...fresh, academicTitle: old.academicTitle, narrowedTopic: old.narrowedTopic,
+    scholarlySearchQueries: old.scholarlySearchQueries, citationStyle: order.citationStyle,
+    writingLanguage: order.writingLanguage ?? fresh.writingLanguage,
+    fallbackReason: undefined, rationaleSummary: `Đã khôi phục mục tiêu ${targetWordCount} từ theo đề gốc.` };
+  blueprint.delegatedTickets = buildDelegatedTicketsFromBlueprint(blueprint);
+  const { extractedTasks } = buildWorkOrderFromPromptAndFiles({ prompt: order.rawPrompt, blueprint });
+  const agents = createInitialAgentStates(order.assignedRoster, blueprint.delegatedTickets);
+  agents.chief_dispatcher = { ...m.agents.chief_dispatcher, assignedTicket: blueprint.delegatedTickets.chief_dispatcher, logs: [...m.agents.chief_dispatcher.logs, blueprint.rationaleSummary] };
+  return { ...m, agents, workOrder: { ...order, blueprint, targetWordCount, extractedTasks } };
+}
+
 // Older orders could activate SPSS from a negated clause even when the planner
 // chose no data. Never infer a change from a potentially truncated attachment.
 function restorePendingGate(m: DispatchMission): DispatchMission {
@@ -101,7 +127,7 @@ export function loadLocalMissions(storage?: StorageLike | null): DispatchMission
     const raw = store.getItem(DISPATCH_MISSIONS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as DispatchMission[]).map(restorePendingGate) : [];
+    return Array.isArray(parsed) ? (parsed as DispatchMission[]).map(restoreSavedPlan) : [];
   } catch {
     return [];
   }
@@ -166,7 +192,7 @@ export async function pullMissionsFromCloud(): Promise<DispatchMission[] | null>
     });
     if (!resp.ok) return null;
     const data = (await resp.json()) as { missions?: unknown };
-    return Array.isArray(data?.missions) ? (data.missions as DispatchMission[]).map(restorePendingGate) : null;
+    return Array.isArray(data?.missions) ? (data.missions as DispatchMission[]).map(restoreSavedPlan) : null;
   } catch {
     return null;
   }

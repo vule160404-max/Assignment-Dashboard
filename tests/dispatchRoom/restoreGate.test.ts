@@ -52,3 +52,24 @@ test('real surveys, attached briefs and already started missions are not rewritt
     assert.equal(restore(m).workOrder.dataSpec.required, true);
   }
 });
+
+test('restore legacy 2000-word fallback to explicit 300-word budget across tickets and sections', () => {
+  const prompt = 'Write a 300-word English critical comparison of formative and summative assessment in university education. Conceptual essay only; no empirical data, statistics, surveys, SPSS, tables or figures.';
+  const blueprint = buildDeterministicBlueprint({prompt: prompt.replace('300-word', '2000-word'), uploadedFiles: []});
+  delete blueprint.wordPolicy;
+  const m = resolveMissionClarifications(createMissionFromInput({prompt, blueprint}), {knowledgeScope:'confirm_web_research_and_distill'});
+  const next = restore(m);
+  assert.equal(next.workOrder.targetWordCount, 300);
+  assert.equal(next.workOrder.blueprint?.targetWordCount, 300);
+  assert.equal(next.workOrder.blueprint?.exactSections.reduce((n,s) => n+s.targetWords,0), 300);
+  assert.match(next.workOrder.blueprint!.delegatedTickets.outline_architect!.objective, /300 body words/);
+  assert.equal(next.workOrder.knowledgeConfirmedByUser, true);
+  assert.equal(next.status, 'ready_to_dispatch');
+  assert.equal(next.id, m.id);
+  assert.deepEqual(restore(next), JSON.parse(JSON.stringify(next)));
+  assert.equal(restore({...m,nextWaveIndex:1}).workOrder.targetWordCount, 2000);
+  assert.equal(restore({...m,workOrder:{...m.workOrder,targetWordCount:800}}).workOrder.targetWordCount, 800);
+});
+test('direct intake recognizes hyphenated English lengths', () => {
+  assert.equal(createMissionFromInput({prompt:'Write a 300-word English essay.'}).workOrder.targetWordCount, 300);
+});
