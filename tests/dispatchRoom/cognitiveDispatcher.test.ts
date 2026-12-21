@@ -60,7 +60,7 @@ test('isGenericCommandPrompt detects non-academic command prompts like "Làm bà
   );
 });
 
-test('Cognitive Dispatcher extracts real English academic title, Primary Survey N=250 strategy, Q1-Q5 sections, brief constraints, and role task tickets from MNS1052 PDF even when user types "Làm bài assignment này"', async () => {
+test('Cognitive Dispatcher extracts real English academic title, unresolved dataset, Q1-Q5 sections, brief constraints, and role task tickets from MNS1052 PDF even when user types "Làm bài assignment này"', async () => {
   const vault = loadBuiltInStarterSecondBrainIndex();
   const blueprint = await analyzeBriefCognitively({
     prompt: 'Làm bài assignment này',
@@ -83,17 +83,19 @@ test('Cognitive Dispatcher extracts real English academic title, Primary Survey 
   );
   assert.equal(blueprint.writingLanguage, 'English');
   assert.equal(blueprint.targetWordCount, 2000);
+  assert.deepEqual(blueprint.wordRange, { min: 1800, max: 2200 });
   assert.equal(blueprint.citationStyle, 'APA');
 
-  // Must automatically choose Primary Survey SPSS so real quantitative data & OLS estimation are computed!
-  assert.equal(blueprint.dataStrategy, 'primary_survey_spss');
-  assert.ok(blueprint.dataModelPlan && blueprint.dataModelPlan.sampleSize >= 150);
-  assert.ok(blueprint.dataModelPlan!.constructs.length >= 4);
+  // This is a choice, not proof of a primary survey or an approved sample size.
+  assert.equal(blueprint.dataStrategy, 'none');
+  assert.equal(blueprint.needsDataset, true);
+  assert.equal(blueprint.dataModelPlan, undefined);
+  assert.equal(blueprint.chosenTopicArea, undefined);
 
   // Brief constraints accurately captured
   assert.equal(blueprint.briefConstraints.forbidStatisticalTableScreenshots, true);
   assert.equal(blueprint.briefConstraints.requireEditableMarkdownTables, true);
-  assert.equal(blueprint.briefConstraints.requireQuestionnaireAppendix, true);
+  assert.equal(blueprint.briefConstraints.requireQuestionnaireAppendix, false);
   assert.ok(blueprint.briefConstraints.requiredVisualizationsCount >= 2);
   assert.equal(blueprint.briefConstraints.forbidUnsolicitedTemplates, true);
 
@@ -113,7 +115,7 @@ test('Cognitive Dispatcher extracts real English academic title, Primary Survey 
   );
 
   // Concrete delegated tickets per employee
-  assert.ok(blueprint.delegatedTickets.data_specialist);
+  assert.equal(blueprint.delegatedTickets.data_specialist, undefined);
   assert.ok(blueprint.delegatedTickets.source_hunter);
   assert.ok(blueprint.delegatedTickets.academic_writer);
   assert.ok(blueprint.delegatedTickets.rubric_auditor);
@@ -131,13 +133,13 @@ test('buildWorkOrderFromPromptAndFiles integrates cognitive blueprint so work or
     },
   ];
   const blueprint = await analyzeBriefCognitively({
-    prompt: 'Làm bài assignment này',
+    prompt: 'Simulate a primary survey of online purchase intention with Likert-5 items, N=250.',
     uploadedFiles: uploaded,
     vaultSnapshot: vault,
   });
 
   const order = buildWorkOrderFromPromptAndFiles({
-    prompt: 'Làm bài assignment này',
+    prompt: 'Simulate a primary survey of online purchase intention with Likert-5 items, N=250.',
     uploadedFiles: uploaded,
     vaultSnapshot: vault,
     blueprint,
@@ -147,7 +149,7 @@ test('buildWorkOrderFromPromptAndFiles integrates cognitive blueprint so work or
   assert.equal(order.writingLanguage, 'English');
   assert.equal(order.targetWordCount, 2000);
   assert.equal(order.dataSpec.required, true);
-  assert.ok(order.dataSpec.sampleSize && order.dataSpec.sampleSize >= 150);
+  assert.equal(order.dataSpec.sampleSize, 250);
   assert.ok(order.assignedRoster.includes('data_specialist'));
   assert.ok(order.assignedRoster.includes('source_hunter'));
   assert.ok(order.assignedRoster.includes('academic_writer'));

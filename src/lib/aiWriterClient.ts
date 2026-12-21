@@ -12,6 +12,7 @@ import {
   WriterOutlineSection,
   WriterSession,
 } from '../components/admin/writer/types';
+import { buildDispatchWritingPrompt } from './dispatchRoom/writerPrompt';
 import { buildCohortAntiSimilarityPromptBlock } from './cohortEngine';
 import { auth } from './firebase';
 import {
@@ -482,6 +483,12 @@ export interface AiGenerateRequest {
   signal?: AbortSignal;
 }
 
+export interface AiTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface AiGenerateDetailedResponse {
   text: string;
   model?: string;
@@ -494,6 +501,7 @@ export interface AiGenerateDetailedResponse {
     date?: string;
     snippet?: string;
   }>;
+  usage?: AiTokenUsage;
 }
 
 export interface PerplexityModelInfo {
@@ -535,6 +543,23 @@ export async function fetchPerplexityCatalogModels(
     data.error ||
       `Không thể tải danh sách model từ Perplexity (HTTP ${resp.status}).`
   );
+}
+
+export type AiCallTelemetryEvent = {
+  provider: AiProviderType;
+  model: string;
+  usage?: AiTokenUsage;
+};
+
+let activeTelemetryListeners: Array<(ev: AiCallTelemetryEvent) => void> = [];
+
+export function subscribeAiCallTelemetry(
+  listener: (ev: AiCallTelemetryEvent) => void
+): () => void {
+  activeTelemetryListeners.push(listener);
+  return () => {
+    activeTelemetryListeners = activeTelemetryListeners.filter((l) => l !== listener);
+  };
 }
 
 export async function callAiChatbotDetailed({
@@ -593,6 +618,16 @@ export async function callAiChatbotDetailed({
       date?: string;
       snippet?: string;
     }>;
+    usage?: {
+      promptTokens?: number;
+      completionTokens?: number;
+      totalTokens?: number;
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+      input_tokens?: number;
+      output_tokens?: number;
+    };
   } = {};
   try {
     data = JSON.parse(rawRespText) as typeof data;
@@ -616,7 +651,21 @@ export async function callAiChatbotDetailed({
             finishReason &&
               /^(?:length|max_tokens|incomplete)$/i.test(finishReason.trim())
           );
-    return {
+    const rawUsage = data.usage;
+    let usage: AiTokenUsage | undefined;
+    if (rawUsage && typeof rawUsage === 'object') {
+      const p = Number(rawUsage.promptTokens ?? rawUsage.prompt_tokens ?? rawUsage.input_tokens ?? 0);
+      const c = Number(rawUsage.completionTokens ?? rawUsage.completion_tokens ?? rawUsage.output_tokens ?? 0);
+      const t = Number(rawUsage.totalTokens ?? rawUsage.total_tokens ?? p + c);
+      if (t > 0 || p > 0 || c > 0) {
+        usage = {
+          promptTokens: Number.isFinite(p) ? Math.max(0, Math.round(p)) : 0,
+          completionTokens: Number.isFinite(c) ? Math.max(0, Math.round(c)) : 0,
+          totalTokens: Number.isFinite(t) ? Math.max(0, Math.round(t)) : Math.max(0, Math.round(p + c)),
+        };
+      }
+    }
+    const result: AiGenerateDetailedResponse = {
       text: data.text.trim(),
       model: data.model,
       truncated,
@@ -625,7 +674,23 @@ export async function callAiChatbotDetailed({
       search_results: Array.isArray(data.search_results)
         ? data.search_results
         : undefined,
+      usage,
     };
+    if (activeTelemetryListeners.length > 0) {
+      const ev: AiCallTelemetryEvent = {
+        provider: profile.provider,
+        model: data.model || profile.model,
+        usage,
+      };
+      for (const listener of activeTelemetryListeners) {
+        try {
+          listener(ev);
+        } catch {
+          // non-fatal observer error
+        }
+      }
+    }
+    return result;
   }
 
   const rawSnippet = rawRespText
@@ -2055,19 +2120,20 @@ function compactResearchedSourcesForPrompt(
 ): string {
   const trimmed = (rawSources || '').trim();
   if (!trimmed) return '';
-  const perpMarker = '=== PERPLEXITY REAL-TIME WEB RESEARCH';
+  const perpMarker =
+    trimmed.indexOf('=== LIVE WEB & SCHOLARLY DOSSIER (PERPLEXITY)') !== -1
+      ? '=== LIVE WEB & SCHOLARLY DOSSIER (PERPLEXITY)'
+      : '=== PERPLEXITY REAL-TIME WEB RESEARCH';
   const splitIdx = trimmed.indexOf(perpMarker);
   if (splitIdx === -1) {
-    return trimmed.slice(0, mode === 'outline' ? 5200 : 9000);
+    return trimmed.slice(0, mode === 'outline' ? 6800 : 12000);
   }
-  const crossrefPart = trimmed.slice(0, splitIdx).trim();
-  if (mode === 'outline') {
-    // Outline generation keeps all verified Crossref titles/citations
-    return crossrefPart.slice(0, 5600);
-  }
-  // Body writing keeps up to 30 verified Crossref works + compact capped Perplexity web context
-  const perplexityPart = trimmed.slice(splitIdx).trim().slice(0, 2600);
-  return `${crossrefPart.slice(0, 9000)}\n\n${perplexityPart}`.trim();
+  const primaryPart = trimmed.slice(0, splitIdx).trim();
+  const perplexityPart = trimmed
+    .slice(splitIdx)
+    .trim()
+    .slice(0, mode === 'outline' ? 3000 : 6000);
+  return `${primaryPart.slice(0, mode === 'outline' ? 5600 : 9000)}\n\n${perplexityPart}`.trim();
 }
 
 const WRITER_CONTEXT_CACHE_KEY = 'assigntrack_writer_context_cache_v1';
@@ -3021,6 +3087,16 @@ export async function generateOutlineWithAi(
   enableWebSearch?: boolean,
   signal?: AbortSignal
 ): Promise<WriterOutlineSection[]> {
+  if (session.dispatchBrief) {
+    const result = await callAiChatbotDetailed({
+      ...buildDispatchWritingPrompt(session), profile, signal,
+      enableWebSearch: false, maxOutputTokens: 6000,
+    });
+    // The architect owns the bounded retry. Do not silently substitute a generic outline.
+    const sections = tryParseAiOutlineJson(result.text, session.targetWordCount, session.citationStyle);
+    if (result.truncated || !sections?.length) throw new Error('Dàn ý thiếu hoặc không đúng định dạng JSON.');
+    return sections;
+  }
   const systemPrompt = buildSkillsAndContextSystemPrompt(
     session,
     skills,
@@ -6450,6 +6526,32 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
     return mergeAndSortRefs(rawFallback.split(/\r?\n\s*\r?\n+/));
   }
 
+  if (session.dispatchBrief) {
+    const { systemPrompt, userPrompt } = buildDispatchWritingPrompt(session, sectionIdx);
+    const images = (session.contextImages || [])
+      .filter(img => img.insertIntoPaper && img.dataUrl && targetSection.guidanceNotes.includes(`[FIGURE: ${img.tag}]`))
+      .map(img => ({ dataUrl: img.dataUrl, mimeType: img.mimeType, label: `${img.tag}: ${img.caption || img.name}` }));
+    const requiresTable = /\[REQUIRED TABLE/i.test(targetSection.guidanceNotes);
+    let draft = '';
+    let check: ReturnType<typeof detectTruncatedSectionOutput> | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await callAiChatbotDetailed({
+        profile, signal, systemPrompt, enableWebSearch: false,
+        images: images.length ? images : undefined,
+        maxOutputTokens: Math.min(8192, Math.max(2600, (targetSection.targetWords || 450) * 5)),
+        userPrompt: check ? `${userPrompt}\n\nContinue only the missing text after this exact ending. Do not repeat it:\n${check.cleanPrefix.slice(-2600)}` : userPrompt,
+      });
+      draft = check
+        ? stitchContinuedSectionText(check.cleanPrefix, result.text, check.reason, targetSection.title)
+        : stripDuplicateLeadingHeading(stripMarkdownHashesFromText(result.text), targetSection.title).trim();
+      if (!draft || (check && draft === check.cleanPrefix)) break;
+      check = detectTruncatedSectionOutput(draft, targetSection.targetWords, requiresTable, result.truncated);
+      if (!check.truncated) return draft;
+      onPartialText?.(check.cleanPrefix, `Đang hoàn thiện mục “${targetSection.title}”...`);
+    }
+    throw new Error(`Mục “${targetSection.title}” trống hoặc chưa hoàn chỉnh.`);
+  }
+
   const currentSectionCue = `${targetSection.title}\n${targetSection.guidanceNotes || ''}`;
   const systemPrompt = buildSkillsAndContextSystemPrompt(
     session,
@@ -6536,7 +6638,12 @@ MANDATORY RULES:
    - For SMART goals (at company, department, AND team levels), ensure every goal is genuinely Results-Oriented (measurable outcome, NOT just an activity like "hold meetings" or "complete a plan").
    - Whenever recommending methods, leadership actions, or an improvement plan, go beyond listing: explicitly integrate relevant course frameworks loaded in your context (e.g., task vs. general environment, communication channels/feedback/noise, Herzberg hygiene vs. motivators, equity/expectancy, strategic/tactical/operational & feedforward/concurrent/feedback control) AND evaluate suitability, alternatives/trade-offs, and concrete implementation risks with mitigations.
    - End cleanly with full punctuation. ${requiresStructuredTable ? 'Output ONLY the section prose AND the required Markdown pipe table(s) (| Col 1 | Col 2 |).' : 'Output ONLY the section prose.'}
-5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Persona, KPI, Action Plan, Comparison Matrix), you MUST output a real Markdown pipe table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a sequentially numbered table caption starting at "${tableLabelWord} ${nextTableNumber}: ..." and followed by concise analytical commentary.`;
+5. Structured Tables (SWOT / SMART / PESTEL / Matrix / Comparison): Whenever the brief, rubric, or section guidance asks for a table or strategic framework (e.g., SWOT, SMART, PESTEL, Porter's 5 Forces, Persona, KPI, Action Plan, Comparison Matrix), you MUST output a real Markdown pipe table (| Column 1 | Column 2 | with a | --- | --- | separator row), preceded by a sequentially numbered table caption starting at "${tableLabelWord} ${nextTableNumber}: ..." and followed by concise analytical commentary.
+6. HUMAN ACADEMIC VOICE & ANTI-AI RULES (CRITICAL):
+   - Vary sentence length organically (alternate crisp 10–15 word analytical claims with 22–32 word evidence-backed sentences; NEVER produce uniform medium-length sentences).
+   - Write with a clear, critical academic stance anchored in concrete case facts, dates, metrics, or citations — NEVER pad with generic textbook filler.
+   - STRICTLY BANNED AI CLICHÉS (NEVER use): English ("in today's world", "in today's fast-paced", "delve into", "it is undeniable", "plays a pivotal role", "a testament to", "landscape", "tapestry", "in conclusion, it is clear that", stacking "Moreover,", "Furthermore,", "Additionally," across adjacent sentences); Vietnamese ("trong bối cảnh hiện nay", "không thể phủ nhận", "đóng vai trò then chốt", "có thể thấy rằng", "bức tranh toàn cảnh", "từ đó cho thấy").
+   - Break mechanical 3-item symmetrical lists and formulaic intro/conclusion templates; end paragraphs on concrete evidence or evaluation rather than robotic summary tags.`;
 
   const sessionVisionImages = (session.contextImages || []).map((img) => ({
     dataUrl: img.dataUrl,
@@ -7264,7 +7371,22 @@ export async function calibratePaperWordCount(
     0
   );
 
+  // A maximum-only budget ("no more than 2000 words") is satisfied by a shorter
+  // argument. Expanding a section toward its allocation would manufacture words
+  // the brief never asked for.
+  const declaredRange = session.dispatchBrief?.wordRange;
+  const maxOnlyWithinBudget = Boolean(
+    declaredRange &&
+      declaredRange.min === 0 &&
+      Number.isFinite(declaredRange.max) &&
+      declaredRange.max > 0 &&
+      beforeBodyWords <= declaredRange.max
+  );
+
   if (
+    // A recommended range is not a command to rewrite an otherwise complete argument.
+    (session.dispatchBrief && session.dispatchBrief.wordPolicy?.kind !== 'hard') ||
+    maxOnlyWithinBudget ||
     targetWords < 300 ||
     bodySections.length === 0 ||
     beforeBodyWords === 0 ||

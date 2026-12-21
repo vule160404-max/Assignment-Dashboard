@@ -137,7 +137,7 @@ test('Orchestrator runs Wave 2 (data_specialist || source_hunter) in parallel, p
   const vault = loadBuiltInStarterSecondBrainIndex();
   const mission = createMissionFromInput({
     prompt:
-      'Viết tiểu luận tiếng Việt 2000 từ chuẩn APA về chất lượng dịch vụ SERVQUAL kèm chạy dữ liệu khảo sát SPSS N = 120.',
+      'Viết tiểu luận tiếng Việt 2000 từ chuẩn APA về chất lượng dịch vụ SERVQUAL kèm chạy dữ liệu khảo sát SPSS mô phỏng N = 120 để luyện tập.',
     uploadedFiles: [],
     vaultSnapshot: vault,
     pauseAfterOutline: true,

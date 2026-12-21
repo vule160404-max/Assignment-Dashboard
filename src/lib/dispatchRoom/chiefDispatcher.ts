@@ -19,14 +19,10 @@ import {
 } from './types';
 import { isGenericCommandPrompt } from './cognitiveDispatcher';
 
-export interface UploadedDispatchInputFile {
-  id: string;
-  name: string;
-  mimeType: string;
-  textContent: string;
-  wordCount: number;
-  rawBase64?: string;
-}
+import type { UploadedDispatchInputFile } from './types';
+export type { UploadedDispatchInputFile } from './types';
+import { inspectIntake } from './intake';
+import { separateInstructions } from './briefInterpretation';
 
 const GENERIC_TOPIC_TOKENS = new Set([
   'viet', 'bai', 'phan', 'tich', 'tieu', 'luan', 'tieng', 'chuan', 'cac', 'nhan',
@@ -51,7 +47,7 @@ const WRITING_INTENT_RE =
   /\b(viết\s+(?:bài|tiểu\s+luận|luận\s+văn|khóa\s+luận|báo\s+cáo|assignment|essay|report|dissertation|thesis|paper|nckh)|làm\s+bài\s+tiểu\s+luận|soạn\s+tiểu\s+luận|write\s+(?:an?\s+)?(?:essay|report|paper|assignment|dissertation|literature\s+review))\b/i;
 
 const DATA_INTENT_RE =
-  /\b(chạy\s+dữ\s+liệu|chạy\s+spss|khảo\s+sát|google\s+form|gg\s+form|cronbach|efa|hồi\s+quy|regression|bảng\s+biểu\s+thống\s+kê|xuất\s+csv|chạy\s+khảo\s+sát|anova|pearson)\b/i;
+  /\b(chạy\s+dữ\s+liệu|chạy\s+spss|khảo\s+sát|google\s+form|gg\s+form|cronbach|efa|hồi\s+quy|regression|bảng\s+biểu\s+thống\s+kê|xuất\s+csv|chạy\s+khảo\s+sát|anova|pearson\s+(?:correlation|tương\s+quan))\b/i;
 
 function detectServiceAndPlaybook(
   prompt: string,
@@ -63,10 +59,12 @@ function detectServiceAndPlaybook(
   runIntegrityCheck: boolean;
 } {
   const clean = prompt.trim();
-  const hasWriting = WRITING_INTENT_RE.test(clean);
+  const hasWriting = WRITING_INTENT_RE.test(clean) ||
+    /\b(?:write|draft|prepare|compose)\b[^.!?\n]{0,90}\b(?:essay|report|paper|assignment|dissertation|thesis)\b|(?:viết|làm)\s+(?:bài|báo cáo|tiểu luận)/i.test(clean) ||
+    files.some(f => /\b(?:assessment|assignment)\s+(?:part\s*\d+\s+)?brief\b/i.test(f.textContent.slice(0, 1500))) && !FORMAT_ONLY_RE.test(clean);
   const hasFormat = FORMAT_ONLY_RE.test(clean);
   const hasData =
-    DATA_INTENT_RE.test(clean) ||
+    DATA_INTENT_RE.test(separateInstructions(clean).positive) ||
     files.some((f) => /\.csv$/i.test(f.name));
   const hasIntegrity = INTEGRITY_ONLY_RE.test(clean);
   const hasRevision = SURGICAL_REVISION_RE.test(clean);
@@ -127,6 +125,16 @@ function detectServiceAndPlaybook(
 
 function parseTargetWordCount(text: string): number | null {
   const normalized = text.replace(/(\d)[.,](\d{3})\b/g, '$1$2');
+  const rangeMatch = normalized.match(
+    /(?<![\d.])(\d{3,5})\s*(?:-|–|—|to|đến)\s*(\d{3,5})\s*(?:từ|words?|chữ)(?![\p{L}])/iu
+  );
+  if (rangeMatch) {
+    const a = Number.parseInt(rangeMatch[1], 10);
+    const b = Number.parseInt(rangeMatch[2], 10);
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 250 && b >= a && b <= 80000) {
+      return Math.round((a + b) / 2);
+    }
+  }
   const explicitMatch =
     normalized.match(
       /(?<![\d.])(\d{3,5})\s*(?:từ|words?|chữ)(?![\p{L}])/iu
@@ -216,7 +224,7 @@ function parseSampleSize(text: string): number | null {
   const nMatch =
     text.match(/\b[nN]\s*=\s*(\d{2,4})\b/) ||
     text.match(
-      /\b(\d{2,4})\s*(?:người(?:\s+tham\s+gia|\s+khảo\s+sát)?|phiếu|mẫu|đáp\s+viên|respondents?|participants?|responses?)\b/i
+      /\b(\d{2,4})\s*(?:người(?:\s+tham\s+gia|\s+khảo\s+sát)?|phiếu|mẫu|đáp\s+viên|respondents?|participants?|responses?|customers?|consumers?)\b/i
     ) ||
     text.match(/\bcỡ\s*mẫu\s*[:=]?\s*(\d{2,4})\b/i);
   if (!nMatch) return null;
@@ -238,14 +246,15 @@ function parseDataRequirement(
   files: UploadedDispatchInputFile[]
 ): DataRequirementSpec {
   const combined = `${prompt}\n${files.map((f) => f.textContent.slice(0, 4000)).join('\n')}`;
+  const positive = separateInstructions(combined).positive;
   const hasCsv = files.some((f) => /\.csv$/i.test(f.name));
-  const hasGForm = /\b(google\s+form|gg\s+form|biểu\s+mẫu\s+khảo\s+sát)\b/i.test(combined);
-  const hasQuestionBlock = /(?:^|\n)\s*Câu\s+1[.:]\s+/i.test(combined);
+  const hasGForm = /\b(google\s+form|gg\s+form|biểu\s+mẫu\s+khảo\s+sát)\b/i.test(positive);
+  const hasQuestionBlock = /(?:^|\n)\s*Câu\s+1[.:]\s+/i.test(positive);
   const hasSpss =
-    /\b(spss|cronbach|efa|hồi\s+quy|regression|anova|pearson|likert|nhân\s+tố)\b/i.test(
-      combined
+    /\b(spss|cronbach|efa|hồi\s+quy|regression|anova|pearson\s+(?:correlation|tương\s+quan)|likert|nhân\s+tố)\b/i.test(
+      positive
     );
-  const hasGenericSurvey = DATA_INTENT_RE.test(combined);
+  const hasGenericSurvey = DATA_INTENT_RE.test(positive);
 
   if (!hasCsv && !hasGForm && !hasSpss && !hasGenericSurvey && !hasQuestionBlock) {
     return {
@@ -281,7 +290,6 @@ function parseDataRequirement(
     likertScale,
     surveyQuestionsRawText,
     constructHints: [],
-    targetAdjRSquare: 0.66,
   };
 }
 
@@ -397,15 +405,17 @@ export function computeRosterAndWaves(order: {
         ? ['data_specialist', 'source_hunter']
         : ['source_hunter'];
       const postWave: DispatchAgentRole[] = ['word_formatter'];
-      if (order.runIntegrityCheck) postWave.push('integrity_humanizer');
       if (order.alsoBuildSlides) postWave.push('slide_architect');
 
+      // Voice Editor & Local AI/Plagiarism Gate (integrity_humanizer) ALWAYS runs
+      // right after Rubric & Fact Auditor and BEFORE Word Formatter exports final .DOCX.
       const waves: DispatchAgentRole[][] = [
         ['chief_dispatcher', 'knowledge_curator'],
         wave2,
         ['outline_architect'],
         ['academic_writer'],
         ['rubric_auditor'],
+        ['integrity_humanizer'],
         postWave,
       ];
       return {
@@ -426,10 +436,21 @@ export function buildWorkOrderFromPromptAndFiles(params: {
   pauseAfterOutline?: boolean;
   blueprint?: MissionBlueprint;
 }): DispatchWorkOrder {
-  const files = params.uploadedFiles || [];
+  const intake = inspectIntake(params.prompt, params.uploadedFiles || []);
+  const files = intake.ambiguous ? [] : params.uploadedFiles || [];
   const filesCombinedText = files.map((f) => f.textContent).join('\n\n');
   const combinedText = `${params.prompt}\n\n${filesCombinedText}`;
-  const bp = params.blueprint;
+  const bp = intake.ambiguous ? undefined : params.blueprint && intake.selectedCaseEntity
+    ? { ...params.blueprint, selectedCaseEntity: intake.selectedCaseEntity }
+    : params.blueprint;
+  const intakeQuestions = intake.questions;
+  if (bp?.needsDataset) {
+    intakeQuestions.push({
+      id: 'q_dataset', field: 'dataset', options: [],
+      question: 'Chưa có dữ liệu cho phần phân tích định lượng.',
+      reason: 'Tạo nhiệm vụ mới với đề và tệp CSV thực tế. Nếu chỉ cần thiết kế nghiên cứu, hãy ghi rõ trong yêu cầu. Không tự tạo dữ liệu thay thế.',
+    });
+  }
 
   const {
     serviceCategory,
@@ -452,7 +473,14 @@ export function buildWorkOrderFromPromptAndFiles(params: {
   const slideCount = parseSlideCount(combinedText);
 
   let dataSpec = parseDataRequirement(params.prompt, files);
-  if (bp && bp.dataStrategy !== 'none') {
+  if (bp && bp.dataStrategy === 'none') {
+    dataSpec = {
+      ...dataSpec,
+      required: false,
+      mode: 'none',
+      sampleSize: null,
+    };
+  } else if (bp && bp.dataStrategy !== 'none') {
     const mappedMode: DataRequirementSpec['mode'] =
       bp.dataStrategy === 'primary_survey_spss'
         ? 'spss_quantitative'
@@ -461,9 +489,9 @@ export function buildWorkOrderFromPromptAndFiles(params: {
       ...dataSpec,
       required: true,
       mode: mappedMode,
-      sampleSize: bp.dataModelPlan?.sampleSize ?? dataSpec.sampleSize ?? 250,
-      likertScale: bp.dataModelPlan?.likertScale ?? dataSpec.likertScale ?? 5,
-      targetAdjRSquare: bp.dataModelPlan?.targetAdjRSquare ?? 0.64,
+      sampleSize: parseSampleSize(params.prompt) ?? bp.dataModelPlan?.sampleSize ?? dataSpec.sampleSize,
+      likertScale: bp.dataModelPlan?.likertScale ?? dataSpec.likertScale,
+      targetAdjRSquare: bp.dataModelPlan?.targetAdjRSquare,
       constructHints:
         bp.dataModelPlan?.constructs.map((c) => `${c.code}: ${c.name}`) ||
         dataSpec.constructHints,
@@ -554,7 +582,7 @@ export function buildWorkOrderFromPromptAndFiles(params: {
 
   return {
     id: `wo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    title: bp?.academicTitle || topic.slice(0, 140),
+    title: intake.ambiguous ? 'Chọn đề cần xử lý' : bp?.academicTitle || topic.slice(0, 140),
     topic,
     subject:
       bp?.courseName ||
@@ -573,6 +601,9 @@ export function buildWorkOrderFromPromptAndFiles(params: {
     runIntegrityCheck,
     alsoBuildSlides,
     rawPrompt: params.prompt,
+    intakeQuestions: playbookId === 'express_format' || playbookId === 'integrity_shield' ? [] : intakeQuestions,
+    selectedCaseEntity: intake.selectedCaseEntity,
+    caseReuse: intake.caseReuse,
     extractedTasks,
     dataSpec,
     assignedRoster,
@@ -587,20 +618,18 @@ export function buildWorkOrderFromPromptAndFiles(params: {
 export function evaluateDispatchReadiness(
   order: DispatchWorkOrder,
   vaultSnapshot?: SecondBrainIndexSnapshot | null,
-  uploadedContextWordCount = 0
+  _uploadedContextWordCount = 0
 ): DispatchReadinessResult {
-  const questions: ClarificationQuestion[] = [];
-  const blockingReasons: string[] = [];
+  const questions = [...(order.intakeQuestions || [])];
+  const blockingReasons = questions.map(q => q.question);
 
   const hasVaultIndex = Boolean(
     vaultSnapshot && Array.isArray(vaultSnapshot.notes) && vaultSnapshot.notes.length > 0
   );
   const matchedNotesCount = order.knowledgeMatches.length;
   const topMatchScore = order.knowledgeCoverageScore;
-  const hasUploadedDomainContext = uploadedContextWordCount >= 120;
   const knowledgeSufficient =
     matchedNotesCount > 0 ||
-    hasUploadedDomainContext ||
     order.knowledgeConfirmedByUser ||
     order.playbookId === 'express_format' ||
     order.playbookId === 'express_data' ||
@@ -609,9 +638,14 @@ export function evaluateDispatchReadiness(
   const knowledgeSummary =
     matchedNotesCount > 0
       ? `Đã kết nối ${matchedNotesCount} ghi chú học thuật liên quan từ Obsidian Second Brain (điểm khớp cao nhất: ${topMatchScore}).`
-      : hasUploadedDomainContext
-        ? `Sử dụng trực tiếp tài liệu đính kèm (${uploadedContextWordCount.toLocaleString('vi-VN')} từ) làm nguồn tri thức nền.`
-        : 'Chưa tìm thấy ghi chú chuyên ngành khớp trực tiếp trong kho Obsidian Second Brain cho đề tài này.';
+      : order.knowledgeConfirmedByUser
+        ? 'Đã được phép tìm nguồn bên ngoài. Chưa xác minh nguồn.'
+        : 'Chưa tìm thấy ghi chú chuyên ngành phù hợp. Độ dài của đề không chứng minh có đủ học liệu.';
+
+  if (questions.some(q => q.field === 'deliverableId')) {
+    return { ready: false, questions, blockingReasons,
+      knowledgeCoverage: { hasVaultIndex, matchedNotesCount, topMatchScore, sufficient: false, summary: 'Chọn một đề trước khi kiểm tra học liệu.' } };
+  }
 
   if (order.playbookId === 'express_data') {
     if (

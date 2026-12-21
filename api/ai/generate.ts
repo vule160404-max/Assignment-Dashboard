@@ -91,6 +91,35 @@ async function resolveProviderKey(
   return getEnvAiProviderKey(provider);
 }
 
+function normalizeTokenUsage(raw: unknown): {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+} | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as Record<string, unknown>;
+  const prompt = Number(
+    u.prompt_tokens ?? u.input_tokens ?? u.promptTokenCount ?? 0
+  );
+  const completion = Number(
+    u.completion_tokens ?? u.output_tokens ?? u.candidatesTokenCount ?? 0
+  );
+  const totalRaw = Number(
+    u.total_tokens ?? u.totalTokenCount ?? 0
+  );
+  const promptTokens = Number.isFinite(prompt) && prompt > 0 ? Math.round(prompt) : 0;
+  const completionTokens =
+    Number.isFinite(completion) && completion > 0 ? Math.round(completion) : 0;
+  const totalTokens =
+    Number.isFinite(totalRaw) && totalRaw > 0
+      ? Math.round(totalRaw)
+      : promptTokens + completionTokens;
+  if (totalTokens <= 0 && promptTokens <= 0 && completionTokens <= 0) {
+    return undefined;
+  }
+  return { promptTokens, completionTokens, totalTokens };
+}
+
 function resolveNvidiaModel(model: string): string {
   if (model.includes('/')) return model;
   if (/^deepseek/i.test(model)) return `deepseek-ai/${model}`;
@@ -255,6 +284,7 @@ export default async function handler(
         typeof firstCandidate?.finishReason === 'string'
           ? firstCandidate.finishReason
           : undefined;
+      const usage = normalizeTokenUsage(data.usageMetadata);
 
       sendJson(res, 200, {
         text,
@@ -262,6 +292,7 @@ export default async function handler(
         provider,
         truncated: finishReason === 'MAX_TOKENS',
         finishReason,
+        ...(usage ? { usage } : {}),
       });
       return;
     }
@@ -658,7 +689,7 @@ export default async function handler(
           finishReason,
           search_results: searchResults,
           annotations,
-          usage: completedResponse?.usage,
+          usage: normalizeTokenUsage(completedResponse?.usage),
         });
         return;
       } catch (err) {
@@ -797,6 +828,7 @@ export default async function handler(
         .trim();
       const stopReason =
         typeof data.stop_reason === 'string' ? data.stop_reason : undefined;
+      const usage = normalizeTokenUsage(data.usage);
 
       sendJson(res, 200, {
         text,
@@ -805,6 +837,7 @@ export default async function handler(
         schema: 'messages',
         truncated: stopReason === 'max_tokens',
         finishReason: stopReason,
+        ...(usage ? { usage } : {}),
       });
       return;
     }
@@ -942,6 +975,7 @@ export default async function handler(
       typeof firstChoice?.finish_reason === 'string'
         ? firstChoice.finish_reason
         : undefined;
+    const usage = normalizeTokenUsage(data.usage);
 
     sendJson(res, 200, {
       text,
@@ -953,6 +987,7 @@ export default async function handler(
       search_results: Array.isArray(data.search_results)
         ? data.search_results
         : undefined,
+      ...(usage ? { usage } : {}),
     });
   } catch (err) {
     sendJson(res, 502, {

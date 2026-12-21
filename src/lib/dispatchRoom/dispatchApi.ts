@@ -6,7 +6,16 @@ import type {
 } from '../../components/admin/writer/types';
 import type { PaperAuditIssue } from '../aiWriterClient';
 import type { WordFormatterConfig } from '../wordFormatter/typesAndPresets';
-import type { DispatchAgentRole } from './types';
+import type { DispatchAgentRole, RoleTokenUsage } from './types';
+
+export interface LocalAiPlagiarismScanResult {
+  aiPercent: number;
+  /** Absent when the similarity engine did not run; 0 only means a measured zero. */
+  plagiarismPercent?: number;
+  plagiarismStatus?: 'measured' | 'not_measured' | 'error';
+  flaggedParagraphs: Array<{ index: number; text: string; aiPct: number }>;
+  detectorEngine: string;
+}
 
 export interface IntegrityLite {
   overallAiPercent: number;
@@ -39,6 +48,12 @@ export interface DispatchApi {
     role?: DispatchAgentRole;
   }): Promise<string>;
   getRoleModelLabel?(role: DispatchAgentRole): string;
+  getRoleTokenUsage?(role: DispatchAgentRole): RoleTokenUsage | undefined;
+  analyzeLocalAiAndPlagiarism?(params: {
+    text: string;
+    isVietnamese: boolean;
+    disableRemoteLookup?: boolean;
+  }): Promise<LocalAiPlagiarismScanResult>;
   researchSources(session: WriterSession): Promise<string>;
   generateOutline(session: WriterSession): Promise<WriterOutlineSection[]>;
   generateSection(

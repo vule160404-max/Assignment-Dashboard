@@ -277,6 +277,12 @@ export interface ClarificationQuestion {
     | 'sampleSize'
     | 'dataMode'
     | 'knowledgeScope'
+    | 'deliverableId'
+    | 'selectedCaseEntity'
+    | 'caseReuse'
+    | 'rubricText'
+    | 'rubricConfirmed'
+    | 'dataset'
     | 'universityPreset'
     | 'slideCount';
   question: string;
@@ -309,6 +315,7 @@ export interface BlueprintSectionSpec {
   markWeight?: number;
   targetWords: number;
   mandatoryElements: string[];
+  rubricCriteria?: string[];
 }
 
 export interface BlueprintDataModelPlan {
@@ -338,6 +345,19 @@ export interface RoleTaskTicket {
 }
 
 export interface MissionBlueprint {
+  genre?: 'essay' | 'report' | 'research' | 'other';
+  methodology?: 'qualitative' | 'quantitative' | 'mixed' | 'unspecified';
+  sectionsPrescribed?: boolean;
+  needsDataset?: boolean;
+  audience?: string;
+  optionalResources?: string[];
+  fallbackReason?: string;
+  wordPolicy?: {
+    kind: 'recommended' | 'hard' | 'target';
+    tolerancePercent?: number;
+    noOverLimitPenalty?: boolean;
+    exclusions: string[];
+  };
   academicTitle: string;
   courseName?: string;
   chosenTopicArea?: string;
@@ -346,7 +366,11 @@ export interface MissionBlueprint {
   hypotheses: string[];
   writingLanguage: 'English' | 'Vietnamese' | 'Bilingual';
   targetWordCount: number;
+  wordRange?: { min: number; max: number };
   citationStyle: CitationStyle;
+  requiredFrameworks?: string[];
+  rubricCriteria?: string[];
+  selectedCaseEntity?: string;
   dataStrategy:
     | 'none'
     | 'primary_survey_spss'
@@ -410,11 +434,11 @@ export const RECOMMENDED_ROLE_APIS: Record<
   },
   source_hunter: {
     role: 'source_hunter',
-    requiresLlm: false,
+    requiresLlm: true,
     primaryProvider: 'perplexity',
-    primaryModel: 'pro-search',
-    alternativeLabel: 'Crossref + OpenAlex API (tích hợp sẵn MIỄN PHÍ 100%)',
-    why: 'Kết hợp Crossref + OpenAlex miễn phí (bài báo khoa học có DOI thật) cùng Perplexity Pro Search để săn tài liệu mới nhất 2023–2026.',
+    primaryModel: 'sonar-pro',
+    alternativeLabel: 'Perplexity sonar-reasoning-pro + OpenAlex/Crossref DOI (miễn phí)',
+    why: 'Dùng Perplexity sonar-pro săn nguồn học thuật & báo cáo mới nhất kèm DOI/URL thật, kết hợp OpenAlex + Crossref miễn phí và loại bỏ mọi nguồn không xác minh được.',
   },
   outline_architect: {
     role: 'outline_architect',
@@ -422,31 +446,31 @@ export const RECOMMENDED_ROLE_APIS: Record<
     primaryProvider: 'openai',
     primaryModel: 'gpt-4.1',
     alternativeLabel: 'Anthropic claude-sonnet-4 / Gemini 2.5 Pro',
-    why: 'Ánh xạ chính xác từng câu hỏi/trọng số điểm, phân bổ số từ và gài đúng vị trí bảng/hình vào khung dàn ý.',
+    why: 'Ánh xạ chính xác từng tiêu chí rubric (P/M/D, LO, Q1–Q5), framework bắt buộc, phân bổ số từ và nguồn trích dẫn vào khung dàn ý.',
   },
   academic_writer: {
     role: 'academic_writer',
     requiresLlm: true,
     primaryProvider: 'anthropic',
     primaryModel: 'claude-sonnet-4-20250514',
-    alternativeLabel: 'OpenAI gpt-4.1 / Perplexity glm-5.3 / Gemini 2.5 Pro',
-    why: 'Văn phong học thuật tiếng Anh & tiếng Việt tự nhiên, lập luận sâu, bám sát số liệu Data Lab & không cắt xén nội dung.',
+    alternativeLabel: 'OpenAI gpt-4.1 / Gemini 2.5 Pro',
+    why: 'Viết từng mục một với văn phong học thuật có chính kiến, nhịp câu tự nhiên, bám sát nguồn xác minh, ghi chú Obsidian và tóm tắt các mục trước.',
   },
   rubric_auditor: {
     role: 'rubric_auditor',
     requiresLlm: true,
-    primaryProvider: 'openai',
-    primaryModel: 'gpt-4.1',
-    alternativeLabel: 'Anthropic claude-sonnet-4 / Gemini 2.5 Pro',
-    why: 'Thanh tra lỗi nghiêm ngặt (chặn triệt để bảng trống "To calculate", sai số liệu N/Beta, thiếu phụ lục, trích dẫn lệch) và vá phẫu thuật.',
+    primaryProvider: 'perplexity',
+    primaryModel: 'sonar-pro',
+    alternativeLabel: 'OpenAI gpt-4.1 / Anthropic claude-sonnet-4',
+    why: 'Kiểm chứng Fact & Citation 1:1 (chặn nguồn bịa), chấm rubric, kiểm số từ (±10%) và vá phẫu thuật tối đa 2 vòng.',
   },
   integrity_humanizer: {
     role: 'integrity_humanizer',
-    requiresLlm: false,
-    primaryProvider: 'built_in_free',
-    primaryModel: 'AssignMart Check AI + HIX Bridge Extension',
-    alternativeLabel: 'Miễn phí nội bộ',
-    why: 'Quét AI/đạo văn bằng engine nội bộ và đẩy tự động các đoạn AI cao sang HIX Bypass đa luồng.',
+    requiresLlm: true,
+    primaryProvider: 'anthropic',
+    primaryModel: 'claude-sonnet-4-20250514',
+    alternativeLabel: 'OpenAI gpt-4.1 + ai-detector-v3 & browser-plagiarism-engine cục bộ',
+    why: 'Đo AI cục bộ bằng ai-detector-v3 (EN/VI), sửa phẫu thuật các đoạn bị đánh dấu theo vòng lặp, đo lại điểm thật trước/sau và quét đạo văn cục bộ.',
   },
   word_formatter: {
     role: 'word_formatter',
@@ -477,6 +501,9 @@ export interface DataRequirementSpec {
 }
 
 export interface DispatchWorkOrder {
+  intakeQuestions?: ClarificationQuestion[];
+  selectedCaseEntity?: string;
+  caseReuse?: 'same' | 'different';
   id: string;
   title: string;
   topic: string;
@@ -522,6 +549,15 @@ export interface DispatchReadinessResult {
   };
 }
 
+export interface RoleTokenUsage {
+  provider: string;
+  model: string;
+  callsCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface AgentActivityState {
   role: DispatchAgentRole;
   status: DispatchAgentStatus;
@@ -538,6 +574,8 @@ export interface AgentActivityState {
   assignedTicket?: RoleTaskTicket;
   /** Active provider/model serving this employee */
   assignedModelLabel?: string;
+  /** Real token usage telemetry collected during execution */
+  tokenUsage?: RoleTokenUsage;
 }
 
 export interface DispatchPacketHandoff {
@@ -565,6 +603,7 @@ export interface CroppedVisualAsset {
 }
 
 export interface DataArtifactBundle {
+  provenance?: 'simulated' | 'uploaded_csv' | 'unknown';
   mode: 'google_form' | 'spss_quantitative' | 'both';
   sampleSize: number;
   csvFileName: string;
@@ -585,12 +624,40 @@ export interface DataArtifactBundle {
   summaryHeadline: string;
 }
 
+export interface EvidenceRecord {
+  id: string;
+  authors: string[];
+  year: number | string;
+  title: string;
+  abstractSnippet?: string;
+  evidenceExcerpts?: string[];
+}
+
 export interface SourceArtifactBundle {
   formattedSourcesBlock: string;
   sourceCount: number;
+  verifiedUrlCount?: number;
   obsidianCitationsUsed: string[];
   perplexityUsed: boolean;
+  perplexityModel?: string;
+  perplexityError?: string;
   summaryHeadline: string;
+  /** Structured bibliographic records used for citation alignment. */
+  records?: EvidenceRecord[];
+}
+
+export interface FactCitationAuditSummary {
+  totalInTextCitations: number;
+  verifiedCitations: number;
+  unverifiedCitations: string[];
+  rewrittenSections: string[];
+  passed: boolean;
+  /** 'unknown' means no structured records were supplied; never treated as verified. */
+  status?: 'unknown' | 'verified' | 'unresolved';
+  claimStatus?: 'not_assessed' | 'excerpt_match' | 'unresolved';
+  unresolvedClaimCount?: number;
+  supportedClaimCount?: number;
+  recordsAvailable?: number;
 }
 
 export interface AuditArtifactSummary {
@@ -599,15 +666,34 @@ export interface AuditArtifactSummary {
   patchedCount: number;
   wordCountActual: number;
   wordCountTarget: number;
+  wordCountInRange?: boolean;
   dataConsistencyChecked: boolean;
+  factAudit?: FactCitationAuditSummary;
   notes: string[];
+}
+
+export interface VoiceEditorRoundMetric {
+  round: number;
+  aiBeforePct: number;
+  aiAfterPct: number;
+  flaggedParagraphs: number;
+  rewrittenParagraphs: number;
 }
 
 export interface IntegrityArtifactSummary {
   aiPercent: number;
-  plagiarismPercent: number;
+  aiBeforePct?: number;
+  aiAfterPct?: number;
+  /** Absent when similarity was never measured; 0 means a measured zero. */
+  plagiarismPercent?: number;
+  plagiarismStatus?: 'measured' | 'not_measured' | 'error';
   flaggedParagraphCount: number;
   hixEligibleParagraphs: string[];
+  roundsRun?: number;
+  maxRounds?: number;
+  passed?: boolean;
+  roundHistory?: VoiceEditorRoundMetric[];
+  detectorEngine?: string;
   summaryHeadline: string;
 }
 
@@ -639,16 +725,22 @@ export interface ExportArtifactItem {
   createdBy: DispatchAgentRole;
 }
 
+export interface UploadedDispatchInputFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  textContent: string;
+  wordCount: number;
+  /** Base64 binary for raw .docx formatting preservation */
+  rawBase64?: string;
+  requiresImageReview?: boolean;
+  rubricConfirmed?: boolean;
+  selectedCaseEntity?: string;
+  caseReuse?: 'same' | 'different';
+}
+
 export interface DispatchBlackboard {
-  uploadedFiles: Array<{
-    id: string;
-    name: string;
-    mimeType: string;
-    textContent: string;
-    wordCount: number;
-    /** Base64 binary for raw .docx formatting preservation */
-    rawBase64?: string;
-  }>;
+  uploadedFiles: UploadedDispatchInputFile[];
   contextFiles: SessionContextFile[];
   obsidianContextBlock: string;
   matchedNotes: SecondBrainNoteMatch[];

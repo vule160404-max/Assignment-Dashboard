@@ -6,7 +6,10 @@ import {
   evaluateDispatchReadiness,
   type UploadedDispatchInputFile,
 } from './chiefDispatcher';
-import { analyzeBriefCognitively } from './cognitiveDispatcher';
+import { analyzeBriefCognitively, buildDeterministicBlueprint } from './cognitiveDispatcher';
+import { clarifyIntake } from './intake';
+import { auditDataClaims } from './dataAudit';
+import { auditEvidence } from './evidenceAudit';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
 import type { DispatchApi } from './dispatchApi';
@@ -66,7 +69,6 @@ export function createMissionFromInput(params: {
   blueprint?: MissionBlueprint;
 }): DispatchMission {
   const uploadedFiles = params.uploadedFiles || [];
-  const uploadedWords = uploadedFiles.reduce((s, f) => s + (f.wordCount || 0), 0);
   const workOrder = buildWorkOrderFromPromptAndFiles({
     prompt: params.prompt,
     uploadedFiles,
@@ -75,11 +77,7 @@ export function createMissionFromInput(params: {
     pauseAfterOutline: params.pauseAfterOutline,
     blueprint: params.blueprint,
   });
-  const readiness = evaluateDispatchReadiness(
-    workOrder,
-    params.vaultSnapshot,
-    uploadedWords
-  );
+  const readiness = evaluateDispatchReadiness(workOrder, params.vaultSnapshot);
   const nowIso = new Date().toISOString();
   const agents = createInitialAgentStates(
     workOrder.assignedRoster,
@@ -117,7 +115,7 @@ export function createMissionFromInput(params: {
     messages.push(
       makeMsg(
         'chief_dispatcher',
-        `Tôi đã đọc kỹ tài liệu đề bài và kiểm tra kho Obsidian Second Brain (${readiness.knowledgeCoverage.summary}).${bpIntro}\n\nTrước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
+        `${readiness.knowledgeCoverage.summary}${bpIntro}\n\nTrước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
         'clarification_gate'
       )
     );
@@ -190,8 +188,9 @@ export async function createMissionCognitively(params: {
     vaultSnapshot: params.vaultSnapshot,
   });
 
-  // Skip heavy academic blueprint for simple 1-agent Word formatting or integrity-only checks
+  // Never submit competing deliverables or unreviewed image rubrics to the model.
   if (
+    prelimOrder.intakeQuestions?.some(q => q.field === 'deliverableId') ||
     prelimOrder.playbookId === 'express_format' ||
     prelimOrder.playbookId === 'integrity_shield'
   ) {
@@ -202,7 +201,7 @@ export async function createMissionCognitively(params: {
     prompt: params.prompt,
     uploadedFiles,
     vaultSnapshot: params.vaultSnapshot,
-    callAi: params.callAi,
+    callAi: prelimOrder.intakeQuestions?.some(q => q.field === 'rubricText') ? undefined : params.callAi,
   });
 
   return createMissionFromInput({
@@ -216,21 +215,28 @@ export function resolveMissionClarifications(
   answers: Partial<Record<ClarificationQuestion['field'], string>>,
   vaultSnapshot?: SecondBrainIndexSnapshot | null
 ): DispatchMission {
-  const uploadedWords = mission.blackboard.uploadedFiles.reduce(
-    (s, f) => s + (f.wordCount || 0),
-    0
-  );
-  const nextOrder = applyClarificationAnswers(mission.workOrder, answers);
-  const nextReadiness = evaluateDispatchReadiness(
-    nextOrder,
-    vaultSnapshot,
-    uploadedWords
-  );
-  const nextAgents = createInitialAgentStates(nextOrder.assignedRoster);
+  const clarified = clarifyIntake(mission, answers);
+  let base = mission.workOrder;
+  if (clarified) {
+    const blueprint = buildDeterministicBlueprint(clarified);
+    base = buildWorkOrderFromPromptAndFiles({
+      ...clarified, blueprint, vaultSnapshot,
+      linkedOrderCode: base.linkedOrderCode, pauseAfterOutline: base.pauseAfterOutline,
+    });
+    base.knowledgeConfirmedByUser = mission.workOrder.knowledgeConfirmedByUser;
+  }
+  const nextOrder = applyClarificationAnswers(base, answers);
+  nextOrder.id = mission.workOrder.id;
+  const nextReadiness = evaluateDispatchReadiness(nextOrder, vaultSnapshot);
+  const nextAgents = createInitialAgentStates(nextOrder.assignedRoster, nextOrder.blueprint?.delegatedTickets);
 
   const summaryParts = Object.entries(answers)
     .filter(([, v]) => Boolean(v && v.trim()))
-    .map(([k, v]) => `${k}: ${v}`);
+    .map(([k, v]) => {
+      if (k === 'deliverableId' && clarified) return `Đề đã chọn: ${mission.blackboard.uploadedFiles.find(f => f.id === v)?.name}. Tạo nhiệm vụ riêng cho các đề còn lại.`;
+      if (k === 'rubricText') return 'Đã gửi nội dung ảnh để kiểm tra';
+      return `${k}: ${v}`;
+    });
 
   const nextMessages = [
     ...mission.messages,
@@ -259,6 +265,8 @@ export function resolveMissionClarifications(
     ...mission,
     updatedAt: new Date().toISOString(),
     status: nextReadiness.ready ? 'ready_to_dispatch' : 'awaiting_clarification',
+    title: nextOrder.title,
+    blackboard: { ...mission.blackboard, uploadedFiles: clarified?.uploadedFiles || mission.blackboard.uploadedFiles, matchedNotes: nextOrder.knowledgeMatches },
     workOrder: nextOrder,
     readiness: nextReadiness,
     agents: nextAgents,
@@ -278,6 +286,7 @@ export async function runMissionPipeline(
   initialMission: DispatchMission,
   options: RunMissionPipelineOptions
 ): Promise<DispatchMission> {
+  if (!initialMission.readiness.ready || initialMission.status === 'awaiting_clarification') return initialMission;
   const { api, vaultSnapshot = null, onMissionUpdate, dataDepsOverride } = options;
 
   // Deep-ish clone top-level mutable containers so React state updates cleanly
@@ -555,6 +564,7 @@ export async function runMissionPipeline(
                 sourceBundle,
               },
             };
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -565,8 +575,11 @@ export async function runMissionPipeline(
                 speechBubble: `Chốt ${sourceBundle.sourceCount} nguồn có DOI!`,
                 lastActionSummary: sourceBundle.summaryHeadline,
                 artifactCount: sourceBundle.sourceCount,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
-              `Đã săn xong ${sourceBundle.sourceCount} nguồn`
+              sourceBundle.perplexityError
+                ? `Đã săn ${sourceBundle.sourceCount} nguồn (Cảnh báo Perplexity: ${sourceBundle.perplexityError})`
+                : `Đã săn xong ${sourceBundle.sourceCount} nguồn`
             );
             return;
           }
@@ -586,6 +599,7 @@ export async function runMissionPipeline(
                 outlineSections: sessionWithOutline.outline,
               },
             };
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -596,6 +610,7 @@ export async function runMissionPipeline(
                 speechBubble: `Đã chốt dàn ý ${sessionWithOutline.outline.length} chương mục!`,
                 lastActionSummary: `${sessionWithOutline.outline.length} mục chuẩn phân bổ từ`,
                 artifactCount: sessionWithOutline.outline.length,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
               `Dựng xong dàn ý ${sessionWithOutline.outline.length} mục`
             );
@@ -617,6 +632,7 @@ export async function runMissionPipeline(
                 outlineSections: writtenSession.outline,
               },
             };
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -627,6 +643,7 @@ export async function runMissionPipeline(
                 speechBubble: `Hoàn tất toàn bộ ${writtenSession.outline.length} phần bài viết!`,
                 lastActionSummary: `Đã viết ${writtenSession.outline.length} chương mục`,
                 artifactCount: writtenSession.outline.length,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
               `Hoàn tất viết bài`
             );
@@ -650,6 +667,7 @@ export async function runMissionPipeline(
                 auditSummary: summary,
               },
             };
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -657,29 +675,83 @@ export async function runMissionPipeline(
                 progressPct: 100,
                 completedAt: new Date().toISOString(),
                 durationMs: Date.now() - startedAt,
-                speechBubble: `Đã kiểm định & vá ${summary.patchedCount} điểm!`,
-                lastActionSummary: `${summary.wordCountActual.toLocaleString('vi-VN')}w · Vá ${summary.patchedCount}/${summary.totalIssuesFound} mục`,
+                speechBubble: summary.passed
+                  ? `Kiểm định ĐẠT · Vá ${summary.patchedCount} điểm!`
+                  : `Cảnh báo: còn lỗi chưa đạt (${summary.totalIssuesFound} mục)`,
+                lastActionSummary: `${summary.wordCountActual.toLocaleString('vi-VN')}w · Vá ${summary.patchedCount}/${summary.totalIssuesFound}${summary.factAudit ? ` · Cite ${summary.factAudit.verifiedCitations}/${summary.factAudit.totalInTextCitations}` : ''}`,
                 artifactCount: summary.notes.length,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
-              `Hoàn tất thanh tra Rubric`
+              `Hoàn tất thanh tra Rubric & Fact/Citation`
             );
             return;
           }
 
           if (role === 'integrity_humanizer') {
-            const integritySummary = await runIntegrityHumanizerWorker(
+            const integrityResult = await runIntegrityHumanizerWorker(
               mission.workOrder,
               mission.blackboard,
               api,
               onProgress
             );
+            const { updatedSession, ...integritySummary } = integrityResult;
+            let refreshedAudit = mission.blackboard.auditSummary;
+            if (updatedSession) {
+              const records = mission.blackboard.sourceBundle?.records ?? [];
+              const dataAudit = mission.blackboard.dataBundle
+                ? auditDataClaims(updatedSession.outline, mission.blackboard.dataBundle)
+                : undefined;
+              const evidence = auditEvidence(updatedSession.outline, records, dataAudit);
+              const factPassed =
+                evidence.unverifiedCitations.length === 0 &&
+                evidence.unresolvedClaims.length === 0 &&
+                (dataAudit?.passed ?? true);
+              const prevAudit = mission.blackboard.auditSummary;
+              if (prevAudit) {
+                const postNotes = [...prevAudit.notes];
+                if (!factPassed) {
+                  postNotes.push(
+                    `Kiểm định lại sau Voice Editor: còn ${evidence.unverifiedCitations.length} trích dẫn chưa khớp / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn / ${dataAudit?.issues.length ?? 0} lệch bảng.`
+                  );
+                } else {
+                  postNotes.push(
+                    `Đã kiểm định lại bản cuối sau Voice Editor: ${evidence.verifiedCitations}/${evidence.totalInTextCitations} trích dẫn khớp.`
+                  );
+                }
+                refreshedAudit = {
+                  ...prevAudit,
+                  passed: prevAudit.passed && factPassed,
+                  factAudit: {
+                    totalInTextCitations: evidence.totalInTextCitations,
+                    verifiedCitations: evidence.verifiedCitations,
+                    unverifiedCitations: evidence.unverifiedCitations,
+                    rewrittenSections: prevAudit.factAudit?.rewrittenSections ?? [],
+                    passed: factPassed,
+                    status: evidence.status,
+                    claimStatus: evidence.claimStatus,
+                    unresolvedClaimCount: evidence.unresolvedClaims.length,
+                    supportedClaimCount: evidence.supportedClaims.length,
+                    recordsAvailable: records.length,
+                  },
+                  notes: postNotes,
+                };
+              }
+            }
             mission = {
               ...mission,
               blackboard: {
                 ...mission.blackboard,
+                ...(updatedSession
+                  ? {
+                      writerSession: updatedSession,
+                      outlineSections: updatedSession.outline,
+                    }
+                  : {}),
+                ...(refreshedAudit ? { auditSummary: refreshedAudit } : {}),
                 integritySummary,
               },
             };
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -687,9 +759,18 @@ export async function runMissionPipeline(
                 progressPct: 100,
                 completedAt: new Date().toISOString(),
                 durationMs: Date.now() - startedAt,
-                speechBubble: `AI ${integritySummary.aiPercent}% · Đạo văn ${integritySummary.plagiarismPercent}%`,
+                speechBubble:
+                  integritySummary.plagiarismStatus === 'measured'
+                    ? integritySummary.aiBeforePct !== undefined &&
+                      integritySummary.aiBeforePct !== integritySummary.aiPercent
+                      ? `AI ${integritySummary.aiBeforePct}% → ${integritySummary.aiPercent}% · Đạo văn ${integritySummary.plagiarismPercent}%`
+                      : `AI ${integritySummary.aiPercent}% · Đạo văn ${integritySummary.plagiarismPercent}%`
+                    : integritySummary.plagiarismStatus === 'error'
+                      ? `AI ${integritySummary.aiPercent}% · Đạo văn: lỗi quét (chưa đo)`
+                      : `AI ${integritySummary.aiPercent}% · Đạo văn: chưa đo`,
                 lastActionSummary: integritySummary.summaryHeadline,
                 artifactCount: integritySummary.hixEligibleParagraphs.length,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
               integritySummary.summaryHeadline
             );
@@ -735,6 +816,7 @@ export async function runMissionPipeline(
               },
             };
             appendExports(slideExports);
+            const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
               {
@@ -745,6 +827,7 @@ export async function runMissionPipeline(
                 speechBubble: `Xong bộ ${deck.slides.length} slide thuyết trình!`,
                 lastActionSummary: `${deck.slides.length} slide + Speaker Notes`,
                 artifactCount: deck.slides.length,
+                ...(usage ? { tokenUsage: usage } : {}),
               },
               `Hoàn tất ${deck.slides.length} slide`
             );
@@ -774,6 +857,7 @@ export async function runMissionPipeline(
       }
     }
 
+    const finalAuditFailed = mission.blackboard.auditSummary?.passed !== true;
     mission = {
       ...mission,
       status: 'completed',
@@ -781,7 +865,11 @@ export async function runMissionPipeline(
     };
     pushMessage(
       'chief_dispatcher',
-      `Toàn bộ phòng ban đã hoàn thành nhiệm vụ "${mission.title}" với ${mission.blackboard.exports.length} tệp bàn giao sẵn sàng tải xuống ngay bên dưới.`,
+      finalAuditFailed
+        ? mission.blackboard.auditSummary === undefined
+          ? 'Bản nháp chưa kiểm định; không thể xác nhận đạt chuẩn bàn giao. Đã xuất ' + mission.blackboard.exports.length + ' tệp để rà soát.'
+          : `Bản nháp nhiệm vụ "${mission.title}" đã xuất ${mission.blackboard.exports.length} tệp để rà soát, nhưng kiểm định CHƯA ĐẠT (còn lỗi trích dẫn/số liệu/dung lượng). Vui lòng xem bảng cảnh báo trước khi nộp.`
+        : `Toàn bộ phòng ban đã hoàn thành nhiệm vụ "${mission.title}" với ${mission.blackboard.exports.length} tệp bàn giao sẵn sàng tải xuống ngay bên dưới.`,
       'delivery_desk'
     );
     return mission;

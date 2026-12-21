@@ -194,7 +194,8 @@ test('Knowledge Curator retrieves Obsidian context and verified citations', asyn
   assert.ok(res.verifiedCitations.length >= 1);
 });
 
-test('Source Hunter merges Obsidian verified citations with live researchSources', async () => {
+test('Source Hunter merges Obsidian verified citations with fixture researchSources', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
   const vault = loadBuiltInStarterSecondBrainIndex();
   const order = buildWorkOrderFromPromptAndFiles({
     prompt: 'Viết tiểu luận tiếng Việt 2000 từ chuẩn APA về SERVQUAL và SPSS',
@@ -281,7 +282,11 @@ test('Outline Architect + Academic Writer + Rubric Auditor + Integrity + Word Fo
   // Auditor
   const auditRes = await runRubricAuditorWorker(order, bb, api);
   assert.equal(auditRes.summary.dataConsistencyChecked, true);
-  assert.equal(auditRes.summary.patchedCount, 1);
+  assert.ok(auditRes.summary.patchedCount >= 1);
+  assert.ok(
+    auditRes.summary.factAudit,
+    'Auditor must attach structured factAudit summary'
+  );
   assert.ok(
     auditRes.session.outline[0].content.includes('kiểm định định lượng'),
     'Surgical patch must be applied to section 1'

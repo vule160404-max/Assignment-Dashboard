@@ -131,3 +131,20 @@ test('Chief Dispatcher builds full multi-wave squad when brief has SERVQUAL know
   assert.equal(states.chief_dispatcher.status, 'idle');
   assert.equal(states.slide_architect.status, 'skipped');
 });
+
+test('conceptual essay with no empirical data skips sample size', () => {
+  const vault = buildMockVaultSnapshot();
+  const prompt = 'Write a 300-word English conceptual essay comparing formative and summative assessment in university education. No survey, no empirical data and no statistical analysis or SPSS.';
+  const order = buildWorkOrderFromPromptAndFiles({ prompt, uploadedFiles: [], vaultSnapshot: vault });
+  assert.equal(order.dataSpec.required, false);
+  assert.equal(order.dataSpec.mode, 'none');
+  assert.ok(!order.assignedRoster.includes('data_specialist'));
+  assert.ok(!evaluateDispatchReadiness(order, vault).questions.some(q => q.field === 'sampleSize'));
+});
+
+test('affirmative survey in a writing brief asks for sample size', () => {
+  const vault = buildMockVaultSnapshot();
+  const order = buildWorkOrderFromPromptAndFiles({ prompt: 'Write a 300-word English report based on a new survey of university students and analyse results with SPSS.', uploadedFiles: [], vaultSnapshot: vault });
+  assert.equal(order.dataSpec.required, true);
+  assert.ok(evaluateDispatchReadiness(order, vault).questions.some(q => q.field === 'sampleSize'));
+});

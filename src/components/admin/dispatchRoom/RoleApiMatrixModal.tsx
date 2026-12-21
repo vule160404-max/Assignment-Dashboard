@@ -27,7 +27,7 @@ const PROVIDER_LABELS: Record<AiProviderType, string> = {
   openai: 'OpenAI (GPT-4.1 / o3)',
   anthropic: 'Anthropic (Claude Sonnet 4)',
   gemini: 'Google Gemini (2.5 Pro/Flash)',
-  perplexity: 'Perplexity (Pro Search / GLM)',
+  perplexity: 'Perplexity (sonar-pro / Pro Search)',
   custom_openai: 'Custom OpenAI (OpenRouter/DeepSeek)',
 };
 
@@ -77,7 +77,8 @@ export function RoleApiMatrixModal({
                 <strong className="text-slate-700">
                   {activeDefaultProvider.toUpperCase()} ({activeDefaultModel})
                 </strong>
-                . Bạn có thể gắn model chuyên biệt cho từng vị trí (nếu nhà cung cấp chưa nạp key, hệ thống tự fallback an toàn về model chính).
+                . Nếu bạn gán nhà cung cấp riêng cho một vai trò mà chưa nạp API Key, hệ thống sẽ{' '}
+                <strong className="text-rose-700">báo lỗi rõ ràng (không tự fallback im lặng)</strong> để tránh âm thầm dùng nhầm model.
               </p>
             </div>
           </div>
@@ -235,8 +236,8 @@ export function RoleApiMatrixModal({
                     )}
 
                     {current && !keyReady && (
-                      <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
-                        Chưa nạp key
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-1 rounded">
+                        Thiếu key {current.provider.toUpperCase()} (sẽ chặn chạy)
                       </span>
                     )}
                   </div>

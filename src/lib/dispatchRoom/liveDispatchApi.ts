@@ -7,23 +7,33 @@ import type {
 } from '../../components/admin/writer/types';
 import {
   calibratePaperWordCount,
-  callAiChatbot,
+  callAiChatbotDetailed,
   distillSessionToObsidianNoteWithAi,
   generateOutlineWithAi,
   generateSectionWithAi,
   researchSourcesWithPerplexity,
   resolveEffectiveWriterConfig,
   runDeterministicPaperAudit,
+  subscribeAiCallTelemetry,
   surgicalPatchAuditSnippetsWithAi,
 } from '../aiWriterClient';
 import { buildFormattedDocxFromSession } from '../docxBuilder';
 import { formatWordDocument } from '../wordFormatter/wordFormatterEngine';
 import type { WordFormatterConfig } from '../wordFormatter/typesAndPresets';
-import type { BuiltFile, DispatchApi, IntegrityLite } from './dispatchApi';
+import { analyzeDocumentAiV3 } from '../../modules/plagiarism/ai-detector-v3';
+import type { RichDocBlock } from '../../modules/plagiarism/turnitin-pdf-builder';
+import type {
+  BuiltFile,
+  DispatchApi,
+  IntegrityLite,
+  LocalAiPlagiarismScanResult,
+} from './dispatchApi';
 import {
+  OFFICE_ROSTER,
   RECOMMENDED_ROLE_APIS,
   type DispatchAgentRole,
   type RoleModelRoutingMap,
+  type RoleTokenUsage,
 } from './types';
 
 export const ROLE_ROUTING_STORAGE_KEY = 'assigntrack_dispatch_role_routing_v1';
@@ -89,19 +99,96 @@ export function resolveProfileForRole(
 ): AiProviderProfile {
   const custom = roleRouting?.[role];
   if (custom && custom.provider && settings.profiles[custom.provider]) {
-    const canUseProvider =
-      !serverKeysConfigured ||
-      Boolean(serverKeysConfigured[custom.provider]) ||
-      Boolean(settings.profiles[custom.provider].apiKey?.trim());
-    if (canUseProvider) {
-      const base = settings.profiles[custom.provider];
-      return {
-        ...base,
-        model: custom.model?.trim() || base.model,
-      };
+    const hasServerKey = Boolean(serverKeysConfigured?.[custom.provider]);
+    const hasLocalKey = Boolean(settings.profiles[custom.provider].apiKey?.trim());
+    const canUseProvider = !serverKeysConfigured || hasServerKey || hasLocalKey;
+    const base = settings.profiles[custom.provider];
+    const resolvedModel = custom.model?.trim() || base.model;
+    if (!canUseProvider) {
+      const seatLabel = OFFICE_ROSTER[role]?.shortTitle || role;
+      throw new Error(
+        `Vai trò "${seatLabel}" được cấu hình dùng ${custom.provider.toUpperCase()} (${resolvedModel}) nhưng chưa có API Key. Không tự fallback im lặng — hãy nạp API Key ${custom.provider.toUpperCase()} hoặc đổi nhà cung cấp trong "API theo Chức vụ".`
+      );
     }
+    const resolvedBaseUrl =
+      custom.provider === 'perplexity'
+        ? /^sonar/i.test(resolvedModel)
+          ? 'https://api.perplexity.ai'
+          : 'https://api.perplexity.ai/v1/agent'
+        : base.baseUrl;
+    return {
+      ...base,
+      model: resolvedModel,
+      baseUrl: resolvedBaseUrl,
+    };
   }
   return defaultProfile;
+}
+
+export function buildLocalRichBlocksFromText(text: string): RichDocBlock[] {
+  const rawParagraphs = (text || '')
+    .replace(/\r\n/g, '\n')
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const blocks: RichDocBlock[] = [];
+  for (const para of rawParagraphs) {
+    const isTable = para.startsWith('|') && (para.match(/\|/g) || []).length >= 2;
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) continue;
+    blocks.push({
+      block_idx: blocks.length,
+      kind: isTable ? 'tbl' : 'p',
+      text: para,
+      words,
+    });
+  }
+  return blocks;
+}
+
+export async function runLocalAiDetectorV3OnText(params: {
+  text: string;
+  isVietnamese: boolean;
+}): Promise<LocalAiPlagiarismScanResult> {
+  const blocks = buildLocalRichBlocksFromText(params.text);
+  const refSet = new Set<number>();
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (/^(?:references|bibliography|tài\s+liệu\s+tham\s+khảo|appendix\b|phụ\s+lục\b)/i.test(blocks[i].text)) {
+      for (let j = i; j < blocks.length; j += 1) refSet.add(j);
+      break;
+    }
+  }
+  const res = await analyzeDocumentAiV3({
+    blocks,
+    refSet,
+    isVietnameseDoc: params.isVietnamese,
+    fullMode: true,
+    neuralScorer: null,
+  });
+
+  const flaggedParagraphs: Array<{ index: number; text: string; aiPct: number }> = [];
+  for (const blk of blocks) {
+    if (blk.kind !== 'p' || refSet.has(blk.block_idx) || blk.words.length < 15) continue;
+    const aiMap = res.aiByBlock.get(blk.block_idx);
+    if (!aiMap || aiMap.size === 0) continue;
+    const flaggedWords = aiMap.size;
+    const pct = Math.round((flaggedWords / Math.max(1, blk.words.length)) * 100);
+    if (pct >= 25) {
+      flaggedParagraphs.push({
+        index: blk.block_idx,
+        text: blk.text,
+        aiPct: pct,
+      });
+    }
+  }
+
+  return {
+    aiPercent: Math.round(res.detectedPct),
+    // AI detector only: similarity was not measured here, so no percentage is reported.
+    plagiarismStatus: 'not_measured',
+    flaggedParagraphs,
+    detectorEngine: 'ai-detector-v3 (local)',
+  };
 }
 
 export function createLiveDispatchApi(
@@ -121,6 +208,38 @@ export function createLiveDispatchApi(
   const profileFor = (role: DispatchAgentRole): AiProviderProfile =>
     resolveProfileForRole(role, settings, profile, roleRouting, serverKeys);
 
+  const tokenUsageByRole = new Map<DispatchAgentRole, RoleTokenUsage>();
+  const recordUsage = (
+    role: DispatchAgentRole,
+    provider: string,
+    model: string,
+    usage?: { promptTokens: number; completionTokens: number; totalTokens: number }
+  ) => {
+    const prev = tokenUsageByRole.get(role);
+    tokenUsageByRole.set(role, {
+      provider,
+      model,
+      callsCount: (prev?.callsCount ?? 0) + 1,
+      promptTokens: (prev?.promptTokens ?? 0) + (usage?.promptTokens ?? 0),
+      completionTokens: (prev?.completionTokens ?? 0) + (usage?.completionTokens ?? 0),
+      totalTokens: (prev?.totalTokens ?? 0) + (usage?.totalTokens ?? 0),
+    });
+  };
+
+  const withRoleTelemetry = async <T>(
+    role: DispatchAgentRole,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    const unsub = subscribeAiCallTelemetry((ev) => {
+      recordUsage(role, ev.provider, ev.model, ev.usage);
+    });
+    try {
+      return await fn();
+    } finally {
+      unsub();
+    }
+  };
+
   return {
     profile,
     researchProfile,
@@ -131,16 +250,27 @@ export function createLiveDispatchApi(
       if (!rec.requiresLlm && !roleRouting?.[role]) {
         return rec.primaryModel;
       }
-      const p =
-        role === 'source_hunter' && !roleRouting?.source_hunter
-          ? researchProfile
-          : profileFor(role);
-      return `${p.provider.toUpperCase()} · ${p.model.replace(/^perplexity\//, '')}`;
+      try {
+        const p =
+          role === 'source_hunter' && !roleRouting?.source_hunter
+            ? researchProfile
+            : profileFor(role);
+        return `${p.provider.toUpperCase()} · ${p.model.replace(/^perplexity\//, '')}`;
+      } catch {
+        const custom = roleRouting?.[role];
+        return custom
+          ? `${custom.provider.toUpperCase()} · ${custom.model} (thiếu key)`
+          : `${profile.provider.toUpperCase()} · ${profile.model}`;
+      }
+    },
+
+    getRoleTokenUsage(role: DispatchAgentRole): RoleTokenUsage | undefined {
+      return tokenUsageByRole.get(role);
     },
 
     async callAi({ systemPrompt, userPrompt, maxOutputTokens, role }) {
       const targetProfile = role ? profileFor(role) : profile;
-      return callAiChatbot({
+      const res = await callAiChatbotDetailed({
         profile: targetProfile,
         systemPrompt,
         userPrompt,
@@ -148,52 +278,64 @@ export function createLiveDispatchApi(
         maxOutputTokens: maxOutputTokens ?? 4500,
         signal,
       });
+      if (role) {
+        recordUsage(role, targetProfile.provider, res.model || targetProfile.model, res.usage);
+      }
+      return res.text;
     },
 
     async researchSources(session: WriterSession) {
       const hunterProfile = roleRouting?.source_hunter
         ? profileFor('source_hunter')
         : researchProfile;
-      return researchSourcesWithPerplexity(session, hunterProfile, signal);
+      return withRoleTelemetry('source_hunter', () =>
+        researchSourcesWithPerplexity(session, hunterProfile, signal)
+      );
     },
 
     async generateOutline(session: WriterSession) {
       const outlineProfile = profileFor('outline_architect');
-      return generateOutlineWithAi(
-        session,
-        skills,
-        outlineProfile,
-        enableWebSearch,
-        signal
+      return withRoleTelemetry('outline_architect', () =>
+        generateOutlineWithAi(
+          session,
+          skills,
+          outlineProfile,
+          enableWebSearch,
+          signal
+        )
       );
     },
 
     async generateSection(session, sectionId, onPartial) {
       const writerProfile = profileFor('academic_writer');
-      return generateSectionWithAi(
-        session,
-        sectionId,
-        skills,
-        writerProfile,
-        enableWebSearch,
-        signal,
-        onPartial
-          ? (partialText) => {
-              if (partialText) onPartial(partialText);
-            }
-          : undefined,
-        { enforceWordBudget: true }
+      return withRoleTelemetry('academic_writer', () =>
+        generateSectionWithAi(
+          session,
+          sectionId,
+          skills,
+          writerProfile,
+          enableWebSearch,
+          signal,
+          onPartial
+            ? (partialText) => {
+                if (partialText) onPartial(partialText);
+              }
+            : undefined,
+          { enforceWordBudget: session.dispatchBrief?.wordPolicy?.kind === 'hard' || !session.dispatchBrief }
+        )
       );
     },
 
     async calibrateWordCount(session, onAdjusted) {
       const writerProfile = profileFor('academic_writer');
-      return calibratePaperWordCount(
-        session,
-        skills,
-        writerProfile,
-        signal,
-        onAdjusted
+      return withRoleTelemetry('academic_writer', () =>
+        calibratePaperWordCount(
+          session,
+          skills,
+          writerProfile,
+          signal,
+          onAdjusted
+        )
       );
     },
 
@@ -204,20 +346,60 @@ export function createLiveDispatchApi(
 
     async patchSection(session, sectionId, issues) {
       const auditorProfile = profileFor('rubric_auditor');
-      const res = await surgicalPatchAuditSnippetsWithAi(
-        session,
-        sectionId,
-        issues,
-        skills,
-        auditorProfile,
-        enableWebSearch,
-        signal
+      const res = await withRoleTelemetry('rubric_auditor', () =>
+        surgicalPatchAuditSnippetsWithAi(
+          session,
+          sectionId,
+          issues,
+          skills,
+          auditorProfile,
+          enableWebSearch,
+          signal
+        )
       );
       return {
         applied: res.applied,
         content: res.content,
         fixedCount: res.fixedCount,
       };
+    },
+
+    async analyzeLocalAiAndPlagiarism({ text, isVietnamese, disableRemoteLookup }) {
+      const localAi = await runLocalAiDetectorV3OnText({ text, isVietnamese });
+      try {
+        const mod = await import('../../modules/plagiarism/browser-plagiarism-engine');
+        const scan = await mod.runBrowserOpenSourceAndAiScan({
+          text,
+          filename: 'dispatch_draft.txt',
+          inputSource: 'paste',
+          isAuthenticated: true,
+          fullMode: true,
+          neuralScorerOverride: null,
+          disableRemoteLookup: Boolean(disableRemoteLookup),
+        });
+        const measured =
+          typeof scan.overallSimilarityPct === 'number' &&
+          Number.isFinite(scan.overallSimilarityPct);
+        return {
+          aiPercent: Math.round(scan.aiDetection?.detectedPct ?? localAi.aiPercent),
+          ...(measured
+            ? {
+                plagiarismPercent: Math.round(scan.overallSimilarityPct as number),
+                plagiarismStatus: 'measured' as const,
+              }
+            : { plagiarismStatus: 'not_measured' as const }),
+          flaggedParagraphs: localAi.flaggedParagraphs,
+          detectorEngine: disableRemoteLookup
+            ? 'ai-detector-v3 + browser-plagiarism-engine (offline)'
+            : 'ai-detector-v3 + browser-plagiarism-engine',
+        };
+      } catch {
+        return {
+          ...localAi,
+          plagiarismStatus: 'error' as const,
+          detectorEngine: `${localAi.detectorEngine} (similarity scan failed)`,
+        };
+      }
     },
 
     async analyzeIntegrity(text: string, title: string): Promise<IntegrityLite> {

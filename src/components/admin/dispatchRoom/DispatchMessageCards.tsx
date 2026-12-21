@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
 import {
   AlertTriangle,
   BarChart3,
@@ -25,7 +26,9 @@ function formatBytes(bytes: number): string {
 export function ClarificationGateCard({
   mission,
   onSubmitAnswers,
+  images,
 }: {
+  images?: BriefImage[];
   mission: DispatchMission;
   onSubmitAnswers: (
     answers: Partial<Record<ClarificationQuestion['field'], string>>
@@ -36,6 +39,7 @@ export function ClarificationGateCard({
   >(() => {
     const init: Partial<Record<ClarificationQuestion['field'], string>> = {};
     for (const q of mission.readiness.questions) {
+      if (['deliverableId', 'rubricConfirmed', 'caseReuse', 'knowledgeScope'].includes(q.field)) continue;
       const rec = q.options.find((o) => o.recommended) || q.options[0];
       if (rec) init[q.field] = rec.value;
     }
@@ -43,6 +47,7 @@ export function ClarificationGateCard({
   });
 
   if (mission.readiness.questions.length === 0) return null;
+  const incomplete = mission.readiness.questions.some(q => q.field !== 'rubricText' && !selected[q.field]?.trim());
 
   return (
     <div className="mt-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3.5">
@@ -50,7 +55,7 @@ export function ClarificationGateCard({
         <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
         <div className="space-y-0.5">
           <div className="text-xs font-bold text-amber-950">
-            Cổng Xác Nhận Tri Thức &amp; Thông Số (Trưởng phòng)
+            Thông tin cần xác nhận
           </div>
           <p className="text-[11px] text-amber-900/80">
             {mission.readiness.knowledgeCoverage.summary}
@@ -62,7 +67,7 @@ export function ClarificationGateCard({
         {mission.readiness.questions.map((q) => (
           <div
             key={q.id}
-            className="rounded-xl bg-white border border-amber-200/80 p-3 space-y-2"
+            className="rounded-xl bg-white border border-amber-200/80 p-3 space-y-2 break-words"
           >
             <div className="text-xs font-bold text-slate-900">{q.question}</div>
             <p className="text-[11px] text-zinc-500">{q.reason}</p>
@@ -72,6 +77,7 @@ export function ClarificationGateCard({
                 return (
                   <button
                     key={opt.value}
+                    aria-pressed={active}
                     type="button"
                     onClick={() =>
                       setSelected((prev) => ({ ...prev, [q.field]: opt.value }))
@@ -87,14 +93,36 @@ export function ClarificationGateCard({
                 );
               })}
             </div>
-            {q.allowCustomText && (
+            {q.field === 'rubricText' && (
+              <>
+                {images?.map((image, i) => image.previewDataUrl ? (
+                  <details key={image.id}>
+                    <summary className="cursor-pointer text-xs text-[#12489B]">Xem ảnh {i + 1} trong đề</summary>
+                    <div className="max-h-80 overflow-auto" tabIndex={0}>
+                      <img className="max-w-none" src={image.previewDataUrl} alt={`Ảnh ${i + 1} cần đối chiếu với tệp gốc`} />
+                    </div>
+                  </details>
+                ) : <p key={image.id}>Mở tệp gốc để kiểm tra ảnh {i + 1}.</p>)}
+                {!images?.length && <p>Không có bản xem trước. Hãy mở tệp gốc để kiểm tra.</p>}
+                <textarea
+                  aria-label={q.question}
+                  rows={6}
+                  value={selected.rubricText || ''}
+                  onChange={e => setSelected({ ...selected, rubricText: e.target.value, rubricConfirmed: '' })}
+                  placeholder="Mỗi dòng gồm mã và mô tả tiêu chí"
+                  className="w-full px-2.5 py-2 rounded-lg border border-zinc-300 text-sm focus:border-[#12489B]"
+                />
+              </>
+            )}
+            {q.allowCustomText && q.field !== 'rubricText' && (
               <input
+                aria-label={q.question}
                 type="text"
                 value={selected[q.field] || ''}
                 onChange={(e) =>
                   setSelected((prev) => ({ ...prev, [q.field]: e.target.value }))
                 }
-                placeholder="Hoặc nhập con số / giá trị tùy chỉnh..."
+                placeholder={q.field === 'selectedCaseEntity' ? 'Tên doanh nghiệp hoặc tổ chức' : 'Hoặc nhập con số / giá trị tùy chỉnh...'}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs focus:outline-none focus:border-[#12489B]"
               />
             )}
@@ -104,11 +132,12 @@ export function ClarificationGateCard({
 
       <button
         type="button"
+        disabled={incomplete}
         onClick={() => onSubmitAnswers(selected)}
-        className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
+        className="disabled:opacity-60 disabled:cursor-not-allowed btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
       >
         <CheckCircle2 className="w-3.5 h-3.5" />
-        <span>Xác nhận &amp; Lên đội hình điều phối</span>
+        <span>Xác nhận và phân tích lại</span>
       </button>
     </div>
   );

@@ -99,7 +99,8 @@ export type DataLabChartProject = SurveyProject & {
 
 export function renderConstructMeansChart(
   project: DataLabChartProject,
-  analysis: FullStatsAnalysis
+  analysis: FullStatsAnalysis,
+  lang: 'en' | 'vi' = 'vi'
 ): GeneratedDataChart | null {
   const items = analysis.constructDescriptives;
   if (items.length === 0 || analysis.validN === 0) return null;
@@ -117,8 +118,12 @@ export function renderConstructMeansChart(
 
   drawChartHeader(
     ctx,
-    'Điểm trung bình (Mean) & Độ lệch chuẩn (SD) các nhân tố',
-    `Thang đo Likert ${maxScale} mức · Cỡ mẫu hợp lệ N = ${analysis.validN}`
+    lang === 'en'
+      ? 'Construct Means and Standard Deviations (SD)'
+      : 'Điểm trung bình (Mean) & Độ lệch chuẩn (SD) các nhân tố',
+    lang === 'en'
+      ? `${maxScale}-point Likert Scale · Valid Sample N = ${analysis.validN}`
+      : `Thang đo Likert ${maxScale} mức · Cỡ mẫu hợp lệ N = ${analysis.validN}`
   );
 
   const plotLeft = 100;
@@ -180,17 +185,28 @@ export function renderConstructMeansChart(
   ctx.fillStyle = '#334155';
   ctx.font = '600 14px "DM Sans", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Biến độc lập', plotLeft + 24, CHART_H - 23);
+  ctx.fillText(
+    lang === 'en' ? 'Independent variable' : 'Biến độc lập',
+    plotLeft + 24,
+    CHART_H - 23
+  );
 
   ctx.fillStyle = '#EA580C';
-  drawRoundedRect(ctx, plotLeft + 150, CHART_H - 36, 16, 16, 4);
+  drawRoundedRect(ctx, plotLeft + (lang === 'en' ? 195 : 150), CHART_H - 36, 16, 16, 4);
   ctx.fillStyle = '#334155';
-  ctx.fillText('Biến phụ thuộc', plotLeft + 174, CHART_H - 23);
+  ctx.fillText(
+    lang === 'en' ? 'Dependent variable' : 'Biến phụ thuộc',
+    plotLeft + (lang === 'en' ? 219 : 174),
+    CHART_H - 23
+  );
 
   return {
     id: 'chart_means',
     fileName: 'Chart_Construct_Means.png',
-    caption: `Giá trị trung bình (Mean) và độ lệch chuẩn (SD) của các nhân tố nghiên cứu (N = ${analysis.validN})`,
+    caption:
+      lang === 'en'
+        ? `Mean and standard deviation (SD) of research constructs (N = ${analysis.validN})`
+        : `Giá trị trung bình (Mean) và độ lệch chuẩn (SD) của các nhân tố nghiên cứu (N = ${analysis.validN})`,
     dataUrl: canvas.toDataURL('image/png'),
     width: CHART_W,
     height: CHART_H,
@@ -198,7 +214,8 @@ export function renderConstructMeansChart(
 }
 
 export function renderRegressionBetaChart(
-  analysis: FullStatsAnalysis
+  analysis: FullStatsAnalysis,
+  lang: 'en' | 'vi' = 'vi'
 ): GeneratedDataChart | null {
   const reg = analysis.regression;
   if (!reg || reg.coefficients.length === 0) return null;
@@ -209,12 +226,19 @@ export function renderRegressionBetaChart(
   );
 
   const anovaPStr = fmtP(reg.anova.pValue);
-  const anovaPLabel = anovaPStr.startsWith('<')
-    ? `Sig. ${anovaPStr}`
-    : `Sig. = ${anovaPStr}`;
+  const anovaPLabel =
+    lang === 'en'
+      ? anovaPStr.startsWith('<')
+        ? `p ${anovaPStr}`
+        : `p = ${anovaPStr}`
+      : anovaPStr.startsWith('<')
+        ? `Sig. ${anovaPStr}`
+        : `Sig. = ${anovaPStr}`;
   drawChartHeader(
     ctx,
-    `Mức độ tác động chuẩn hóa (Beta) lên ${reg.dependentName} (${reg.dependentCode})`,
+    lang === 'en'
+      ? `Standardized Effects (Beta) on ${reg.dependentName}`
+      : `Mức độ tác động chuẩn hóa (Beta) lên ${reg.dependentName} (${reg.dependentCode})`,
     `Adjusted R² = ${fmtNum(reg.adjRSquare)} (${(reg.adjRSquare * 100).toFixed(
       1
     )}%) · F = ${fmtNum(reg.anova.fStat, 2)} (${anovaPLabel}) · N = ${reg.n}`
@@ -317,24 +341,41 @@ export function renderRegressionBetaChart(
   ctx.fillStyle = '#334155';
   ctx.font = '600 14px "DM Sans", system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Cùng chiều (β > 0, p < .05)', plotLeft + 24, CHART_H - 23);
+  ctx.fillText(
+    lang === 'en' ? 'Positive (β > 0, p < .05)' : 'Cùng chiều (β > 0, p < .05)',
+    plotLeft + 24,
+    CHART_H - 23
+  );
 
   ctx.fillStyle = '#D97706';
   drawRoundedRect(ctx, plotLeft + 245, CHART_H - 36, 16, 16, 4);
   ctx.fillStyle = '#334155';
-  ctx.fillText('Ngược chiều (β < 0, p < .05)', plotLeft + 269, CHART_H - 23);
+  ctx.fillText(
+    lang === 'en' ? 'Negative (β < 0, p < .05)' : 'Ngược chiều (β < 0, p < .05)',
+    plotLeft + 269,
+    CHART_H - 23
+  );
 
   ctx.fillStyle = '#94A3B8';
   drawRoundedRect(ctx, plotLeft + 495, CHART_H - 36, 16, 16, 4);
   ctx.fillStyle = '#334155';
-  ctx.fillText('Không có ý nghĩa', plotLeft + 519, CHART_H - 23);
+  ctx.fillText(
+    lang === 'en' ? 'Not significant' : 'Không có ý nghĩa',
+    plotLeft + 519,
+    CHART_H - 23
+  );
 
   return {
     id: 'chart_regression',
     fileName: 'Chart_Regression_Beta.png',
-    caption: `Hệ số hồi quy chuẩn hóa (Beta) tác động lên ${reg.dependentName} (Adjusted R² = ${fmtNum(
-      reg.adjRSquare
-    )})`,
+    caption:
+      lang === 'en'
+        ? `Standardized regression coefficients (Beta) predicting ${reg.dependentName} (Adjusted R² = ${fmtNum(
+            reg.adjRSquare
+          )})`
+        : `Hệ số hồi quy chuẩn hóa (Beta) tác động lên ${reg.dependentName} (Adjusted R² = ${fmtNum(
+            reg.adjRSquare
+          )})`,
     dataUrl: canvas.toDataURL('image/png'),
     width: CHART_W,
     height: CHART_H,
@@ -342,7 +383,8 @@ export function renderRegressionBetaChart(
 }
 
 export function renderDemographicChart(
-  analysis: FullStatsAnalysis
+  analysis: FullStatsAnalysis,
+  lang: 'en' | 'vi' = 'vi'
 ): GeneratedDataChart | null {
   const primaryDemo =
     analysis.demographicStats.find((d) => d.buckets.length >= 3 && d.total > 0) ||
@@ -352,8 +394,12 @@ export function renderDemographicChart(
   const { canvas, ctx } = createCanvas();
   drawChartHeader(
     ctx,
-    `Cơ cấu mẫu khảo sát theo ${primaryDemo.label}`,
-    `Tổng số phản hồi hợp lệ: n = ${primaryDemo.total}`
+    lang === 'en'
+      ? `Sample Distribution by ${primaryDemo.label}`
+      : `Cơ cấu mẫu khảo sát theo ${primaryDemo.label}`,
+    lang === 'en'
+      ? `Total valid responses: n = ${primaryDemo.total}`
+      : `Tổng số phản hồi hợp lệ: n = ${primaryDemo.total}`
   );
 
   const plotLeft = 100;
@@ -411,7 +457,10 @@ export function renderDemographicChart(
   return {
     id: 'chart_demographic',
     fileName: `Chart_Demographic_${primaryDemo.code}.png`,
-    caption: `Phân bố mẫu khảo sát theo ${primaryDemo.label} (n = ${primaryDemo.total})`,
+    caption:
+      lang === 'en'
+        ? `Sample distribution by ${primaryDemo.label} (n = ${primaryDemo.total})`
+        : `Phân bố mẫu khảo sát theo ${primaryDemo.label} (n = ${primaryDemo.total})`,
     dataUrl: canvas.toDataURL('image/png'),
     width: CHART_W,
     height: CHART_H,

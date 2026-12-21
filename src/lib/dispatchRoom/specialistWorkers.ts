@@ -1,3 +1,7 @@
+import { generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
+import { preservesVoiceEvidence } from './voiceEvidence';
+import { auditDataClaims } from './dataAudit';
+import { auditEvidence, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
 import {
   ACADEMIC_FORMAT_PRESETS,
   type AcademicPresetKey,
@@ -6,6 +10,7 @@ import {
   type WriterSession,
 } from '../../components/admin/writer/types';
 import {
+  analyzeInTextCitations,
   isReferencesSectionTitle,
   parseAiOutlineJson,
   renumberMarkdownTablesAcrossOutline,
@@ -13,7 +18,8 @@ import {
 } from '../aiWriterClient';
 import { retrieveSecondBrainContext } from '../secondBrain/retrievalEngine';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
-import { countWords } from '../wordHumanizer';
+import { countWords, MIN_HIX_CHUNK_WORDS } from '../wordHumanizer';
+import { sanitizeSurgicalReplacement } from '../surgicalRevision';
 import {
   createDefaultFormatterConfig,
   type UniversityPresetId,
@@ -21,17 +27,20 @@ import {
 } from '../wordFormatter/typesAndPresets';
 import { isGenericCommandPrompt } from './cognitiveDispatcher';
 import type { DispatchApi } from './dispatchApi';
+import { runLocalAiDetectorV3OnText } from './liveDispatchApi';
 import { searchFreeScholarlySources } from './scholarlySearchClient';
 import type {
   AuditArtifactSummary,
   DispatchBlackboard,
   DispatchWorkOrder,
   ExportArtifactItem,
+  FactCitationAuditSummary,
   IntegrityArtifactSummary,
   SecondBrainNoteMatch,
   SlideDeckArtifact,
   SlideItemSpec,
   SourceArtifactBundle,
+  VoiceEditorRoundMetric,
 } from './types';
 
 function toBase64Utf8(text: string): string {
@@ -67,6 +76,16 @@ function makeTextExport(params: {
     sizeBytes: new TextEncoder().encode(utf8BomContent).byteLength,
     createdBy: params.createdBy,
   };
+}
+
+function truncateAtWordBoundary(text: string, maxLen: number): string {
+  const clean = (text || '').trim().replace(/\s+/g, ' ');
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  return lastSpace >= Math.floor(maxLen * 0.55)
+    ? sliced.slice(0, lastSpace).trimEnd()
+    : sliced.trimEnd();
 }
 
 function mapCitationToAcademicPreset(
@@ -137,7 +156,7 @@ export function createSessionFromWorkOrder(
     contextFiles.push({
       id: 'datalab_markdown_tables',
       name: `Editable_APA_Tables_N${blackboard.dataBundle.sampleSize}.md`,
-      content: `=== READY-TO-USE EDITABLE STATISTICAL TABLES (COPY THESE EXACT REAL COMPUTED NUMBERS DIRECTLY INTO YOUR REPORT TABLES) ===\n\n${blackboard.dataBundle.markdownTablesBlock}`,
+      content: `=== EDITABLE TABLES: preserve provenance; generated rows are not observed data. ===\n\n${blackboard.dataBundle.markdownTablesBlock}`,
       wordCount: countWords(blackboard.dataBundle.markdownTablesBlock),
       uploadedAt: nowIso,
     });
@@ -180,30 +199,32 @@ export function createSessionFromWorkOrder(
       ? bp.academicTitle
       : !isGenericCommandPrompt(order.title)
         ? order.title
-        : 'Empirical Academic Research Report';
+        : lang === 'Vietnamese' ? 'Bài tập' : 'Assignment';
   const cleanTopic =
     bp?.narrowedTopic && !isGenericCommandPrompt(bp.narrowedTopic)
       ? bp.narrowedTopic
       : cleanTitle;
 
-  const instructionsParts: string[] = [];
+  const { prompt, specialRules } = scopedInstructions(order);
+  const instructionsParts: string[] = prompt ? [prompt] : [];
   if (bp) {
     instructionsParts.push(
       `=== CHIEF DISPATCHER EXECUTION BLUEPRINT ===`,
       `Academic Title: ${bp.academicTitle}`,
       ...(bp.chosenTopicArea ? [`Chosen Topic Area: ${bp.chosenTopicArea}`] : []),
-      `Research Question: ${bp.researchQuestion}`,
-      `Hypotheses:\n${bp.hypotheses.map((h) => `- ${h}`).join('\n')}`,
-      `MANDATORY BRIEF CONSTRAINTS:\n${bp.briefConstraints.specialRules.map((r) => `- ${r}`).join('\n')}`
+      ...(bp.genre ? [`Genre: ${bp.genre}`] : []),
+      ...(bp.methodology ? [`Method: ${bp.methodology}`] : []),
+      ...(bp.audience ? [`Audience: ${bp.audience}`] : []),
+      ...(bp.selectedCaseEntity ? [`Case: ${bp.selectedCaseEntity}`] : []),
+      ...(bp.wordPolicy ? [`Word policy: ${JSON.stringify(bp.wordPolicy)}`] : []),
+      ...(bp.researchQuestion ? [`Research question: ${bp.researchQuestion}`] : []),
+      ...(bp.hypotheses.length ? [`Hypotheses:\n${bp.hypotheses.join('\n')}`] : []),
+      ...(bp.requiredFrameworks && bp.requiredFrameworks.length > 0
+        ? [`MANDATORY FRAMEWORKS / MODELS TO APPLY:\n${bp.requiredFrameworks.map((f) => `- ${f}`).join('\n')}`]
+        : []),
+      `MANDATORY BRIEF CONSTRAINTS:\n${specialRules.map((r) => `- ${r}`).join('\n')}`
     );
-    if (bp.delegatedTickets.academic_writer) {
-      const tk = bp.delegatedTickets.academic_writer;
-      instructionsParts.push(
-        `DELEGATED WRITER CONTRACT:\nObjective: ${tk.objective}\nDeliverables: ${tk.deliverables.join('; ')}\nFORBIDDEN: ${tk.forbiddenPatterns.join(', ')}`
-      );
-    }
-  } else if (order.rawPrompt.trim()) {
-    instructionsParts.push(order.rawPrompt.trim());
+    if (bp.optionalResources?.length) instructionsParts.push('Optional readings and illustrative examples in the brief are not mandatory.');
   }
 
   const mutedNoteIds = bp?.briefConstraints.forbidUnsolicitedTemplates
@@ -222,23 +243,30 @@ export function createSessionFromWorkOrder(
     targetWordCount: wordCount,
     citationStyle: order.citationStyle,
     writingLanguage: lang,
+    dispatchBrief: bp ? {
+      genre: bp.genre, methodology: bp.methodology, audience: bp.audience,
+      selectedCaseEntity: bp.selectedCaseEntity, specialRules,
+      exactSections: bp.exactSections, wordPolicy: bp.wordPolicy, wordRange: bp.wordRange, sectionsPrescribed: bp.sectionsPrescribed,
+    } : undefined,
     academicTone:
       lang === 'English'
-        ? 'High Distinction (HD) University Scholarly Tone'
+        ? 'Precise, evidence-led prose suited to the requested genre and audience'
         : 'Văn phong Nghiên cứu Khoa học / Học thuật Đại học Chuẩn mực',
     instructions: instructionsParts.join('\n\n'),
-    rubricNotes:
-      order.extractedTasks.length > 0
-        ? order.extractedTasks
-            .map(
-              (t, i) =>
-                `${i + 1}. ${t.label}${t.weightPct ? ` (${t.weightPct}%)` : ''}${t.targetWords ? ` ~${t.targetWords}w` : ''}`
-            )
-            .join('\n')
-        : '',
+    rubricNotes: [
+      ...(order.extractedTasks.length > 0
+        ? order.extractedTasks.map(
+            (t, i) =>
+              `${i + 1}. ${t.label}${t.weightPct ? ` (${t.weightPct}%)` : ''}${t.targetWords ? ` ~${t.targetWords}w` : ''}`
+          )
+        : []),
+      ...(bp?.rubricCriteria && bp.rubricCriteria.length > 0
+        ? ['--- RUBRIC CRITERIA ---', ...bp.rubricCriteria]
+        : []),
+    ].join('\n'),
     format: {
       ...ACADEMIC_FORMAT_PRESETS[presetKey].config,
-      runningHeader: cleanTitle.slice(0, 62),
+      runningHeader: truncateAtWordBoundary(cleanTitle, 62),
     },
     outline: defaultOutline,
     contextFiles,
@@ -250,7 +278,7 @@ export function createSessionFromWorkOrder(
     researchedSources: blackboard.sourceBundle?.formattedSourcesBlock,
     researchedSourcesTopic: blackboard.sourceBundle ? cleanTopic : undefined,
     secondBrain: {
-      enabled: true,
+      enabled: !bp, // Scoped vault excerpts are already attached; avoid a second unfiltered retrieval.
       pinnedNoteIds: blackboard.matchedNotes.map((m) => m.noteId),
       mutedNoteIds,
     },
@@ -277,7 +305,7 @@ export async function runKnowledgeCurator(
   const filesExcerpt = blackboard.uploadedFiles
     .map((f) => f.textContent.slice(0, 1500))
     .join('\n');
-  const retrieval = retrieveSecondBrainContext(vaultSnapshot, {
+  const retrieval = retrieveSecondBrainContext(scopedKnowledge(order, vaultSnapshot), {
     subject: order.subject,
     topic: order.topic,
     documentType: order.documentType,
@@ -352,6 +380,9 @@ export async function runSourceHunterWorker(
 
   const liveDossier = perplexityResult.ok ? perplexityResult.text : '';
   const perplexityUsed = liveDossier.trim().length > 0;
+  const perplexityError = !perplexityResult.ok
+    ? perplexityResult.error
+    : undefined;
 
   if (
     freeResult.papers.length === 0 &&
@@ -360,7 +391,7 @@ export async function runSourceHunterWorker(
   ) {
     throw new Error(
       `Chuyên viên Săn nguồn không thu thập được nguồn học thuật nào (${
-        !perplexityResult.ok ? perplexityResult.error : 'trống'
+        perplexityError || 'trống'
       }).`
     );
   }
@@ -390,25 +421,47 @@ export async function runSourceHunterWorker(
     formattedSourcesBlock.match(
       /https?:\/\/[^\s)]+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/g
     ) || [];
+  const verifiedUrlCount = new Set(
+    urlOrDoiMatches.map((u) => u.toLowerCase().replace(/[.,;]+$/, ''))
+  ).size;
   const numberedLines = formattedSourcesBlock
     .split('\n')
     .filter((l) => /^\s*(?:\[\w+\]|\d+[.)]|[-•])\s+.{25,}/.test(l)).length;
   const sourceCount = Math.max(
     freeResult.papers.length + obsidianCitations.length,
-    urlOrDoiMatches.length,
+    verifiedUrlCount,
     numberedLines
   );
 
+  const perpLabel = perplexityUsed
+    ? ` + Perplexity (${api.getRoleModelLabel?.('source_hunter') || api.researchProfile.model})`
+    : perplexityError
+      ? ` (Cảnh báo Perplexity lỗi: ${perplexityError.slice(0, 80)})`
+      : '';
+
   onProgress?.(
     100,
-    `Đã khóa ${sourceCount} nguồn học thuật (${freeResult.papers.length} bài báo DOI thật)`
+    `Đã khóa ${sourceCount} nguồn (${verifiedUrlCount} DOI/URL xác minh)${perplexityError ? ' — Perplexity gặp lỗi' : ''}`
   );
+  const records: EvidenceRecord[] = freeResult.papers.map((paper) => ({
+    id: paper.doi || paper.id,
+    authors: paper.authors,
+    year: paper.year,
+    title: paper.title,
+    ...(paper.abstractSnippet ? { abstractSnippet: paper.abstractSnippet } : {}),
+  }));
   return {
     formattedSourcesBlock,
     sourceCount,
+    verifiedUrlCount,
     obsidianCitationsUsed: obsidianCitations,
     perplexityUsed,
-    summaryHeadline: `${sourceCount} nguồn học thuật (${freeResult.papers.length} OpenAlex/Crossref DOI · ${obsidianCitations.length} Obsidian${perplexityUsed ? ' + Perplexity' : ''})`,
+    perplexityModel: perplexityUsed
+      ? api.getRoleModelLabel?.('source_hunter') || api.researchProfile.model
+      : undefined,
+    perplexityError,
+    records,
+    summaryHeadline: `${sourceCount} nguồn học thuật (${verifiedUrlCount} DOI/URL · ${freeResult.papers.length} OpenAlex/Crossref · ${obsidianCitations.length} Obsidian${perpLabel})`,
   };
 }
 
@@ -418,20 +471,14 @@ export async function runSourceHunterWorker(
 export async function runOutlineArchitectWorker(
   order: DispatchWorkOrder,
   blackboard: DispatchBlackboard,
-  api: DispatchApi,
+  api: Pick<DispatchApi, 'generateOutline'>,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<WriterSession> {
   onProgress?.(20, 'Khởi tạo hồ sơ dàn ý & ánh xạ rubric...');
   const session = createSessionFromWorkOrder(order, blackboard);
 
   onProgress?.(55, 'Kiến trúc sư đang dựng khung chương mục chuẩn số từ...');
-  const generated = await api.generateOutline(session);
-  const outline: WriterOutlineSection[] = generated.map((sec, idx) => ({
-    ...sec,
-    order: idx + 1,
-    content: sec.content || '',
-    status: 'idle',
-  }));
+  const outline = await generateCheckedOutline(session, order.blueprint, input => api.generateOutline(input));
 
   // Ensure Appendix A exists if BriefConstraints requires primary survey questionnaire
   const needsAppendix = Boolean(
@@ -452,7 +499,7 @@ export async function runOutlineArchitectWorker(
       headingLevel: 'h1',
       targetWords: 0,
       guidanceNotes:
-        'Full primary survey questionnaire matching every demographic and Likert item used in Data Lab.',
+        'Attach the actual questionnaire matching the data source.',
       content: '',
       status: 'idle',
     });
@@ -500,7 +547,7 @@ export async function runOutlineArchitectWorker(
     if (!curNotes.includes('[FIGURE:')) {
       outline[targetIdx] = {
         ...outline[targetIdx],
-        guidanceNotes: `${curNotes}\nMANDATORY: Embed ONLY these exact real figure tags: ${tagsBlock}. Cite exact real statistics for N = ${blackboard.dataBundle?.sampleSize} from Editable_APA_Tables_N${blackboard.dataBundle?.sampleSize}.md. NEVER invent [FIGURE: ...] descriptions or write "To calculate".`.trim(),
+        guidanceNotes: `${curNotes}\nMANDATORY: Place each supplied figure tag ALONE on its own line (never inline inside a sentence): ${tagsBlock}. In prose, refer to them sequentially as "Figure 1", "Figure 2" (NOT "Figure IMG_1"). Preserve data provenance and use the supplied values for N = ${blackboard.dataBundle?.sampleSize} from Editable_APA_Tables_N${blackboard.dataBundle?.sampleSize}.md. NEVER invent [FIGURE: ...] descriptions or write "To calculate".`.trim(),
       };
     }
   }
@@ -621,7 +668,7 @@ export async function runRubricAuditorWorker(
       title: isGenericCommandPrompt(session.title) ? safeHeader : session.title,
       format: {
         ...session.format,
-        runningHeader: safeHeader.slice(0, 62),
+        runningHeader: truncateAtWordBoundary(safeHeader, 62),
       },
     };
     notes.push(`Đã chuẩn hóa tiêu đề & Running Header thành "${safeHeader.slice(0, 50)}".`);
@@ -651,11 +698,68 @@ export async function runRubricAuditorWorker(
           notes.push(
             `Đã sửa thẻ hình lỗi "${full}" thành ảnh thật [FIGURE: ${replacement.tag}].`
           );
-          return `[FIGURE: ${replacement.tag}]\n*${replacement.caption}*`;
+          return `\n\n[FIGURE: ${replacement.tag}]\n*${replacement.caption}*\n\n`;
         }
         notes.push(`Đã xóa thẻ hình hỏng không có ảnh thật: "${full}".`);
         return '';
       });
+
+      // Normalize any INLINE [FIGURE: IMG_X] onto its own standalone line so docxBuilder renders the PNG!
+      if (/[^\n]\[FIGURE:\s*IMG_[A-Z0-9_]+\]|\[FIGURE:\s*IMG_[A-Z0-9_]+\][^\n]/i.test(content)) {
+        const beforeNorm = content;
+        content = content
+          .replace(/([^\n \t])[ \t]*(\[FIGURE:\s*IMG_[A-Z0-9_]+\])/gi, '$1\n\n$2')
+          .replace(/(\[FIGURE:\s*IMG_[A-Z0-9_]+\])[ \t]*([^\n \t])/gi, '$1\n\n$2');
+        if (content !== beforeNorm) {
+          notes.push(
+            `Đã tách thẻ [FIGURE: IMG_X] đứng riêng một dòng trong "${sec.title}" để Word render ảnh đầy đủ.`
+          );
+        }
+      }
+
+      // Clean stray Markdown backslash escapes in table notes (e.g. "\ p < .05, \\* p < .01" or "\*")
+      content = content
+        .replace(/\*Note:\*\s*\\?\*?\s*p\s*<\s*\.?0?5\s*,\s*\\{1,2}\*\s*p\s*<\s*\.?0?1/gi, '*Note:* p < .05 (*), p < .01 (**)')
+        .replace(/\*Ghi chú:\*\s*\\?\*?\s*p\s*<\s*0?[.,]?0?5\s*,\s*\\{1,2}\*\s*p\s*<\s*0?[.,]?0?1/gi, '*Ghi chú:* p < 0.05 (*), p < 0.01 (**)');
+
+      // Fix demographic item count mismatch (e.g. "four demographic items" when actual count is 3)
+      const actualDemoCount = blackboard.dataBundle?.surveyProject?.demographics.length;
+      if (actualDemoCount && actualDemoCount > 0) {
+        const numWords: Record<number, string> = {
+          1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six',
+        };
+        const wordRe = /\b(two|three|four|five|six|2|3|4|5|6)\s+demographic\s+items\b/gi;
+        content = content.replace(wordRe, (m, countWord: string) => {
+          const parsed = Number.parseInt(countWord, 10) ||
+            Object.entries(numWords).find(([, w]) => w === countWord.toLowerCase())?.[0];
+          if (parsed && Number(parsed) !== actualDemoCount) {
+            notes.push(
+              `Đã sửa "${m}" thành "${numWords[actualDemoCount] || actualDemoCount} demographic items" khớp Appendix A.`
+            );
+            return `${numWords[actualDemoCount] || actualDemoCount} demographic items`;
+          }
+          return m;
+        });
+      }
+
+      // Guard against confusing unstandardized B with standardized Beta in prose (e.g. "Beta = 0.241" -> "Beta = 0.266")
+      const regCoefs = blackboard.dataBundle?.statsAnalysis?.regression?.coefficients || [];
+      for (const coef of regCoefs) {
+        if (Math.abs(coef.b - coef.beta) < 0.015) continue;
+        const bStr = coef.b.toFixed(3);
+        const betaStr = coef.beta.toFixed(3);
+        const escapedName = coef.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const wrongBetaRe = new RegExp(
+          `(${escapedName}[^.\\n]{0,35}?\\bBeta\\s*=\\s*)${bStr.replace('.', '\\.')}\\b`,
+          'gi'
+        );
+        if (wrongBetaRe.test(content)) {
+          content = content.replace(wrongBetaRe, `$1${betaStr}`);
+          notes.push(
+            `Đã sửa lỗi nhầm B/Beta cho "${coef.name}": Beta = ${bStr} → Beta = ${betaStr}.`
+          );
+        }
+      }
 
       // Flag any forbidden incomplete placeholder text ("To calculate", "Not estimated", etc.)
       const phMatch = content.match(FORBIDDEN_PLACEHOLDER_RE);
@@ -685,7 +789,7 @@ export async function runRubricAuditorWorker(
 
   // 3. Ensure Appendix A Questionnaire exists if required by BriefConstraints
   if (
-    order.blueprint?.briefConstraints.requireQuestionnaireAppendix &&
+    order.blueprint?.briefConstraints?.requireQuestionnaireAppendix &&
     blackboard.dataBundle?.questionnaireAppendixMarkdown &&
     !session.outline.some((s) => /appendix|phụ\s+lục/i.test(s.title))
   ) {
@@ -719,16 +823,6 @@ export async function runRubricAuditorWorker(
       .filter((s) => !isReferencesSectionTitle(s.title) && !/appendix|phụ\s+lục/i.test(s.title))
       .map((s) => s.content)
       .join('\n\n');
-    const validN =
-      blackboard.dataBundle.statsAnalysis?.validN ??
-      blackboard.dataBundle.sampleSize;
-    if (!new RegExp(`\\b${validN}\\b`).test(allBodyText)) {
-      notes.push(
-        `Cảnh báo: Chưa thấy nêu cỡ mẫu N = ${validN} trong nội dung phân tích.`
-      );
-    } else {
-      notes.push(`Khớp số liệu cỡ mẫu N = ${validN} giữa Data Lab và bản thảo.`);
-    }
     const missingTags = validPaperImages
       .filter((img) => !allBodyText.includes(`[FIGURE: ${img.tag}]`))
       .map((img) => img.tag);
@@ -764,9 +858,121 @@ export async function runRubricAuditorWorker(
         `100% biểu đồ PNG (${validPaperImages.length} hình) đã được gắn thẻ [FIGURE: IMG_X] khớp trong bài.`
       );
     }
+
+    // Rewrite raw prose references "Figure IMG_4" / "Hình IMG_1" to sequential "Figure 1" / "Figure 2"
+    const tagToFigureNum = new Map<string, number>();
+    let seqNum = 0;
+    for (const sec of session.outline) {
+      if (isReferencesSectionTitle(sec.title) || /appendix|phụ\s+lục/i.test(sec.title)) continue;
+      const re = /^\[FIGURE:\s*(IMG_[A-Z0-9_]+)\s*\]$/gim;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(sec.content || '')) !== null) {
+        const tag = m[1].toUpperCase();
+        if (validTagSet.has(tag) && !tagToFigureNum.has(tag)) {
+          seqNum += 1;
+          tagToFigureNum.set(tag, seqNum);
+        }
+      }
+    }
+    if (tagToFigureNum.size > 0) {
+      const figWord = order.writingLanguage === 'Vietnamese' ? 'Hình' : 'Figure';
+      let rewroteRefs = 0;
+      session = {
+        ...session,
+        outline: session.outline.map((sec) => {
+          if (isReferencesSectionTitle(sec.title) || /appendix|phụ\s+lục/i.test(sec.title)) return sec;
+          const updated = (sec.content || '').replace(
+            /\b(Figure|Hình)\s+(IMG_[A-Z0-9_]+)\b/gi,
+            (full, _kw: string, rawTag: string) => {
+              const num = tagToFigureNum.get(rawTag.toUpperCase());
+              if (!num) return full;
+              rewroteRefs += 1;
+              return `${figWord} ${num}`;
+            }
+          );
+          return updated === sec.content ? sec : { ...sec, content: updated };
+        }),
+      };
+      if (rewroteRefs > 0) {
+        notes.push(
+          `Đã chuẩn hóa ${rewroteRefs} tham chiếu hình thô (Figure IMG_X) sang số thứ tự chuẩn (${figWord} 1..${seqNum}).`
+        );
+      }
+    }
   }
 
-  // Group auto-fixable issues by sectionId and apply surgical patches
+  // 5. Fact, Citation & Claim Gate — record-level identity plus excerpt support.
+  // Every check is recomputed from the current text; no earlier verdict is reused.
+  const rewrittenSections: string[] = [];
+  const evidenceRecords: EvidenceRecord[] = blackboard.sourceBundle?.records ?? [];
+  let dataAudit = blackboard.dataBundle
+    ? auditDataClaims(session.outline, blackboard.dataBundle)
+    : undefined;
+  const isBodySection = (s: { title: string }) =>
+    !isReferencesSectionTitle(s.title) && !/appendix|phụ\s+lục/i.test(s.title);
+
+  const evidenceIssuesFrom = (audit: EvidenceAudit): PaperAuditIssue[] => {
+    const out: PaperAuditIssue[] = [];
+    const missingBySection = new Map<string, string[]>();
+    for (const c of audit.citations) {
+      if (c.recordId) continue;
+      const arr = missingBySection.get(c.sectionId) ?? [];
+      arr.push(c.citation);
+      missingBySection.set(c.sectionId, arr);
+    }
+    for (const [sectionId, cites] of missingBySection) {
+      const section = session.outline.find((s) => s.id === sectionId);
+      out.push({
+        id: `fact_unverified_cite_${sectionId}`,
+        severity: 'critical',
+        category: 'citation_sync',
+        title: `Phát hiện ${cites.length} trích dẫn chưa khớp nguồn xác minh`,
+        detail: `Mục "${section?.title ?? sectionId}" chứa trích dẫn không khớp một bản ghi nguồn nào (tác giả + năm + số tác giả): ${cites.join(', ')}. BẮT BUỘC thay bằng nguồn đã xác minh hoặc xóa bỏ.`,
+        sectionId,
+        sectionTitle: section?.title,
+        autoFixable: true,
+        fixHint: `Remove or replace unverified citations (${cites.join(', ')}) strictly with authors and years from the verified source dossier.`,
+        matchSnippet: cites[0],
+      });
+    }
+    const claimsBySection = new Map<string, EvidenceAudit['unresolvedClaims']>();
+    for (const c of audit.unresolvedClaims) {
+      const arr = claimsBySection.get(c.sectionId) ?? [];
+      arr.push(c);
+      claimsBySection.set(c.sectionId, arr);
+    }
+    for (const [sectionId, list] of claimsBySection) {
+      const section = session.outline.find((s) => s.id === sectionId);
+      out.push({
+        id: `claim_unverified_${sectionId}`,
+        severity: 'critical',
+        category: 'completeness',
+        title: `Phát hiện ${list.length} câu chứa số liệu chưa có đoạn nguồn hỗ trợ`,
+        detail: `Mục "${section?.title ?? sectionId}" nêu số liệu nhưng không bản ghi nguồn nào kèm đoạn trích khớp nguyên văn: ${list.map((c) => c.sentence).join(' | ')}.`,
+        sectionId,
+        sectionTitle: section?.title,
+        autoFixable: true,
+        fixHint:
+          'Either cite a verified record whose supplied excerpt contains this exact statement, or delete the number and state the qualitative finding without a figure.',
+        matchSnippet: list[0].sentence,
+      });
+    }
+    return out;
+  };
+
+  let evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
+  issues.push(...evidenceIssuesFrom(evidence));
+  if (!evidenceRecords.length) {
+    notes.push(
+      'Chưa có bản ghi nguồn có cấu trúc (records): không thể đối chiếu trích dẫn, mọi trích dẫn chỉ được ghi "chưa xác minh".'
+    );
+  } else if (evidence.status === 'unknown') {
+    notes.push(
+      `Có ${evidenceRecords.length} bản ghi nguồn nhưng bài chưa có trích dẫn trong văn bản để đối chiếu (trạng thái: chưa đánh giá).`
+    );
+  }
+
+  // Group auto-fixable issues by sectionId and apply surgical patches (up to 2 rounds for critical issues)
   const bySection = new Map<string, PaperAuditIssue[]>();
   for (const iss of issues) {
     if (!iss.autoFixable || !iss.sectionId) continue;
@@ -776,6 +982,7 @@ export async function runRubricAuditorWorker(
   }
 
   let patchedCount = 0;
+  const patchedIssueIds = new Set<string>();
   const entries = Array.from(bySection.entries());
   for (let i = 0; i < entries.length; i += 1) {
     const [secId, secIssues] = entries[i];
@@ -787,6 +994,10 @@ export async function runRubricAuditorWorker(
       const patch = await api.patchSection(session, secId, secIssues);
       if (patch.applied && patch.content.trim()) {
         patchedCount += patch.fixedCount || secIssues.length;
+        for (const si of secIssues) patchedIssueIds.add(si.id);
+        if (secIssues.some((si) => si.id.startsWith('fact_unverified_cite_'))) {
+          rewrittenSections.push(secId);
+        }
         session = {
           ...session,
           outline: session.outline.map((sec) =>
@@ -799,46 +1010,356 @@ export async function runRubricAuditorWorker(
     }
   }
 
+  // Recompute the entire evidence audit from the patched version. Nothing is carried forward,
+  // so a replacement that invents a new author or changes a number is caught in the same run.
+  for (const id of Array.from(patchedIssueIds)) {
+    if (/^(fact_unverified_cite_|claim_unverified_)/.test(id)) patchedIssueIds.delete(id);
+  }
+  const keptIssues = issues.filter(
+    (i) => !/^(fact_unverified_cite_|claim_unverified_)/.test(i.id)
+  );
+  issues.splice(0, issues.length, ...keptIssues);
+  dataAudit = blackboard.dataBundle
+    ? auditDataClaims(session.outline, blackboard.dataBundle)
+    : undefined;
+  if (blackboard.dataBundle) {
+    const validN = blackboard.dataBundle.statsAnalysis?.validN ?? blackboard.dataBundle.sampleSize;
+    const body = session.outline
+      .filter((s) => !isReferencesSectionTitle(s.title) && !/appendix|phụ\s+lục/i.test(s.title))
+      .map((s) => s.content).join('\n\n');
+    notes.push(new RegExp(`\\b${validN}\\b`).test(body)
+      ? `Khớp số liệu cỡ mẫu N = ${validN} giữa Data Lab và bản thảo.`
+      : `Cảnh báo: Chưa thấy nêu cỡ mẫu N = ${validN} trong nội dung phân tích.`);
+  }
+  evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
+  issues.push(...evidenceIssuesFrom(evidence));
+
+  // Deterministic data-to-prose mismatches are blocking: a coefficient or sample size that
+  // disagrees with the generated tables cannot be shipped as a verified result.
+  for (const issue of dataAudit?.issues ?? []) {
+    issues.push({
+      id: `data_${issue.code}_${issue.sectionId}_${issues.length}`,
+      severity: 'critical',
+      category: 'completeness',
+      title: `Số liệu trong bài không khớp bảng đã tạo (${issue.code})`,
+      detail: issue.detail,
+      sectionId: issue.sectionId,
+      sectionTitle: session.outline.find((s) => s.id === issue.sectionId)?.title,
+      autoFixable: false,
+    });
+  }
+
+  const factAudit: FactCitationAuditSummary = {
+    totalInTextCitations: evidence.totalInTextCitations,
+    verifiedCitations: evidence.verifiedCitations,
+    unverifiedCitations: evidence.unverifiedCitations,
+    rewrittenSections,
+    // A gate that passes needs every citation to resolve to one record, every numeric claim
+    // to have an excerpt match, and no deterministic data mismatch. "Unknown" is surfaced
+    // through status/claimStatus rather than being reported as verification.
+    passed:
+      evidence.unverifiedCitations.length === 0 &&
+      evidence.unresolvedClaims.length === 0 &&
+      (dataAudit?.passed ?? true),
+    status: evidence.status,
+    claimStatus: evidence.claimStatus,
+    unresolvedClaimCount: evidence.unresolvedClaims.length,
+    supportedClaimCount: evidence.supportedClaims.length,
+    recordsAvailable: evidenceRecords.length,
+  };
+
   const wordCountActual = session.outline.reduce(
-    (sum, s) => sum + (isReferencesSectionTitle(s.title) ? 0 : countWords(s.content)),
+    (sum, s) =>
+      sum +
+      (isReferencesSectionTitle(s.title) || /appendix|phụ\s+lục/i.test(s.title)
+        ? 0
+        : countWords(s.content)),
     0
   );
   const wordCountTarget = order.targetWordCount || session.targetWordCount || 2000;
+  const wordPolicy = order.blueprint?.wordPolicy;
+  const minAllowedWords =
+    order.blueprint?.wordRange?.min ?? Math.round(wordCountTarget * 0.9);
+  const maxAllowedWords =
+    order.blueprint?.wordRange?.max ?? Math.round(wordCountTarget * 1.1);
+  const wordCountInRange =
+    wordCountActual >= minAllowedWords && wordCountActual <= maxAllowedWords;
+  // A recommended range is guidance, not a gate. Only a hard policy blocks completion, and an
+  // explicit "no penalty over the limit" keeps the ceiling advisory.
+  const wordCountEnforced = wordPolicy ? wordPolicy.kind === 'hard' : true;
+  const overLimitBlocked = wordCountEnforced && !wordPolicy?.noOverLimitPenalty;
+  const wordCountViolated =
+    wordCountEnforced &&
+    (wordCountActual < minAllowedWords ||
+      (overLimitBlocked && wordCountActual > maxAllowedWords));
+  if (!wordCountInRange) {
+    notes.push(
+      `${wordCountEnforced ? 'Chưa đạt' : 'Lệch (khuyến nghị, không chặn)'} dung lượng: ${wordCountActual} từ (mục tiêu ${minAllowedWords}–${maxAllowedWords}).`
+    );
+  }
+
+  // An almost-empty mandatory section cannot be counted as delivered.
+  const thinSections = session.outline.filter(
+    (s) => isBodySection(s) && countWords(s.content) < 20
+  );
+  for (const s of thinSections) {
+    issues.push({
+      id: `empty_section_${s.id}`,
+      severity: 'critical',
+      category: 'completeness',
+      title: `Mục "${s.title}" gần như trống`,
+      detail: `Mục bắt buộc chỉ có ${countWords(s.content)} từ, không thể coi là đã hoàn thành.`,
+      sectionId: s.id,
+      sectionTitle: s.title,
+      autoFixable: false,
+    });
+  }
+
+  const unresolvedCritical = issues.filter(
+    (i) => i.severity === 'critical' && !patchedIssueIds.has(i.id)
+  );
+  const factPassed = factAudit.passed;
+  const passed = unresolvedCritical.length === 0 && factPassed && !wordCountViolated;
+
   onProgress?.(
     100,
-    `Thanh tra xong: ${issues.length} lỗi phát hiện, đã vá ${patchedCount}`
+    `Thanh tra xong: ${issues.length} lỗi phát hiện, đã vá ${patchedCount}${
+      !factPassed
+        ? ` (còn ${evidence.unverifiedCitations.length} trích dẫn / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn)`
+        : ''
+    }`
   );
 
   return {
     session,
     summary: {
-      passed: issues.filter((i) => i.severity === 'critical').length === 0,
+      passed,
       totalIssuesFound: issues.length,
       patchedCount,
       wordCountActual,
       wordCountTarget,
+      wordCountInRange,
       dataConsistencyChecked,
+      factAudit,
       notes,
     },
   };
 }
 
 // ============================================================================
-// 6. Integrity & HIX Bypass Preparation Worker
+// 6. Voice Editor & Integrity Gate (ai-detector-v3 + Surgical Rewrite Loop + Plagiarism)
 // ============================================================================
+const VOICE_EDITOR_MAX_ROUNDS = 2;
+const VOICE_EDITOR_AI_TARGET_PCT = 20;
+
+export interface IntegrityWorkerResult extends IntegrityArtifactSummary {
+  /** Revised WriterSession after surgical Voice Editor humanization rounds (when applicable) */
+  updatedSession?: WriterSession;
+}
+
+function buildBodyTextFromSession(session: WriterSession): string {
+  return session.outline
+    .filter((s) => !isReferencesSectionTitle(s.title) && !/appendix|phụ\s+lục/i.test(s.title))
+    .map((s) => `${s.title}\n${s.content}`)
+    .join('\n\n');
+}
+
+function buildVoiceRewriteSystemPrompt(isVietnamese: boolean): string {
+  return isVietnamese
+    ? `Biên tập duy nhất đoạn được đánh dấu để làm rõ lập luận, bằng chứng và giới hạn. Giữ nguyên ngôn ngữ, số liệu, thuật ngữ, tên riêng, trích dẫn và mức độ chắc chắn. Không bổ sung ví dụ hoặc nhận định. Chỉ trả về đoạn đã sửa; nếu không thể giữ nghĩa thì trả nguyên văn.`
+    : `Edit only the marked paragraph for clarity and logical continuity. Preserve its language, evidence, qualifications, named entities, terminology, numbers and citations verbatim. Distinguish interpretation from observation. Add no examples or claims. Return only the revised paragraph, or the original if meaning cannot be preserved.`;
+}
+
+export async function runVoiceEditorHumanizationPass(
+  order: DispatchWorkOrder,
+  blackboard: DispatchBlackboard,
+  api: DispatchApi,
+  onProgress?: (pct: number, msg: string) => void,
+  options?: { disableRemoteLookup?: boolean; maxRounds?: number; aiTargetPct?: number }
+): Promise<IntegrityWorkerResult> {
+  const isVi = order.writingLanguage === 'Vietnamese';
+  const maxRounds = Math.min(options?.maxRounds ?? VOICE_EDITOR_MAX_ROUNDS, VOICE_EDITOR_MAX_ROUNDS);
+  const aiTargetPct = options?.aiTargetPct ?? VOICE_EDITOR_AI_TARGET_PCT;
+
+  let workingSession = blackboard.writerSession
+    ? {
+        ...blackboard.writerSession,
+        outline: blackboard.writerSession.outline.map((s) => ({ ...s })),
+      }
+    : undefined;
+
+  const getFullText = () =>
+    workingSession && workingSession.outline.length > 0
+      ? buildBodyTextFromSession(workingSession)
+      : blackboard.uploadedFiles.length > 0
+        ? blackboard.uploadedFiles.map((f) => f.textContent).join('\n\n')
+        : order.rawPrompt;
+
+  const measureText = async (text: string, includePlagiarism: boolean) => {
+    if (includePlagiarism && api.analyzeLocalAiAndPlagiarism) {
+      return api.analyzeLocalAiAndPlagiarism({
+        text,
+        isVietnamese: isVi,
+        disableRemoteLookup: options?.disableRemoteLookup,
+      });
+    }
+    return runLocalAiDetectorV3OnText({ text, isVietnamese: isVi });
+  };
+
+  onProgress?.(15, 'Đo điểm AI nền cục bộ bằng ai-detector-v3 (EN/VI)...');
+  const initialScan = await measureText(getFullText(), false);
+  const aiBeforePct = initialScan.aiPercent;
+  let currentScan = initialScan;
+  const roundHistory: VoiceEditorRoundMetric[] = [];
+
+  // Surgical humanization loop: rewrite ONLY flagged paragraphs and re-measure with ai-detector-v3
+  if (workingSession && currentScan.aiPercent > aiTargetPct && currentScan.flaggedParagraphs.length > 0) {
+    const sysPrompt = buildVoiceRewriteSystemPrompt(isVi);
+    for (let round = 1; round <= maxRounds; round += 1) {
+      if (currentScan.aiPercent <= aiTargetPct || currentScan.flaggedParagraphs.length === 0) {
+        break;
+      }
+      const roundBefore = currentScan.aiPercent;
+      const targets = currentScan.flaggedParagraphs.slice(0, 6);
+      onProgress?.(
+        20 + round * 25,
+        `Voice Editor vòng ${round}/${maxRounds}: sửa phẫu thuật ${targets.length} đoạn AI (${roundBefore}%)...`
+      );
+
+      let rewrittenCount = 0;
+      for (const flagged of targets) {
+        // Locate exact paragraph inside workingSession.outline
+        let matchedSecIdx = -1;
+        let matchedParaIdx = -1;
+        for (let sIdx = 0; sIdx < workingSession.outline.length; sIdx += 1) {
+          const sec = workingSession.outline[sIdx];
+          if (isReferencesSectionTitle(sec.title) || /appendix|phụ\s+lục/i.test(sec.title)) continue;
+          const paras = sec.content.split(/\n{2,}/);
+          const pIdx = paras.findIndex(
+            (p) => p.trim() === flagged.text.trim()
+          );
+          if (pIdx >= 0 && !paras[pIdx].trim().startsWith('|') && !/^\[FIGURE:/i.test(paras[pIdx].trim())) {
+            matchedSecIdx = sIdx;
+            matchedParaIdx = pIdx;
+            break;
+          }
+        }
+        if (matchedSecIdx === -1) continue;
+
+        const sec = workingSession.outline[matchedSecIdx];
+        const paras = sec.content.split(/\n{2,}/);
+        const origPara = paras[matchedParaIdx];
+        const prevPara = matchedParaIdx > 0 ? paras[matchedParaIdx - 1] : workingSession.outline[matchedSecIdx - 1]?.content.split(/\n{2,}/).at(-1) ?? '';
+        const nextPara = matchedParaIdx + 1 < paras.length ? paras[matchedParaIdx + 1] : workingSession.outline[matchedSecIdx + 1]?.content.split(/\n{2,}/)[0] ?? '';
+        try {
+          const rawRewrite = await api.callAi({
+            role: 'integrity_humanizer',
+            systemPrompt: sysPrompt,
+            userPrompt: `Section: ${sec.title}\nPrevious (context only): ${prevPara}\n<target>${origPara}</target>\nNext (context only): ${nextPara}`,
+            maxOutputTokens: Math.max(400, countWords(origPara) * 3),
+          });
+          const sanitized = sanitizeSurgicalReplacement(
+            rawRewrite || '',
+            origPara,
+            prevPara,
+            nextPara
+          );
+          const cleaned = sanitized.rejectedReason ? '' : sanitized.text;
+          if (
+            cleaned.trim().length >= Math.max(40, origPara.length * 0.55) &&
+            cleaned.trim() !== origPara.trim() &&
+            preservesVoiceEvidence(origPara, cleaned)
+          ) {
+            paras[matchedParaIdx] = cleaned.trim();
+            workingSession.outline[matchedSecIdx] = {
+              ...sec,
+              content: paras.join('\n\n'),
+            };
+            rewrittenCount += 1;
+          }
+        } catch {
+          // Keep original paragraph if LLM call fails for this paragraph
+        }
+      }
+
+      if (rewrittenCount === 0) {
+        roundHistory.push({
+          round,
+          aiBeforePct: roundBefore,
+          aiAfterPct: roundBefore,
+          flaggedParagraphs: targets.length,
+          rewrittenParagraphs: 0,
+        });
+        break;
+      }
+
+      currentScan = await measureText(getFullText(), false);
+      roundHistory.push({
+        round,
+        aiBeforePct: roundBefore,
+        aiAfterPct: currentScan.aiPercent,
+        flaggedParagraphs: targets.length,
+        rewrittenParagraphs: rewrittenCount,
+      });
+    }
+  }
+
+  onProgress?.(85, 'Quét đạo văn cục bộ (browser-plagiarism-engine) & kiểm tra ngưỡng cuối...');
+  const finalScan = await measureText(getFullText(), true);
+  const aiAfterPct = finalScan.aiPercent;
+  const plagiarismPercent = finalScan.plagiarismPercent;
+  const plagiarismStatus =
+    finalScan.plagiarismStatus ?? (plagiarismPercent === undefined ? 'not_measured' : 'measured');
+  const plagiarismLabel =
+    plagiarismStatus === 'measured'
+      ? `Đạo văn: ${plagiarismPercent}%`
+      : plagiarismStatus === 'error'
+        ? 'Đạo văn: lỗi quét (chưa đo)'
+        : 'Đạo văn: chưa đo';
+  const hixEligibleParagraphs = finalScan.flaggedParagraphs
+    .filter((p) => countWords(p.text) >= MIN_HIX_CHUNK_WORDS)
+    .map((p) => p.text);
+  const passed = aiAfterPct <= aiTargetPct;
+
+  const summaryHeadline =
+    roundHistory.length > 0
+      ? `AI (ai-detector-v3): ${aiBeforePct}% → ${aiAfterPct}% (${roundHistory.length} vòng sửa) · ${plagiarismLabel} · ${passed ? 'ĐẠT' : `CHƯA ĐẠT ngưỡng ≤${aiTargetPct}% (${hixEligibleParagraphs.length} đoạn chờ HIX)`}`
+      : `AI (ai-detector-v3): ${aiAfterPct}% · ${plagiarismLabel} · ${passed ? 'ĐẠT' : `CHƯA ĐẠT ngưỡng ≤${aiTargetPct}% (${hixEligibleParagraphs.length} đoạn sẵn sàng HIX)`}`;
+
+  onProgress?.(100, summaryHeadline);
+  return {
+    aiPercent: aiAfterPct,
+    aiBeforePct,
+    aiAfterPct,
+    ...(plagiarismPercent === undefined ? {} : { plagiarismPercent }),
+    plagiarismStatus,
+    flaggedParagraphCount: finalScan.flaggedParagraphs.length,
+    hixEligibleParagraphs,
+    roundsRun: roundHistory.length,
+    maxRounds,
+    passed,
+    roundHistory,
+    detectorEngine: finalScan.detectorEngine,
+    summaryHeadline,
+    updatedSession: workingSession,
+  };
+}
+
 export async function runIntegrityHumanizerWorker(
   order: DispatchWorkOrder,
   blackboard: DispatchBlackboard,
   api: DispatchApi,
   onProgress?: (pct: number, msg: string) => void
-): Promise<IntegrityArtifactSummary> {
+): Promise<IntegrityWorkerResult> {
+  // Prefer local ai-detector-v3 + surgical Voice Editor + browser-plagiarism-engine whenever available
+  if (api.analyzeLocalAiAndPlagiarism) {
+    return runVoiceEditorHumanizationPass(order, blackboard, api, onProgress);
+  }
+
   onProgress?.(20, 'Tổng hợp toàn văn bản gửi máy chủ quét AI & Đạo văn...');
   let fullText = '';
   if (blackboard.writerSession && blackboard.writerSession.outline.length > 0) {
-    fullText = blackboard.writerSession.outline
-      .filter((s) => !isReferencesSectionTitle(s.title))
-      .map((s) => `${s.title}\n${s.content}`)
-      .join('\n\n');
+    fullText = buildBodyTextFromSession(blackboard.writerSession);
   } else if (blackboard.uploadedFiles.length > 0) {
     fullText = blackboard.uploadedFiles.map((f) => f.textContent).join('\n\n');
   } else {
@@ -848,7 +1369,6 @@ export async function runIntegrityHumanizerWorker(
   const report = await api.analyzeIntegrity(fullText, order.title);
   onProgress?.(75, 'Khoanh vùng đoạn AI cao & gộp đoạn ngắn (<50 từ) chuẩn HIX...');
 
-  // Group sentences by paragraphIndex
   const paraMap = new Map<number, { text: string; flagged: boolean }>();
   for (const s of report.sentences || []) {
     const prev = paraMap.get(s.paragraphIndex);
@@ -865,7 +1385,6 @@ export async function runIntegrityHumanizerWorker(
     .sort((a, b) => a[0] - b[0])
     .map(([, v]) => v);
 
-  // Merge flagged short paragraphs (< 50 words) with adjacent non-heading paragraphs
   const hixEligibleParagraphs: string[] = [];
   let flaggedParagraphCount = 0;
   for (let i = 0; i < orderedParas.length; i += 1) {
@@ -873,7 +1392,7 @@ export async function runIntegrityHumanizerWorker(
     if (!cur.flagged) continue;
     flaggedParagraphCount += 1;
     const wc = countWords(cur.text);
-    if (wc >= 50) {
+    if (wc >= MIN_HIX_CHUNK_WORDS) {
       hixEligibleParagraphs.push(cur.text);
     } else {
       const next = orderedParas[i + 1];
@@ -892,9 +1411,16 @@ export async function runIntegrityHumanizerWorker(
   onProgress?.(100, summaryHeadline);
   return {
     aiPercent: report.overallAiPercent,
+    aiBeforePct: report.overallAiPercent,
+    aiAfterPct: report.overallAiPercent,
     plagiarismPercent: report.overallSimilarityPercent,
+    plagiarismStatus: 'measured',
     flaggedParagraphCount,
     hixEligibleParagraphs,
+    roundsRun: 0,
+    maxRounds: VOICE_EDITOR_MAX_ROUNDS,
+    passed: report.overallAiPercent <= VOICE_EDITOR_AI_TARGET_PCT,
+    detectorEngine: 'server-check-analyze',
     summaryHeadline,
   };
 }

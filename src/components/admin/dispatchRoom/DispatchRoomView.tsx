@@ -30,7 +30,7 @@ import {
   saveAiChatbotSettings,
   syncServerAiKeysStatus,
 } from '../../../lib/aiWriterClient';
-import { extractTextFromSkillFile } from '../../../lib/docxBuilder';
+import { readBriefDocument, type BriefImage } from '../../../lib/dispatchRoom/briefDocument';
 import { countWords } from '../../../lib/wordHumanizer';
 import {
   loadCachedSecondBrainIndex,
@@ -155,6 +155,8 @@ export function DispatchRoomView({
   // Briefing Composer
   const [promptText, setPromptText] = useState('');
   const [linkedOrderCode, setLinkedOrderCode] = useState('');
+  // Previews are local only; never include them in a mission or a model request.
+  const previews = useRef(new Map<string, BriefImage[]>());
   const [pendingFiles, setPendingFiles] = useState<UploadedDispatchInputFile[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [analyzingBrief, setAnalyzingBrief] = useState(false);
@@ -195,6 +197,14 @@ export function DispatchRoomView({
     () => missions.find((m) => m.id === activeMissionId) || null,
     [missions, activeMissionId]
   );
+
+  useEffect(() => {
+    const retained = new Set([...pendingFiles, ...missions.flatMap(m => m.blackboard.uploadedFiles)]
+      .filter(f => f.requiresImageReview && !f.rubricConfirmed).map(f => f.id));
+    for (const id of previews.current.keys()) {
+      if (!retained.has(id)) previews.current.delete(id);
+    }
+  }, [missions, pendingFiles]);
 
   // Sync server AI keys + cloud Second Brain + cloud Missions on mount
   useEffect(() => {
@@ -277,23 +287,18 @@ export function DispatchRoomView({
     setUploadingFile(true);
     try {
       const parsed: UploadedDispatchInputFile[] = [];
+      const batchImages = new Map<string, BriefImage[]>();
       for (const file of Array.from(files)) {
-        let textContent = '';
-        let rawBase64: string | undefined;
-        if (/\.csv$/i.test(file.name) || /\.(txt|md)$/i.test(file.name)) {
-          textContent = await file.text();
-        } else {
-          try {
-            textContent = await extractTextFromSkillFile(file);
-          } catch {
-            textContent = `[Tệp đính kèm: ${file.name}]`;
-          }
-        }
-        if (/\.docx$/i.test(file.name)) {
-          rawBase64 = await readFileAsBase64(file);
-        }
+        const id = `uf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const { textContent, images, requiresImageReview } = /\.(csv|txt|md)$/i.test(file.name)
+          ? { textContent: await file.text(), images: [], requiresImageReview: false }
+          : await readBriefDocument(file);
+        if (!textContent.trim() && !requiresImageReview) throw new Error(`Không đọc được nội dung ${file.name}. Hãy gửi tệp có văn bản.`);
+        if (images.length) batchImages.set(id, images);
+        const rawBase64 = /\.docx$/i.test(file.name) ? await readFileAsBase64(file) : undefined;
         parsed.push({
-          id: `uf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id,
+          requiresImageReview,
           name: file.name,
           mimeType: file.type || 'application/octet-stream',
           textContent,
@@ -301,6 +306,7 @@ export function DispatchRoomView({
           rawBase64,
         });
       }
+      batchImages.forEach((images, id) => previews.current.set(id, images));
       setPendingFiles((prev) => [...prev, ...parsed]);
       onToast(`Đã nạp ${parsed.length} tài liệu vào hồ sơ giao việc.`);
     } catch (err) {
@@ -312,7 +318,7 @@ export function DispatchRoomView({
   };
 
   const handleCreateBrief = async () => {
-    if (analyzingBrief) return;
+    if (analyzingBrief || uploadingFile) return;
     if (!promptText.trim() && pendingFiles.length === 0) {
       onToast('Hãy nhập yêu cầu hoặc tải lên tài liệu đề bài trước.');
       return;
@@ -352,7 +358,9 @@ export function DispatchRoomView({
       setPromptText('');
       setPendingFiles([]);
       onToast(
-        mission.workOrder.blueprint?.analyzedByLlm
+        !mission.readiness.ready
+          ? 'Cần bổ sung thông tin trước khi điều phối.'
+          : mission.workOrder.blueprint?.analyzedByLlm
           ? `Trưởng phòng đã đọc sâu đề bài và lập kế hoạch "${mission.title.slice(0, 48)}..."`
           : `Trưởng phòng đã phân tách xong hồ sơ "${mission.title.slice(0, 48)}..."`
       );
@@ -377,12 +385,19 @@ export function DispatchRoomView({
       return;
     }
     const updated = resolveMissionClarifications(activeMission, answers, vaultIndex);
+    const missingReview = updated.readiness.questions.find(q =>
+      q.field === 'rubricText' && activeMission.readiness.questions.some(old => old.id === q.id)
+    );
+    if (missingReview) {
+      onToast(`Chưa đủ nội dung ảnh. ${missingReview.reason}`);
+      return;
+    }
     upsertMission(updated, true);
-    onToast('Trưởng phòng đã cập nhật đội hình điều phối!');
+    onToast(updated.readiness.ready ? 'Đã cập nhật hồ sơ và đội hình điều phối.' : 'Vẫn cần bổ sung thông tin. Kiểm tra các câu hỏi bên dưới.');
   };
 
   const handleExecuteMission = async (missionToRun: DispatchMission) => {
-    if (runningMissionId) return;
+    if (runningMissionId || !missionToRun.readiness.ready) return;
     const needsLlm =
       missionToRun.workOrder.playbookId !== 'express_format' &&
       missionToRun.workOrder.playbookId !== 'integrity_shield' &&
@@ -723,15 +738,19 @@ export function DispatchRoomView({
                     >
                       <div className="whitespace-pre-wrap">{msg.text}</div>
 
-                      {msg.cardType === 'clarification_gate' &&
+                      {msg.id === activeMission.messages.at(-1)?.id && activeMission.workOrder.blueprint?.fallbackReason && (
+                        <p className="mt-2 text-xs text-amber-900">Phân tích theo quy tắc: {activeMission.workOrder.blueprint.fallbackReason}</p>
+                      )}
+                      {msg.cardType === 'clarification_gate' && msg.id === activeMission.messages.at(-1)?.id &&
                         activeMission.status === 'awaiting_clarification' && (
                           <ClarificationGateCard
                             mission={activeMission}
+                            images={previews.current.get(activeMission.blackboard.uploadedFiles.find(f => f.requiresImageReview && !f.rubricConfirmed)?.id || '')}
                             onSubmitAnswers={handleClarificationSubmit}
                           />
                         )}
 
-                      {msg.cardType === 'work_order_plan' && (
+                      {msg.cardType === 'work_order_plan' && activeMission.readiness.ready && (
                         <WorkOrderApprovalCard
                           mission={activeMission}
                           running={runningMissionId === activeMission.id}
@@ -819,7 +838,7 @@ export function DispatchRoomView({
               rows={3}
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Mô tả nhiệm vụ hoặc tải thẳng PDF/Word đề bài rồi gõ 'Làm bài assignment này' — Trưởng phòng AI sẽ tự đọc đề, chọn dữ liệu & chia ticket cho cả phòng..."
+              placeholder="Mô tả nhiệm vụ hoặc đính kèm đề. Nếu đề có tiêu chí trong ảnh, hãy đối chiếu và nhập lại khi được hỏi."
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs text-slate-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#12489B] resize-none"
             />
 
@@ -835,7 +854,7 @@ export function DispatchRoomView({
                 />
                 <button
                   type="button"
-                  disabled={uploadingFile}
+                  disabled={uploadingFile || analyzingBrief}
                   onClick={() => fileInputRef.current?.click()}
                   className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
                 >
@@ -846,7 +865,7 @@ export function DispatchRoomView({
 
               <button
                 type="button"
-                disabled={analyzingBrief}
+                disabled={analyzingBrief || uploadingFile}
                 onClick={() => void handleCreateBrief()}
                 className="btn-press inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0B2559] hover:bg-[#12489B] disabled:opacity-60 text-white text-xs font-bold shadow-xs"
               >
@@ -986,6 +1005,26 @@ export function DispatchRoomView({
                 </div>
 
                 <p className="text-xs text-slate-600">{inspectedSeat.description}</p>
+
+                {/* Live Model & Token Telemetry for this Role */}
+                {inspectedAgent.tokenUsage && (
+                  <div className="rounded-xl bg-slate-900 text-slate-100 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <div>
+                      <span className="text-sky-300 font-bold">
+                        {inspectedAgent.tokenUsage.provider.toUpperCase()}
+                      </span>{' '}
+                      · <span>{inspectedAgent.tokenUsage.model}</span> ·{' '}
+                      <span className="text-slate-300">
+                        {inspectedAgent.tokenUsage.callsCount} call(s)
+                      </span>
+                    </div>
+                    <div className="text-emerald-300 font-bold">
+                      In: {inspectedAgent.tokenUsage.promptTokens.toLocaleString('vi-VN')} · Out:{' '}
+                      {inspectedAgent.tokenUsage.completionTokens.toLocaleString('vi-VN')} · Total:{' '}
+                      {inspectedAgent.tokenUsage.totalTokens.toLocaleString('vi-VN')} tok
+                    </div>
+                  </div>
+                )}
 
                 {/* Delegated Task Ticket assigned by Chief Dispatcher */}
                 {inspectedAgent.assignedTicket && (
@@ -1150,21 +1189,96 @@ export function DispatchRoomView({
           {stageTab === 'draft' && (
             <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
               {activeMission?.blackboard.auditSummary && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs space-y-1">
-                  <div className="font-bold text-emerald-900">
-                    Kết quả Thanh tra Rubric &amp; Khớp số liệu:
+                <div
+                  className={`rounded-xl border p-3 text-xs space-y-1 ${
+                    activeMission.blackboard.auditSummary.passed
+                      ? 'bg-emerald-50 border-emerald-200'
+                      : 'bg-amber-50 border-amber-300'
+                  }`}
+                >
+                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+                    <span>Kết quả Thanh tra Rubric &amp; Fact/Citation:</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                        activeMission.blackboard.auditSummary.passed
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-amber-600 text-white'
+                      }`}
+                    >
+                      {activeMission.blackboard.auditSummary.passed ? 'ĐẠT' : 'CẦN RÀ SOÁT'}
+                    </span>
                   </div>
-                  <div className="text-emerald-800">
+                  <div className="text-slate-800">
                     Số từ: {activeMission.blackboard.auditSummary.wordCountActual.toLocaleString('vi-VN')} /{' '}
-                    {activeMission.blackboard.auditSummary.wordCountTarget.toLocaleString('vi-VN')} · Đã vá{' '}
-                    {activeMission.blackboard.auditSummary.patchedCount}/
+                    {activeMission.blackboard.auditSummary.wordCountTarget.toLocaleString('vi-VN')}
+                    {activeMission.blackboard.auditSummary.wordCountInRange === false
+                      ? ' (Lệch khung ±10%)'
+                      : ''}{' '}
+                    · Đã vá {activeMission.blackboard.auditSummary.patchedCount}/
                     {activeMission.blackboard.auditSummary.totalIssuesFound} mục
+                    {activeMission.blackboard.auditSummary.factAudit && (
+                      <>
+                        {' '}
+                        · Trích dẫn xác minh:{' '}
+                        <strong>
+                          {activeMission.blackboard.auditSummary.factAudit.verifiedCitations}/
+                          {activeMission.blackboard.auditSummary.factAudit.totalInTextCitations}
+                        </strong>
+                      </>
+                    )}
                   </div>
                   {activeMission.blackboard.auditSummary.notes.map((nt, i) => (
-                    <div key={i} className="text-[11px] text-emerald-700">
+                    <div key={i} className="text-[11px] text-slate-700">
                       • {nt}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {activeMission?.blackboard.integritySummary && (
+                <div
+                  className={`rounded-xl border p-3 text-xs space-y-1 ${
+                    activeMission.blackboard.integritySummary.passed !== false
+                      ? 'bg-sky-50 border-sky-200'
+                      : 'bg-rose-50 border-rose-200'
+                  }`}
+                >
+                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+                    <span>Voice Editor &amp; Kiểm tra AI/Đạo văn cục bộ:</span>
+                    <span className="font-mono text-[10.5px] text-slate-600">
+                      {activeMission.blackboard.integritySummary.detectorEngine || 'ai-detector-v3'}
+                    </span>
+                  </div>
+                  <div className="text-slate-800">
+                    AI:{' '}
+                    <strong>
+                      {activeMission.blackboard.integritySummary.aiBeforePct !== undefined
+                        ? `${activeMission.blackboard.integritySummary.aiBeforePct}% → ${activeMission.blackboard.integritySummary.aiPercent}%`
+                        : `${activeMission.blackboard.integritySummary.aiPercent}%`}
+                    </strong>{' '}
+                    ({activeMission.blackboard.integritySummary.roundsRun ?? 0}/
+                    {activeMission.blackboard.integritySummary.maxRounds ?? 2} vòng sửa) · Tương đồng:{' '}
+                    <strong>
+                      {activeMission.blackboard.integritySummary.plagiarismStatus === 'measured' ||
+                      (activeMission.blackboard.integritySummary.plagiarismStatus === undefined &&
+                        activeMission.blackboard.integritySummary.plagiarismPercent !== undefined)
+                        ? `${activeMission.blackboard.integritySummary.plagiarismPercent}%`
+                        : activeMission.blackboard.integritySummary.plagiarismStatus === 'error'
+                          ? 'lỗi quét (chưa đo)'
+                          : 'chưa đo'}
+                    </strong>
+                  </div>
+                  {activeMission.blackboard.integritySummary.roundHistory &&
+                    activeMission.blackboard.integritySummary.roundHistory.length > 0 && (
+                      <div className="text-[11px] text-slate-600 font-mono">
+                        {activeMission.blackboard.integritySummary.roundHistory
+                          .map(
+                            (r) =>
+                              `Vòng ${r.round}: ${r.aiBeforePct}%→${r.aiAfterPct}% (sửa ${r.rewrittenParagraphs}/${r.flaggedParagraphs} đoạn)`
+                          )
+                          .join(' | ')}
+                      </div>
+                    )}
                 </div>
               )}
 

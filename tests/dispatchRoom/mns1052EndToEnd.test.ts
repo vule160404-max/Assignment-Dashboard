@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createMissionCognitively,
+  resolveMissionClarifications,
   runMissionPipeline,
 } from '../../src/lib/dispatchRoom/orchestrator';
 import { MNS1052_BRIEF_TEXT } from './cognitiveDispatcher.test';
@@ -13,10 +14,17 @@ import type { GeneratedDataChart } from '../../src/lib/dataLabCharts';
 const PNG_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample (real English title, N=250 real stats, editable Markdown tables, >=2 chart PNGs, real Crossref/OpenAlex papers, Appendix A questionnaire, and Zero-Placeholder Auditor catches & patches "To calculate")', async () => {
+test('MNS1052 synthetic rehearsal (N=250, editable tables, charts, offline sources, Appendix A; auditor catches & patches "To calculate")', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => Response.json({
+    results: url.includes('openalex.org') ? Array.from({ length: 6 }, (_, i) => ({
+      doi: `10.0000/test-fixture-${i}`, title: `Offline purchase intention fixture ${i}`,
+      publication_year: 2022, authorships: [{ author: { display_name: 'Offline Fixture' } }],
+      primary_location: { source: { display_name: 'Test Journal' } },
+    })) : [],
+  }));
   const vault = loadBuiltInStarterSecondBrainIndex();
-  const mission = await createMissionCognitively({
-    prompt: 'Làm bài assignment này',
+  const initial = await createMissionCognitively({
+    prompt: 'Simulate a primary survey of online purchase intention with Likert-5 items, N=250. Practice only.',
     uploadedFiles: [
       {
         id: 'pdf_mns1052',
@@ -28,6 +36,95 @@ test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample 
     ],
     vaultSnapshot: vault,
   });
+
+  const mission = resolveMissionClarifications(initial, { knowledgeScope: 'confirm_web_research_and_distill' });
+  // Explicit synthetic fixture: the brief itself provides neither a model nor data.
+  mission.workOrder.blueprint!.dataModelPlan = {
+    title:
+      'Determinants of Online Purchase Intention on E-Commerce Platforms Among Vietnamese University Students',
+    sampleSize: 250,
+    likertScale: 5,
+    targetAdjRSquare: 0.64,
+    demographics: [
+      { code: 'Gender', label: 'Gender', options: ['Male', 'Female'] },
+      {
+        code: 'YearOfStudy',
+        label: 'Academic Year',
+        options: ['Year 1', 'Year 2', 'Year 3', 'Year 4'],
+      },
+      {
+        code: 'MonthlySpend',
+        label: 'Monthly Online Shopping Spend',
+        options: ['Under 1M VND', '1M-3M VND', '3M-5M VND', 'Above 5M VND'],
+      },
+    ],
+    constructs: [
+      {
+        code: 'ORC',
+        name: 'Online Review Credibility',
+        role: 'independent',
+        expectedSign: '+',
+        targetBeta: 0.34,
+        targetSupported: true,
+        items: [
+          'Online customer reviews on e-commerce platforms are generally truthful and reliable.',
+          'Verified buyer photos and detailed comments help me assess real product quality.',
+          'Star ratings accurately reflect the consensus experience of previous buyers.',
+          'I trust product reviews that discuss both strengths and drawbacks.',
+        ],
+      },
+      {
+        code: 'ORV',
+        name: 'Online Review Volume',
+        role: 'independent',
+        expectedSign: '+',
+        targetBeta: 0.24,
+        targetSupported: true,
+        items: [
+          'A large number of customer reviews signals that a product is popular and dependable.',
+          'I prefer listings with hundreds of completed buyer ratings over items with few reviews.',
+          'High review volume reduces my perceived uncertainty before placing an order.',
+        ],
+      },
+      {
+        code: 'PRT',
+        name: 'Perceived Platform Trust',
+        role: 'independent',
+        expectedSign: '+',
+        targetBeta: 0.29,
+        targetSupported: true,
+        items: [
+          'The e-commerce platform protects buyers through transparent return and refund guarantees.',
+          'Seller verification badges strengthen my confidence when ordering online.',
+          'I feel secure making electronic payments on major e-commerce platforms.',
+        ],
+      },
+      {
+        code: 'PRM',
+        name: 'Promotional Discount Appeal',
+        role: 'independent',
+        expectedSign: '+',
+        targetBeta: 0.19,
+        targetSupported: true,
+        items: [
+          'Flash-sale vouchers and free-shipping coupons motivate me to complete purchases sooner.',
+          'Discounted prices make online products feel like better value for money.',
+          'Seasonal mega-sale campaigns strongly attract my attention to product listings.',
+        ],
+      },
+      {
+        code: 'PIN',
+        name: 'Online Purchase Intention',
+        role: 'dependent',
+        items: [
+          'I intend to purchase consumer products on e-commerce platforms in the near future.',
+          'I am very likely to place an online order on a major e-commerce platform within the next month.',
+          'I would recommend purchasing through e-commerce platforms to my peers.',
+          'Online shopping on e-commerce platforms is my preferred way to buy consumer goods.',
+        ],
+      },
+    ],
+  };
 
   // 1. Real academic title & ready to dispatch with data_specialist + source_hunter
   assert.ok(!mission.title.toLowerCase().includes('làm bài assignment'));
@@ -108,13 +205,13 @@ test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample 
         status: 'idle',
       },
     ],
-    // Deliberately inject broken placeholder + broken figure tag in Q2 to prove Rubric Auditor catches and patches it!
+    // Deliberately inject broken placeholder + broken figure tag in Q2, plus inline [FIGURE: IMG_2], "Figure IMG_1", "four demographic items", and stray \* in Q4 to verify Rubric Auditor repairs all!
     generateSection: async (sess, secId) => {
       if (secId === 'q2') {
-        return 'Data collected from N = 250 students.\nTable 2: Summary Statistics | To calculate |\n[FIGURE: Revenue-growth histogram]';
+        return 'Data collected from N = 250 students. The questionnaire contained four demographic items.\nTable 2: Summary Statistics | To calculate |\n[FIGURE: Revenue-growth histogram]';
       }
       if (secId === 'q4') {
-        return 'OLS regression results on N = 250 show all predictors are statistically significant (p < 0.05).';
+        return 'OLS regression results on N = 250 show all predictors are statistically significant (p < 0.05). [FIGURE: IMG_2] ranks the standardized betas. Figure IMG_1 illustrates the distribution.\n*Note:* \\ p < .05, \\\\* p < .01 (two-tailed).';
       }
       return `Academic section ${secId} grounded in ${sess.topic}.`;
     },
@@ -132,7 +229,7 @@ test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample 
         sess.contextFiles.find((f) => f.id === 'datalab_markdown_tables')?.content || '';
       return {
         applied: true,
-        content: `Primary survey collected from N = 250 university students.\n\n${mdTables}\n\n[FIGURE: IMG_1]\n\n[FIGURE: IMG_2]`,
+        content: `Simulated survey with N = 250 synthetic observations.\n\n${mdTables}\n\n[FIGURE: IMG_1]\n\n[FIGURE: IMG_2]`,
         fixedCount: 1,
       };
     },
@@ -216,20 +313,26 @@ test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample 
   const db = finished.blackboard.dataBundle!;
   assert.equal(db.sampleSize, 250);
   assert.ok(db.markdownTablesBlock!.includes('Table 1: Variable Descriptions'));
+  assert.ok(db.markdownTablesBlock!.includes('Demographic (Robustness check)'));
+  assert.ok(!db.markdownTablesBlock!.includes('Demographic / Control'));
   assert.ok(db.markdownTablesBlock!.includes('Table 2: Summary Statistics'));
   assert.ok(db.markdownTablesBlock!.includes('Table 4: OLS Multiple Regression Results'));
+  assert.ok(db.markdownTablesBlock!.includes('Canonical OLS Regression Equation'));
+  assert.ok(!db.markdownTablesBlock!.includes('\\*'), 'No escaped Markdown asterisks allowed in table notes');
   assert.ok(db.questionnaireAppendixMarkdown!.includes('Part A: Respondent Background Information'));
+  assert.ok(!/strong ratings and verified reviews/i.test(db.questionnaireAppendixMarkdown!), 'PIN1 must not overlap with ORC/ORV');
+  assert.ok(!/seller trust and reviews/i.test(db.questionnaireAppendixMarkdown!), 'PIN2 must not overlap with PRT/ORC');
   assert.equal(
     db.contextImages.filter((i) => i.insertIntoPaper).length,
     2,
     'Only the 2 real visualization charts may be marked insertIntoPaper=true when brief forbids SPSS table screenshots'
   );
 
-  // Verify FREE OpenAlex + Crossref Source Hunter fetched real peer-reviewed papers with DOIs!
+  // Verify FREE OpenAlex + Crossref Source Hunter parsed offline fixture papers with DOIs!
   const sb = finished.blackboard.sourceBundle!;
   assert.ok(
     sb.sourceCount >= 5,
-    `Expected >= 5 real peer-reviewed papers from OpenAlex/Crossref, got ${sb.sourceCount}`
+    `Expected >= 5 fixture papers from OpenAlex/Crossref, got ${sb.sourceCount}`
   );
   assert.ok(sb.formattedSourcesBlock.includes('https://doi.org/'));
 
@@ -243,6 +346,24 @@ test('MNS1052 Full End-to-End Pipeline: fixes every defect from the user sample 
     'Broken figure placeholder must be repaired'
   );
   assert.ok(q2Content.includes('[FIGURE: IMG_1]'));
+  const q4Content = finalSess.outline.find((s) => s.id === 'q4')!.content;
+  assert.ok(
+    /^\[FIGURE:\s*IMG_2\]$/m.test(q4Content),
+    'Inline [FIGURE: IMG_2] must be extracted onto its own standalone line so docxBuilder renders the PNG'
+  );
+  assert.ok(
+    !q4Content.includes('Figure IMG_1'),
+    'Raw prose reference "Figure IMG_1" must be rewritten to sequential "Figure 1"'
+  );
+  assert.ok(q4Content.includes('Figure 1'));
+  assert.ok(
+    !/\\{1,2}\*/.test(q4Content),
+    'Stray backslash escapes in table notes must be cleaned'
+  );
+  assert.ok(
+    !finalSess.format.runningHeader.endsWith('Platfo'),
+    `Running header must break at word boundary, got "${finalSess.format.runningHeader}"`
+  );
   assert.ok(
     finalSess.outline.some((s) => /Appendix A/i.test(s.title) && s.content.includes('Part B: Measurement Scale Items')),
     'Appendix A Survey Questionnaire must be included with real measurement items'

@@ -175,12 +175,38 @@ export function parseAiSurveyModel(
   };
 }
 
+export type DataProvenance = 'simulated' | 'uploaded_csv' | 'unknown';
+
+function provenanceSourceCell(provenance: DataProvenance, n: number, isEn: boolean): string {
+  if (provenance === 'uploaded_csv') return isEn ? `Uploaded CSV (N = ${n})` : `CSV tải lên (N = ${n})`;
+  if (provenance === 'simulated') return isEn ? `Simulated dataset (N = ${n})` : `Dữ liệu mô phỏng (N = ${n})`;
+  return isEn ? `Source not stated (N = ${n})` : `Nguồn chưa xác định (N = ${n})`;
+}
+
+function provenanceNote(provenance: DataProvenance, isEn: boolean): string {
+  if (provenance === 'uploaded_csv') {
+    return isEn
+      ? '> Data provenance: dataset supplied as a CSV upload; this system did not verify how it was collected.'
+      : '> Nguồn dữ liệu: tệp CSV do người dùng tải lên; hệ thống không xác minh phương thức thu thập.';
+  }
+  if (provenance === 'simulated') {
+    return isEn
+      ? '> Data provenance: simulated dataset generated for practice; values are not observed responses.'
+      : '> Nguồn dữ liệu: bộ dữ liệu mô phỏng dùng cho luyện tập; các giá trị không phải quan sát thực tế.';
+  }
+  return isEn
+    ? '> Data provenance: unstated; treat every value as unverified.'
+    : '> Nguồn dữ liệu: chưa xác định; coi mọi giá trị là chưa kiểm chứng.';
+}
+
 export function buildEditableMarkdownTables(
   project: SurveyProject,
   analysis: FullStatsAnalysis,
-  isEn: boolean
+  isEn: boolean,
+  provenance: DataProvenance = 'unknown'
 ): string {
-  const blocks: string[] = [];
+  const blocks: string[] = [provenanceNote(provenance, isEn)];
+  const sourceCell = provenanceSourceCell(provenance, analysis.validN, isEn);
 
   // Table 1: Variable Descriptions
   blocks.push(
@@ -191,12 +217,14 @@ export function buildEditableMarkdownTables(
           '|---|---|---|---|---|',
           ...project.constructs.map(
             (c) =>
-              `| ${c.name} | ${c.role === 'dependent' ? 'Dependent variable' : 'Independent variable'} | Composite mean of ${c.items.length} Likert items (${c.items.map((it) => it.code).join(', ')}) | ${project.likertScale}-point Likert (1 = Strongly disagree to ${project.likertScale} = Strongly agree) | Primary survey (N = ${analysis.validN}) |`
+              `| ${c.name} | ${c.role === 'dependent' ? 'Dependent variable' : 'Independent variable'} | Composite mean of ${c.items.length} Likert items (${c.items.map((it) => it.code).join(', ')}) | ${project.likertScale}-point Likert (1 = Strongly disagree to ${project.likertScale} = Strongly agree) | ${sourceCell} |`
           ),
           ...project.demographics.map(
             (d) =>
-              `| ${d.label} | Demographic / Control | Categorical respondent attribute (${d.options.join(', ')}) | Categorical | Primary survey (N = ${analysis.validN}) |`
+              `| ${d.label} | Demographic (Robustness check) | Categorical respondent attribute (${d.options.join(', ')}) | Categorical | ${sourceCell} |`
           ),
+          '',
+          `*Note:* Demographic variables (${project.demographics.length} items) are used for sample description and group-difference robustness checks (independent-samples t-test / one-way ANOVA), not entered as direct regressors in the primary OLS equation.`,
         ].join('\n')
       : [
           '### Bảng 1: Mô tả các biến nghiên cứu và thang đo',
@@ -204,7 +232,7 @@ export function buildEditableMarkdownTables(
           '|---|---|---|---|---|',
           ...project.constructs.map(
             (c) =>
-              `| ${c.name} | ${c.role === 'dependent' ? 'Biến phụ thuộc' : 'Biến độc lập'} | Trung bình cộng ${c.items.length} biến quan sát (${c.items.map((it) => it.code).join(', ')}) | Thang Likert ${project.likertScale} mức (1–${project.likertScale}) | Khảo sát sơ cấp (N = ${analysis.validN}) |`
+              `| ${c.name} | ${c.role === 'dependent' ? 'Biến phụ thuộc' : 'Biến độc lập'} | Trung bình cộng ${c.items.length} biến quan sát (${c.items.map((it) => it.code).join(', ')}) | Thang Likert ${project.likertScale} mức (1–${project.likertScale}) | ${sourceCell} |`
           ),
         ].join('\n')
   );
@@ -252,8 +280,8 @@ export function buildEditableMarkdownTables(
           return `| (${i + 1}) ${names[cA] || cA} | ${cells.join(' | ')} |`;
         }),
         isEn
-          ? '*Note:* \\* p < .05, \\*\\* p < .01 (two-tailed).'
-          : '*Ghi chú:* \\* p < 0.05, \\*\\* p < 0.01 (kiểm định 2 phía).',
+          ? '*Note:* p < .05 (*), p < .01 (**) (two-tailed).'
+          : '*Ghi chú:* p < 0.05 (*), p < 0.01 (**) (kiểm định 2 phía).',
       ].join('\n')
     );
   }
@@ -286,6 +314,29 @@ export function buildEditableMarkdownTables(
             ),
             '',
             `*Độ phù hợp mô hình:* N = ${reg.n}, R² = ${fmtNum(reg.rSquare, 3)}, Adjusted R² = ${fmtNum(reg.adjRSquare, 3)}, F(${reg.anova.dfRegression}, ${reg.anova.dfResidual}) = ${fmtNum(reg.anova.fStat, 2)} (Sig. = ${fmtP(reg.anova.pValue)}), Durbin-Watson = ${fmtNum(reg.durbinWatson, 2)}.`,
+          ].join('\n')
+    );
+  }
+
+  // Canonical OLS Model Specification equation for Section 3 (Methodology)
+  const dep = project.constructs.find((c) => c.role === 'dependent');
+  const indeps = project.constructs.filter((c) => c.role === 'independent');
+  if (dep && indeps.length > 0) {
+    const terms = indeps.map((c, i) => `β${i + 1} ${c.code}_i`).join(' + ');
+    const signs = indeps
+      .map((c, i) => `β${i + 1} ${c.targetBeta !== undefined && c.targetBeta < 0 ? '<' : '>'} 0`)
+      .join(', ');
+    blocks.push(
+      isEn
+        ? [
+            '### Canonical OLS Regression Equation (Include verbatim in Methodology)',
+            `${dep.code}_i = β0 + ${terms} + ε_i`,
+            `Expected signs: ${signs}.`,
+          ].join('\n')
+        : [
+            '### Phương trình hồi quy OLS chuẩn (Đưa vào mục Phương pháp nghiên cứu)',
+            `${dep.code}_i = β0 + ${terms} + ε_i`,
+            `Dấu kỳ vọng: ${signs}.`,
           ].join('\n')
     );
   }
@@ -455,12 +506,12 @@ function defaultRenderCharts(
       if (cHist) list.push(cHist);
       const cGroup = m.renderGroupComparisonBarChart(project, analysis, lang);
       if (cGroup) list.push(cGroup);
-      const cBeta = m.renderRegressionBetaChart(analysis);
+      const cBeta = m.renderRegressionBetaChart(analysis, lang);
       if (cBeta) list.push(cBeta);
-      const cMeans = m.renderConstructMeansChart(project, analysis);
+      const cMeans = m.renderConstructMeansChart(project, analysis, lang);
       if (cMeans) list.push(cMeans);
       if (list.length < 2) {
-        const cDemo = m.renderDemographicChart(analysis);
+        const cDemo = m.renderDemographicChart(analysis, lang);
         if (cDemo) list.push(cDemo);
       }
     } catch {
@@ -539,6 +590,71 @@ function analyze(project: SurveyProject) {
   return { analysis, apa: buildApaStatsReportText(project, analysis) };
 }
 
+function provenanceReportHeader(provenance: DataProvenance, isEn: boolean): string {
+  if (provenance === 'uploaded_csv') {
+    return isEn
+      ? 'DATA PROVENANCE: UPLOADED CSV — collection method unverified.'
+      : 'NGUỒN DỮ LIỆU: CSV TẢI LÊN — chưa xác minh phương thức thu thập.';
+  }
+  if (provenance === 'simulated') {
+    return isEn
+      ? 'DATA PROVENANCE: SIMULATED DATASET — generated for practice, not observed responses.'
+      : 'NGUỒN DỮ LIỆU: BỘ DỮ LIỆU MÔ PHỎNG — tạo cho luyện tập, không phải quan sát thực tế.';
+  }
+  return isEn
+    ? 'DATA PROVENANCE: UNSTATED — every value is unverified.'
+    : 'NGUỒN DỮ LIỆU: CHƯA XÁC ĐỊNH — mọi giá trị đều chưa kiểm chứng.';
+}
+
+function provenanceFileTag(provenance: DataProvenance): string {
+  return provenance === 'uploaded_csv' ? 'uploaded' : provenance === 'simulated' ? 'simulated' : 'unverified';
+}
+
+export interface SimulationConsent {
+  allowed: boolean;
+  reason?: string;
+}
+
+const SIMULATION_MENTION = /\b(?:simulat\w*|synthetic|mock (?:data|survey|dataset)|mô phỏng|giả lập)\b/i;
+const SIMULATION_REFUSAL = /(?:\b(?:do not|don't|never|without|avoid)\b(?:\s+\w+){0,4}\s+(?:simulat\w*|synthetic|mô phỏng|giả lập))|(?:\b(?:không|chưa|đừng)\b(?:\s+\w+){0,4}\s+(?:mô phỏng|giả lập))/i;
+const SIMULATION_CONDITIONAL = /\b(?:only if|if no|if there is no|unless|nếu|nếu không|nếu chưa)\b/i;
+const REAL_DATA_DEMAND = /(?:\b(?:real|actual|genuine)\s+(?:respondents|participants|people|data|survey|responses))|(?:\bcollect(?:ing)?\s+(?:real|actual|primary))|(?:\b(?:must|need(?:s)? to|required to|requires?)\s+(?:use\s+)?(?:real|actual|primary))|(?:người thật|dữ liệu thật|khảo sát thật|thu thập dữ liệu thực)/i;
+const EXPLICIT_CONSENT = /(?:\b(?:simulat\w*|synthetic|mô phỏng|giả lập)\b[^\n]{0,140}(?:for practice|for a practice|as practice|practice only|for demonstration|for training|để luyện tập|để thực hành|chỉ để luyện))|(?:\b(?:use|using|generate|create|build)\s+(?:a\s+|the\s+)?(?:simulated|synthetic)\s+(?:data|dataset|survey|responses|sample))/i;
+
+/**
+ * Synthetic respondents are never a silent default. The request must ask for
+ * simulation explicitly, without a refusal, a condition or a demand for real
+ * participants. Uploaded CSV input is not simulation and needs no consent.
+ */
+export function assessDataSimulationConsent(args: {
+  prompt: string;
+  briefText?: string;
+  mode: DispatchWorkOrder['dataSpec']['mode'];
+}): SimulationConsent {
+  if (args.mode === 'uploaded_csv') return { allowed: true };
+  const text = `${args.prompt}\n${args.briefText ?? ''}`.trim();
+  if (!SIMULATION_MENTION.test(text)) {
+    return {
+      allowed: false,
+      reason:
+        'Chưa có yêu cầu mô phỏng rõ ràng. Chuyên viên Dữ liệu chỉ tạo dữ liệu mô phỏng khi đề ghi rõ, ví dụ "Simulate a survey with N = 80 for practice" hoặc "mô phỏng khảo sát N = 80 để luyện tập".',
+    };
+  }
+  const blocked =
+    SIMULATION_REFUSAL.test(text) ||
+    SIMULATION_CONDITIONAL.test(text) ||
+    REAL_DATA_DEMAND.test(text) ||
+    /\?\s*$/.test(text) ||
+    /^\s*(?:can|could|should|may|is|are|do|does|would|whether)\b/i.test(args.prompt.trim()) ||
+    !EXPLICIT_CONSENT.test(text);
+  if (!blocked) return { allowed: true };
+  return {
+    allowed: false,
+    reason:
+      'Chưa có xác nhận hợp lệ để mô phỏng dữ liệu. Cần một câu yêu cầu dứt khoát (không phải câu hỏi, không kèm điều kiện, không yêu cầu người thật), ví dụ "Simulate a survey with N = 80 for practice". Dữ liệu mô phỏng sẽ được dán nhãn và không được trình bày như dữ liệu thu thập thực tế.',
+  };
+}
+
 export async function runDataSpecialist(
   order: DispatchWorkOrder,
   ctx: DataSpecialistContext,
@@ -554,6 +670,12 @@ export async function runDataSpecialist(
   const N = spec.sampleSize;
   if (mode !== 'uploaded_csv' && (!N || N < 10)) {
     throw new Error('Thiếu cỡ mẫu (N) hợp lệ để chạy dữ liệu.');
+  }
+
+  const provenance: DataProvenance = mode === 'uploaded_csv' ? 'uploaded_csv' : 'simulated';
+  if (provenance === 'simulated') {
+    const consent = assessDataSimulationConsent({ prompt: order.rawPrompt, briefText: ctx.briefText, mode });
+    if (!consent.allowed) throw new Error(consent.reason);
   }
 
   let questions: GoogleFormQuestion[] = [];
@@ -682,7 +804,7 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
   let tableAssets: CroppedVisualAsset[] = [];
   let chartAssets: CroppedVisualAsset[] = [];
   let csvContent = formCsv;
-  let csvFileName = `GoogleForm_Responses_${responses.length}.csv`;
+  let csvFileName = `GoogleForm_Responses_${responses.length}_${provenanceFileTag(provenance)}.csv`;
   const isEn = order.writingLanguage === 'English';
   const forbidTableScreenshots = Boolean(
     order.blueprint?.briefConstraints.forbidStatisticalTableScreenshots
@@ -692,8 +814,8 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
     progress(60, 'Chạy Cronbach Alpha, tương quan, hồi quy OLS');
     const res = analyze(project);
     analysis = res.analysis;
-    apa = res.apa;
-    markdownTablesBlock = buildEditableMarkdownTables(project, analysis, isEn);
+    apa = `${provenanceReportHeader(provenance, isEn)}\n\n${res.apa}`;
+    markdownTablesBlock = buildEditableMarkdownTables(project, analysis, isEn, provenance);
     questionnaireAppendixMarkdown = buildQuestionnaireAppendixMarkdown(project, isEn);
 
     progress(72, 'Cắt ảnh các bảng thống kê & vẽ biểu đồ phân tích từ Data Lab');
@@ -714,7 +836,7 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
     }
     if (mode !== 'both') {
       csvContent = exportSurveyProjectToCsv(project);
-      csvFileName = `DataLab_${project.rows.length}_phieu.csv`;
+      csvFileName = `DataLab_${project.rows.length}_phieu_${provenanceFileTag(provenance)}.csv`;
     }
     persist(
       DATA_LAB_PROJECT_STORAGE_KEY,
@@ -749,11 +871,12 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
   const sampleSize = project?.rows.length ?? responses.length;
   const headline =
     analysis && analysis.regression
-      ? `N = ${analysis.validN}, Adj. R² = ${analysis.regression.adjRSquare.toFixed(3)}, ${croppedAssets.length} ảnh bảng/biểu đồ + Bảng Markdown APA + CSV`
-      : `N = ${sampleSize}, ${croppedAssets.length} ảnh biểu đồ + CSV`;
+      ? `${provenanceReportHeader(provenance, isEn).split(' — ')[0]}: N = ${analysis.validN}, Adj. R² = ${analysis.regression.adjRSquare.toFixed(3)}, ${croppedAssets.length} ảnh bảng/biểu đồ + Bảng Markdown APA + CSV`
+      : `${provenanceReportHeader(provenance, isEn).split(' — ')[0]}: N = ${sampleSize}, ${croppedAssets.length} ảnh biểu đồ + CSV`;
   progress(100, 'Hoàn tất');
 
   return {
+    provenance,
     mode: mode === 'uploaded_csv' ? 'spss_quantitative' : (mode as 'google_form' | 'spss_quantitative' | 'both'),
     sampleSize,
     csvFileName,
@@ -763,7 +886,7 @@ JSON: {"questions":[{"title":"...","type":"multiple_choice|checkboxes|dropdown|l
     questionnaireAppendixMarkdown: questionnaireAppendixMarkdown || undefined,
     croppedAssets,
     contextImages: toContextImages(croppedAssets, nowIso, forbidTableScreenshots),
-    zipFileName: `Data_${sampleSize}_phieu.zip`,
+    zipFileName: `Data_${sampleSize}_phieu_${provenanceFileTag(provenance)}.zip`,
     zipBase64DataUrl: zipDataUrl,
     surveyProject: project ?? undefined,
     statsAnalysis: analysis,

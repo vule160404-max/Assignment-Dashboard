@@ -205,7 +205,18 @@ function extractWordTableMarkdown(tblNode: Element): string {
       }
       continue;
     }
-    const cells = tcNodes.map((tc) => extractWordTableCellText(tc));
+    const cells: string[] = [];
+    for (const tc of tcNodes) {
+      cells.push(extractWordTableCellText(tc));
+      // Keep criteria after a merged cell aligned with the original heading.
+      const props = Array.from(tc.childNodes).find(n => getXmlLocalName(n) === 'tcPr');
+      const span = props && Array.from(props.childNodes).find(n => getXmlLocalName(n) === 'gridSpan');
+      if (!span) continue;
+      const width = Number(Array.from((span as Element).attributes).find(a => a.localName === 'val')?.value);
+      if (Number.isInteger(width) && width > 1 && width <= 63) {
+        cells.push(...Array<string>(width - 1).fill(''));
+      }
+    }
     if (cells.length > 0 && cells.some((c) => c.length > 0)) {
       rowLines.push(`| ${cells.join(' | ')} |`);
     }
@@ -213,7 +224,7 @@ function extractWordTableMarkdown(tblNode: Element): string {
   return rowLines.join('\n');
 }
 
-async function extractDocxTextPreservingTables(file: File): Promise<string> {
+export async function readDocxBody(file: File) {
   if (typeof DOMParser === 'undefined') {
     throw new Error('DOMParser unavailable');
   }
@@ -226,7 +237,7 @@ async function extractDocxTextPreservingTables(file: File): Promise<string> {
   const xmlText = await docEntry.async('string');
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
-  if (xmlDoc.querySelector('parsererror')) {
+  if (xmlDoc.getElementsByTagName('parsererror').length) {
     throw new Error('XML parse error');
   }
   const body =
@@ -264,14 +275,14 @@ async function extractDocxTextPreservingTables(file: File): Promise<string> {
     }
   };
   collectBodyChildren(body);
-  return blocks.join('\n\n').trim();
+  return { zip, body, textContent: blocks.join('\n\n').trim() };
 }
 
 export async function extractTextFromSkillFile(file: File): Promise<string> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.docx')) {
     try {
-      const structured = await extractDocxTextPreservingTables(file);
+      const { textContent: structured } = await readDocxBody(file);
       if (structured) return structured;
     } catch {
       // Fallback to flat paragraph parser if DOMParser or XML inspection fails

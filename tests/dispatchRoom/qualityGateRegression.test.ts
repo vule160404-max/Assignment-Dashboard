@@ -1,0 +1,276 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createSessionFromWorkOrder,
+  runRubricAuditorWorker,
+  runVoiceEditorHumanizationPass,
+} from '../../src/lib/dispatchRoom/specialistWorkers';
+import { buildWorkOrderFromPromptAndFiles } from '../../src/lib/dispatchRoom/chiefDispatcher';
+import { createMissionFromInput, runMissionPipeline } from '../../src/lib/dispatchRoom/orchestrator';
+import { DEFAULT_AI_SETTINGS } from '../../src/components/admin/writer/types';
+import type { DispatchApi } from '../../src/lib/dispatchRoom/dispatchApi';
+import type { DispatchBlackboard, EvidenceRecord, DataArtifactBundle } from '../../src/lib/dispatchRoom/types';
+
+function makeApi(overrides: Partial<DispatchApi> = {}): DispatchApi {
+  return {
+    profile: DEFAULT_AI_SETTINGS.profiles.openai,
+    researchProfile: DEFAULT_AI_SETTINGS.profiles.perplexity,
+    skills: [],
+    callAi: async () => '',
+    researchSources: async () => '',
+    generateOutline: async () => [],
+    generateSection: async () => '',
+    calibrateWordCount: async () => ({ adjusted: false, beforeBodyWords: 0, afterBodyWords: 0 }),
+    auditPaper: async () => ({ issues: [] }),
+    patchSection: async () => ({ applied: false, content: '', fixedCount: 0 }),
+    analyzeIntegrity: async () => ({
+      overallAiPercent: 0,
+      overallSimilarityPercent: 0,
+      totalWords: 0,
+      sentences: [],
+    }),
+    buildDocx: async () => ({
+      fileName: 'draft.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      dataUrl: 'data:application/octet-stream;base64,UEsDBBQ=',
+      sizeBytes: 12,
+    }),
+    formatRawDocx: async () => ({ fileName: 'x.docx', mimeType: '', dataUrl: '', sizeBytes: 1, auditNotes: [] }),
+    formatPlainTextToDocx: async () => ({ fileName: 'x.docx', mimeType: '', dataUrl: '', sizeBytes: 1, auditNotes: [] }),
+    distillNote: async () => ({ title: '', suggestedVaultPath: '', markdownContent: '' }),
+    ...overrides,
+  };
+}
+
+function makeOrder(targetWordCount = 2000) {
+  return buildWorkOrderFromPromptAndFiles({
+    prompt: `Write a ${targetWordCount}-word English academic report using Harvard citations.`,
+    uploadedFiles: [],
+  });
+}
+
+function makeBlackboard(content: string, records: EvidenceRecord[] = []): DispatchBlackboard {
+  const order = makeOrder();
+  const session = createSessionFromWorkOrder(order, {
+    uploadedFiles: [],
+    contextFiles: [],
+    obsidianContextBlock: '',
+    matchedNotes: [],
+    exports: [],
+  });
+  session.outline = [
+    {
+      id: 'sec_1',
+      order: 1,
+      title: '1. Findings',
+      headingLevel: 'h1',
+      targetWords: 500,
+      guidanceNotes: '',
+      content,
+      status: 'completed',
+    },
+  ];
+  return {
+    uploadedFiles: [],
+    contextFiles: [],
+    obsidianContextBlock: '',
+    matchedNotes: [],
+    exports: [],
+    sourceBundle: {
+      formattedSourcesBlock: records.map((r, i) => `${i + 1}. ${r.authors.join(', ')} (${r.year}). ${r.title}`).join('\n'),
+      sourceCount: records.length,
+      verifiedUrlCount: 0,
+      obsidianCitationsUsed: [],
+      perplexityUsed: false,
+      summaryHeadline: `${records.length} records`,
+      records,
+    },
+    writerSession: session,
+  };
+}
+
+test('P0: 5-word draft with unsupported numeric claim cannot pass Rubric Auditor', async () => {
+  const order = makeOrder(2000);
+  const bb = makeBlackboard('Productivity improved by 87 percent.');
+  const res = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(res.summary.passed, false);
+  assert.equal(res.summary.wordCountInRange, false);
+  assert.equal(res.summary.factAudit?.passed, false);
+  assert.ok((res.summary.factAudit?.unresolvedClaimCount ?? 0) >= 1);
+});
+
+test('P0: Kotter (2020) does not cross-match Kotter (2012) and Smith (2020)', async () => {
+  const records: EvidenceRecord[] = [
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+    { id: 's', authors: ['Jane Smith'], year: 2020, title: 'Organizational Shifts' },
+  ];
+  const content =
+    'This section reviews leadership approaches across multi-site operations and evaluates resistance dynamics before introducing the core theoretical claim from Kotter (2020) regarding urgency, coalition alignment, communication discipline, and sustained operational reinforcement across departments.';
+  const order = makeOrder(40);
+  const bb = makeBlackboard(content, records);
+  const res = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(res.summary.passed, false);
+  assert.equal(res.summary.factAudit?.verifiedCitations, 0);
+  assert.ok(res.summary.factAudit?.unverifiedCitations.some((c) => /Kotter.*2020/i.test(c)));
+});
+
+test('P0: post-patch recomputation catches newly invented citation and mutated percentage', async () => {
+  const records: EvidenceRecord[] = [
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+  ];
+  const original =
+    'Change initiatives across regional hubs face operational friction and uneven adoption patterns, yet one summary asserts that productivity improved by 87 percent (Fakely, 2098) during the initial quarter without documenting baseline variance or independent verification.';
+  const patched =
+    'Change initiatives across regional hubs face operational friction and uneven adoption patterns, yet one summary asserts that productivity improved by 99 percent (Invented, 2099) during the initial quarter without documenting baseline variance or independent verification.';
+  const order = makeOrder(40);
+  const bb = makeBlackboard(original, records);
+  const api = makeApi({
+    patchSection: async () => ({ applied: true, content: patched, fixedCount: 1 }),
+  });
+  const res = await runRubricAuditorWorker(order, bb, api);
+  assert.equal(res.summary.passed, false);
+  assert.equal(res.summary.factAudit?.passed, false);
+  assert.ok(
+    res.summary.factAudit?.unverifiedCitations.some((c) => /Invented.*2099/i.test(c)),
+    `expected Invented, 2099 in ${JSON.stringify(res.summary.factAudit?.unverifiedCitations)}`
+  );
+  assert.ok((res.summary.factAudit?.unresolvedClaimCount ?? 0) >= 1);
+});
+
+test('P0: post-patch data audit rejects a changed sample size', async () => {
+  const order = makeOrder(40);
+  const original = 'The operational survey reports N = 80 observations across regional depots, with careful review of the collection process and the sampling frame before interpreting any descriptive trends in the resulting data.';
+  const patched = original.replace('N = 80', 'N = 99');
+  order.blueprint = { ...(order.blueprint!), wordRange: { min: 10, max: 300 }, wordPolicy: { kind: 'recommended', noOverLimitPenalty: true, exclusions: ['references'] } };
+  const bb = makeBlackboard(original, [{ id: 's', authors: ['Jane Smith'], year: 2020, title: 'Regional survey', evidenceExcerpts: [original, patched] }]);
+  bb.dataBundle = {
+    mode: 'spss_quantitative', provenance: 'uploaded_csv', sampleSize: 80,
+    csvFileName: 'sample.csv', csvContent: '', apaReportText: '',
+    croppedAssets: [], contextImages: [], summaryHeadline: 'N = 80',
+  } satisfies DataArtifactBundle;
+  const baseline = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(baseline.summary.factAudit?.passed, true);
+  const res = await runRubricAuditorWorker(order, bb, makeApi({
+    auditPaper: async () => ({ issues: [{
+      id: 'fix_wording', severity: 'critical', category: 'completeness',
+      title: 'Revise wording', detail: 'Revise this sentence',
+      sectionId: 'sec_1', autoFixable: true,
+    }] }),
+    patchSection: async () => ({ applied: true, content: patched, fixedCount: 1 }),
+  }));
+  assert.equal(res.session.outline[0].content, patched);
+  assert.ok(!res.summary.notes.some(note => /Khớp số liệu cỡ mẫu N = 80/.test(note)), 'stale pre-patch verdict');
+  assert.equal(res.summary.passed, false);
+  assert.equal(res.summary.factAudit?.passed, false);
+});
+test('P0: unmeasured similarity reports not_measured instead of fake 0%', async () => {
+  const order = makeOrder(200);
+  const bb = makeBlackboard(
+    'Natural operational prose describing inventory cadence across three distribution centers without claiming fabricated figures or external surveys.'
+  );
+  const api = makeApi({
+    analyzeLocalAiAndPlagiarism: async () => ({
+      aiPercent: 12,
+      plagiarismStatus: 'not_measured',
+      flaggedParagraphs: [],
+      detectorEngine: 'ai-detector-v3 (local)',
+    }),
+  });
+  const res = await runVoiceEditorHumanizationPass(order, bb, api);
+  assert.equal(res.plagiarismStatus, 'not_measured');
+  assert.equal(res.plagiarismPercent, undefined);
+  assert.match(res.summaryHeadline, /chưa đo/i);
+});
+
+test('P0: recommended word policy with noOverLimitPenalty does not block over-limit prose', async () => {
+  const records: EvidenceRecord[] = [
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+  ];
+  const body = Array.from({ length: 12 }, () =>
+    'Managers coordinate cross-functional workshops and clarify role expectations to sustain change momentum across regional depots (Kotter, 2012).'
+  ).join(' ');
+  const order = makeOrder(40);
+  order.blueprint = {
+    ...(order.blueprint!),
+    wordRange: { min: 30, max: 50 },
+    wordPolicy: { kind: 'recommended', noOverLimitPenalty: true, exclusions: ['references'] },
+  };
+  const bb = makeBlackboard(body, records);
+  const res = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(res.summary.wordCountInRange, false);
+  assert.equal(res.summary.passed, true);
+});
+
+test('P0: orchestrator re-audits after Voice Editor edits and flags draft when unverified citation appears', async () => {
+  const records: EvidenceRecord[] = [
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+  ];
+  const baseMission = createMissionFromInput({
+    prompt: 'Write a 60-word English report on organizational change using Harvard citations.',
+    uploadedFiles: [],
+  });
+  baseMission.status = 'ready_to_dispatch';
+  baseMission.readiness = {
+    ...baseMission.readiness,
+    ready: true,
+    blockingReasons: [],
+    questions: [],
+  };
+  baseMission.workOrder.blueprint = {
+    ...(baseMission.workOrder.blueprint!),
+    wordRange: { min: 10, max: 300 },
+    wordPolicy: { kind: 'recommended', noOverLimitPenalty: true, exclusions: ['references'] },
+  };
+  baseMission.workOrder.estimatedWaves = [
+    ['rubric_auditor'],
+    ['integrity_humanizer'],
+    ['word_formatter'],
+  ];
+  baseMission.blackboard = makeBlackboard(
+    'Kotter (2012) frames coalition building as an essential step before scaling procedural updates across regional teams.\n\nIn today\'s fast-paced digital landscape, it is undeniable that organizational change plays a pivotal role in ensuring long-term sustainability and competitive advantage across global enterprises. Moreover, leadership approaches serve as a testament to the multifaceted nature of transformation, thereby fostering a comprehensive framework for operational excellence.',
+    records
+  );
+
+  const api = makeApi({
+    analyzeLocalAiAndPlagiarism: async ({ text }) => ({
+      aiPercent: text.includes('GhostAuthor') ? 10 : 55,
+      plagiarismStatus: 'not_measured',
+      flaggedParagraphs: text.includes('GhostAuthor')
+        ? []
+        : [
+            {
+              index: 1,
+              text: "In today's fast-paced digital landscape, it is undeniable that organizational change plays a pivotal role in ensuring long-term sustainability and competitive advantage across global enterprises. Moreover, leadership approaches serve as a testament to the multifaceted nature of transformation, thereby fostering a comprehensive framework for operational excellence.",
+              aiPct: 90,
+            },
+          ],
+      detectorEngine: 'ai-detector-v3 (local)',
+    }),
+    callAi: async () =>
+      'Regional supervisors trimmed weekly approval delays and aligned handover routines across teams, following claims attributed to GhostAuthor (2099) during pilot reviews.',
+  });
+
+  const done = await runMissionPipeline(baseMission, { api });
+  const finalBody = done.blackboard.writerSession?.outline.map((s) => s.content).join('\n') ?? '';
+  assert.ok(
+    !finalBody.includes('GhostAuthor'),
+    'Voice Editor evidence guard must block any rewrite that introduces a new citation'
+  );
+  assert.ok(done.blackboard.auditSummary);
+  assert.equal(done.blackboard.auditSummary!.factAudit?.passed, true);
+  assert.equal(done.blackboard.auditSummary!.passed, true);
+  assert.ok(
+    done.blackboard.auditSummary!.notes.some((n) => /Kiểm định lại|Đã kiểm định lại bản cuối sau Voice Editor/i.test(n)),
+    `expected post-Voice-Editor re-audit note in ${JSON.stringify(done.blackboard.auditSummary!.notes)}`
+  );
+});
+
+test('P0: delivery without an audit cannot claim handoff ready', async () => {
+  const mission = createMissionFromInput({ prompt: 'Write a 60-word English report on organizational change using Harvard citations.', uploadedFiles: [] });
+  mission.status = 'ready_to_dispatch';
+  mission.readiness = { ...mission.readiness, ready: true, blockingReasons: [], questions: [] };
+  mission.workOrder.estimatedWaves = [];
+  const done = await runMissionPipeline(mission, { api: makeApi() });
+  assert.equal(done.blackboard.auditSummary, undefined);
+  assert.ok(done.messages.some(message => message.cardType === 'delivery_desk' && /chưa kiểm định|chưa đạt/i.test(message.text)));
+});

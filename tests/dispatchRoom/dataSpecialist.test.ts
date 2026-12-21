@@ -38,7 +38,7 @@ test('Data Specialist drives real Google Form pipeline: parse -> simulate N -> C
   const store = new Map<string, string>();
   let aiCalls = 0;
   const order = buildWorkOrderFromPromptAndFiles({
-    prompt: `Chạy khảo sát Google Form 12 người tham gia.\n${SURVEY_TEXT}`,
+    prompt: `Chạy khảo sát Google Form mô phỏng 12 người tham gia để luyện tập.\n${SURVEY_TEXT}`,
     uploadedFiles: [],
   });
   assert.equal(order.dataSpec.mode, 'google_form');
@@ -101,7 +101,8 @@ test('Data Specialist drives real Google Form pipeline: parse -> simulate N -> C
 test('Data Specialist drives real SPSS pipeline: design -> synthetic N -> stats -> CSV/APA -> cropped tables, persists project', async () => {
   const store = new Map<string, string>();
   const order = buildWorkOrderFromPromptAndFiles({
-    prompt: 'Chạy SPSS hồi quy cho 120 phiếu về chất lượng dịch vụ và sự hài lòng khách hàng.',
+    prompt:
+      'Chạy SPSS hồi quy mô phỏng cho 120 phiếu về chất lượng dịch vụ và sự hài lòng khách hàng để luyện tập.',
     uploadedFiles: [],
   });
   assert.equal(order.dataSpec.sampleSize, 120);

@@ -336,6 +336,28 @@ export interface SessionSecondBrainConfig {
 }
 
 export interface WriterSession {
+  /** Only Dispatch Room sessions carry this validated academic brief. */
+  dispatchBrief?: {
+    genre?: 'essay' | 'report' | 'research' | 'other';
+    methodology?: 'qualitative' | 'quantitative' | 'mixed' | 'unspecified';
+    audience?: string;
+    selectedCaseEntity?: string;
+    specialRules?: string[];
+    sectionsPrescribed?: boolean;
+    wordRange?: { min: number; max: number };
+    exactSections?: Array<{
+      title: string;
+      targetWords: number;
+      mandatoryElements: string[];
+      rubricCriteria?: string[];
+    }>;
+    wordPolicy?: {
+      kind: 'recommended' | 'hard' | 'target';
+      tolerancePercent?: number;
+      noOverLimitPenalty?: boolean;
+      exclusions: string[];
+    };
+  };
   id: string;
   title: string;
   linkedOrderCode: string;
@@ -369,8 +391,11 @@ export interface WriterSession {
 
 export const AI_PROVIDER_SUGGESTED_MODELS: Record<AiProviderType, string[]> = {
   perplexity: [
-    'fast-search',
+    'sonar-pro',
+    'sonar-reasoning-pro',
+    'sonar',
     'pro-search',
+    'fast-search',
     'deep-research',
     'advanced-deep-research',
     'perplexity/glm-5.3-flash',
