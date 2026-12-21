@@ -943,6 +943,163 @@ export interface UploadedDispatchInputFile {
   caseReuse?: 'same' | 'different';
 }
 
+export type ReviewSeverity = 'critical' | 'major' | 'minor';
+export type ReviewVerification = 'deterministic' | 'independent_rereview';
+export type ReviewFindingStatus = 'open' | 'closed' | 'dismissed_by_author';
+export type ReviewFindingRule =
+  | 'missing_section'
+  | 'thin_section'
+  | 'word_count'
+  | 'unresolved_claim'
+  | 'data_mismatch'
+  | 'unassigned_criterion';
+
+export interface ReviewLocation {
+  sectionId: string;
+  sectionTitle: string;
+  /** 1-based paragraph inside section.content, separated by blank lines. */
+  paragraphIndex?: number;
+  quote?: string;
+}
+
+export interface ReviewFinding {
+  id: string;
+  criterion: string;
+  criterionCode?: string;
+  severity: ReviewSeverity;
+  location: ReviewLocation;
+  problem: string;
+  whyItLosesMarks: string;
+  fixInstruction: string;
+  closureCondition: string;
+  owner: string;
+  requiresAuthorApproval: boolean;
+  verification: ReviewVerification;
+  rule?: ReviewFindingRule;
+  ruleTarget?: string;
+  dedupeKey: string;
+  status: ReviewFindingStatus;
+  beforeText?: string;
+  createdAt: string;
+  closedInVersionId?: string;
+  closedEvidence?: string;
+  closedAt?: string;
+}
+
+export type ReviewCriterionKind = 'official' | 'internal_question';
+export type ReviewCriterionStatus = 'missing_section' | 'located' | 'not_assessed';
+
+export interface ReviewCriterionRow {
+  code?: string;
+  criterion: string;
+  weight?: string;
+  origin?: string;
+  sectionId?: string;
+  sectionTitle?: string;
+  locationLabel: string;
+  evidence: string;
+  gap: string;
+  owner: string;
+  closureCondition: string;
+  hasSection: boolean;
+  /** Never inferred from a heading or word count. Official assessment is separate. */
+  academicallyMet: 'not_assessed';
+  status: ReviewCriterionStatus;
+  kind: ReviewCriterionKind;
+}
+
+export type ManuscriptVersionSource =
+  | 'writer_draft'
+  | 'auditor_patch'
+  | 'voice_editor'
+  | 'author_revision'
+  | 'ai_revision';
+
+export interface ManuscriptChapter {
+  sectionId: string;
+  title: string;
+  content: string;
+  paragraphs: string[];
+}
+
+export interface ManuscriptVersion {
+  id: string;
+  /** 1-based order in a mission. */
+  index: number;
+  createdAt: string;
+  source: ManuscriptVersionSource;
+  label: string;
+  fingerprint: string;
+  wordCount: number;
+  chapters: ManuscriptChapter[];
+}
+
+export type SignificantChangeKind = 'number' | 'source' | 'hypothesis' | 'certainty';
+
+export interface ManuscriptDiffEntry {
+  sectionId: string;
+  sectionTitle: string;
+  paragraphIndex?: number;
+  before: string;
+  after: string;
+  change: 'changed' | 'added' | 'removed';
+  significantChanges: SignificantChangeKind[];
+  significant: boolean;
+}
+
+export interface ManuscriptDiff {
+  beforeVersionId: string;
+  afterVersionId: string;
+  entries: ManuscriptDiffEntry[];
+  significant: boolean;
+}
+
+export interface ReviewApproval {
+  approvedBy: 'author';
+  versionId: string;
+  findingId: string;
+  approvedAt: string;
+  kinds?: SignificantChangeKind[];
+}
+
+export interface PendingRevision {
+  id?: string;
+  findingId: string;
+  baseVersionId: string;
+  proposedText: string;
+  paragraphIndex: number;
+  sectionId: string;
+  significantChanges: SignificantChangeKind[];
+  createdAt: string;
+  requiresAuthorApproval?: boolean;
+}
+
+export interface ReviewBudgetState {
+  roundsUsed: number;
+  maxRounds: number;
+  exhausted: boolean;
+}
+
+export interface IndependentReviewRecord {
+  id: string;
+  versionId: string;
+  round: number;
+  createdAt: string;
+  reviewer: 'deterministic' | 'ai_assisted';
+  hasOfficialRubric: boolean;
+  rubricNotice: string;
+  criteriaMatrix: ReviewCriterionRow[];
+  findings: ReviewFinding[];
+  notes: string[];
+  openCritical: number;
+  openMajor: number;
+  openMinor: number;
+  closedCount: number;
+  bestVersionId?: string;
+  bestVersionReason?: string;
+  budget: ReviewBudgetState;
+}
+
 export interface DispatchBlackboard {
   uploadedFiles: UploadedDispatchInputFile[];
   contextFiles: SessionContextFile[];
@@ -956,6 +1113,12 @@ export interface DispatchBlackboard {
   integritySummary?: IntegrityArtifactSummary;
   slideDeck?: SlideDeckArtifact;
   exports: ExportArtifactItem[];
+  manuscriptVersions?: ManuscriptVersion[];
+  independentReview?: IndependentReviewRecord;
+  reviewRounds?: IndependentReviewRecord[];
+  reviewApprovals?: ReviewApproval[];
+  pendingRevisions?: PendingRevision[];
+  reviewBudget?: ReviewBudgetState;
   distilledObsidianNote?: {
     title: string;
     folder: string;

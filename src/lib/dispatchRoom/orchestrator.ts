@@ -16,6 +16,12 @@ import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
 import type { DispatchApi } from './dispatchApi';
 import {
+  createManuscriptVersion,
+  fingerprintSession,
+  runIndependentReview,
+} from './independentReview';
+import type { WriterSession } from '../../components/admin/writer/types';
+import {
   runAcademicWriterWorker,
   runIntegrityHumanizerWorker,
   runKnowledgeCurator,
@@ -27,6 +33,7 @@ import {
 } from './specialistWorkers';
 import {
   OFFICE_ROSTER,
+  type AuditArtifactSummary,
   type ClarificationQuestion,
   type DispatchAgentRole,
   type DispatchChatMessage,
@@ -391,6 +398,50 @@ export async function runMissionPipeline(
     emit();
   };
 
+  const recordManuscriptReview = async (
+    session: WriterSession,
+    source: 'writer_draft' | 'auditor_patch' | 'voice_editor',
+    auditSummary?: AuditArtifactSummary
+  ) => {
+    const existingVersions = mission.blackboard.manuscriptVersions ?? [];
+    const fingerprint = fingerprintSession(session);
+    if (
+      existingVersions.length > 0 &&
+      existingVersions[existingVersions.length - 1].fingerprint === fingerprint
+    ) {
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const version = createManuscriptVersion(
+      session,
+      source,
+      existingVersions.length + 1,
+      nowIso
+    );
+    const previousReview = mission.blackboard.independentReview;
+    const review = await runIndependentReview({
+      order: mission.workOrder,
+      session,
+      versionId: version.id,
+      round: (previousReview?.round ?? 0) + 1,
+      previousFindings: previousReview?.findings ?? [],
+      now: () => nowIso,
+      records: mission.blackboard.sourceBundle?.records ?? [],
+      dataBundle: mission.blackboard.dataBundle,
+      auditSummary,
+    });
+    mission = {
+      ...mission,
+      blackboard: {
+        ...mission.blackboard,
+        manuscriptVersions: [...existingVersions, version],
+        independentReview: review,
+        reviewRounds: [...(mission.blackboard.reviewRounds ?? []), review],
+      },
+    };
+    emit();
+  };
+
   // Existing unstarted revisions may still list export before the optional editor.
   if (mission.nextWaveIndex === 0 && mission.workOrder.playbookId === 'surgical_revision' &&
       mission.workOrder.estimatedWaves.at(-1)?.includes('integrity_humanizer') &&
@@ -678,6 +729,7 @@ export async function runMissionPipeline(
                 outlineSections: writtenSession.outline,
               },
             };
+            await recordManuscriptReview(writtenSession, 'writer_draft');
             const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
@@ -697,6 +749,9 @@ export async function runMissionPipeline(
           }
 
           if (role === 'rubric_auditor') {
+            if (mission.blackboard.writerSession) {
+              await recordManuscriptReview(mission.blackboard.writerSession, 'writer_draft');
+            }
             const { session: auditedSession, summary, records } =
               await runRubricAuditorWorker(
                 mission.workOrder,
@@ -714,6 +769,7 @@ export async function runMissionPipeline(
                 auditSummary: summary,
               },
             };
+            await recordManuscriptReview(auditedSession, 'auditor_patch', summary);
             const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
@@ -796,6 +852,9 @@ export async function runMissionPipeline(
                 integritySummary,
               },
             };
+            if (updatedSession) {
+              await recordManuscriptReview(updatedSession, 'voice_editor', refreshedAudit);
+            }
             const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,

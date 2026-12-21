@@ -191,7 +191,7 @@ export function createSessionFromWorkOrder(
 
   const bp = order.blueprint;
   const allDataImages = blackboard.dataBundle?.contextImages || [];
-  const contextImages = bp?.briefConstraints.forbidStatisticalTableScreenshots
+  const contextImages = bp?.briefConstraints?.forbidStatisticalTableScreenshots
     ? allDataImages.filter((img) => img.insertIntoPaper)
     : allDataImages;
   const lang = order.writingLanguage || 'Vietnamese';
@@ -219,7 +219,7 @@ export function createSessionFromWorkOrder(
       ...(bp.selectedCaseEntity ? [`Case: ${bp.selectedCaseEntity}`] : []),
       ...(bp.wordPolicy ? [`Word policy: ${JSON.stringify(bp.wordPolicy)}`] : []),
       ...(bp.researchQuestion ? [`Research question: ${bp.researchQuestion}`] : []),
-      ...(bp.hypotheses.length ? [`Hypotheses:\n${bp.hypotheses.join('\n')}`] : []),
+      ...(bp.hypotheses?.length ? [`Hypotheses:\n${bp.hypotheses.join('\n')}`] : []),
       ...(bp.requiredFrameworks && bp.requiredFrameworks.length > 0
         ? [`MANDATORY FRAMEWORKS / MODELS TO APPLY:\n${bp.requiredFrameworks.map((f) => `- ${f}`).join('\n')}`]
         : []),
@@ -228,7 +228,7 @@ export function createSessionFromWorkOrder(
     if (bp.optionalResources?.length) instructionsParts.push('Optional readings and illustrative examples in the brief are not mandatory.');
   }
 
-  const mutedNoteIds = bp?.briefConstraints.forbidUnsolicitedTemplates
+  const mutedNoteIds = bp?.briefConstraints?.forbidUnsolicitedTemplates
     ? ['ex-smart-kpi-action-plan']
     : [];
 

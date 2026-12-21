@@ -2,6 +2,7 @@ import { deliveryStatus } from '../../../lib/dispatchRoom/manuscriptReview';
 import { formatCriterionOrigin } from '../../../lib/dispatchRoom/briefInterpretation';
 import { auditEvidence, supplementReferenceRecords } from '../../../lib/dispatchRoom/evidenceAudit';
 import { verifySecondaryReproducibility } from '../../../lib/dispatchRoom/secondaryDataLab';
+import { IndependentReviewPanel } from './IndependentReviewPanel';
 import { useState } from 'react';
 import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
 import {
@@ -424,10 +425,20 @@ export function DeliveryDeskCard({
   mission,
   onOpenDataLab,
   onOpenAiWriter,
+  onRunReview,
+  onRunAutoRevision,
+  onApprovePending,
+  onRejectPending,
+  reviewBusy,
 }: {
   mission: DispatchMission;
   onOpenDataLab: () => void;
   onOpenAiWriter: () => void;
+  onRunReview?: () => void;
+  onRunAutoRevision?: () => void;
+  onApprovePending?: (findingId: string) => void;
+  onRejectPending?: (findingId: string) => void;
+  reviewBusy?: boolean;
 }) {
   const { exports, auditSummary: audit, sourceBundle, writerSession } = mission.blackboard;
   const fact = audit?.factAudit;
@@ -517,6 +528,17 @@ export function DeliveryDeskCard({
           )}
           <p role="status">{report}</p>
         </div>
+      )}
+
+      {(mission.blackboard.independentReview || (mission.blackboard.manuscriptVersions?.length ?? 0) > 0) && (
+        <IndependentReviewPanel
+          mission={mission}
+          busy={reviewBusy}
+          onRunReview={onRunReview}
+          onRunAutoRevision={onRunAutoRevision}
+          onApprovePending={onApprovePending}
+          onRejectPending={onRejectPending}
+        />
       )}
 
       {!!fact?.claimLedger?.length && (

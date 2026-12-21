@@ -69,12 +69,24 @@ import {
 } from '../../../lib/dispatchRoom/missionStore';
 import { createSessionFromWorkOrder } from '../../../lib/dispatchRoom/specialistWorkers';
 import {
+  applyApprovedPendingRevision,
+  createManuscriptVersion,
+  fingerprintSession,
+  runIndependentReview,
+  runReviewRevisionLoop,
+  splitParagraphs,
+  type ReviewStoppedReason,
+} from '../../../lib/dispatchRoom/independentReview';
+import { sanitizeSurgicalReplacement } from '../../../lib/surgicalRevision';
+import {
   OFFICE_ROLES_ORDERED,
   OFFICE_ROSTER,
   RECOMMENDED_ROLE_APIS,
   type ClarificationQuestion,
   type DispatchAgentRole,
   type DispatchMission,
+  type ManuscriptVersionSource,
+  type ReviewFinding,
   type RoleModelRoutingMap,
 } from '../../../lib/dispatchRoom/types';
 import { VirtualOffice2DView } from './VirtualOffice2DView';
@@ -162,6 +174,7 @@ export function DispatchRoomView({
   const [uploadingFile, setUploadingFile] = useState(false);
   const [analyzingBrief, setAnalyzingBrief] = useState(false);
   const [runningMissionId, setRunningMissionId] = useState<string | null>(null);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -449,6 +462,315 @@ export function DispatchRoomView({
     } finally {
       setRunningMissionId(null);
     }
+  };
+
+  const handleIndependentReview = async (missionToReview?: DispatchMission) => {
+    const target = missionToReview ?? activeMission;
+    const session = target?.blackboard.writerSession;
+    if (!target || !session) {
+      onToast('Chưa có bản thảo để phản biện độc lập.');
+      return;
+    }
+    if (reviewBusyId) return;
+    setReviewBusyId(target.id);
+    try {
+      const skills = loadGlobalSkillLibrary();
+      const liveApi = anyProviderReady
+        ? createLiveDispatchApi(aiSettings, skills, undefined, {
+            roleRouting,
+            serverKeysConfigured: serverKeys,
+          })
+        : null;
+      const existingVersions = [...(target.blackboard.manuscriptVersions ?? [])];
+      const currentFingerprint = fingerprintSession(session);
+      let versions = existingVersions;
+      let currentVersion = existingVersions.find(
+        (version) => version.fingerprint === currentFingerprint
+      );
+      if (!currentVersion) {
+        const source: ManuscriptVersionSource =
+          existingVersions.length > 0 ? 'author_revision' : 'writer_draft';
+        currentVersion = createManuscriptVersion(
+          session,
+          source,
+          existingVersions.length + 1,
+          new Date().toISOString()
+        );
+        versions = [...existingVersions, currentVersion];
+      }
+      const previousReview = target.blackboard.independentReview;
+      const review = await runIndependentReview({
+        order: target.workOrder,
+        session,
+        versionId: currentVersion.id,
+        round: (previousReview?.round ?? 0) + 1,
+        previousFindings: previousReview?.findings ?? [],
+        records: target.blackboard.sourceBundle?.records ?? [],
+        dataBundle: target.blackboard.dataBundle,
+        auditSummary: target.blackboard.auditSummary,
+        callReviewer: liveApi
+          ? ({ systemPrompt, userPrompt }) =>
+              liveApi.callAi({
+                systemPrompt,
+                userPrompt,
+                maxOutputTokens: 2600,
+                role: 'rubric_auditor',
+              })
+          : undefined,
+      });
+      const updated: DispatchMission = {
+        ...target,
+        updatedAt: new Date().toISOString(),
+        blackboard: {
+          ...target.blackboard,
+          manuscriptVersions: versions,
+          independentReview: review,
+          reviewRounds: [...(target.blackboard.reviewRounds ?? []), review],
+        },
+      };
+      upsertMission(updated, true);
+      onToast(
+        `Phản biện độc lập: ${review.openCritical} nghiêm trọng, ${review.openMajor} lớn, ${review.openMinor} nhỏ đang mở.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Không thể chạy phản biện độc lập.');
+    } finally {
+      setReviewBusyId(null);
+    }
+  };
+
+  const handleAutoRevision = async (missionToRevise?: DispatchMission) => {
+    const target = missionToRevise ?? activeMission;
+    const session = target?.blackboard.writerSession;
+    if (!target || !session) {
+      onToast('Chưa có bản thảo để sửa.');
+      return;
+    }
+    if (!target.blackboard.independentReview) {
+      onToast('Hãy chạy phản biện độc lập trước khi sửa theo phiếu.');
+      return;
+    }
+    if (!anyProviderReady) {
+      onToast('Cần API Key AI cho vai trò phản biện để đề xuất bản sửa.');
+      setShowApiModal(true);
+      return;
+    }
+    if (reviewBusyId) return;
+    setReviewBusyId(target.id);
+    try {
+      const skills = loadGlobalSkillLibrary();
+      const liveApi = createLiveDispatchApi(aiSettings, skills, undefined, {
+        roleRouting,
+        serverKeysConfigured: serverKeys,
+      });
+      const existingVersions = [...(target.blackboard.manuscriptVersions ?? [])];
+      const currentFingerprint = fingerprintSession(session);
+      let versions = existingVersions;
+      let currentVersion = existingVersions.find(
+        (version) => version.fingerprint === currentFingerprint
+      );
+      if (!currentVersion) {
+        const source: ManuscriptVersionSource =
+          existingVersions.length > 0 ? 'author_revision' : 'writer_draft';
+        currentVersion = createManuscriptVersion(
+          session,
+          source,
+          existingVersions.length + 1,
+          new Date().toISOString()
+        );
+        versions = [...existingVersions, currentVersion];
+      }
+      let proposals = 0;
+      const callReviewer = ({ systemPrompt, userPrompt }: { systemPrompt: string; userPrompt: string }) =>
+        liveApi.callAi({
+          systemPrompt,
+          userPrompt,
+          maxOutputTokens: 2600,
+          role: 'rubric_auditor',
+        });
+      const proposeFix = async (
+        finding: ReviewFinding,
+        currentSession: WriterSession
+      ): Promise<string | null> => {
+        if (proposals >= 3) return null;
+        const section = currentSession.outline.find(
+          (item) => item.id === finding.location.sectionId
+        );
+        const paragraphs = section ? splitParagraphs(section.content) : [];
+        const paragraphIndex = finding.location.paragraphIndex;
+        if (!section || !paragraphIndex || paragraphIndex < 1 || paragraphIndex > paragraphs.length) {
+          return null;
+        }
+        const original = paragraphs[paragraphIndex - 1];
+        proposals += 1;
+        const raw = await liveApi.callAi({
+          systemPrompt:
+            'Bạn là người sửa đoạn văn theo phiếu phản biện độc lập. Chỉ trả về duy nhất đoạn văn hoàn chỉnh sau khi sửa, giữ nguyên ngôn ngữ, trích dẫn, số liệu và mức độ chắc chắn trừ khi phiếu yêu cầu thay đổi rõ ràng. Không bịa nguồn, số liệu hoặc tuyên bố mới.',
+          userPrompt: `Tiêu chí: ${finding.criterion}\nVấn đề: ${finding.problem}\nVì sao mất điểm: ${finding.whyItLosesMarks}\nCách sửa: ${finding.fixInstruction}\nĐiều kiện đóng: ${finding.closureCondition}\n\nĐoạn hiện tại (đoạn ${paragraphIndex}, mục ${section.title}):\n${original}\n\nTrả về duy nhất đoạn văn hoàn chỉnh sau khi sửa.`,
+          maxOutputTokens: 1400,
+          role: 'rubric_auditor',
+        });
+        const cleaned = sanitizeSurgicalReplacement(raw, original, '', '').text.trim();
+        return cleaned || null;
+      };
+      const result = await runReviewRevisionLoop({
+        order: target.workOrder,
+        session,
+        versions,
+        maxRounds: 2,
+        previousFindings: target.blackboard.independentReview.findings,
+        callReviewer,
+        proposeFix,
+        approveMajorChange: async () => false,
+        records: target.blackboard.sourceBundle?.records ?? [],
+        auditSummary: target.blackboard.auditSummary,
+        dataBundle: target.blackboard.dataBundle,
+        pendingRevisions: target.blackboard.pendingRevisions ?? [],
+        approvals: target.blackboard.reviewApprovals ?? [],
+        roundOffset: target.blackboard.independentReview.round,
+      });
+      const finalReview =
+        result.review ?? result.rounds[result.rounds.length - 1] ?? target.blackboard.independentReview;
+      const updated: DispatchMission = {
+        ...target,
+        updatedAt: new Date().toISOString(),
+        blackboard: {
+          ...target.blackboard,
+          writerSession: result.session,
+          outlineSections: result.session.outline,
+          manuscriptVersions: result.versions,
+          independentReview: finalReview,
+          reviewRounds: [...(target.blackboard.reviewRounds ?? []), ...result.rounds],
+          pendingRevisions: result.pendingRevisions,
+          reviewApprovals: result.approvals,
+        },
+      };
+      upsertMission(updated, true);
+      const reasonLabel: Record<ReviewStoppedReason, string> = {
+        all_closed: 'Đã đóng toàn bộ phiếu sửa.',
+        budget_exhausted: 'Hết ngân sách vòng sửa.',
+        no_progress: 'Hai vòng không tiến triển nên đã dừng.',
+        awaiting_author_approval: 'Có thay đổi trọng yếu đang chờ tác giả duyệt.',
+        no_fix_available: 'Không còn đề xuất sửa tự động khả dụng.',
+      };
+      onToast(
+        `${reasonLabel[result.stoppedReason]}${result.rolledBack ? ' Đã giữ bản tốt nhất thay vì bản mới tệ hơn.' : ''}`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Không thể chạy sửa & kiểm tra lại.');
+    } finally {
+      setReviewBusyId(null);
+    }
+  };
+
+  const handleApprovePending = async (findingId: string) => {
+    const target = activeMission;
+    const session = target?.blackboard.writerSession;
+    const pending = target?.blackboard.pendingRevisions?.find(
+      (item) => item.findingId === findingId
+    );
+    const finding = target?.blackboard.independentReview?.findings.find(
+      (item) => item.id === findingId
+    );
+    if (!target || !session || !pending || !finding) {
+      onToast('Không tìm thấy phiếu chờ duyệt.');
+      return;
+    }
+    const existingVersions = target.blackboard.manuscriptVersions ?? [];
+    const baseVersion = existingVersions.find(
+      (version) => version.id === pending.baseVersionId
+    );
+    if (baseVersion && baseVersion.fingerprint !== fingerprintSession(session)) {
+      onToast('Bản thảo đã thay đổi so với lúc đề xuất; hãy chạy lại phản biện để tạo đề xuất mới.');
+      return;
+    }
+    try {
+      const applied = applyApprovedPendingRevision({
+        order: target.workOrder,
+        session,
+        versions: existingVersions,
+        pending,
+        finding,
+        now: () => new Date().toISOString(),
+      });
+      if (!applied.applied || !applied.version) {
+        onToast(
+          applied.reason === 'stale_approval'
+            ? 'Phiên bản gốc đã thay đổi; cần tạo lại đề xuất trước khi duyệt.'
+            : 'Không thể áp dụng thay đổi này.'
+        );
+        return;
+      }
+      const versions = [...existingVersions, applied.version];
+      const pendingRevisions = (target.blackboard.pendingRevisions ?? []).filter(
+        (item) => item.findingId !== findingId
+      );
+      const approvals = applied.approval
+        ? [...(target.blackboard.reviewApprovals ?? []), applied.approval]
+        : (target.blackboard.reviewApprovals ?? []);
+      const previousReview = target.blackboard.independentReview;
+      const review = await runIndependentReview({
+        order: target.workOrder,
+        session: applied.session,
+        versionId: applied.version.id,
+        round: (previousReview?.round ?? 0) + 1,
+        previousFindings: previousReview?.findings ?? [],
+        records: target.blackboard.sourceBundle?.records ?? [],
+        dataBundle: target.blackboard.dataBundle,
+        auditSummary: target.blackboard.auditSummary,
+      });
+      const updated: DispatchMission = {
+        ...target,
+        updatedAt: new Date().toISOString(),
+        blackboard: {
+          ...target.blackboard,
+          writerSession: applied.session,
+          outlineSections: applied.session.outline,
+          manuscriptVersions: versions,
+          pendingRevisions,
+          reviewApprovals: approvals,
+          independentReview: review,
+          reviewRounds: [...(target.blackboard.reviewRounds ?? []), review],
+        },
+      };
+      upsertMission(updated, true);
+      onToast('Đã duyệt và áp dụng thay đổi; đã tạo phiên bản mới và chạy lại kiểm tra máy.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Không thể duyệt thay đổi.');
+    }
+  };
+
+  const handleRejectPending = (findingId: string) => {
+    const target = activeMission;
+    const review = target?.blackboard.independentReview;
+    if (!target || !review) return;
+    const findings = review.findings.map((finding) =>
+      finding.id === findingId && finding.status === 'open'
+        ? { ...finding, status: 'dismissed_by_author' as const }
+        : finding
+    );
+    const open = findings.filter((finding) => finding.status === 'open');
+    const updatedReview = {
+      ...review,
+      findings,
+      openCritical: open.filter((finding) => finding.severity === 'critical').length,
+      openMajor: open.filter((finding) => finding.severity === 'major').length,
+      openMinor: open.filter((finding) => finding.severity === 'minor').length,
+    };
+    const pendingRevisions = (target.blackboard.pendingRevisions ?? []).filter(
+      (item) => item.findingId !== findingId
+    );
+    const updated: DispatchMission = {
+      ...target,
+      updatedAt: new Date().toISOString(),
+      blackboard: {
+        ...target.blackboard,
+        independentReview: updatedReview,
+        pendingRevisions,
+      },
+    };
+    upsertMission(updated, true);
+    onToast('Đã từ chối đề xuất; phiếu được đánh dấu tác giả bác bỏ.');
   };
 
   const dummyVaultSession: WriterSession = useMemo(() => {
@@ -786,6 +1108,11 @@ export function DispatchRoomView({
                           mission={activeMission}
                           onOpenDataLab={onOpenDataLab}
                           onOpenAiWriter={onOpenAiWriter}
+                          onRunReview={() => void handleIndependentReview()}
+                          onRunAutoRevision={() => void handleAutoRevision()}
+                          onApprovePending={(findingId) => void handleApprovePending(findingId)}
+                          onRejectPending={handleRejectPending}
+                          reviewBusy={reviewBusyId === activeMission.id}
                         />
                       )}
                     </div>
@@ -1371,6 +1698,11 @@ export function DispatchRoomView({
                   mission={activeMission}
                   onOpenDataLab={onOpenDataLab}
                   onOpenAiWriter={onOpenAiWriter}
+                  onRunReview={() => void handleIndependentReview()}
+                  onRunAutoRevision={() => void handleAutoRevision()}
+                  onApprovePending={(findingId) => void handleApprovePending(findingId)}
+                  onRejectPending={handleRejectPending}
+                  reviewBusy={reviewBusyId === activeMission.id}
                 />
               )}
 

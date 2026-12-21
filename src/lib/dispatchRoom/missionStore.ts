@@ -100,6 +100,34 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
+type ReviewRecord = NonNullable<DispatchMission['blackboard']['independentReview']>;
+
+function trimReviewRecord(review: ReviewRecord): ReviewRecord {
+  return {
+    ...review,
+    findings: review.findings.slice(-60).map((finding) => ({
+      ...finding,
+      problem: finding.problem.slice(0, 2000),
+      whyItLosesMarks: finding.whyItLosesMarks.slice(0, 2000),
+      fixInstruction: finding.fixInstruction.slice(0, 2000),
+      closureCondition: finding.closureCondition.slice(0, 2000),
+      location: {
+        ...finding.location,
+        quote: finding.location.quote?.slice(0, 1000),
+      },
+      beforeText: finding.beforeText?.slice(0, 12000),
+      closedEvidence: finding.closedEvidence?.slice(0, 1000),
+    })),
+    notes: review.notes.slice(-80).map((note) => note.slice(0, 1200)),
+    criteriaMatrix: review.criteriaMatrix.slice(0, 80).map((row) => ({
+      ...row,
+      evidence: row.evidence.slice(0, 1200),
+      gap: row.gap.slice(0, 1200),
+      closureCondition: row.closureCondition.slice(0, 1200),
+    })),
+  };
+}
+
 export function sanitizeMissionForPersistence(
   mission: DispatchMission
 ): DispatchMission {
@@ -134,6 +162,29 @@ export function sanitizeMissionForPersistence(
         dataUrl:
           exp.dataUrl.length <= MAX_DATA_URL_PERSIST_CHARS ? exp.dataUrl : '',
       })),
+      manuscriptVersions: mission.blackboard.manuscriptVersions
+        ?.slice(-6)
+        .map((version) => ({
+          ...version,
+          chapters: version.chapters.map((chapter) => ({
+            ...chapter,
+            content: chapter.content.slice(0, 60000),
+            paragraphs: chapter.paragraphs.slice(0, 80).map((paragraph) => paragraph.slice(0, 12000)),
+          })),
+        })),
+      independentReview: mission.blackboard.independentReview
+        ? trimReviewRecord(mission.blackboard.independentReview)
+        : undefined,
+      reviewRounds: mission.blackboard.reviewRounds
+        ?.slice(-6)
+        .map((review) => trimReviewRecord(review)),
+      pendingRevisions: mission.blackboard.pendingRevisions
+        ?.slice(-12)
+        .map((pending) => ({
+          ...pending,
+          proposedText: pending.proposedText.slice(0, 12000),
+        })),
+      reviewApprovals: mission.blackboard.reviewApprovals?.slice(-30),
     },
   };
 }
