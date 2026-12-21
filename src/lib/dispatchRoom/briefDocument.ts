@@ -1,16 +1,18 @@
-import { extractTextFromSkillFile, readDocxBody } from '../docxBuilder';
+import { extractPdfDocument, extractTextFromSkillFile, readDocxBody } from '../docxBuilder';
 
 /** Local UI state only. Never append image bytes or captions to the prompt. */
 export interface BriefImage {
   id: string;
   context: string;
   previewDataUrl?: string;
+  page?: number;
 }
 
 interface BriefDocument {
   textContent: string;
   images: BriefImage[];
   requiresImageReview: boolean;
+  pageStarts?: Array<{ page: number; line: number }>;
 }
 
 // Follow references in the main document, not thumbnails, orphaned media or
@@ -52,7 +54,39 @@ function localTargets(xml: string): Map<string, string> {
   return paths;
 }
 
+export function pdfPagesToBrief(pages: Array<{ page: number; text: string; imageCount: number }>): BriefDocument {
+  const parts: string[] = [];
+  const pageStarts: Array<{ page: number; line: number }> = [];
+  let line = 1;
+  for (const page of pages) {
+    const text = page.text.trim();
+    if (!text) continue;
+    pageStarts.push({ page: page.page, line });
+    parts.push(text);
+    line += text.split('\n').length + 1;
+  }
+  const textContent = parts.join('\n\n');
+  const hasText = parts.length > 0;
+  const images: BriefImage[] = pages
+    .filter(page => page.imageCount > 0 || !hasText)
+    .map(page => ({
+      id: `pdf_page_${page.page}`,
+      page: page.page,
+      context: page.text.trim().slice(-140) || `Trang ${page.page}`,
+    }));
+  return {
+    textContent,
+    images,
+    requiresImageReview: images.length > 0,
+    ...(pageStarts.length ? { pageStarts } : {}),
+  };
+}
+
 export async function readBriefDocument(file: File): Promise<BriefDocument> {
+  if (/\.pdf$/i.test(file.name)) {
+    const { pages } = await extractPdfDocument(file);
+    return pdfPagesToBrief(pages);
+  }
   if (!/\.docx$/i.test(file.name)) {
     return { textContent: await extractTextFromSkillFile(file), images: [], requiresImageReview: false };
   }

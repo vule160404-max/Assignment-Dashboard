@@ -38,18 +38,39 @@ export function normalizeCoverTitleSpacing(raw: string): string {
     .replace(/([A-Za-zÀ-ỹ0-9])([“"])(?=[A-Za-zÀ-ỹ0-9])/g, '$1 $2');
 }
 
-async function extractTextFromPdfFile(file: File): Promise<string> {
+export interface ExtractedPdfPage {
+  page: number;
+  text: string;
+  imageCount: number;
+}
+
+export interface ExtractedPdfDocument {
+  pages: ExtractedPdfPage[];
+  textContent: string;
+}
+
+function ensurePdfWorker() {
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
       'pdfjs-dist/build/pdf.worker.min.mjs',
       import.meta.url
     ).toString();
   }
+}
+
+/** Read page text and count embedded image draws without sending any image bytes to a model. */
+export async function extractPdfDocument(file: File): Promise<ExtractedPdfDocument> {
+  ensurePdfWorker();
   const buffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: buffer });
   const pdf = await loadingTask.promise;
   try {
-    const pages: string[] = [];
+    const imageOps = new Set<number>(
+      Object.entries(pdfjsLib.OPS)
+        .filter(([name, value]) => /image/i.test(name) && typeof value === 'number')
+        .map(([, value]) => value as number)
+    );
+    const pages: ExtractedPdfPage[] = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
       const textContent = await page.getTextContent();
@@ -67,21 +88,31 @@ async function extractTextFromPdfFile(file: File): Promise<string> {
         }
       }
       if (currentLine.trim()) lines.push(currentLine.trim());
-      const pageText = lines.join('\n').trim();
-      if (pageText) {
-        pages.push(pageText);
+      let imageCount = 0;
+      try {
+        const operators = await page.getOperatorList();
+        imageCount = operators.fnArray.filter((fn: number) => imageOps.has(fn)).length;
+      } catch {
+        // Text still travels; a failed operator list must not silently clear image review.
+        imageCount = 1;
       }
+      pages.push({ page: p, text: lines.join('\n').trim(), imageCount });
     }
-    const result = pages.join('\n\n').trim();
-    if (!result) {
-      throw new Error(
-        `Không đọc được chữ từ file PDF "${file.name}" (có thể file chỉ chứa ảnh scan).`
-      );
-    }
-    return result;
+    const textContent = pages.map(page => page.text).filter(Boolean).join('\n\n').trim();
+    return { pages, textContent };
   } finally {
     await loadingTask.destroy();
   }
+}
+
+async function extractTextFromPdfFile(file: File): Promise<string> {
+  const { textContent } = await extractPdfDocument(file);
+  if (!textContent) {
+    throw new Error(
+      `Không đọc được chữ từ file PDF "${file.name}" (có thể file chỉ chứa ảnh scan).`
+    );
+  }
+  return textContent;
 }
 
 const DOCX_WORD_NS =

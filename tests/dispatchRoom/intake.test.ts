@@ -50,6 +50,10 @@ test('2921: image-only criteria, unnamed company and knowledge are independent b
   assert.equal(ready.workOrder.blueprint?.selectedCaseEntity, 'Vinamilk');
   assert.match(ready.workOrder.rawPrompt, /Vinamilk/);
   assert.ok(ready.workOrder.blueprint?.rubricCriteria?.some(c => /D1/.test(c)));
+  const manualLocations = ready.workOrder.blueprint?.rubricLocations?.filter(l => l.confirmedByUser) ?? [];
+  assert.equal(manualLocations.length, 3);
+  assert.ok(manualLocations.every(l => l.fileName === 'upload1.docx'));
+  assert.ok(manualLocations.some(l => /^D1:/.test(l.criterion) && /D1 Evaluate/.test(l.excerpt || '')));
   assert.equal(ready.blackboard.uploadedFiles[0].textContent.includes('D1'), true);
   assert.equal(m.blackboard.uploadedFiles[0].textContent.includes('D1'), false);
 });
@@ -75,6 +79,11 @@ test('2921: either order stops before analysis, only selected work proceeds; sam
     assert.match(ready.workOrder.blueprint!.exactSections[0].title, /Rationale/i);
     assert.ok(ready.workOrder.blueprint?.briefConstraints.specialRules.some(r => /not repeat/i.test(r)));
     assert.ok(!ready.workOrder.blueprint?.rubricCriteria?.some(c => /LO1/.test(c)));
+    const locations = ready.workOrder.blueprint?.rubricLocations ?? [];
+    assert.ok(locations.length > 0);
+    assert.ok(locations.every(l => l.fileName === 'upload2.docx'));
+    assert.ok(locations.some(l => l.confirmedByUser && /^D2:/.test(l.criterion)));
+    assert.ok(!locations.some(l => /^(?:LO1|LO2|D1):/.test(l.criterion)));
   }
 });
 

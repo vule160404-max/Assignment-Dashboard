@@ -1,4 +1,5 @@
 import { deliveryStatus } from '../../../lib/dispatchRoom/manuscriptReview';
+import { formatCriterionOrigin } from '../../../lib/dispatchRoom/briefInterpretation';
 import { auditEvidence, supplementReferenceRecords } from '../../../lib/dispatchRoom/evidenceAudit';
 import { useState } from 'react';
 import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
@@ -121,12 +122,12 @@ export function ClarificationGateCard({
               <>
                 {images?.map((image, i) => image.previewDataUrl ? (
                   <details key={image.id}>
-                    <summary className="cursor-pointer text-xs text-[#12489B]">Xem ảnh {i + 1} trong đề</summary>
+                    <summary className="cursor-pointer text-xs text-[#12489B]">Xem ảnh {i + 1}{image.page ? ` (trang ${image.page})` : ''} trong đề</summary>
                     <div className="max-h-80 overflow-auto" tabIndex={0}>
-                      <img className="max-w-none" src={image.previewDataUrl} alt={`Ảnh ${i + 1} cần đối chiếu với tệp gốc`} />
+                      <img className="max-w-none" src={image.previewDataUrl} alt={`Ảnh ${i + 1}${image.page ? ` trang ${image.page}` : ''} cần đối chiếu với tệp gốc`} />
                     </div>
                   </details>
-                ) : <p key={image.id}>Mở tệp gốc để kiểm tra ảnh {i + 1}.</p>)}
+                ) : <p key={image.id}>Mở tệp gốc để kiểm tra ảnh {i + 1}{image.page ? ` (trang ${image.page})` : ''}.</p>)}
                 {!images?.length && <p>Không có bản xem trước. Hãy mở tệp gốc để kiểm tra.</p>}
                 <textarea
                   aria-label={q.question}
@@ -180,6 +181,9 @@ export function WorkOrderApprovalCard({
 }) {
   const { workOrder, readiness } = mission;
   const isExpress = workOrder.assignedRoster.length <= 2;
+  const blueprint = workOrder.blueprint;
+  const rubricCriteria = blueprint?.rubricCriteria ?? [];
+  const rubricLocations = blueprint?.rubricLocations ?? [];
 
   return (
     <div className="mt-2.5 rounded-2xl border border-blue-200/90 bg-blue-50/50 p-4 space-y-3">
@@ -230,6 +234,38 @@ export function WorkOrderApprovalCard({
             </span>
           </div>
         </div>
+      )}
+
+      {blueprint && (
+        <details className="rounded-xl bg-white border border-blue-200/80 p-3 text-[11px]">
+          <summary className="cursor-pointer font-bold text-[#0B2559]">
+            Tiêu chí rubric &amp; vị trí gốc ({rubricCriteria.length})
+          </summary>
+          {rubricCriteria.length === 0 ? (
+            <p className="mt-1.5 text-slate-600">Chưa có tiêu chí rubric để đối chiếu.</p>
+          ) : (
+            <ul className="mt-2 space-y-1.5">
+              {rubricCriteria.map((criterion) => {
+                const location = rubricLocations.find(item => item.criterion === criterion);
+                const mapped = blueprint.exactSections
+                  .filter(section => section.rubricCriteria?.includes(criterion))
+                  .map(section => section.title);
+                return (
+                  <li key={criterion} className="border-t border-blue-100 pt-1.5">
+                    <div className="font-semibold text-slate-800">{criterion}</div>
+                    <div className="text-zinc-600">Vị trí gốc: {formatCriterionOrigin(location)}</div>
+                    <div className="text-zinc-600">Mục: {mapped.length ? mapped.join('; ') : 'Chưa gán vào mục'}</div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {rubricLocations.some(item => item.confirmedByUser) && (
+            <p className="mt-2 text-amber-800">
+              Tiêu chí ghi “người dùng xác nhận” lấy từ nội dung bạn dán sau khi đối chiếu ảnh, không phải chữ đọc tự động từ ảnh.
+            </p>
+          )}
+        </details>
       )}
 
       <div className="flex flex-wrap gap-1.5">
@@ -417,7 +453,10 @@ export function DeliveryDeskCard({
               <strong>{s.missing ? 'Thiếu: ' : ''}{s.title}</strong>
               <p>{s.words}{s.target > 0 ? `/${s.target}` : ''} từ{s.marks != null ? ` · ${s.marks} điểm theo đề` : ''}</p>
               {!!s.requirements.length && <ul className="list-disc pl-4">{s.requirements.map((text, j) => <li key={j}>{text}</li>)}</ul>}
-              {s.criteria.map((text, j) => <p key={j}>Tiêu chí: {text}</p>)}
+              {s.criteria.map((text, j) => {
+                const location = mission.workOrder.blueprint?.rubricLocations?.find(item => item.criterion === text);
+                return <p key={j}>Tiêu chí: {text}{location ? ` · ${formatCriterionOrigin(location)}` : ''}</p>;
+              })}
             </div>
           ))}
           {!!review.unassigned.length && <p className="font-semibold text-amber-900">Chưa gán vào mục: {review.unassigned.join(' · ')}</p>}

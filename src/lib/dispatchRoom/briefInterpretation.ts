@@ -1,46 +1,206 @@
-import type { BlueprintSectionSpec, MissionBlueprint } from './types';
+import type { BlueprintSectionSpec, MissionBlueprint, RubricCriterionLocation, UploadedDispatchInputFile } from './types';
 
 const heading = /^(\(\d+\)|(?:Q|Question|Part|Task|Section|Câu|Phần|Mục)\s*\d+[.):\-–]|\d+[.)])\s*(.+?)\s*$/i;
 const rubric = /^((?:LO|[PMD])\d+(?:\s+(?:and|&)\s+(?:LO|[PMD])\d+)?)\b[\s:–.)\-]+(.+)$/i;
 const resources = /^(?:recommended (?:resources|reading)|reference books|optional (?:reading|resources)|further reading|textbooks|tài liệu (?:đọc thêm|tham khảo(?: thêm)?|khuyến nghị)|đọc thêm)(?=\s|:|$)/i;
 const optional = /(?:\b(?:may use|optional|for example|such as|e\.g\.|possible data sources|if you use|if using)\b|e\.g\.|ví dụ|chẳng hạn|có thể dùng|nếu sử dụng)/i;
 const negative = /(?:\b(?:not|no|never|without|avoid|exclude|prohibited|forbidden|don't|isn't|aren't|mustn't|cannot)\b|không|tránh|cấm|chẳng dùng)/i;
+const manualRubricMarker = /^assessment criteria \(manually confirmed\):\s*$/i;
 
-/** Keep the original directions for handoff. Only positive clauses can activate tools. */
-export function separateInstructions(text: string) {
-  const directions: string[] = [];
-  const optionalResources: string[] = [];
-  const criteria = new Set<string>();
-  let reading = false;
-  for (const raw of text.split(/\r?\n|[|\t](?=\s*(?:LO|[PMD])\d+\b)/i)) {
-    const line = raw.trim().replace(/^[-•●▪*]\s*/, '');
-    if (!line) continue;
-    const criterion = line.match(rubric);
-    if (criterion) {
-      criteria.add(`${criterion[1].toUpperCase()}: ${criterion[2]}`);
-      reading = false;
-      directions.push(''); // terminate a section before its rubric
-      continue;
-    }
-    if (/^(?:assignment activity|requirements|rubric|marking criteria|assessment criteria|tiêu chí|yêu cầu|must use|bắt buộc)/i.test(line) || heading.test(line)) reading = false;
-    if (resources.test(line)) {
-      reading = true;
-      directions.push('');
-    }
-    if (reading) {
-      optionalResources.push(line);
-      continue;
-    }
-    directions.push(line);
+function pageForLine(line: number, pageStarts?: Array<{ page: number; line: number }>) {
+  if (!pageStarts?.length) return undefined;
+  let page: number | undefined;
+  for (const start of pageStarts) {
+    if (start.line > line) break;
+    page = start.page;
   }
-  const required = directions.join('\n');
-  const positive = required
+  return page;
+}
+
+function extractPositive(required: string) {
+  return required
     .replace(/\((?:e\.g\.|for example|ví dụ|such as)[^)]*\)/gi, '')
     .replace(/\s+(?:instead of|rather than|thay vì|without)\s+[^.;\n]*/gi, '')
     .split(/\n|;|[.!?]\s+|\s+(?:but|nhưng)\s+|,\s*(?=không|tránh|no\b|do not|avoid|never|not\b)/i)
     .filter(c => !negative.test(c) && !optional.test(c))
     .join('\n');
-  return { required, positive, optionalResources, rubricCriteria: [...criteria] };
+}
+
+/** Keep the source lines for handoff. Only positive clauses can activate tools. */
+function parseInstructions(text: string, origin: { fileName: string; pageStarts?: Array<{ page: number; line: number }> }) {
+  const directions: string[] = [];
+  const optionalResources: string[] = [];
+  const criteria: string[] = [];
+  const locations: RubricCriterionLocation[] = [];
+  let reading = false;
+  let inManualTranscript = false;
+  let tableHeaders: string[] | null = null;
+  let tableRow = 0;
+
+  const addCriterion = (
+    code: string, description: string, lineNo: number,
+    extra?: { table?: RubricCriterionLocation['table']; excerpt?: string; confirmedByUser?: boolean }
+  ) => {
+    const clean = description.replace(/\s*\|\s*$/, '').trim();
+    if (!clean) return;
+    const criterion = `${code.toUpperCase()}: ${clean}`;
+    reading = false;
+    directions.push(''); // terminate a section before its rubric
+    const manual = extra?.confirmedByUser ?? inManualTranscript;
+    const existing = locations.find(location => location.criterion === criterion);
+    if (existing) {
+      if (manual) existing.confirmedByUser = true;
+      return;
+    }
+    const page = manual ? undefined : pageForLine(lineNo, origin.pageStarts);
+    criteria.push(criterion);
+    locations.push({
+      criterion,
+      fileName: origin.fileName,
+      ...(page ? { page } : {}),
+      line: lineNo,
+      ...(extra?.table ? { table: extra.table } : {}),
+      ...(extra?.excerpt ? { excerpt: extra.excerpt } : {}),
+      ...(manual ? { confirmedByUser: true } : {}),
+    });
+  };
+
+  const addCellCriteria = (
+    cell: string, lineNo: number,
+    table?: RubricCriterionLocation['table'],
+  ) => {
+    for (const part of cell.split(/\r?\n|;\s*(?=(?:LO|[PMD])\d+\b)/i)) {
+      const cellLine = part.trim().replace(/^[-•●▪*]\s*/, '');
+      if (!cellLine) continue;
+      const match = cellLine.match(rubric);
+      if (match) addCriterion(match[1], match[2], lineNo, { table, excerpt: cellLine });
+    }
+  };
+
+  const lines = text.split(/\r?\n/);
+  lines.forEach((rawLine, index) => {
+    const lineNo = index + 1;
+    const trimmed = rawLine.trim();
+    if (manualRubricMarker.test(trimmed)) {
+      inManualTranscript = true;
+      tableHeaders = null;
+      tableRow = 0;
+      directions.push('');
+      return;
+    }
+    if (/^\|.*\|$/.test(trimmed)) {
+      const cells = trimmed.slice(1, -1).split('|').map(cell => cell.trim());
+      if (cells.every(cell => !cell || /^:?-{2,}:?$/.test(cell))) return;
+      const cellHasCriterion = (cell: string) => cell
+        .split(/\r?\n|;\s*(?=(?:LO|[PMD])\d+\b)/i)
+        .some(part => rubric.test(part.trim().replace(/^[-•●▪*]\s*/, '')));
+      const hasCriterion = cells.some(cellHasCriterion);
+      if (!hasCriterion) {
+        if (tableHeaders === null && tableRow === 0) {
+          tableHeaders = cells;
+          return;
+        }
+        directions.push(trimmed);
+        return;
+      }
+      tableRow += 1;
+      cells.forEach((cell, column) => {
+        addCellCriteria(cell, lineNo, {
+          row: tableRow,
+          column: column + 1,
+          ...(tableHeaders?.[column] ? { header: tableHeaders[column] } : {}),
+        });
+      });
+      return;
+    }
+    tableHeaders = null;
+    tableRow = 0;
+    // Inline pipe/tab-separated rubric rows keep the same source line.
+    for (const chunk of rawLine.split(/\t|\|(?=\s*(?:LO|[PMD])\d+\b)/i)) {
+      const line = chunk.trim().replace(/^[-•●▪*]\s*/, '');
+      if (!line) continue;
+      const criterion = line.match(rubric);
+      if (criterion) {
+        addCriterion(criterion[1], criterion[2], lineNo, { excerpt: line });
+        continue;
+      }
+      if (/^(?:assignment activity|requirements|rubric|marking criteria|assessment criteria|tiêu chí|yêu cầu|must use|bắt buộc)/i.test(line) || heading.test(line)) reading = false;
+      if (resources.test(line)) {
+        reading = true;
+        directions.push('');
+      }
+      if (reading) {
+        optionalResources.push(line);
+        continue;
+      }
+      directions.push(line);
+    }
+  });
+
+  const required = directions.join('\n');
+  return {
+    required,
+    positive: extractPositive(required),
+    optionalResources,
+    rubricCriteria: criteria,
+    rubricLocations: locations,
+  };
+}
+
+export function separateInstructions(text: string) {
+  return parseInstructions(text, { fileName: '__prompt__' });
+}
+
+/** Attribute every criterion to its source file, page/line and table cell. */
+export function separateBriefInstructions(prompt: string, files: UploadedDispatchInputFile[]) {
+  const sources: Array<{ fileName: string; text: string; pageStarts?: UploadedDispatchInputFile['pageStarts'] }> = [];
+  if (prompt.trim()) sources.push({ fileName: '__prompt__', text: prompt });
+  for (const file of files) {
+    if (/\.csv$/i.test(file.name)) continue;
+    sources.push({ fileName: file.name, text: file.textContent, pageStarts: file.pageStarts });
+  }
+  if (!sources.length) sources.push({ fileName: '__prompt__', text: '' });
+
+  const requiredParts: string[] = [];
+  const positiveParts: string[] = [];
+  const optionalResources: string[] = [];
+  const rubricCriteria: string[] = [];
+  const rubricLocations: RubricCriterionLocation[] = [];
+  for (const source of sources) {
+    const parsed = parseInstructions(source.text, source);
+    if (parsed.required.trim()) requiredParts.push(parsed.required);
+    if (parsed.positive.trim()) positiveParts.push(parsed.positive);
+    optionalResources.push(...parsed.optionalResources);
+    parsed.rubricCriteria.forEach((criterion, index) => {
+      const location = parsed.rubricLocations[index];
+      const existing = rubricLocations.find(item => item.criterion === criterion);
+      if (existing) {
+        if (location?.confirmedByUser) existing.confirmedByUser = true;
+        return;
+      }
+      rubricCriteria.push(criterion);
+      if (location) rubricLocations.push(location);
+    });
+  }
+  return {
+    required: requiredParts.join('\n\n'),
+    positive: positiveParts.join('\n'),
+    optionalResources,
+    rubricCriteria,
+    rubricLocations,
+  };
+}
+
+export function formatCriterionOrigin(location?: RubricCriterionLocation) {
+  if (!location) return 'Chưa rõ vị trí gốc';
+  const parts = [location.fileName === '__prompt__' ? 'Yêu cầu nhập tay' : location.fileName];
+  if (location.page) parts.push(`trang ${location.page}`);
+  if (location.line) parts.push(`dòng ${location.line}`);
+  if (location.table) {
+    parts.push(`bảng dòng ${location.table.row}, cột ${location.table.column}${location.table.header ? ` (${location.table.header})` : ''}`);
+  }
+  if (location.confirmedByUser) parts.push('người dùng xác nhận');
+  return parts.join(' · ');
 }
 
 export function classifyBrief(required: string, positive: string, csv: boolean) {

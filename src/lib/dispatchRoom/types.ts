@@ -319,6 +319,21 @@ export interface BlueprintSectionSpec {
   rubricCriteria?: string[];
 }
 
+export interface RubricCriterionLocation {
+  criterion: string;
+  /** Original file name, or '__prompt__' for criteria typed in the request box. */
+  fileName: string;
+  /** 1-based PDF page when the source page is known. */
+  page?: number;
+  /** 1-based line in the extracted source text. */
+  line?: number;
+  /** 1-based data row and column inside a table (header row excluded). */
+  table?: { row: number; column: number; header?: string };
+  excerpt?: string;
+  /** True only when the criterion came from the author's manual image transcript. */
+  confirmedByUser?: boolean;
+}
+
 export interface BlueprintDataModelPlan {
   title: string;
   sampleSize: number;
@@ -372,6 +387,8 @@ export interface MissionBlueprint {
   citationStyle: CitationStyle;
   requiredFrameworks?: string[];
   rubricCriteria?: string[];
+  /** Original file, page/line and table cell for every rubric criterion. */
+  rubricLocations?: RubricCriterionLocation[];
   selectedCaseEntity?: string;
   dataStrategy:
     | 'none'
@@ -746,6 +763,8 @@ export interface UploadedDispatchInputFile {
   wordCount: number;
   /** Base64 binary for raw .docx formatting preservation */
   rawBase64?: string;
+  /** 1-based starting line of each non-empty PDF page in textContent. */
+  pageStarts?: Array<{ page: number; line: number }>;
   requiresImageReview?: boolean;
   rubricConfirmed?: boolean;
   selectedCaseEntity?: string;

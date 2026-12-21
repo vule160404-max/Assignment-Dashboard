@@ -291,8 +291,8 @@ export function DispatchRoomView({
       const batchImages = new Map<string, BriefImage[]>();
       for (const file of Array.from(files)) {
         const id = `uf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const { textContent, images, requiresImageReview } = /\.(csv|txt|md)$/i.test(file.name)
-          ? { textContent: await file.text(), images: [], requiresImageReview: false }
+        const { textContent, images, requiresImageReview, pageStarts } = /\.(csv|txt|md)$/i.test(file.name)
+          ? { textContent: await file.text(), images: [] as BriefImage[], requiresImageReview: false, pageStarts: undefined }
           : await readBriefDocument(file);
         if (!textContent.trim() && !requiresImageReview) throw new Error(`Không đọc được nội dung ${file.name}. Hãy gửi tệp có văn bản.`);
         if (images.length) batchImages.set(id, images);
@@ -305,6 +305,7 @@ export function DispatchRoomView({
           textContent,
           wordCount: countWords(textContent),
           rawBase64,
+          ...(pageStarts ? { pageStarts } : {}),
         });
       }
       batchImages.forEach((images, id) => previews.current.set(id, images));

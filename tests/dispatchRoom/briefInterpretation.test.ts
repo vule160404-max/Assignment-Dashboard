@@ -136,3 +136,54 @@ D7 Assess unrelated material`);
   assert.match(bp.exactSections[2].rubricCriteria!.join(' '), /P2/);
   assert.ok(!bp.exactSections.some(s => s.rubricCriteria?.some(c => c.startsWith('D7'))));
 });
+
+test('rubric table keeps clean criteria, column heading and original location', async () => {
+  const text = `Assignment brief. Write a 1500-word report in English.
+| Distinction | Pass |
+| D1 Evaluate long-term impacts of change. | P1 Compare drivers for change. |`;
+  const bp = await analyzeBriefCognitively({ prompt: '', uploadedFiles: [{
+    id: 'brief', name: 'Brief.docx', mimeType: 'application/docx', wordCount: 24, textContent: text,
+  }] });
+  assert.deepEqual(bp.rubricCriteria, [
+    'D1: Evaluate long-term impacts of change.',
+    'P1: Compare drivers for change.',
+  ]);
+  const d1 = bp.rubricLocations?.find(l => l.criterion === 'D1: Evaluate long-term impacts of change.');
+  const p1 = bp.rubricLocations?.find(l => l.criterion === 'P1: Compare drivers for change.');
+  assert.equal(d1?.fileName, 'Brief.docx');
+  assert.equal(d1?.line, 3);
+  assert.equal(d1?.excerpt, 'D1 Evaluate long-term impacts of change.');
+  assert.deepEqual(d1?.table, { row: 1, column: 1, header: 'Distinction' });
+  assert.deepEqual(p1?.table, { row: 1, column: 2, header: 'Pass' });
+  assert.equal(p1?.excerpt, 'P1 Compare drivers for change.');
+});
+
+test('PDF page starts map each criterion to its original page and line', async () => {
+  const bp = await analyzeBriefCognitively({ prompt: '', uploadedFiles: [{
+    id: 'pdf', name: 'Exam.pdf', mimeType: 'application/pdf', wordCount: 60,
+    pageStarts: [{ page: 1, line: 1 }, { page: 2, line: 5 }],
+    textContent: `Assignment brief
+Write a 2000-word report in English.
+
+Questions
+D1 Evaluate long-term impacts of change.
+P1 Compare drivers for change.`,
+  }] });
+  const d1 = bp.rubricLocations?.find(l => l.criterion === 'D1: Evaluate long-term impacts of change.');
+  const p1 = bp.rubricLocations?.find(l => l.criterion === 'P1: Compare drivers for change.');
+  assert.equal(d1?.fileName, 'Exam.pdf');
+  assert.equal(d1?.page, 2);
+  assert.equal(d1?.line, 5);
+  assert.equal(p1?.page, 2);
+  assert.equal(p1?.line, 6);
+});
+
+test('criteria typed in the request keep prompt provenance', async () => {
+  const bp = await analyzeBriefCognitively({
+    prompt: 'Write a 1200-word report in English.\nP1 Compare drivers for change.',
+    uploadedFiles: [],
+  });
+  const p1 = bp.rubricLocations?.find(l => l.criterion === 'P1: Compare drivers for change.');
+  assert.equal(p1?.fileName, '__prompt__');
+  assert.equal(p1?.line, 2);
+});

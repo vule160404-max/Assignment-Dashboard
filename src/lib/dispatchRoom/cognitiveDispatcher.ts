@@ -1,4 +1,4 @@
-import { classifyBrief, parseSections, parseWordPolicy, separateInstructions } from './briefInterpretation';
+import { classifyBrief, parseSections, parseWordPolicy, separateBriefInstructions } from './briefInterpretation';
 import type { CitationStyle } from '../../types/domain';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
 import { inspectIntake } from './intake';
@@ -238,7 +238,8 @@ export function buildDeterministicBlueprint(params: {
   uploadedFiles: UploadedDispatchInputFile[];
 }): MissionBlueprint {
   const brief = params.uploadedFiles.filter(f => !/\.csv$/i.test(f.name)).map(f => f.textContent).join('\n\n');
-  const { required, positive, rubricCriteria, optionalResources } = separateInstructions(`${params.prompt}\n${brief}`);
+  const { required, positive, rubricCriteria, rubricLocations, optionalResources } =
+    separateBriefInstructions(params.prompt, params.uploadedFiles);
   const writingLanguage = detectLanguageFromBrief(params.prompt, brief);
   const classification = classifyBrief(required, positive, params.uploadedFiles.some(f => /\.csv$/i.test(f.name)));
   const { target: targetWordCount, range: wordRange, policy: wordPolicy } = parseWordPolicy(required);
@@ -286,7 +287,7 @@ export function buildDeterministicBlueprint(params: {
     ...classification, academicTitle, courseName, topicOptions, chosenTopicArea: topicOptions.length ? topic?.trim() : undefined, narrowedTopic: academicTitle, researchQuestion, hypotheses,
     writingLanguage, targetWordCount, wordRange, wordPolicy, citationStyle, selectedCaseEntity,
     sectionsPrescribed: exactSections.some(s => s.id.startsWith('sec_q')),
-    optionalResources, requiredFrameworks, rubricCriteria, briefConstraints, exactSections, scholarlySearchQueries,
+    optionalResources, requiredFrameworks, rubricCriteria, rubricLocations, briefConstraints, exactSections, scholarlySearchQueries,
     rationaleSummary: `Phân tích theo quy tắc: ${exactSections.filter(s => s.targetWords > 0).length} mục, ${targetWordCount} từ, ${citationStyle}, ${writingLanguage}.`,
     fallbackReason: 'Chưa dùng mô hình để phân tích đề.', analyzedByLlm: false,
   };
@@ -329,8 +330,7 @@ export async function analyzeBriefCognitively(params: {
   }
 
   // Use the entire brief or make fallback visible; never send a truncated rubric as complete.
-  const brief = params.uploadedFiles.filter(f => !/\.csv$/i.test(f.name)).map(f => f.textContent).join('\n');
-  const { required, positive } = separateInstructions(`${params.prompt}\n${brief}`);
+  const { required, positive } = separateBriefInstructions(params.prompt, params.uploadedFiles);
   const fail = (reason: string) => ({ ...fallback, fallbackReason: reason, rationaleSummary: `${reason} ${fallback.rationaleSummary}` });
   if (required.length + (fallback.rubricCriteria?.join('\n').length ?? 0) > 60000) return fail('Đề dài hơn giới hạn phân tích của mô hình.');
   try {
