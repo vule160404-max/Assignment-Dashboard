@@ -643,13 +643,43 @@ export interface DataArtifactBundle {
   summaryHeadline: string;
 }
 
+/** How directly a claim is backed. A DOI or title only confirms bibliographic identity. */
+export type ClaimEvidenceLevel =
+  | 'supporting_excerpt'
+  | 'full_text'
+  | 'abstract'
+  | 'metadata'
+  | 'conflicting_sources'
+  | 'inference'
+  | 'local_data'
+  | 'none';
+
+export interface ClaimLedgerEntry {
+  id: string;
+  sectionId: string;
+  sentence: string;
+  kind: 'numeric' | 'qualitative';
+  status: 'supported' | 'inference' | 'conflict_acknowledged' | 'unresolved';
+  evidenceLevel: ClaimEvidenceLevel;
+  citations: string[];
+  recordIds: string[];
+  excerpt?: string;
+  inferenceMarker?: string;
+  reason?: string;
+}
+
 export interface EvidenceRecord {
   id: string;
   authors: string[];
   year: number | string;
   title: string;
   abstractSnippet?: string;
+  /** Quoted supporting passages taken from the full text. */
   evidenceExcerpts?: string[];
+  /** Complete source text when it was actually supplied, never inferred from metadata. */
+  fullText?: string;
+  /** IDs of records whose findings contradict this record. */
+  conflictsWith?: string[];
 }
 
 export interface SourceArtifactBundle {
@@ -673,10 +703,13 @@ export interface FactCitationAuditSummary {
   passed: boolean;
   /** 'unknown' means no structured records were supplied; never treated as verified. */
   status?: 'unknown' | 'verified' | 'unresolved';
-  claimStatus?: 'not_assessed' | 'excerpt_match' | 'unresolved';
+  claimStatus?: 'not_assessed' | 'excerpt_match' | 'content_match' | 'unresolved';
   unresolvedClaimCount?: number;
+  unresolvedQualitativeClaimCount?: number;
   supportedClaimCount?: number;
   recordsAvailable?: number;
+  /** Claim-source ledger, capped for local persistence. */
+  claimLedger?: ClaimLedgerEntry[];
 }
 
 export interface ManuscriptReview {

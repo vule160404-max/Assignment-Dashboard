@@ -11,7 +11,7 @@ import { analyzeBriefCognitively, buildDeterministicBlueprint, buildDelegatedTic
 import { clarifyIntake } from './intake';
 import { auditDataClaims } from './dataAudit';
 import { deliveryStatus, reviewManuscript } from './manuscriptReview';
-import { auditEvidence } from './evidenceAudit';
+import { auditEvidence, summarizeEvidenceAudit } from './evidenceAudit';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
 import type { DispatchApi } from './dispatchApi';
@@ -744,16 +744,14 @@ export async function runMissionPipeline(
                 ? auditDataClaims(updatedSession.outline, mission.blackboard.dataBundle)
                 : undefined;
               const evidence = auditEvidence(updatedSession.outline, records, dataAudit);
-              const factPassed =
-                evidence.unverifiedCitations.length === 0 &&
-                evidence.unresolvedClaims.length === 0 &&
-                (dataAudit?.passed ?? true);
+              const factPassed = evidence.gatePassed;
+              const unresolvedTotal = evidence.unresolvedClaims.length + evidence.unresolvedQualitativeClaims.length;
               const prevAudit = mission.blackboard.auditSummary;
               if (prevAudit) {
                 const postNotes = prevAudit.notes.filter(note => !note.startsWith('Khuyến nghị, không chặn. Dung lượng:'));
                 if (!factPassed) {
                   postNotes.push(
-                    `Kiểm định lại sau Voice Editor: còn ${evidence.unverifiedCitations.length} trích dẫn chưa khớp / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn / ${dataAudit?.issues.length ?? 0} lệch bảng.`
+                    `Kiểm định lại sau Voice Editor: còn ${evidence.unverifiedCitations.length} trích dẫn chưa khớp / ${unresolvedTotal} câu số liệu hoặc định tính chưa có nguồn / ${dataAudit?.issues.length ?? 0} lệch bảng.`
                   );
                 } else if (!evidence.totalInTextCitations) {
                   postNotes.push('Kiểm định lại bản cuối sau Voice Editor: chưa có trích dẫn để đối chiếu.');
@@ -772,18 +770,11 @@ export async function runMissionPipeline(
                   review: final.review, blockers,
                   wordCountActual: final.wordCountActual, wordCountInRange: final.wordCountInRange,
                   passed: (prevAudit.reviewerFindings !== undefined || prevAudit.passed) && factPassed && !blockers.length,
-                  factAudit: {
-                    totalInTextCitations: evidence.totalInTextCitations,
-                    verifiedCitations: evidence.verifiedCitations,
-                    unverifiedCitations: evidence.unverifiedCitations,
-                    rewrittenSections: prevAudit.factAudit?.rewrittenSections ?? [],
-                    passed: factPassed,
-                    status: evidence.status,
-                    claimStatus: evidence.claimStatus,
-                    unresolvedClaimCount: evidence.unresolvedClaims.length,
-                    supportedClaimCount: evidence.supportedClaims.length,
-                    recordsAvailable: records.length,
-                  },
+                  factAudit: summarizeEvidenceAudit(
+                    evidence,
+                    records.length,
+                    prevAudit.factAudit?.rewrittenSections ?? [],
+                  ),
                   notes: postNotes,
                 };
               }

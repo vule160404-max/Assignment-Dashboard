@@ -16,10 +16,29 @@ import {
 } from 'lucide-react';
 import {
   OFFICE_ROSTER,
+  type ClaimEvidenceLevel,
   type UploadedDispatchInputFile,
   type ClarificationQuestion,
   type DispatchMission,
 } from '../../../lib/dispatchRoom/types';
+
+const claimLedgerStatusLabel: Record<string, string> = {
+  supported: 'Có bằng chứng',
+  inference: 'Ghi rõ là suy luận',
+  conflict_acknowledged: 'Đã nêu khác biệt nguồn',
+  unresolved: 'Chưa đủ bằng chứng',
+};
+
+const evidenceLevelLabel: Record<ClaimEvidenceLevel, string> = {
+  supporting_excerpt: 'đoạn hỗ trợ',
+  full_text: 'toàn văn',
+  abstract: 'tóm tắt',
+  metadata: 'chỉ metadata/DOI',
+  conflicting_sources: 'nguồn mâu thuẫn',
+  inference: 'suy luận của tác giả',
+  local_data: 'bảng dữ liệu cục bộ',
+  none: 'không có nguồn',
+};
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
@@ -421,7 +440,8 @@ export function DeliveryDeskCard({
       const result = auditEvidence(writerSession.outline, records);
       setReport(`Đối chiếu lại: ${result.verifiedCitations}/${result.totalInTextCitations} lượt trích dẫn khớp tác giả và năm. ` +
         (result.unverifiedCitations.length ? `Chưa khớp: ${result.unverifiedCitations.join('; ')}. ` : '') +
-        'Chỉ kiểm tra thư mục, không thay đổi kết quả kiểm định toàn bài.');
+        (result.unresolvedQualitativeClaims.length ? `Câu định tính chưa đủ bằng chứng nội dung: ${result.unresolvedQualitativeClaims.length}. ` : '') +
+        'Chỉ kiểm tra thư mục và nội dung nguồn hiện có, không thay đổi kết quả kiểm định toàn bài.');
     } catch {
       setReport('Không thể đối chiếu lúc này. Kết quả cũ được giữ nguyên.');
     } finally { setChecking(false); }
@@ -467,7 +487,7 @@ export function DeliveryDeskCard({
         <div className="space-y-2 text-xs break-words">
           <p>Thân bài: {audit.wordCountActual}/{audit.wordCountTarget} từ{audit.wordCountInRange ? ' (trong khoảng cho phép)' : ''}.</p>
           {!!fact?.unverifiedCitations?.length && <p>Chưa khớp nguồn: {fact.unverifiedCitations.join('; ')}</p>}
-          {!!fact?.unresolvedClaimCount && <p>Câu số liệu chưa có nguồn: {fact.unresolvedClaimCount}</p>}
+          {!!fact?.unresolvedClaimCount && <p>Câu số liệu/định tính chưa có nguồn hoặc chưa ghi rõ là suy luận: {fact.unresolvedClaimCount}</p>}
           {!!audit.notes.length && <details><summary className="cursor-pointer font-semibold">Chi tiết kiểm định</summary>
             <ul className="list-disc pl-4">{audit.notes.map((note, i) => <li key={i}>{note}</li>)}</ul></details>}
           {!!fact?.unverifiedCitations?.length && writerSession && (
@@ -477,6 +497,30 @@ export function DeliveryDeskCard({
           )}
           <p role="status">{report}</p>
         </div>
+      )}
+
+      {!!fact?.claimLedger?.length && (
+        <details className="text-xs space-y-1.5 break-words">
+          <summary className="cursor-pointer font-semibold">Sổ luận điểm–nguồn ({fact.claimLedger.length})</summary>
+          <ul className="space-y-1.5">
+            {fact.claimLedger.map((entry) => (
+              <li key={entry.id} className="border-t border-current/20 pt-1.5 space-y-0.5">
+                <div className="font-semibold">
+                  {entry.kind === 'numeric' ? 'Số liệu' : 'Định tính'} ·{' '}
+                  {claimLedgerStatusLabel[entry.status] ?? entry.status} · Mức bằng chứng:{' '}
+                  {evidenceLevelLabel[entry.evidenceLevel] ?? entry.evidenceLevel}
+                </div>
+                <p>{entry.sentence}</p>
+                {!!entry.citations.length && <p>Trích dẫn: {entry.citations.join('; ')}</p>}
+                {entry.excerpt && <p>Đoạn hỗ trợ: {entry.excerpt}</p>}
+                {entry.reason && <p>Lý do: {entry.reason}</p>}
+              </li>
+            ))}
+          </ul>
+          <p>
+            Chỉ metadata/DOI xác nhận danh tính tài liệu, không xác nhận nội dung. “Ghi rõ là suy luận” là nhận định của tác giả, không phải bằng chứng trực tiếp từ nguồn.
+          </p>
+        </details>
       )}
 
       {exports.length > 0 && (

@@ -233,8 +233,10 @@ test('Fact & Citation Auditor catches fabricated in-text citations not present i
       perplexityUsed: true,
       summaryHeadline: '2 verified sources',
       records: [
-        { id: 'kotter-2012', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
-        { id: 'cameron-2020', authors: ['Esther Cameron', 'Mike Green'], year: 2020, title: 'Making Sense of Change Management' },
+        { id: 'kotter-2012', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change',
+          abstractSnippet: 'Kotter argues that urgency starts transformation through a guiding coalition and a clear vision.' },
+        { id: 'cameron-2020', authors: ['Esther Cameron', 'Mike Green'], year: 2020, title: 'Making Sense of Change Management',
+          abstractSnippet: 'Cameron and Green confirm that cultural framing matters when leading change and managing transitions.' },
       ],
     },
     writerSession: {

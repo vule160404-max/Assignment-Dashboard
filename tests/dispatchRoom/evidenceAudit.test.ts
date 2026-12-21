@@ -107,3 +107,132 @@ test('supplement search metadata only with independently matching DOI records', 
   }
   assert.deepEqual(await supplementReferenceRecords(outline, [smith], async () => {throw Error('offline');}), [smith]);
 });
+
+const feedbackRecord: EvidenceRecord = {
+  id: '10.5555/feedback', authors: ['Jane Smith'], year: 2020,
+  title: 'Formative feedback and student motivation in secondary schools',
+  abstractSnippet: 'Formative feedback raises student motivation and engagement in secondary school classrooms.',
+};
+
+test('a real DOI about a different research object cannot support a qualitative claim', () => {
+  const grounded = audit('Formative feedback raises student motivation and engagement (Smith, 2020).', [feedbackRecord]);
+  assert.equal(grounded.verifiedCitations, 1);
+  assert.equal(grounded.passed, true);
+  const ok = grounded.claimLedger.find(entry => entry.kind === 'qualitative');
+  assert.equal(ok?.status, 'supported');
+  assert.equal(ok?.evidenceLevel, 'abstract');
+  assert.equal(ok?.recordIds[0], feedbackRecord.id);
+
+  const wrong = audit('Urban heat islands increase building energy demand in dense city centres (Smith, 2020).', [feedbackRecord]);
+  assert.equal(wrong.verifiedCitations, 1, 'author and year still match the real record');
+  assert.equal(wrong.status, 'verified');
+  assert.equal(wrong.passed, false, 'bibliographic identity is not content support');
+  assert.equal(wrong.claimStatus, 'unresolved');
+  assert.equal(wrong.unresolvedQualitativeClaims.length, 1);
+  const bad = wrong.claimLedger.find(entry => entry.kind === 'qualitative');
+  assert.equal(bad?.status, 'unresolved');
+  assert.equal(bad?.evidenceLevel, 'abstract');
+});
+
+test('metadata only confirms identity; an explicit inference is recorded as inference, not evidence', () => {
+  const claim = 'Formative feedback raises student motivation and engagement (Smith, 2020).';
+  const metadataOnly = audit(claim, [{ ...smith, title: 'Formative feedback and student motivation in secondary schools' }]);
+  assert.equal(metadataOnly.verifiedCitations, 1);
+  assert.equal(metadataOnly.passed, false);
+  const entry = metadataOnly.claimLedger.find(item => item.kind === 'qualitative');
+  assert.equal(entry?.status, 'unresolved');
+  assert.equal(entry?.evidenceLevel, 'metadata');
+
+  const inferred = audit('Taken together with prior evidence, it can be inferred that formative feedback may raise student motivation (Smith, 2020).', [smith]);
+  assert.equal(inferred.verifiedCitations, 1);
+  assert.equal(inferred.passed, true);
+  assert.equal(inferred.supportedClaims.length, 0);
+  const inf = inferred.claimLedger.find(item => item.kind === 'qualitative');
+  assert.equal(inf?.status, 'inference');
+  assert.equal(inf?.evidenceLevel, 'inference');
+  assert.match(inf?.inferenceMarker ?? '', /it can be inferred/i);
+});
+
+test('evidence levels separate abstract, full text, supporting excerpt and conflicting sources', () => {
+  const sentence = 'Formative feedback raises student motivation and engagement (Smith, 2020).';
+  const base = { ...smith, title: 'Formative feedback and student motivation' };
+  const withAbstract = audit(sentence, [{ ...base, abstractSnippet: 'Formative feedback raises student motivation and engagement in classrooms.' }]);
+  assert.equal(withAbstract.claimLedger.find(e => e.kind === 'qualitative')?.evidenceLevel, 'abstract');
+  assert.equal(withAbstract.passed, true);
+  const withFullText = audit(sentence, [{ ...base, fullText: 'Introduction. Formative feedback raises student motivation and engagement in classrooms. End.' }]);
+  assert.equal(withFullText.claimLedger.find(e => e.kind === 'qualitative')?.evidenceLevel, 'full_text');
+  assert.equal(withFullText.passed, true);
+  const withExcerpt = audit(sentence, [{ ...base, evidenceExcerpts: ['Formative feedback raises student motivation and engagement in classrooms.'] }]);
+  assert.equal(withExcerpt.claimLedger.find(e => e.kind === 'qualitative')?.evidenceLevel, 'supporting_excerpt');
+  assert.equal(withExcerpt.passed, true);
+
+  const pro: EvidenceRecord = {
+    ...base, id: 'pro', authors: ['Jane Smith'], year: 2020,
+    abstractSnippet: 'Formative feedback raises student motivation and engagement.', conflictsWith: ['con'],
+  };
+  const con: EvidenceRecord = {
+    id: 'con', authors: ['John Brown'], year: 2021, title: 'Formative feedback and student motivation',
+    abstractSnippet: 'Formative feedback does not raise student motivation and engagement.', conflictsWith: ['pro'],
+  };
+  const unacknowledged = audit('Formative feedback raises student motivation and engagement (Smith, 2020; Brown, 2021).', [pro, con]);
+  const conflict = unacknowledged.claimLedger.find(e => e.kind === 'qualitative');
+  assert.equal(conflict?.evidenceLevel, 'conflicting_sources');
+  assert.equal(conflict?.status, 'unresolved');
+  assert.equal(unacknowledged.passed, false);
+
+  const acknowledged = audit('Formative feedback raises student motivation (Smith, 2020), whereas Brown (2021) disagrees about engagement.', [pro, con]);
+  const balanced = acknowledged.claimLedger.find(e => e.kind === 'qualitative');
+  assert.equal(balanced?.evidenceLevel, 'conflicting_sources');
+  assert.equal(balanced?.status, 'conflict_acknowledged');
+  assert.equal(acknowledged.passed, true);
+});
+
+test('numeric support records whether the exact excerpt came from abstract, full text or supporting excerpt', () => {
+  const sentence = 'Productivity improved by 87 percent (Kotter, 2012).';
+  const cases: Array<[Partial<EvidenceRecord>, string]> = [
+    [{ abstractSnippet: 'Productivity improved by 87 percent.' }, 'abstract'],
+    [{ fullText: 'Intro. Productivity improved by 87 percent. End.' }, 'full_text'],
+    [{ evidenceExcerpts: ['Productivity improved by 87 percent.'] }, 'supporting_excerpt'],
+  ];
+  for (const [field, level] of cases) {
+    const result = audit(sentence, [{ ...kotter, ...field }]);
+    assert.equal(result.passed, true);
+    assert.equal(result.supportedClaims[0]?.evidenceLevel, level);
+  }
+});
+
+test('an evidence appeal without citation is unresolved; an explicit uncited inference is recorded as inference', () => {
+  const appeal = audit('Research shows that formative feedback raises student motivation.');
+  const appealEntry = appeal.claimLedger.find(e => e.kind === 'qualitative');
+  assert.equal(appealEntry?.status, 'unresolved');
+  assert.equal(appealEntry?.evidenceLevel, 'none');
+  assert.equal(appeal.passed, false);
+  const inferred = audit('It can be inferred that formative feedback may raise student motivation.');
+  const inferenceEntry = inferred.claimLedger.find(e => e.kind === 'qualitative');
+  assert.equal(inferenceEntry?.status, 'inference');
+  assert.equal(inferenceEntry?.evidenceLevel, 'inference');
+  assert.equal(inferred.unresolvedQualitativeClaims.length, 0);
+});
+
+test('persisted claim ledger clips long text and caps the number of entries', async () => {
+  const { summarizeEvidenceAudit } = await import('../../src/lib/dispatchRoom/evidenceAudit');
+  const longSentence = `Formative feedback raises student motivation and engagement ${'in secondary schools '.repeat(40)}(Smith, 2020).`;
+  const longAbstract = `Formative feedback raises student motivation and engagement ${'in secondary school classrooms '.repeat(40)}.`;
+  const single = auditEvidence([{ id: 'a', title: 'Analysis', content: longSentence }], [{ ...feedbackRecord, abstractSnippet: longAbstract }]);
+  assert.equal(single.claimLedger[0].evidenceLevel, 'abstract');
+  const summary = summarizeEvidenceAudit(single, 1);
+  assert.equal(summary.claimLedger?.length, 1);
+  assert.ok((summary.claimLedger?.[0].sentence.length ?? 0) <= 400);
+  assert.ok((summary.claimLedger?.[0].excerpt?.length ?? 0) <= 300);
+
+  const manyContent = Array.from(
+    { length: 100 },
+    (_, i) => `Formative feedback raises student motivation and engagement item${i} (Smith, 2020).`
+  ).join(' ');
+  const many = auditEvidence([{ id: 'a', title: 'Analysis', content: manyContent }], [feedbackRecord]);
+  assert.equal(many.claimLedger.length, 100);
+  const capped = summarizeEvidenceAudit(many, 1);
+  assert.equal(capped.claimLedger?.length, 60);
+  assert.equal(capped.unresolvedClaimCount, 0);
+  assert.equal(capped.supportedClaimCount, 100);
+});

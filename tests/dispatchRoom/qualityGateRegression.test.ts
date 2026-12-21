@@ -184,7 +184,8 @@ test('P0: unmeasured similarity reports not_measured instead of fake 0%', async 
 
 test('P0: recommended word policy with noOverLimitPenalty does not block over-limit prose', async () => {
   const records: EvidenceRecord[] = [
-    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change',
+      abstractSnippet: 'Managers coordinate cross-functional workshops and clarify role expectations to sustain change momentum across regional depots.' },
   ];
   const body = Array.from({ length: 12 }, () =>
     'Managers coordinate cross-functional workshops and clarify role expectations to sustain change momentum across regional depots (Kotter, 2012).'
@@ -203,7 +204,8 @@ test('P0: recommended word policy with noOverLimitPenalty does not block over-li
 
 test('P0: orchestrator re-audits after Voice Editor edits and flags draft when unverified citation appears', async () => {
   const records: EvidenceRecord[] = [
-    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change' },
+    { id: 'k', authors: ['John P. Kotter'], year: 2012, title: 'Leading Change',
+      abstractSnippet: 'Kotter frames coalition building as an essential first step before scaling procedural updates across regional teams.' },
   ];
   const baseMission = createMissionFromInput({
     prompt: 'Write a 60-word English report on organizational change using Harvard citations.',
@@ -356,4 +358,49 @@ test('revision always exports the final version, with or without the optional ed
     assert.deepEqual(estimatedWaves.at(-1),['word_formatter']);
     assert.equal(estimatedWaves.flat().includes('integrity_humanizer'),runIntegrityCheck);
   }
+});
+
+test('P0: a real DOI with content about another object is blocked and listed in the claim ledger', async () => {
+  const records: EvidenceRecord[] = [{
+    id: '10.5555/heat', authors: ['Jane Smith'], year: 2020,
+    title: 'Urban heat islands and building energy demand',
+    abstractSnippet: 'Urban heat islands increase building energy demand in dense city centres.',
+  }];
+  const order = makeOrder(40);
+  order.blueprint = { ...(order.blueprint!), wordRange: { min: 10, max: 300 }, wordPolicy: { kind: 'recommended', noOverLimitPenalty: true, exclusions: ['references'] } };
+  const bb = makeBlackboard('Formative feedback raises student motivation and engagement in secondary school classrooms (Smith, 2020).', records);
+  const res = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(res.summary.factAudit?.verifiedCitations, 1, 'author and year resolve to the real DOI');
+  assert.equal(res.summary.factAudit?.passed, false);
+  assert.equal(res.summary.factAudit?.claimStatus, 'unresolved');
+  assert.ok((res.summary.factAudit?.unresolvedQualitativeClaimCount ?? 0) >= 1);
+  assert.ok(res.summary.blockers?.some(b => /định tính|bằng chứng nội dung/i.test(b)));
+  assert.equal(res.summary.factAudit?.claimLedger?.[0]?.evidenceLevel, 'abstract');
+});
+
+test('rendered delivery card shows the claim-source ledger, evidence levels and inference status', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DeliveryDeskCard } = await import('../../src/components/admin/dispatchRoom/DispatchMessageCards');
+  const mission = createMissionFromInput({ prompt: 'Write a report on change management', uploadedFiles: [] });
+  mission.workOrder.playbookId = 'full_research_dag';
+  mission.blackboard.auditSummary = {
+    passed: false, totalIssuesFound: 1, patchedCount: 0, wordCountActual: 40, wordCountTarget: 40,
+    dataConsistencyChecked: false, notes: [], blockers: ['Câu định tính chưa có bằng chứng nội dung'],
+    factAudit: {
+      totalInTextCitations: 1, verifiedCitations: 1, unverifiedCitations: [], rewrittenSections: [], passed: false,
+      status: 'verified', claimStatus: 'unresolved', unresolvedClaimCount: 1, unresolvedQualitativeClaimCount: 1,
+      supportedClaimCount: 0, recordsAvailable: 1,
+      claimLedger: [
+        { id: 'a:1', sectionId: 'a', sentence: 'Formative feedback raises motivation (Smith, 2020).', kind: 'qualitative', status: 'unresolved', evidenceLevel: 'metadata', citations: ['(Smith, 2020)'], recordIds: ['s'], reason: 'Chỉ khớp metadata/DOI' },
+        { id: 'a:2', sectionId: 'a', sentence: 'It can be inferred that feedback matters.', kind: 'qualitative', status: 'inference', evidenceLevel: 'inference', citations: [], recordIds: [], inferenceMarker: 'it can be inferred' },
+      ],
+    },
+  };
+  const html = renderToStaticMarkup(createElement(DeliveryDeskCard, { mission, onOpenAiWriter: () => {}, onOpenDataLab: () => {} }));
+  assert.match(html, /Sổ luận điểm–nguồn/);
+  assert.match(html, /Chưa đủ bằng chứng/);
+  assert.match(html, /chỉ metadata\/DOI/);
+  assert.match(html, /suy luận của tác giả/);
+  assert.doesNotMatch(html, /Qua kiểm tra kỹ thuật/);
 });

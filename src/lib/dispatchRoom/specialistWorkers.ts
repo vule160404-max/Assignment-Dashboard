@@ -1,7 +1,7 @@
 import { generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
 import { auditDataClaims } from './dataAudit';
-import { supplementReferenceRecords, auditEvidence, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
+import { supplementReferenceRecords, auditEvidence, summarizeEvidenceAudit, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
 import {
   ACADEMIC_FORMAT_PRESETS,
   type AcademicPresetKey,
@@ -961,6 +961,30 @@ export async function runRubricAuditorWorker(
         matchSnippet: list[0].sentence,
       });
     }
+    const qualitativeBySection = new Map<string, EvidenceAudit['unresolvedQualitativeClaims']>();
+    for (const c of audit.unresolvedQualitativeClaims) {
+      const arr = qualitativeBySection.get(c.sectionId) ?? [];
+      arr.push(c);
+      qualitativeBySection.set(c.sectionId, arr);
+    }
+    for (const [sectionId, list] of qualitativeBySection) {
+      const section = session.outline.find((s) => s.id === sectionId);
+      out.push({
+        id: `claim_qualitative_${sectionId}`,
+        severity: 'critical',
+        category: 'completeness',
+        title: `Phát hiện ${list.length} câu định tính trọng yếu chưa có bằng chứng nội dung hoặc chưa ghi rõ là suy luận`,
+        detail: `Mục "${section?.title ?? sectionId}" nêu nhận định định tính nhưng nguồn được trích chỉ khớp metadata/DOI, không khớp nội dung/đối tượng nghiên cứu, hoặc các nguồn mâu thuẫn chưa được nêu rõ: ${list
+          .map((c) => `"${c.sentence}"${c.reason ? ` (${c.reason})` : ''}`)
+          .join(' | ')}.`,
+        sectionId,
+        sectionTitle: section?.title,
+        autoFixable: true,
+        fixHint:
+          'Ground each key qualitative claim in a content excerpt (abstract, full text or supplied supporting excerpt) from the cited source that actually discusses this research object; or rewrite it explicitly as the author\'s inference (e.g. "This suggests that ..." / "Có thể suy luận rằng ..."), or remove the unsupported assertion.',
+        matchSnippet: list[0].sentence,
+      });
+    }
     return out;
   };
 
@@ -1036,10 +1060,10 @@ export async function runRubricAuditorWorker(
   // Recompute the entire evidence audit from the patched version. Nothing is carried forward,
   // so a replacement that invents a new author or changes a number is caught in the same run.
   for (const id of Array.from(patchedIssueIds)) {
-    if (/^(fact_unverified_cite_|claim_unverified_)/.test(id)) patchedIssueIds.delete(id);
+    if (/^(fact_unverified_cite_|claim_unverified_|claim_qualitative_)/.test(id)) patchedIssueIds.delete(id);
   }
   const keptIssues = issues.filter(
-    (i) => !/^(fact_unverified_cite_|claim_unverified_)/.test(i.id)
+    (i) => !/^(fact_unverified_cite_|claim_unverified_|claim_qualitative_)/.test(i.id)
   );
   issues.splice(0, issues.length, ...keptIssues);
   dataAudit = blackboard.dataBundle
@@ -1072,25 +1096,7 @@ export async function runRubricAuditorWorker(
     });
   }
 
-  const factAudit: FactCitationAuditSummary = {
-    totalInTextCitations: evidence.totalInTextCitations,
-    verifiedCitations: evidence.verifiedCitations,
-    unverifiedCitations: evidence.unverifiedCitations,
-    rewrittenSections,
-    // A gate that passes needs every citation to resolve to one record, every numeric claim
-    // to have an excerpt match, and no deterministic data mismatch. "Unknown" is surfaced
-    // through status/claimStatus rather than being reported as verification.
-    passed:
-      evidence.unverifiedCitations.length === 0 &&
-      evidence.unresolvedClaims.length === 0 &&
-      (dataAudit?.passed ?? true),
-    status: evidence.status,
-    claimStatus: evidence.claimStatus,
-    unresolvedClaimCount: evidence.unresolvedClaims.length,
-    supportedClaimCount: evidence.supportedClaims.length,
-    recordsAvailable: evidenceRecords.length,
-  };
-
+  const factAudit: FactCitationAuditSummary = summarizeEvidenceAudit(evidence, evidenceRecords.length, rewrittenSections);
   const { review, wordCountActual, wordCountTarget, wordCountInRange, blockers, advisory } = reviewManuscript(order, session);
   if (advisory) notes.push(advisory);
   const structuralCount = blockers.length;
@@ -1103,11 +1109,12 @@ export async function runRubricAuditorWorker(
   blockers.push(...reviewerFindings);
   const passed = blockers.length === 0 && factPassed;
 
+  const unresolvedTotal = evidence.unresolvedClaims.length + evidence.unresolvedQualitativeClaims.length;
   onProgress?.(
     100,
     `Thanh tra xong: ${issues.length + structuralCount} lỗi phát hiện, đã vá ${patchedCount}${
       !factPassed
-        ? ` (còn ${evidence.unverifiedCitations.length} trích dẫn / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn)`
+        ? ` (còn ${evidence.unverifiedCitations.length} trích dẫn / ${unresolvedTotal} câu số liệu hoặc định tính chưa có nguồn)`
         : ''
     }`
   );

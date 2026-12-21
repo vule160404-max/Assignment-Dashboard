@@ -51,7 +51,8 @@ export function deliveryStatus(mission: DispatchMission) {
   const writing = mission.workOrder.playbookId === 'full_research_dag' || mission.workOrder.playbookId === 'surgical_revision';
   const fact = audit?.factAudit;
   const blocked = audit?.passed === false || audit?.blockers?.length || fact?.passed === false ||
-    fact?.status === 'unresolved' || fact?.claimStatus === 'unresolved' || fact?.unverifiedCitations?.length || fact?.unresolvedClaimCount;
+    fact?.status === 'unresolved' || fact?.claimStatus === 'unresolved' || fact?.unverifiedCitations?.length ||
+    fact?.unresolvedClaimCount || fact?.unresolvedQualitativeClaimCount;
   let state: 'not_applicable' | 'blocked' | 'unchecked' | 'limited' | 'technical';
   if (!audit && !writing) state = 'not_applicable';
   else if (blocked) state = 'blocked';
