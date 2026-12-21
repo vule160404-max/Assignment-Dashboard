@@ -61,6 +61,7 @@ function detectServiceAndPlaybook(
   const clean = prompt.trim();
   const hasWriting = WRITING_INTENT_RE.test(clean) ||
     /\b(?:write|draft|prepare|compose)\b[^.!?\n]{0,90}\b(?:essay|report|paper|assignment|dissertation|thesis)\b|(?:viết|làm)\s+(?:bài|báo cáo|tiểu luận)/i.test(clean) ||
+    !FORMAT_ONLY_RE.test(clean) && files.some(f => !/\.csv$/i.test(f.name) && /\b(?:research report|Q1[.:][^\n]+\(\d+ marks?\))/i.test(f.textContent)) ||
     files.some(f => /\b(?:assessment|assignment)\s+(?:part\s*\d+\s+)?brief\b/i.test(f.textContent.slice(0, 1500))) && !FORMAT_ONLY_RE.test(clean);
   const hasFormat = FORMAT_ONLY_RE.test(clean);
   const hasData =
@@ -444,11 +445,15 @@ export function buildWorkOrderFromPromptAndFiles(params: {
     ? { ...params.blueprint, selectedCaseEntity: intake.selectedCaseEntity }
     : params.blueprint;
   const intakeQuestions = intake.questions;
+  if (bp?.topicOptions?.length && !bp.chosenTopicArea && (bp.needsDataset || bp.dataStrategy === 'uploaded_csv')) {
+    intakeQuestions.push({ id: 'q_research_topic', field: 'researchTopic', options: [], allowCustomText: true,
+      question: 'Bạn chọn đề tài và biến kết quả nào?', reason: bp.topicOptions.join(' · ') });
+  }
   if (bp?.needsDataset) {
     intakeQuestions.push({
       id: 'q_dataset', field: 'dataset', options: [],
       question: 'Chưa có dữ liệu cho phần phân tích định lượng.',
-      reason: 'Tạo nhiệm vụ mới với đề và tệp CSV thực tế. Nếu chỉ cần thiết kế nghiên cứu, hãy ghi rõ trong yêu cầu. Không tự tạo dữ liệu thay thế.',
+      reason: 'Có thể xem kế hoạch trước khi có dữ liệu. Để tiếp tục, đính kèm CSV đã ẩn danh có tiêu đề cột và dữ liệu thực. Data Lab hiện hỗ trợ mã biến khảo sát; không tự tạo số liệu.',
     });
   }
 
@@ -702,6 +707,7 @@ export function evaluateDispatchReadiness(
     }
 
     if (
+      !questions.some(q => q.field === 'dataset') &&
       order.dataSpec.required &&
       order.dataSpec.mode !== 'uploaded_csv' &&
       (!order.dataSpec.sampleSize || order.dataSpec.sampleSize < 10)

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { loadLocalMissions } from '../../src/lib/dispatchRoom/missionStore';
 import assert from 'node:assert/strict';
 import { createMissionCognitively, resolveMissionClarifications, runMissionPipeline } from '../../src/lib/dispatchRoom/orchestrator';
 import type { DispatchApi } from '../../src/lib/dispatchRoom/dispatchApi';
@@ -104,4 +105,57 @@ test('explicit company survives reanalysis; a decorative image does not require 
   const after = resolveMissionClarifications(before, { ...research, rubricConfirmed: 'confirmed' });
   assert.equal(after.workOrder.blueprint?.selectedCaseEntity, 'Vinamilk');
   assert.equal(after.status, 'ready_to_dispatch');
+});
+
+test('marked questions exclude cover rules and expose a usable plan before data collection', async () => {
+  const file = { id:'f', name:'exam.pdf', mimeType:'application/pdf', wordCount:100, textContent:`Course Title: Research methodology
+1. Open book
+2. No late submission
+Select one of the four topic areas below. A 2,000-word quantitative report. Either primary or secondary data may be used.
+Approved Topic Areas
+A
+Investment
+decision
+Example: markets
+B  Exports/imports  Exchange rate movements and export or import outcomes; FDI and trade
+C
+Purchasing behavior
+Example: reviews
+D
+Business performance
+Example: growth
+Questions
+Q1. Literature (2 marks)
+Q2. Summary statistics (2 marks)
+Q3. Methodology (2 marks)
+Q4. Results (2 marks)
+Q5. Conclusion (2 marks)` };
+  const m = await createMissionCognitively({prompt:'', uploadedFiles:[file], callAi:async()=>JSON.stringify({academicTitle:'[Chosen Topic]: [Outcome]'})});
+  assert.deepEqual(m.workOrder.extractedTasks.map(t=>t.targetWords), [400,400,400,400,400]);
+  assert.doesNotMatch(m.title,/\[|\]/);
+  assert.match(m.messages.at(-1)!.text,/Q5.*Conclusion/);
+  assert.match(m.messages.at(-1)!.text,/Investment decision/);
+  assert.ok(fields(m).includes('dataset'));
+  assert.ok(!fields(m).includes('sampleSize'));
+  const legacy = structuredClone(m);
+  delete legacy.workOrder.blueprint!.topicOptions;
+  legacy.readiness.questions = legacy.readiness.questions.filter(q=>q.field === 'dataset');
+  legacy.messages.at(-1)!.text = 'old';
+  const restore = (item: DispatchMission) => loadLocalMissions({getItem:()=>JSON.stringify([item]), setItem:()=>{}})[0];
+  const restored = restore(legacy);
+  assert.equal(restored.id,m.id);
+  assert.deepEqual(restored.workOrder.blueprint?.topicOptions, ['A. Investment decision','B. Exports/imports','C. Purchasing behavior','D. Business performance']);
+  assert.match(restored.messages.at(-1)!.text,/Q5.*Conclusion/);
+  assert.ok(fields(restored).includes('researchTopic'));
+  assert.deepEqual(restore(restored),JSON.parse(JSON.stringify(restored)));
+  const csv = {id:'csv',name:'survey.csv',mimeType:'text/csv',wordCount:3,textContent:'CL1,HL1\n3,4\n4,5'};
+  const next = resolveMissionClarifications(m, {...research, researchTopic:'Investment decision and financial literacy'}, null, csv);
+  assert.equal(next.id,m.id);
+  assert.equal(next.workOrder.id,m.workOrder.id);
+  assert.equal(next.workOrder.dataSpec.mode,'uploaded_csv');
+  assert.equal(next.workOrder.playbookId,'full_research_dag');
+  assert.equal(next.blackboard.uploadedFiles.length,2);
+  assert.equal(next.title,'Investment decision and financial literacy');
+  assert.ok(!fields(next).includes('dataset'));
+  assert.throws(()=>resolveMissionClarifications(m,{},null,{...csv,textContent:'CL1,HL1'}),/CSV/);
 });

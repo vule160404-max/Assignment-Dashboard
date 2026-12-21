@@ -120,7 +120,11 @@ export function parseSections(text: string, total: number, language: MissionBlue
   const english = language !== 'Vietnamese';
   const sections: BlueprintSectionSpec[] = [];
   let current: BlueprintSectionSpec | undefined;
-  for (const line of text.split('\n')) {
+  // Numbered candidate instructions above a marked question set are not sections.
+  const marked = /^Q(?:uestion)?\s*\d+[.):–-]\s+.+\(\d+(?:\.\d+)?\s*marks?\)/gim;
+  const questions = [...text.matchAll(marked)];
+  const body = questions.length >= 2 ? text.slice(questions[0].index) : text;
+  for (const line of body.split('\n')) {
     const match = line.match(heading);
     if (match) {
       const marks = match[2].match(/\((\d+(?:\.\d+)?)\s*(?:marks?|pts?|điểm|%)\)\s*$/i);

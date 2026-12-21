@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   OFFICE_ROSTER,
+  type UploadedDispatchInputFile,
   type ClarificationQuestion,
   type DispatchMission,
 } from '../../../lib/dispatchRoom/types';
@@ -32,9 +33,12 @@ export function ClarificationGateCard({
   images?: BriefImage[];
   mission: DispatchMission;
   onSubmitAnswers: (
-    answers: Partial<Record<ClarificationQuestion['field'], string>>
+    answers: Partial<Record<ClarificationQuestion['field'], string>>, csv?: UploadedDispatchInputFile
   ) => void;
 }) {
+  const [csv, setCsv] = useState<UploadedDispatchInputFile>();
+  const [fileError, setFileError] = useState('');
+  const [reading, setReading] = useState(false);
   const [selected, setSelected] = useState<
     Partial<Record<ClarificationQuestion['field'], string>>
   >(() => {
@@ -48,7 +52,7 @@ export function ClarificationGateCard({
   });
 
   if (mission.readiness.questions.length === 0) return null;
-  const incomplete = mission.readiness.questions.some(q => q.field !== 'rubricText' && !selected[q.field]?.trim());
+  const incomplete = mission.readiness.questions.some(q => q.field === 'dataset' ? !csv || reading : q.field !== 'rubricText' && !selected[q.field]?.trim());
 
   return (
     <div className="mt-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3.5">
@@ -94,6 +98,24 @@ export function ClarificationGateCard({
                 );
               })}
             </div>
+            {q.field === 'dataset' && <>
+              <input type="file" accept=".csv,text/csv" aria-label="Bổ sung CSV cho nhiệm vụ này" disabled={reading}
+                className="block w-full text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-blue-900"
+                onChange={async e => {
+                  const file = e.currentTarget.files?.[0];
+                  setCsv(undefined); setFileError('');
+                  if (!file) return;
+                  if (file.size > 512 * 1024) { setFileError('CSV vượt giới hạn 512 KiB.'); return; }
+                  setReading(true);
+                  try {
+                    const textContent = await file.text();
+                    setCsv({ id: crypto.randomUUID(), name: file.name, mimeType: 'text/csv', textContent,
+                      wordCount: textContent.trim().split(/\s+/).length });
+                  } catch { setFileError('Không đọc được CSV. Hãy chọn lại tệp.'); }
+                  finally { setReading(false); }
+                }} />
+              {fileError && <p role="alert">{fileError}</p>}
+            </>}
             {q.field === 'rubricText' && (
               <>
                 {images?.map((image, i) => image.previewDataUrl ? (
@@ -123,7 +145,7 @@ export function ClarificationGateCard({
                 onChange={(e) =>
                   setSelected((prev) => ({ ...prev, [q.field]: e.target.value }))
                 }
-                placeholder={q.field === 'selectedCaseEntity' ? 'Tên doanh nghiệp hoặc tổ chức' : 'Hoặc nhập con số / giá trị tùy chỉnh...'}
+                placeholder={q.field === 'researchTopic' ? 'Nhập đề tài cụ thể và biến kết quả' : q.field === 'selectedCaseEntity' ? 'Tên doanh nghiệp hoặc tổ chức' : 'Hoặc nhập con số / giá trị tùy chỉnh...'}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs focus:outline-none focus:border-[#12489B]"
               />
             )}
@@ -134,7 +156,7 @@ export function ClarificationGateCard({
       <button
         type="button"
         disabled={incomplete}
-        onClick={() => onSubmitAnswers(selected)}
+        onClick={() => onSubmitAnswers(selected, csv)}
         className="disabled:opacity-60 disabled:cursor-not-allowed btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B2559] hover:bg-[#12489B] text-white text-xs font-bold"
       >
         <CheckCircle2 className="w-3.5 h-3.5" />

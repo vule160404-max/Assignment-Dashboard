@@ -6,7 +6,7 @@ import {
   evaluateDispatchReadiness,
   type UploadedDispatchInputFile,
 } from './chiefDispatcher';
-import { analyzeBriefCognitively, buildDeterministicBlueprint } from './cognitiveDispatcher';
+import { analyzeBriefCognitively, buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
 import { clarifyIntake } from './intake';
 import { auditDataClaims } from './dataAudit';
 import { auditEvidence } from './evidenceAudit';
@@ -58,6 +58,22 @@ function toBase64Utf8(text: string): string {
     bin += String.fromCharCode(bytes[i]);
   }
   return btoa(bin);
+}
+
+export function datasetPlan(order: DispatchMission['workOrder']) {
+  const bp = order.blueprint;
+  if (!bp?.needsDataset) return '';
+  const sections = bp.exactSections.filter(s => s.targetWords > 0);
+  const constraints = bp.briefConstraints;
+  return [
+    `Kế hoạch trước khi có dữ liệu · ${bp.targetWordCount} từ${bp.wordRange ? ` (${bp.wordRange.min}–${bp.wordRange.max})` : ''}`,
+    bp.topicOptions?.join(' · '),
+    sections.length ? 'Phân bổ số từ gợi ý:' : '',
+    ...sections.map((s,i) => `Q${i+1}. ${s.title.replace(/^\d+\.\s*/, '')} · ${s.targetWords} từ${s.markWeight ? ` · ${s.markWeight} điểm` : ''}`),
+    constraints.requiredVisualizationsCount ? `Biểu đồ tối thiểu: ${constraints.requiredVisualizationsCount}.` : '',
+    constraints.forbidStatisticalTableScreenshots ? 'Tự lập bảng kết quả, không dùng ảnh chụp phần mềm.' : '',
+    'Chưa ước lượng mô hình. Cần xác định nguồn dữ liệu, đơn vị quan sát và các biến trước khi phân tích.',
+  ].filter(Boolean).join('\n');
 }
 
 export function createMissionFromInput(params: {
@@ -115,7 +131,7 @@ export function createMissionFromInput(params: {
     messages.push(
       makeMsg(
         'chief_dispatcher',
-        `${readiness.knowledgeCoverage.summary}${bpIntro}\n\nTrước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
+        `${readiness.knowledgeCoverage.summary}${bpIntro}\n${datasetPlan(workOrder)}\n\nTrước khi phát lệnh cho nhân sự vào bàn làm việc, vui lòng xác nhận nhanh ${readiness.questions.length} điểm sau:`,
         'clarification_gate'
       )
     );
@@ -213,12 +229,31 @@ export async function createMissionCognitively(params: {
 export function resolveMissionClarifications(
   mission: DispatchMission,
   answers: Partial<Record<ClarificationQuestion['field'], string>>,
-  vaultSnapshot?: SecondBrainIndexSnapshot | null
+  vaultSnapshot?: SecondBrainIndexSnapshot | null,
+  csv?: UploadedDispatchInputFile
 ): DispatchMission {
-  const clarified = clarifyIntake(mission, answers);
+  let clarified = clarifyIntake(mission, answers);
+  if (csv) {
+    const rows = csv.textContent.trim().split(/\r?\n/);
+    if (mission.status !== 'awaiting_clarification' || !mission.readiness.questions.some(q => q.field === 'dataset') ||
+        !/\.csv$/i.test(csv.name) || rows.length < 2 || !/[,;]/.test(rows[0]) || !rows.slice(1).some(r => /[,;]/.test(r) && /\d/.test(r))) {
+      throw new Error('CSV cần hàng tiêu đề và ít nhất một dòng dữ liệu số, phân cách bằng dấu phẩy hoặc chấm phẩy.');
+    }
+    clarified = { prompt: clarified?.prompt ?? mission.workOrder.rawPrompt,
+      uploadedFiles: [...(clarified?.uploadedFiles ?? mission.blackboard.uploadedFiles), csv] };
+  }
+  if (!clarified && answers.researchTopic?.trim() && mission.workOrder.blueprint?.topicOptions?.length) {
+    clarified = { prompt: mission.workOrder.rawPrompt, uploadedFiles: mission.blackboard.uploadedFiles };
+  }
   let base = mission.workOrder;
   if (clarified) {
     const blueprint = buildDeterministicBlueprint(clarified);
+    const topic = answers.researchTopic?.trim();
+    if (topic && blueprint.topicOptions?.length) {
+      blueprint.academicTitle = blueprint.narrowedTopic = blueprint.chosenTopicArea = topic;
+      blueprint.scholarlySearchQueries = [topic];
+      blueprint.delegatedTickets = buildDelegatedTicketsFromBlueprint(blueprint);
+    }
     base = buildWorkOrderFromPromptAndFiles({
       ...clarified, blueprint, vaultSnapshot,
       linkedOrderCode: base.linkedOrderCode, pauseAfterOutline: base.pauseAfterOutline,
@@ -475,7 +510,7 @@ export async function runMissionPipeline(
                 obsidianContext: mission.blackboard.obsidianContextBlock,
                 briefText: [
                   mission.workOrder.rawPrompt,
-                  ...mission.blackboard.uploadedFiles.map((f) => f.textContent),
+                  ...mission.blackboard.uploadedFiles.filter(f => !/\.csv$/i.test(f.name)).map((f) => f.textContent),
                 ].join('\n\n'),
                 uploadedCsvText: uploadedCsv?.textContent,
               },

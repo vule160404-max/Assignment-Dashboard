@@ -6,7 +6,30 @@ import { classifyBrief, separateInstructions } from './briefInterpretation';
 
 import { buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
 
+import { datasetPlan } from './orchestrator';
+
 function restoreSavedPlan(saved: DispatchMission): DispatchMission {
+  const previous = saved?.workOrder;
+  if (saved?.status === 'awaiting_clarification' && saved.nextWaveIndex === 0 &&
+      previous?.blueprint?.needsDataset && previous.blueprint.topicOptions === undefined &&
+      saved.readiness.questions.some(q => q.field === 'dataset') &&
+      saved.blackboard.uploadedFiles.length === 1 && saved.blackboard.uploadedFiles[0].textContent.length < 12000) {
+    const input = { prompt: previous.rawPrompt, uploadedFiles: saved.blackboard.uploadedFiles };
+    const blueprint = buildDeterministicBlueprint(input);
+    if (blueprint.needsDataset && blueprint.topicOptions?.length && blueprint.sectionsPrescribed) {
+      const parsed = buildWorkOrderFromPromptAndFiles({ ...input, blueprint });
+      const workOrder = { ...previous, title: parsed.title, topic: parsed.topic, blueprint,
+        extractedTasks: parsed.extractedTasks, intakeQuestions: parsed.intakeQuestions,
+        dataSpec: parsed.dataSpec, assignedRoster: parsed.assignedRoster, estimatedWaves: parsed.estimatedWaves };
+      const readiness = evaluateDispatchReadiness(workOrder);
+      const agents = createInitialAgentStates(workOrder.assignedRoster, blueprint.delegatedTickets);
+      agents.chief_dispatcher = { ...saved.agents.chief_dispatcher, assignedTicket: blueprint.delegatedTickets.chief_dispatcher,
+        speechBubble: 'Chờ chọn đề tài và bổ sung dữ liệu', lastActionSummary: readiness.blockingReasons.join(' · ') };
+      return { ...saved, title: workOrder.title, workOrder, readiness, agents,
+        messages: saved.messages.map((msg,i) => i === saved.messages.length - 1 && msg.cardType === 'clarification_gate'
+          ? { ...msg, text: datasetPlan(workOrder) } : msg) };
+    }
+  }
   const m = restorePendingGate(saved);
   const order = m?.workOrder;
   const old = order?.blueprint;
@@ -88,7 +111,7 @@ export function sanitizeMissionForPersistence(
       uploadedFiles: mission.blackboard.uploadedFiles.map((f) => ({
         ...f,
         rawBase64: undefined,
-        textContent: f.textContent.slice(0, 12000),
+        textContent: /\.csv$/i.test(f.name) ? f.textContent : f.textContent.slice(0, 12000),
       })),
       dataBundle: mission.blackboard.dataBundle
         ? {

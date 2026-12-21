@@ -250,6 +250,18 @@ export function buildDeterministicBlueprint(params: {
   const courseName = brief.match(/(?:Unit (?:Number and Title|name)|Course Title)[\s:|]+([^\n|]+)/i)?.[1].trim();
   const topic = params.prompt.match(/(?:\b(?:essay|report|paper)\s+(?:on|about)|\svề)\s+([^.;\n]+)/i)?.[1];
   const headline = positive.split('\n').map(line => line.trim()).find(line => line.length > 8 && !isGenericCommandPrompt(line));
+  const optionsText = brief.split(/\r?\n/).map(l => l.trim()).join('\n')
+    .match(/^approved topic areas\s*\n([\s\S]*?)\n\s*(?:Questions\s*\n|Q1[.:])/im)?.[1] ?? '';
+  const topicOptions: string[] = [];
+  const lines = optionsText.split('\n').filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    const row = lines[i].match(/^(?:Area\s+)?([A-Z])(?:[.:]?\s+(.+))?$/);
+    if (!row || row[1] !== String.fromCharCode(65 + topicOptions.length)) continue;
+    let label = (row[2] || lines[i + 1] || '').split(/\s{2,}|\s+[—–]\s+/)[0].trim();
+    const continuation = lines[i + (row[2] ? 1 : 2)];
+    if (continuation && /^\p{Ll}[\p{L} /-]{1,35}$/u.test(continuation)) label += ` ${continuation}`;
+    if (label && label.length <= 75) topicOptions.push(`${row[1]}. ${label}`);
+  }
   const academicTitle = [topic || assignment || courseName || headline || (writingLanguage === 'English' ? 'Assignment' : 'Bài tập'), selectedCaseEntity]
     .filter(Boolean).join(': ');
   const researchQuestion = required.match(/(?:research question|câu hỏi nghiên cứu)\s*:\s*([^\n]+)/i)?.[1] ?? '';
@@ -271,11 +283,11 @@ export function buildDeterministicBlueprint(params: {
   }
   const scholarlySearchQueries = [academicTitle, [academicTitle, ...requiredFrameworks, writingLanguage === 'English' ? 'analysis' : 'phân tích'].join(' ')];
   const partial: Omit<MissionBlueprint, 'delegatedTickets'> = {
-    ...classification, academicTitle, courseName, narrowedTopic: academicTitle, researchQuestion, hypotheses,
+    ...classification, academicTitle, courseName, topicOptions, chosenTopicArea: topicOptions.length ? topic?.trim() : undefined, narrowedTopic: academicTitle, researchQuestion, hypotheses,
     writingLanguage, targetWordCount, wordRange, wordPolicy, citationStyle, selectedCaseEntity,
     sectionsPrescribed: exactSections.some(s => s.id.startsWith('sec_q')),
     optionalResources, requiredFrameworks, rubricCriteria, briefConstraints, exactSections, scholarlySearchQueries,
-    rationaleSummary: `Phân tích theo quy tắc: ${exactSections.length} mục, ${targetWordCount} từ, ${citationStyle}, ${writingLanguage}.`,
+    rationaleSummary: `Phân tích theo quy tắc: ${exactSections.filter(s => s.targetWords > 0).length} mục, ${targetWordCount} từ, ${citationStyle}, ${writingLanguage}.`,
     fallbackReason: 'Chưa dùng mô hình để phân tích đề.', analyzedByLlm: false,
   };
   return { ...partial, delegatedTickets: buildDelegatedTicketsFromBlueprint(partial) };
@@ -331,7 +343,7 @@ Use ${fallback.writingLanguage}. Quote only explicit requirements and rubric lin
     });
     const parsed = extractJsonBlock(raw) as Partial<MissionBlueprint> | null;
     const title = typeof parsed?.academicTitle === 'string' ? parsed.academicTitle.trim() : '';
-    if (!title || isGenericCommandPrompt(title)) return fail('Phản hồi phân tích đề không hợp lệ.');
+    if (!title || /\[[^\]]+\]|\{[^}]+\}|<[^>]+>|\b(?:chosen topic|insert topic|your topic|TBD)\b/i.test(title) || isGenericCommandPrompt(title)) return fail('Phản hồi phân tích đề không hợp lệ.');
     const titleWords = title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const evidence = new Set(`${positive} ${fallback.academicTitle}`.toLowerCase().match(/[\p{L}\p{N}]+/gu));
     const topical = titleWords.filter(word => word.length > 3 && !/^(?:with|this|that|from|about|report|essay|study|analysis)$/.test(word));

@@ -374,7 +374,7 @@ export function DispatchRoomView({
   };
 
   const handleClarificationSubmit = (
-    answers: Partial<Record<ClarificationQuestion['field'], string>>
+    answers: Partial<Record<ClarificationQuestion['field'], string>>, csv?: UploadedDispatchInputFile
   ) => {
     if (!activeMission) return;
     if (answers.knowledgeScope === 'wait_upload_materials') {
@@ -384,7 +384,9 @@ export function DispatchRoomView({
       setShowVaultModal(true);
       return;
     }
-    const updated = resolveMissionClarifications(activeMission, answers, vaultIndex);
+    let updated: DispatchMission;
+    try { updated = resolveMissionClarifications(activeMission, answers, vaultIndex, csv); }
+    catch (error) { onToast(error instanceof Error ? error.message : 'Không thể cập nhật hồ sơ.'); return; }
     const missingReview = updated.readiness.questions.find(q =>
       q.field === 'rubricText' && activeMission.readiness.questions.some(old => old.id === q.id)
     );

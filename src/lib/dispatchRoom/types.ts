@@ -283,6 +283,7 @@ export interface ClarificationQuestion {
     | 'rubricText'
     | 'rubricConfirmed'
     | 'dataset'
+    | 'researchTopic'
     | 'universityPreset'
     | 'slideCount';
   question: string;
@@ -361,6 +362,7 @@ export interface MissionBlueprint {
   academicTitle: string;
   courseName?: string;
   chosenTopicArea?: string;
+  topicOptions?: string[];
   narrowedTopic: string;
   researchQuestion: string;
   hypotheses: string[];
