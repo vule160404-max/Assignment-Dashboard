@@ -6,6 +6,7 @@ import { mapRubric, separateInstructions } from './briefInterpretation';
 const normalize = (text: string) => text.toLowerCase().normalize('NFC')
   .replace(/^\s*(?:(?:chapter|section|chương|q|question|task|phần|mục|câu)\s*)?\(?\d+[.):\-–]*\s+/i, '')
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export { normalize as normalizeHeading };
 const extras = /^(?:references|bibliography|appendix|tài liệu tham khảo|phụ lục)(?:\s|:|$)/i;
 const specialistTerms = /\b(?:spss|ols|regression|cronbach|hypothes(?:is|es)|likert|survey|questionnaire|pearson|anova|beta|pestel|swot|kotter|adkar|kpi|demographics?|quantitative|econometric|empirical results|sample size)\b|hồi quy|khảo sát|giả thuyết|định lượng|bảng hỏi|cỡ mẫu/gi;
 

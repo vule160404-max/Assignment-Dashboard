@@ -1,3 +1,4 @@
+import { deliveryStatus } from '../../../lib/dispatchRoom/manuscriptReview';
 import { auditEvidence, supplementReferenceRecords } from '../../../lib/dispatchRoom/evidenceAudit';
 import { useState } from 'react';
 import type { BriefImage } from '../../../lib/dispatchRoom/briefDocument';
@@ -389,21 +390,48 @@ export function DeliveryDeskCard({
       setReport('Không thể đối chiếu lúc này. Kết quả cũ được giữ nguyên.');
     } finally { setChecking(false); }
   };
-  const draft = audit?.passed === false;
+  const { draft, label, files, state } = deliveryStatus(mission);
+  const review = audit?.review;
   return (
     <div className={`mt-2.5 rounded-2xl border p-4 space-y-3 ${draft ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50/60 text-emerald-950'}`}>
       <div className="flex items-center gap-2 text-xs font-bold">
         {draft ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
-        <span>{draft ? `Bản nháp cần rà soát (${exports.length} tệp)` : `Quầy Bàn Giao Sản Phẩm (${exports.length} tệp sẵn sàng)`}</span>
+        <span>{label}</span>
       </div>
+      <p className="text-xs">{files}</p>
+      {state === 'unchecked' && <p className="text-xs">Cần kiểm định bản thảo trước khi đánh giá chất lượng.</p>}
+      {state === 'limited' && <p className="text-xs">Kiểm tra yêu cầu dẫn nguồn của đề. Chưa đủ thông tin để xác nhận trích dẫn khớp thư mục.</p>}
+      {!!audit?.blockers?.length && (
+        <div className="text-xs space-y-1 break-words">
+          <strong>Việc cần sửa</strong>
+          <ul className="list-disc pl-4 space-y-1">{audit.blockers.map((issue, i) => <li key={i}>{issue}</li>)}</ul>
+        </div>
+      )}
+      {review && (
+        <details className="text-xs space-y-2 break-words" open={review.sections.some(s => s.missing)}>
+          <summary className="cursor-pointer font-semibold">Đối chiếu cấu trúc · {review.sections.filter(s => !s.missing).length}/{review.sections.length} mục có mặt</summary>
+          <p>Số từ theo mục là gợi ý. Có mục không đồng nghĩa đã đáp ứng tiêu chí học thuật.</p>
+          {!review.unassigned.length && !review.sections.some(s => s.criteria.length > 0) && <p>Chưa có tiêu chí rubric để đối chiếu.</p>}
+          {review.sections.map((s, i) => (
+            <div key={i} className="border-t border-current/20 pt-2 space-y-1">
+              <strong>{s.missing ? 'Thiếu: ' : ''}{s.title}</strong>
+              <p>{s.words}{s.target > 0 ? `/${s.target}` : ''} từ{s.marks != null ? ` · ${s.marks} điểm theo đề` : ''}</p>
+              {!!s.requirements.length && <ul className="list-disc pl-4">{s.requirements.map((text, j) => <li key={j}>{text}</li>)}</ul>}
+              {s.criteria.map((text, j) => <p key={j}>Tiêu chí: {text}</p>)}
+            </div>
+          ))}
+          {!!review.unassigned.length && <p className="font-semibold text-amber-900">Chưa gán vào mục: {review.unassigned.join(' · ')}</p>}
+        </details>
+      )}
+      {state === 'technical' && <p className="text-xs">Cần đọc lại lập luận và bằng chứng. Đây không phải điểm học thuật.</p>}
       {draft && audit && (
         <div className="space-y-2 text-xs break-words">
           <p>Thân bài: {audit.wordCountActual}/{audit.wordCountTarget} từ{audit.wordCountInRange ? ' (trong khoảng cho phép)' : ''}.</p>
-          {!!fact?.unverifiedCitations.length && <p>Chưa khớp nguồn: {fact.unverifiedCitations.join('; ')}</p>}
+          {!!fact?.unverifiedCitations?.length && <p>Chưa khớp nguồn: {fact.unverifiedCitations.join('; ')}</p>}
           {!!fact?.unresolvedClaimCount && <p>Câu số liệu chưa có nguồn: {fact.unresolvedClaimCount}</p>}
           {!!audit.notes.length && <details><summary className="cursor-pointer font-semibold">Chi tiết kiểm định</summary>
             <ul className="list-disc pl-4">{audit.notes.map((note, i) => <li key={i}>{note}</li>)}</ul></details>}
-          {!!fact?.unverifiedCitations.length && writerSession && (
+          {!!fact?.unverifiedCitations?.length && writerSession && (
             <button type="button" className="btn-press rounded-lg px-3 py-2 bg-white border border-amber-400 font-semibold disabled:opacity-60" disabled={checking} onClick={recheck}>
               {checking ? 'Đang tra Crossref…' : 'Đối chiếu lại DOI với Crossref'}
             </button>
@@ -440,7 +468,7 @@ export function DeliveryDeskCard({
                   <span>Tải xuống</span>
                 </a>
               ) : (
-                <span className="text-[10.5px] text-zinc-400">Đã lưu bộ nhớ</span>
+                <span className="text-[10.5px] text-zinc-400">Không có tệp trong phiên này</span>
               )}
             </div>
           ))}

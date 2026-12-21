@@ -369,23 +369,14 @@ export function computeRosterAndWaves(order: {
         estimatedWaves: [['chief_dispatcher'], ['integrity_humanizer']],
       };
     case 'surgical_revision': {
-      const roster: DispatchAgentRole[] = [
-        'chief_dispatcher',
-        'knowledge_curator',
-        'rubric_auditor',
-        'word_formatter',
-      ];
       const waves: DispatchAgentRole[][] = [
         ['chief_dispatcher'],
         ['knowledge_curator'],
         ['rubric_auditor'],
-        ['word_formatter'],
       ];
-      if (order.runIntegrityCheck) {
-        roster.push('integrity_humanizer');
-        waves.push(['integrity_humanizer']);
-      }
-      return { assignedRoster: roster, estimatedWaves: waves };
+      if (order.runIntegrityCheck) waves.push(['integrity_humanizer']);
+      waves.push(['word_formatter']);
+      return { assignedRoster: waves.flat(), estimatedWaves: waves };
     }
     case 'slide_deck':
       return {

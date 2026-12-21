@@ -1,3 +1,4 @@
+import { deliveryStatus } from '../../../lib/dispatchRoom/manuscriptReview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -437,7 +438,7 @@ export function DispatchRoomView({
       });
       upsertMission(finished, true);
       if (finished.status === 'completed') {
-        onToast(`Phòng Điều Phối đã hoàn tất "${finished.title}"!`);
+        onToast(deliveryStatus(finished).message);
         if (finished.blackboard.dataBundle && !finished.blackboard.writerSession) {
           setStageTab('data');
         }
@@ -656,7 +657,7 @@ export function DispatchRoomView({
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10.5px] text-zinc-500">
                       <span>{m.workOrder.playbookId}</span>
-                      <span className="font-semibold text-[#12489B]">{m.status}</span>
+                      <span className="font-semibold text-[#12489B]">{m.status === 'completed' ? deliveryStatus(m).label : m.status}</span>
                     </div>
                   </div>
                 ))
@@ -738,7 +739,7 @@ export function DispatchRoomView({
                           : 'bg-white border border-zinc-200/90 text-slate-800 shadow-2xs'
                       }`}
                     >
-                      <div className="whitespace-pre-wrap">{msg.text}</div>
+                      <div className="whitespace-pre-wrap">{msg.cardType === 'delivery_desk' ? deliveryStatus(activeMission).message : msg.text}</div>
 
                       {msg.id === activeMission.messages.at(-1)?.id && activeMission.workOrder.blueprint?.fallbackReason && (
                         <p className="mt-2 text-xs text-amber-900">Phân tích theo quy tắc: {activeMission.workOrder.blueprint.fallbackReason}</p>
@@ -1193,7 +1194,7 @@ export function DispatchRoomView({
               {activeMission?.blackboard.auditSummary && (
                 <div
                   className={`rounded-xl border p-3 text-xs space-y-1 ${
-                    activeMission.blackboard.auditSummary.passed
+                    !deliveryStatus(activeMission).draft
                       ? 'bg-emerald-50 border-emerald-200'
                       : 'bg-amber-50 border-amber-300'
                   }`}
@@ -1202,26 +1203,26 @@ export function DispatchRoomView({
                     <span>Kết quả Thanh tra Rubric &amp; Fact/Citation:</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                        activeMission.blackboard.auditSummary.passed
+                        !deliveryStatus(activeMission).draft
                           ? 'bg-emerald-600 text-white'
                           : 'bg-amber-600 text-white'
                       }`}
                     >
-                      {activeMission.blackboard.auditSummary.passed ? 'ĐẠT' : 'CẦN RÀ SOÁT'}
+                      {deliveryStatus(activeMission).label}
                     </span>
                   </div>
                   <div className="text-slate-800">
                     Số từ: {activeMission.blackboard.auditSummary.wordCountActual.toLocaleString('vi-VN')} /{' '}
                     {activeMission.blackboard.auditSummary.wordCountTarget.toLocaleString('vi-VN')}
                     {activeMission.blackboard.auditSummary.wordCountInRange === false
-                      ? ' (Lệch khung ±10%)'
+                      ? ' (ngoài khoảng mục tiêu)'
                       : ''}{' '}
                     · Đã vá {activeMission.blackboard.auditSummary.patchedCount}/
                     {activeMission.blackboard.auditSummary.totalIssuesFound} mục
                     {activeMission.blackboard.auditSummary.factAudit && (
                       <>
                         {' '}
-                        · Trích dẫn xác minh:{' '}
+                        · Trích dẫn khớp thư mục:{' '}
                         <strong>
                           {activeMission.blackboard.auditSummary.factAudit.verifiedCitations}/
                           {activeMission.blackboard.auditSummary.factAudit.totalInTextCitations}

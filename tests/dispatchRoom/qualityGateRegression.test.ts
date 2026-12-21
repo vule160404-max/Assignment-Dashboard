@@ -285,3 +285,75 @@ test('reject a replacement absent from References even when the search returned 
   assert.equal(result.summary.patchedCount, 0);
   assert.equal(result.summary.factAudit?.passed, false);
 });
+
+test('prescribed chapters: enough words cannot hide a missing section; show requirements and unmapped rubric', async () => {
+  const order = makeOrder(40);
+  order.blueprint = { ...order.blueprint!, sectionsPrescribed: true, rubricCriteria: ['D1: compare', 'D2: discuss'],
+    exactSections: [
+      { id:'q1', title:'Q1. Findings', targetWords:20, headingLevel:'h1', markWeight:2, mandatoryElements:['Show estimates'], rubricCriteria:['D1: compare'] },
+      { id:'q2', title:'Q2. Discussion', targetWords:20, headingLevel:'h1', mandatoryElements:[] },
+    ], wordRange:{min:35,max:45}, wordPolicy:{kind:'hard', exclusions:[]} };
+  const bb = makeBlackboard('analysis '.repeat(40));
+  const result = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(result.summary.wordCountInRange, true);
+  assert.equal(result.summary.passed, false);
+  assert.match(result.summary.blockers!.join(' '), /Discussion/);
+  assert.deepEqual(result.summary.review!.sections.map(s => s.words), [40,0]);
+  assert.deepEqual(result.summary.review!.sections[0].requirements, ['Show estimates']);
+  assert.deepEqual(result.summary.review!.unassigned, ['D2: discuss']);
+  order.blueprint.sectionsPrescribed = false;
+  bb.writerSession!.outline[0].guidanceNotes = 'D2: discuss';
+  const free = await runRubricAuditorWorker(order, bb, makeApi());
+  assert.equal(free.summary.passed, true);
+  assert.deepEqual(free.summary.review!.unassigned, ['D1: compare']);
+});
+
+test('delivery distinguishes no audit, technical checks, missing exports and non-writing work', async () => {
+  const { deliveryStatus } = await import('../../src/lib/dispatchRoom/manuscriptReview');
+  const m = createMissionFromInput({prompt:'Write a report on change management',uploadedFiles:[]});
+  m.workOrder.playbookId = 'full_research_dag';
+  m.status = 'completed';
+  assert.equal(deliveryStatus(m).state,'unchecked');
+  const order = makeOrder();
+  order.targetWordCount = 40;
+  const result = await runRubricAuditorWorker(order, makeBlackboard('analysis '.repeat(40)), makeApi());
+  m.blackboard.auditSummary = result.summary;
+  assert.equal(deliveryStatus(m).state,'limited');
+  assert.match(deliveryStatus(m).label, /chưa đối chiếu/i);
+  m.blackboard.auditSummary = (await runRubricAuditorWorker(order,
+    makeBlackboard('analysis '.repeat(38) + '(Kotter, 2012).', [{id:'k',authors:['John Kotter'],year:2012,title:'Leading Change'}]), makeApi())).summary;
+  assert.equal(deliveryStatus(m).state,'technical');
+  assert.doesNotMatch(deliveryStatus(m).message,/sẵn sàng|High Distinction/i);
+  assert.match(deliveryStatus(m).message,/chưa có tệp/i);
+  m.blackboard.auditSummary.passed = false;
+  assert.equal(deliveryStatus(m).state,'blocked');
+  delete m.blackboard.auditSummary;
+  m.workOrder.playbookId='express_format';
+  assert.equal(deliveryStatus(m).state,'not_applicable');
+});
+
+
+test('rendered delivery card: missing audit and missing file must not look ready', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DeliveryDeskCard } = await import('../../src/components/admin/dispatchRoom/DispatchMessageCards');
+  const mission = createMissionFromInput({prompt:'Write a report on change management',uploadedFiles:[]});
+  mission.workOrder.playbookId = 'full_research_dag';
+  mission.blackboard.exports = [{id:'a',label:'Report',fileName:'report.docx',sizeBytes:100,mimeType:'',dataUrl:'',createdBy:'word_formatter'}];
+  const render = () => renderToStaticMarkup(createElement(DeliveryDeskCard, {mission,onOpenAiWriter:()=>{},onOpenDataLab:()=>{}}));
+  assert.match(render(), /Bản nháp chưa kiểm định/);
+  assert.doesNotMatch(render(), /sẵn sàng|Đã lưu bộ nhớ|download=/);
+  mission.blackboard.auditSummary = (await runRubricAuditorWorker(makeOrder(),makeBlackboard('too short'),makeApi())).summary;
+  assert.match(render(), /Việc cần sửa/);
+  assert.match(render(), /Findings/);
+  assert.match(render(), /Đối chiếu cấu trúc/);
+});
+
+test('revision always exports the final version, with or without the optional editor', async () => {
+  const { computeRosterAndWaves } = await import('../../src/lib/dispatchRoom/chiefDispatcher');
+  for (const runIntegrityCheck of [true,false]) {
+    const { estimatedWaves } = computeRosterAndWaves({...makeOrder(),playbookId:'surgical_revision',runIntegrityCheck});
+    assert.deepEqual(estimatedWaves.at(-1),['word_formatter']);
+    assert.equal(estimatedWaves.flat().includes('integrity_humanizer'),runIntegrityCheck);
+  }
+});

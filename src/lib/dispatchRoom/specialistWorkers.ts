@@ -18,6 +18,7 @@ import {
 } from '../aiWriterClient';
 import { retrieveSecondBrainContext } from '../secondBrain/retrievalEngine';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
+import { reviewManuscript } from './manuscriptReview';
 import { countWords, MIN_HIX_CHUNK_WORDS } from '../wordHumanizer';
 import { sanitizeSurgicalReplacement } from '../surgicalRevision';
 import {
@@ -1090,62 +1091,21 @@ export async function runRubricAuditorWorker(
     recordsAvailable: evidenceRecords.length,
   };
 
-  const wordCountActual = session.outline.reduce(
-    (sum, s) =>
-      sum +
-      (isReferencesSectionTitle(s.title) || /appendix|phụ\s+lục/i.test(s.title)
-        ? 0
-        : countWords(s.content)),
-    0
-  );
-  const wordCountTarget = order.targetWordCount || session.targetWordCount || 2000;
-  const wordPolicy = order.blueprint?.wordPolicy;
-  const minAllowedWords =
-    order.blueprint?.wordRange?.min ?? Math.round(wordCountTarget * 0.9);
-  const maxAllowedWords =
-    order.blueprint?.wordRange?.max ?? Math.round(wordCountTarget * 1.1);
-  const wordCountInRange =
-    wordCountActual >= minAllowedWords && wordCountActual <= maxAllowedWords;
-  // A recommended range is guidance, not a gate. Only a hard policy blocks completion, and an
-  // explicit "no penalty over the limit" keeps the ceiling advisory.
-  const wordCountEnforced = wordPolicy ? wordPolicy.kind === 'hard' : true;
-  const overLimitBlocked = wordCountEnforced && !wordPolicy?.noOverLimitPenalty;
-  const wordCountViolated =
-    wordCountEnforced &&
-    (wordCountActual < minAllowedWords ||
-      (overLimitBlocked && wordCountActual > maxAllowedWords));
-  if (!wordCountInRange) {
-    notes.push(
-      `${wordCountEnforced ? 'Chưa đạt' : 'Lệch (khuyến nghị, không chặn)'} dung lượng: ${wordCountActual} từ (mục tiêu ${minAllowedWords}–${maxAllowedWords}).`
-    );
-  }
-
-  // An almost-empty mandatory section cannot be counted as delivered.
-  const thinSections = session.outline.filter(
-    (s) => isBodySection(s) && countWords(s.content) < 20
-  );
-  for (const s of thinSections) {
-    issues.push({
-      id: `empty_section_${s.id}`,
-      severity: 'critical',
-      category: 'completeness',
-      title: `Mục "${s.title}" gần như trống`,
-      detail: `Mục bắt buộc chỉ có ${countWords(s.content)} từ, không thể coi là đã hoàn thành.`,
-      sectionId: s.id,
-      sectionTitle: s.title,
-      autoFixable: false,
-    });
-  }
-
+  const { review, wordCountActual, wordCountTarget, wordCountInRange, blockers, advisory } = reviewManuscript(order, session);
+  if (advisory) notes.push(advisory);
+  const structuralCount = blockers.length;
   const unresolvedCritical = issues.filter(
     (i) => i.severity === 'critical' && !patchedIssueIds.has(i.id)
   );
   const factPassed = factAudit.passed;
-  const passed = unresolvedCritical.length === 0 && factPassed && !wordCountViolated;
+  const reviewerFindings = unresolvedCritical.map(issue =>
+    [issue.sectionTitle, issue.title, issue.detail].filter(Boolean).join(' · '));
+  blockers.push(...reviewerFindings);
+  const passed = blockers.length === 0 && factPassed;
 
   onProgress?.(
     100,
-    `Thanh tra xong: ${issues.length} lỗi phát hiện, đã vá ${patchedCount}${
+    `Thanh tra xong: ${issues.length + structuralCount} lỗi phát hiện, đã vá ${patchedCount}${
       !factPassed
         ? ` (còn ${evidence.unverifiedCitations.length} trích dẫn / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn)`
         : ''
@@ -1157,7 +1117,8 @@ export async function runRubricAuditorWorker(
     records: evidenceRecords,
     summary: {
       passed,
-      totalIssuesFound: issues.length,
+      blockers, review, reviewerFindings,
+      totalIssuesFound: issues.length + structuralCount,
       patchedCount,
       wordCountActual,
       wordCountTarget,

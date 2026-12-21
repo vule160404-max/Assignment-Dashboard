@@ -1,6 +1,7 @@
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
 import {
   applyClarificationAnswers,
+  computeRosterAndWaves,
   buildWorkOrderFromPromptAndFiles,
   createInitialAgentStates,
   evaluateDispatchReadiness,
@@ -9,6 +10,7 @@ import {
 import { analyzeBriefCognitively, buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
 import { clarifyIntake } from './intake';
 import { auditDataClaims } from './dataAudit';
+import { deliveryStatus, reviewManuscript } from './manuscriptReview';
 import { auditEvidence } from './evidenceAudit';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
@@ -389,6 +391,12 @@ export async function runMissionPipeline(
     emit();
   };
 
+  // Existing unstarted revisions may still list export before the optional editor.
+  if (mission.nextWaveIndex === 0 && mission.workOrder.playbookId === 'surgical_revision' &&
+      mission.workOrder.estimatedWaves.at(-1)?.includes('integrity_humanizer') &&
+      mission.workOrder.estimatedWaves.some(wave => wave.includes('word_formatter'))) {
+    mission.workOrder = { ...mission.workOrder, ...computeRosterAndWaves(mission.workOrder) };
+  }
   const waves = mission.workOrder.estimatedWaves;
   let lastActiveRoles: DispatchAgentRole[] = ['chief_dispatcher'];
 
@@ -711,9 +719,7 @@ export async function runMissionPipeline(
                 progressPct: 100,
                 completedAt: new Date().toISOString(),
                 durationMs: Date.now() - startedAt,
-                speechBubble: summary.passed
-                  ? `Kiểm định ĐẠT · Vá ${summary.patchedCount} điểm!`
-                  : `Cảnh báo: còn lỗi chưa đạt (${summary.totalIssuesFound} mục)`,
+                speechBubble: deliveryStatus(mission).label,
                 lastActionSummary: `${summary.wordCountActual.toLocaleString('vi-VN')}w · Vá ${summary.patchedCount}/${summary.totalIssuesFound}${summary.factAudit ? ` · Cite ${summary.factAudit.verifiedCitations}/${summary.factAudit.totalInTextCitations}` : ''}`,
                 artifactCount: summary.notes.length,
                 ...(usage ? { tokenUsage: usage } : {}),
@@ -744,19 +750,28 @@ export async function runMissionPipeline(
                 (dataAudit?.passed ?? true);
               const prevAudit = mission.blackboard.auditSummary;
               if (prevAudit) {
-                const postNotes = [...prevAudit.notes];
+                const postNotes = prevAudit.notes.filter(note => !note.startsWith('Khuyến nghị, không chặn. Dung lượng:'));
                 if (!factPassed) {
                   postNotes.push(
                     `Kiểm định lại sau Voice Editor: còn ${evidence.unverifiedCitations.length} trích dẫn chưa khớp / ${evidence.unresolvedClaims.length} câu số liệu chưa có nguồn / ${dataAudit?.issues.length ?? 0} lệch bảng.`
                   );
+                } else if (!evidence.totalInTextCitations) {
+                  postNotes.push('Kiểm định lại bản cuối sau Voice Editor: chưa có trích dẫn để đối chiếu.');
                 } else {
                   postNotes.push(
                     `Đã kiểm định lại bản cuối sau Voice Editor: ${evidence.verifiedCitations}/${evidence.totalInTextCitations} trích dẫn khớp.`
                   );
                 }
+                const final = reviewManuscript(mission.workOrder, updatedSession);
+                // Recompute mutable checks; retain outstanding reviewer findings separately.
+                const blockers = [...new Set([...(prevAudit.reviewerFindings ?? prevAudit.blockers ?? []), ...final.blockers,
+                  ...(dataAudit?.issues ?? []).map(issue => issue.detail)])];
+                if (final.advisory && !postNotes.includes(final.advisory)) postNotes.push(final.advisory);
                 refreshedAudit = {
                   ...prevAudit,
-                  passed: prevAudit.passed && factPassed,
+                  review: final.review, blockers,
+                  wordCountActual: final.wordCountActual, wordCountInRange: final.wordCountInRange,
+                  passed: (prevAudit.reviewerFindings !== undefined || prevAudit.passed) && factPassed && !blockers.length,
                   factAudit: {
                     totalInTextCitations: evidence.totalInTextCitations,
                     verifiedCitations: evidence.verifiedCitations,
@@ -893,7 +908,6 @@ export async function runMissionPipeline(
       }
     }
 
-    const finalAuditFailed = mission.blackboard.auditSummary?.passed !== true;
     mission = {
       ...mission,
       status: 'completed',
@@ -901,11 +915,7 @@ export async function runMissionPipeline(
     };
     pushMessage(
       'chief_dispatcher',
-      finalAuditFailed
-        ? mission.blackboard.auditSummary === undefined
-          ? 'Bản nháp chưa kiểm định; không thể xác nhận đạt chuẩn bàn giao. Đã xuất ' + mission.blackboard.exports.length + ' tệp để rà soát.'
-          : `Bản nháp nhiệm vụ "${mission.title}" đã xuất ${mission.blackboard.exports.length} tệp để rà soát, nhưng kiểm định CHƯA ĐẠT. Xem chi tiết kiểm định bên dưới.`
-        : `Toàn bộ phòng ban đã hoàn thành nhiệm vụ "${mission.title}" với ${mission.blackboard.exports.length} tệp bàn giao sẵn sàng tải xuống ngay bên dưới.`,
+      deliveryStatus(mission).message,
       'delivery_desk'
     );
     return mission;

@@ -662,7 +662,18 @@ export interface FactCitationAuditSummary {
   recordsAvailable?: number;
 }
 
+export interface ManuscriptReview {
+  sections: Array<{
+    title: string; words: number; target: number; marks?: number; missing: boolean;
+    requirements: string[]; criteria: string[];
+  }>;
+  unassigned: string[];
+}
+
 export interface AuditArtifactSummary {
+  review?: ManuscriptReview;
+  blockers?: string[];
+  reviewerFindings?: string[];
   passed: boolean;
   totalIssuesFound: number;
   patchedCount: number;
