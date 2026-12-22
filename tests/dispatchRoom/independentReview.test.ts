@@ -1174,3 +1174,24 @@ test('inline bibliography counts for matching undated citations but never cites 
   assert.equal(blockers.some(s=>s.includes('ghi nguồn')),needsCitation,blockers.join(' '));
  }
 });
+
+test('a rubric recheck closes only the indicated finding on fresh, supported evidence',async()=>{
+ const order=makeOrder(['T1.1: Assign a decision maker (4)']);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'A department should evaluate the complaint each week.'}]);
+ const first=await runIndependentReview({order,session,round:1,versionId:'v1',callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason:'The person who decides on remedies is not identified.',repair:'Assign one manager to approve a remedy.'}}})});
+ const issue=first.findings.find(f=>f.verification==='independent_rereview')!;
+ assert.ok(issue);
+ const revised='The customer service manager approves an appropriate remedy each week.';
+ for (const [text,resolves,reason,expected] of [
+  [revised,issue.id,'The service manager explicitly approves remedies for incoming complaints each week.',true],
+  [session.outline[0].content,issue.id,'The service manager explicitly approves remedies for incoming complaints each week.',false],
+  [revised,'other','The service manager explicitly approves remedies for incoming complaints each week.',false],
+  [revised,issue.id,'The manager is mentioned but the decision maker is missing.',false],
+  [revised,'','The service manager explicitly approves remedies for incoming complaints each week.',false],
+ ] as const){
+  let prompt='';
+  const review=await runIndependentReview({order,session:{...session,outline:[{...session.outline[0],content:text}]},round:2,versionId:'v2',previousFindings:first.findings,callReviewer:async args=>{prompt=args.userPrompt;return JSON.stringify({coverage:[{criterion:'T1.1',sectionId:'a',paragraphIndex:1,quote:text,reason,verdict:reason.includes('missing')?'gap':'supported'}],findings:[],closureDecisions:[{id:resolves,closed:true,evidenceQuote:text}]})}});
+  assert.equal(review.findings.find(f=>f.id===issue.id)?.status,expected?'closed':'open',reason+' '+review.notes.join(' '));
+  assert.ok(prompt.includes(issue.id) && prompt.includes(issue.closureCondition));
+ }
+});

@@ -697,6 +697,19 @@ export interface RunIndependentReviewOptions {
   budget?: ReviewBudgetState;
 }
 
+function reviewReportsGap(verdict: unknown, reason: string, quote: string): boolean {
+  // A reported absence in the case is not necessarily an omission by the writer.
+  let critique = verdict === 'supported' && /\b(?:identifies|describes|recognizes|recognises|characterizes)\b/i.test(reason)
+    ? reason.replace(/\bas (?:missing|absent)\b/gi, 'as unavailable')
+    : reason;
+  // Preserve objections to the writing while allowing an evidenced description of the case.
+  if (verdict === 'supported' && /\bthe case (?:shows|describes|illustrates|reveals|highlights)\b/i.test(reason)) {
+    critique = critique.replace(/\bunclear (?:decision rights|authority|roles|responsibilities|reporting lines)\b/gi,
+      phrase => norm(quote).includes(norm(phrase)) ? 'ambiguous roles' : phrase);
+  }
+  return verdict === 'gap' || /\b(?:missing|absent|unclear|incomplete|insufficient|lacks|fails? to|not (?:fully |clearly |explicitly )?(?:explained|discussed|stated|addressed|applied|supported|demonstrated|provided|detailed))\b|(?:thiếu|chưa (?:nêu|đủ|rõ|giải thích|chứng minh))/iu.test(critique);
+}
+
 export async function runIndependentReview(
   options: RunIndependentReviewOptions
 ): Promise<IndependentReviewRecord> {
@@ -827,6 +840,17 @@ export async function runIndependentReview(
         const id = typeof record.id === 'string' ? record.id.trim() : '';
         const prev = previousById.get(id);
         if (!prev || prev.status !== 'open' || record.closed !== true) continue;
+        // A model can return a closure and still describe the same gap in its rubric decision.
+        const contradicted = parsed.coverage.some(value => {
+          if (!value || typeof value !== 'object') return false;
+          const row = value as Record<string,unknown>;
+          return row.criterion === prev.criterion && row.sectionId === prev.location.sectionId &&
+            reviewReportsGap(row.verdict, typeof row.reason === 'string' ? row.reason : '', typeof row.quote === 'string' ? row.quote : '');
+        });
+        if (contradicted) {
+          notes.push(`Phiếu ${id} vẫn mở vì phản biện còn nêu thiếu sót cho cùng tiêu chí.`);
+          continue;
+        }
         const evidenceQuote =
           typeof record.evidenceQuote === 'string' ? record.evidenceQuote.trim() : '';
         const section = session.outline.find((item) => item.id === prev.location.sectionId);
@@ -989,16 +1013,7 @@ export async function runIndependentReview(
           notes.push(`Chưa xác định được phần phân tích rủi ro trong mục ${row.code ?? row.criterion}. Cần đọc lại.`);
           continue;
         }
-        // A reported absence in the case is not necessarily an omission by the writer.
-        let critique = verdict === 'supported' && /\b(?:identifies|describes|recognizes|recognises|characterizes)\b/i.test(reason)
-          ? reason.replace(/\bas (?:missing|absent)\b/gi, 'as unavailable')
-          : reason;
-        // Preserve objections to the writing while allowing an evidenced description of the case.
-        if (verdict === 'supported' && /\bthe case (?:shows|describes|illustrates|reveals|highlights)\b/i.test(reason)) {
-          critique = critique.replace(/\bunclear (?:decision rights|authority|roles|responsibilities|reporting lines)\b/gi,
-            phrase => norm(quote).includes(norm(phrase)) ? 'ambiguous roles' : phrase);
-        }
-        const gap = verdict === 'gap' || /\b(?:missing|absent|unclear|incomplete|insufficient|lacks|fails? to|not (?:fully |clearly |explicitly )?(?:explained|discussed|stated|addressed|applied|supported|demonstrated|provided|detailed))\b|(?:thiếu|chưa (?:nêu|đủ|rõ|giải thích|chứng minh))/iu.test(critique);
+        const gap = reviewReportsGap(verdict,reason,quote);
         if (gap && !findings.some(f=>f.status==='open' && f.criterion===criterion && f.location.sectionId===sectionId && f.severity!=='minor')) {
           notes.push(`Cần kiểm tra ${row.code || row.criterion}. ${clip(reason,240)}`);
           continue;
