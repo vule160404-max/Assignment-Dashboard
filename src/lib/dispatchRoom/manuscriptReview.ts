@@ -29,6 +29,26 @@ export function argumentChecks(requirements: string[], text: string) {
     /label (?:any |each )?assumed external/i.test(line),
   );
   const paragraphs = text.split(/\r?\n/).filter(p=>p.trim() && !/^\s*\|/.test(p));
+  if (requirements.some(r=>/for each method.*who makes the decision.*communicate and follow up/i.test(r))) {
+    for (const paragraph of paragraphs) {
+      const method = paragraph.match(/\b(first|second) method\b/i)?.[1];
+      if (!method) continue;
+      const assigned = /\b(?:approves?|decides?|authori[sz]es?|signs? off|selects?|allocates?)\b/i.test(paragraph);
+      const communicated = /\b(?:log|records?|shares?|sends?|reports?|emails?|meetings?|dashboard|briefing|notifies|updates?)\b/i.test(paragraph);
+      const reviewed = /\b(?:checks?|reviews?|follow[s -]*up|verif\w*|reassess\w*|monitor\w*)\b/i.test(paragraph);
+      if(!(assigned && communicated && reviewed) || /\ba specific decision\b/i.test(paragraph)) checks.push({paragraph,
+        problem:`Cần phân công và theo dõi riêng biện pháp ${method}.`,
+        instruction:`Start with The ${method} method. Preserve the method. In 70 words give a concrete example using an actual problem from the case and two named departments. State which department manager approves the action and who performs it. Explain how teams use a shared log and who reviews outcomes weekly. Use active verbs approves, records, reviews.`});
+    }
+  }
+  if (requirements.some(r=>/two practical leadership actions.*retention/i.test(r))) {
+    for (const paragraph of paragraphs) {
+      const second = paragraph.split(/\bsecond(?:ly)?,/i)[1];
+      if(second && /\bfirst(?:ly)?,/i.test(paragraph) && !/\b(?:stay|remain|quit|turnover|resign\w*|retention|retain\w*|leav\w*)\b/i.test(second)) {
+        checks.push({paragraph,problem:'Cần giải thích tác động của hành động thứ hai đến giữ chân nhân viên.',instruction:'Preserve both actions in one paragraph. Use First, and Second, to introduce them. Explain how each changes trust, motivation and the decision to stay. Address staff who feel ignored, overworked and underdeveloped using a concrete follow-up and a short example. Use 85 words.'});
+      }
+    }
+  }
   const indicatorTable = text.match(/^\|\s*KPI\s*\|[^\n]+\n\|[-: |]+\|\r?\n((?:\|[^\n]+\|\s*(?:\n|$))+)/im)?.[1] ?? '';
   const indicators = indicatorTable.trim().split(/\r?\n/).map(line=>line.split('|')[1]?.trim()).filter(Boolean);
   const linked = (paragraph:string)=>!indicators.length || indicators.some(name=>paragraph.toLowerCase().includes(name.toLowerCase()));

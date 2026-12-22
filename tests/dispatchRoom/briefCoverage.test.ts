@@ -418,3 +418,22 @@ test('a department name is not a delegated action in a goal cascade',()=>{
  assert.deepEqual(missingTables([task],table),[task]);
  assert.deepEqual(missingTables([task],table.replace('Finance department','Finance audits purchases').replace('HR department','HR reviews workloads')),[]);
 });
+
+test('each proposed method needs its own actor, handoff and review and retention must have a mechanism',()=>{
+ const req=['For each method, identify who makes the decision, who carries out the related management tasks and how departments communicate and follow up.'];
+ const one='The first method is delegation. The store manager approves a rota. HR records changes in a shared log. The manager reviews outcomes weekly.';
+ const two='The second method is better evidence. This will help with communication and improve decisions.';
+ assert.equal(argumentChecks(req,one+'\n\n'+two).length,1);
+ assert.equal(argumentChecks(req,one+'\n\n'+two)[0].paragraph,two);
+ assert.equal(argumentChecks(req,one+'\n\nThe second method is evidence review. Operations decides priorities. Staff record delays in a shared log and the manager checks it weekly.').length,0);
+ assert.equal(argumentChecks([],one+'\n\n'+two).length,0);
+ const leadership=['Recommend two practical leadership actions to improve motivation, trust and staff retention.'];
+ const example='First, consult employees. Second, the company should invest in training. This can improve motivation.';
+ assert.equal(argumentChecks(leadership,example).length,1);
+ assert.equal(argumentChecks(leadership,example+' Regular development makes experienced employees more likely to stay.').length,0);
+});
+
+test('generic placeholders for responsibility do not count as an assigned method',()=>{
+ const req=['For each method, identify who makes the decision, who carries out the related management tasks and how departments communicate and follow up.'];
+ assert.equal(argumentChecks(req,'The first method is a manager approves a specific decision, a team updates a shared log and reviews it weekly.').length,1);
+});
