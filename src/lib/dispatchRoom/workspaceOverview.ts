@@ -534,7 +534,11 @@ export function buildMissionPipeline(
     compact.push({id: 'delivery', label: 'Kết quả', targetTab: 'exports',
       state: hasReport || readyExports ? 'done' : deliveryState,
       detail: hasReport ? 'Có báo cáo quét cục bộ' : deliveryDetail});
-    return {steps: compact, statusChips: [{label: 'Vận hành', value: MISSION_STATUS_LABEL[mission.status], tone: opsTone}],
+    const statusChips: PipelineStatusChip[] = [{label: 'Vận hành', value: MISSION_STATUS_LABEL[mission.status], tone: opsTone}];
+    if (playbook === 'express_format' || playbook === 'integrity_shield') {
+      statusChips.push({label: 'Học thuật', value: 'Chưa đối chiếu đề', tone: 'warn'});
+    }
+    return {steps: compact, statusChips,
       attentionNote: mission.status === 'completed' ? (hasReport || readyExports ? '' : deliveryDetail) : attentionNote, openReviewCount: null, completedSteps: compact.filter(s => s.state === 'done').length, totalSteps: compact.length};
   }
   const reviewTone: PipelineTone = !review

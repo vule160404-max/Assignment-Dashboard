@@ -13,6 +13,7 @@ import {
   generateSectionWithAi,
   researchSourcesWithPerplexity,
   resolveEffectiveWriterConfig,
+  reviseOrCompleteSectionWithAi,
   runDeterministicPaperAudit,
   subscribeAiCallTelemetry,
   surgicalPatchAuditSnippetsWithAi,
@@ -346,6 +347,18 @@ export function createLiveDispatchApi(
 
     async patchSection(session, sectionId, issues) {
       const auditorProfile = profileFor('rubric_auditor');
+      if (issues.some(issue => issue.id.startsWith('required_table_'))) {
+        const original = session.outline.find(row => row.id === sectionId)?.content ?? '';
+        const instructions = [
+          'Return the complete section. Include the required editable Markdown tables with headers, separators and distinct rows. Preserve cited evidence. Label any proposed targets. Never invent observations.',
+          ...issues.map(issue => [issue.title, issue.detail, issue.fixHint].filter(Boolean).join(' ')),
+        ].join('\n');
+        const revision = await withRoleTelemetry('rubric_auditor', () =>
+          reviseOrCompleteSectionWithAi(session, sectionId, 'revise', instructions, skills, auditorProfile, enableWebSearch, signal, true)
+        );
+        const applied = Boolean(revision.content.trim() && revision.content.trim() !== original.trim());
+        return { applied, content: applied ? revision.content : original, fixedCount: 0 };
+      }
       const res = await withRoleTelemetry('rubric_auditor', () =>
         surgicalPatchAuditSnippetsWithAi(
           session,

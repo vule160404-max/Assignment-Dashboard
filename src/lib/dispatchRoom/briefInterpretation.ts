@@ -78,9 +78,35 @@ function parseInstructions(text: string, origin: { fileName: string; pageStarts?
   };
 
   const lines = text.split(/\r?\n/);
+  let numberedRubric = false;
+  let task = '';
   lines.forEach((rawLine, index) => {
     const lineNo = index + 1;
     const trimmed = rawLine.trim();
+    if (/^(?:assessment criteria and numerical marking rubric|numerical marking rubric|marking rubric)\s*:?$/i.test(trimmed)) {
+      numberedRubric = true;
+      directions.push('');
+      return;
+    }
+    if (numberedRubric && /^(?:total\b|how marks are awarded|assignment activity|instructions\b)/i.test(trimmed)) {
+      numberedRubric = false;
+    }
+    if (numberedRubric) {
+      const cells = trimmed.replace(/^\||\|$/g, '').split(/\||\t/).map(v => v.trim());
+      const number = cells[0].match(/^(?:Task\s*)?(\d+)[.)\s]/i);
+      if (number) task = number[1];
+      const column = cells.findIndex(v => /\(\d+(?:\.\d+)?\)/.test(v));
+      if (task && column >= 0) {
+        const allocation = cells[column].split(/;\s*/);
+        allocation.forEach((part, i) => {
+          if (/\(\d+(?:\.\d+)?\)/.test(part)) addCriterion(`T${task}.${i+1}`, part, lineNo, {
+            excerpt: part, table: cells.length > 1 ? {row: Number(task), column: column+1} : undefined,
+          });
+        });
+        return;
+      }
+      if (number || /^\d+$/.test(trimmed)) return;
+    }
     if (manualRubricMarker.test(trimmed)) {
       inManualTranscript = true;
       tableHeaders = null;
@@ -242,6 +268,10 @@ export function parseWordPolicy(text: string) {
   const b = Number(count?.[2]);
   if (!a || a > 60000) return { target: 2000, range: undefined, policy };
   if (b >= a && b <= 60000) return { target: Math.round((a + b) / 2), range: { min: a, max: b }, policy };
+  const cap = normalized.match(/(?:no more than|(?:must )?not exceed|at most|maximum(?: of)?|tối đa|không (?:được )?vượt quá)\s+(\d{2,5})\s*(?:words?|từ|chữ)(?!\p{L})/iu);
+  if (cap && Number(cap[1]) > a && soft && !noOverLimitPenalty) {
+    return { target: a, range: { min: 0, max: Number(cap[1]) }, policy: { ...policy, kind: 'hard' as const } };
+  }
   const delta = Math.round(a * (policy.tolerancePercent ?? 0) / 100);
   const range = maximum ? { min: 0, max: a } : minimum ? { min: a, max: Number.MAX_SAFE_INTEGER }
     : tolerance || policy.kind === 'hard' ? { min: a - delta, max: a + delta } : undefined;
@@ -261,6 +291,12 @@ export function mapRubric(sections: BlueprintSectionSpec[], criteria: string[]) 
   });
   for (const criterion of criteria) {
     const [code, ...description] = criterion.split(':');
+    const task = code.match(/^T(\d+)\.\d+$/);
+    if (task) {
+      const owner = sections.find(s => s.id === `sec_q${task[1]}`);
+      if (owner) (owner.rubricCriteria ??= []).push(criterion);
+      continue;
+    }
     const terms = [...tokens(description.join(' '))];
     const explicit = candidates.filter(c => new RegExp(`\\b${code}\\b`, 'i').test(c.text));
     const ranked = candidates.map(c => {
@@ -287,14 +323,14 @@ export function parseSections(text: string, total: number, language: MissionBlue
   for (const line of body.split('\n')) {
     const match = line.match(heading);
     if (match) {
-      const marks = match[2].match(/\((\d+(?:\.\d+)?)\s*(?:marks?|pts?|điểm|%)\)\s*$/i);
+      const marks = match[2].match(/\((?:CLO[\d,\sCLO&]+;\s*)?(\d+(?:\.\d+)?)\s*(?:marks?|pts?|điểm|%)\)\s*$/i);
       const title = match[2].slice(0, marks?.index).trim();
       current = {
         id: `sec_q${sections.length + 1}`, title: `${sections.length + 1}. ${title}`, headingLevel: 'h1',
         markWeight: marks ? Number(marks[1]) : undefined, targetWords: 0, mandatoryElements: [],
       };
       sections.push(current);
-    } else if (!line || /^(?:important note|rubric|assessment criteria|learning outcomes|unit learning outcomes|total:|lưu ý|tiêu chí đánh giá)/i.test(line)) {
+    } else if (!line || /^(?:instructions$|guidance for stronger grades|assignment activity and guidance|important note|rubric|assessment criteria|learning outcomes|unit learning outcomes|total:|lưu ý|tiêu chí đánh giá)/i.test(line)) {
       current = undefined;
     } else if (current) {
       current.mandatoryElements.push(line);

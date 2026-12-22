@@ -1,3 +1,4 @@
+import { missingTables } from './requiredTables';
 import type { WriterSession } from '../../components/admin/writer/types';
 import type { DispatchMission, DispatchWorkOrder, ManuscriptReview } from './types';
 import { isReferencesSectionTitle } from '../aiWriterClient';
@@ -22,6 +23,10 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
     mapped.forEach(c => assigned.add(c));
     if (!row) blockers.push(`Thiếu mục bắt buộc: ${title}. Khôi phục mục này theo đề.`);
     else if (words < 20) blockers.push(`Mục “${title}” chỉ có ${words} từ. Kiểm tra nội dung còn thiếu.`);
+    if (spec && row) {
+      const missing = missingTables(spec.mandatoryElements ?? [], row.content);
+      if (missing.length) blockers.push(`${title} · Thiếu bảng bắt buộc hoặc bảng chưa đáp ứng đề · ${missing.join(' ')}`);
+    }
     sections.push({ title, words, missing: !row, target: spec?.targetWords ?? row!.targetWords,
       marks: spec?.markWeight, requirements: spec?.mandatoryElements ?? [], criteria: mapped });
   }

@@ -193,6 +193,8 @@ function parseCriterionCode(criterion: string): string | undefined {
 }
 
 function parseCriterionWeight(criterion: string): string | undefined {
+  const allocated = criterion.match(/^T\d+\.\d+:.*?\((\d+(?:\.\d+)?)\)/i);
+  if (allocated) return `${allocated[1]} điểm`;
   const match = criterion.match(/\((\d{1,3}(?:[.,]\d+)?\s*%)\)|(\d{1,3}(?:[.,]\d+)?\s*%)/);
   const raw = match?.[1] ?? match?.[2];
   return raw ? raw.replace(/\s+/g, '') : undefined;

@@ -566,6 +566,16 @@ export function DeliveryDeskCard({
       <p className="break-words text-xs text-slate-600">
         Tài liệu đã lưu · {mission.blackboard.uploadedFiles.map(file => `${file.name} (${file.wordCount} từ)`).join(', ') || 'Không có tệp đính kèm'}
       </p>
+      {writerSession?.outline.some(section => section.content.trim()) ? (
+        <RestoreWord session={writerSession} />
+      ) : (
+        <p className="text-xs text-slate-600">
+          Báo cáo quét không chứa bản thảo đã biên tập.
+          {mission.blackboard.uploadedFiles.some(f => /\.docx$/i.test(f.name) && !f.rawBase64)
+            ? ' Lịch sử có thể chỉ giữ một phần văn bản. Hãy đính kèm lại tệp gốc để định dạng Word.'
+            : null}
+        </p>
+      )}
       <ul>{integrityMetrics(summary).map(metric => <li key={metric}>{metric}</li>)}</ul>
       {passages.length > 0 && <details><summary>Đọc các đoạn cần rà soát</summary>
         {passages.map((text,i) => <p key={i} className="mt-2 whitespace-pre-wrap">{text}</p>)}

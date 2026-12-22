@@ -595,6 +595,30 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const bodyHadLandscape =
     config.preserveLandscape &&
     Boolean(bodyDirectSectPr && findChild(bodyDirectSectPr, 'w:pgSz')?.attrs['w:orient'] === 'landscape');
+  // Preserve every original part, including section relationships and live fields.
+  // Only update page margins when the request rules out textual changes.
+  if (config.preserveDocumentContent && input instanceof File && /\.docx$/i.test(input.name)) {
+    for (const section of findAll(bodyEl, 'w:sectPr')) {
+      const margins = findChild(section, 'w:pgMar');
+      if (!margins) continue;
+      for (const side of ['top', 'left', 'bottom', 'right'] as const) {
+        margins.attrs[`w:${side}`] = String(Math.round(config.marginsCm[side] * 1440 / 2.54));
+      }
+    }
+    zip.file('word/document.xml', serializeXml({ prolog, root: docEl }));
+    const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    const outName = `${fileName.replace(/\.docx$/i, '')}_formatted.docx`;
+    const docxFile = new File([bytes as BlobPart], outName, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    onProgress?.(100, 'Done');
+    return { docxFile, risContent: '', bibContent: '', report: {
+      fileName: outName, wordCount: countWords(allRawText), paragraphCount: findAll(bodyEl, 'w:p').length,
+      hasDetectedCover: false, frontMatterHeadings: 0, headingsH1: 0, headingsH2: 0, headingsH3: 0,
+      tablesCount: findAll(bodyEl, 'w:tbl').length, uncaptionedTables: 0, overflowingTables: 0,
+      figuresCount: findAll(bodyEl, 'w:drawing').length, uncaptionedFigures: 0, equationsCount: findAll(bodyEl, 'm:oMath').length,
+      latexInlineConverted: 0, referencesCount: 0, liveCitationFieldsDetected: 0, whitespaceFixes: 0,
+      emptyParagraphsRemoved: 0, sectionBreaksCreated: 0, outlinePreview: [],
+    } };
+  }
   onProgress?.(22, 'Đang căn lề, đồng bộ phông chữ & dọn khoảng trắng thừa');
   const p1 = cleanBodyPass1(bodyEl, config, m);
   onProgress?.(38, 'Đang căn chỉnh công thức toán học (Equation / MathType)');

@@ -36,6 +36,7 @@ export interface WordFormatterConfig {
   pageBreakMajorChapters: boolean; autoFitTablesAndRepeatHeader: boolean;
   autoCaptionTablesAndFigures: boolean; normalizeMathAndEquations: boolean;
   cleanWhitespaceAndOrphans: boolean; preserveLandscape: boolean; layoutOnlyMode: boolean;
+  preserveDocumentContent?: boolean;
   referenceStandard: ReferenceStandard; citationTool: CitationToolMode; language: 'vi' | 'en';
 }
 export interface DetectedOutlineItem { level: 1 | 2 | 3; text: string; zone: 'front' | 'body'; estPage: number; }

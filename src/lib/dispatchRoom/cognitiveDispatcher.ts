@@ -248,7 +248,7 @@ export function buildDeterministicBlueprint(params: {
   const selectedCaseEntity = inspectIntake(params.prompt, params.uploadedFiles).selectedCaseEntity
     ?? params.uploadedFiles.find(f => f.selectedCaseEntity)?.selectedCaseEntity;
   const assignment = brief.match(/Assignment\s+Title[\s:|]+([^\n|]+)/i)?.[1].trim();
-  const courseName = brief.match(/(?:Unit (?:Number and Title|name)|Course Title)[\s:|]+([^\n|]+)/i)?.[1].trim();
+  const courseName = brief.match(/course title\s*\/\s*course code\s*:\s*([^/\n|;]+)/i)?.[1].trim() ?? brief.match(/(?:Unit (?:Number and Title|name)|Course Title)[\s:|]+([^\n|]+)/i)?.[1].trim();
   const topic = params.prompt.match(/(?:\b(?:essay|report|paper)\s+(?:on|about)|\svề)\s+([^.;\n]+)/i)?.[1];
   const headline = positive.split('\n').map(line => line.trim()).find(line => line.length > 8 && !isGenericCommandPrompt(line));
   const optionsText = brief.split(/\r?\n/).map(l => l.trim()).join('\n')

@@ -1,4 +1,5 @@
-import { generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
+import { missingTables } from './requiredTables';
+import { normalizeHeading, generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
 import { auditDataClaims } from './dataAudit';
 import { supplementReferenceRecords, auditEvidence, summarizeEvidenceAudit, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
@@ -123,6 +124,9 @@ function mapUniversityPresetToFormatterConfig(
         : order.writingLanguage === 'English'
           ? 'apa7'
           : 'moet_vn';
+  if (order.playbookId === 'express_format' && /giữ nguyên (?:toàn bộ )?(?:nội dung|văn bản)|(?:keep|preserve) (?:all |the )?(?:text|content|wording)\b/i.test(order.rawPrompt)) {
+    cfg.preserveDocumentContent = true;
+  }
   return cfg;
 }
 
@@ -646,6 +650,24 @@ export async function runAcademicWriterWorker(
 const FORBIDDEN_PLACEHOLDER_RE =
   /\b(to calculate|not estimated|not available|dataset was not supplied|no compiled dataset was provided|cannot establish whether|remains unanswered|pending data compilation|tbd|\[insert\s+(?:table|figure|data)[^\]]*\])\b/i;
 
+// Validate explicit table instructions against their assigned section, including after patching.
+function missingRequiredTables(order: DispatchWorkOrder, session: WriterSession): PaperAuditIssue[] {
+  const bp = order.blueprint;
+  if (!bp?.sectionsPrescribed) return [];
+  const issues: PaperAuditIssue[] = [];
+  for (const spec of bp.exactSections) {
+    const row = session.outline.find(item => normalizeHeading(item.title) === normalizeHeading(spec.title));
+    if (!row) continue;
+    const instructions = missingTables(spec.mandatoryElements ?? [],row.content);
+    if (instructions.length) issues.push({
+      id: `required_table_${row.id}`, category: 'completeness', severity: 'critical',
+      title: `Thiếu bảng bắt buộc hoặc bảng chưa đáp ứng đề`,
+      detail: instructions.join(' '), sectionId: row.id, sectionTitle: row.title, autoFixable: true,
+    });
+  }
+  return issues;
+}
+
 export async function runRubricAuditorWorker(
   order: DispatchWorkOrder,
   blackboard: DispatchBlackboard,
@@ -657,7 +679,7 @@ export async function runRubricAuditorWorker(
 
   onProgress?.(20, 'Thanh tra trích dẫn, DOI, lỗi bảng trống (Zero-Placeholder) & cấu trúc bài...');
   const auditRes = await api.auditPaper(session);
-  const issues: PaperAuditIssue[] = [...(auditRes.issues || [])];
+  const issues: PaperAuditIssue[] = [...(auditRes.issues || []), ...missingRequiredTables(order, session)];
   const notes: string[] = [];
 
   // 1. Running Header & Title Guard (NEVER ship "Làm bài assignment này")
@@ -1001,75 +1023,87 @@ export async function runRubricAuditorWorker(
     );
   }
 
-  // Group auto-fixable issues by sectionId and apply surgical patches (up to 2 rounds for critical issues)
-  const bySection = new Map<string, PaperAuditIssue[]>();
-  for (const iss of issues) {
-    if (!iss.autoFixable || !iss.sectionId) continue;
-    const arr = bySection.get(iss.sectionId) || [];
-    arr.push(iss);
-    bySection.set(iss.sectionId, arr);
-  }
-
+  const initialCount = issues.length;
   let patchedCount = 0;
-  const patchedIssueIds = new Set<string>();
-  const entries = Array.from(bySection.entries());
-  for (let i = 0; i < entries.length; i += 1) {
-    const [secId, secIssues] = entries[i];
-    onProgress?.(
-      50 + Math.round(((i + 1) / Math.max(1, entries.length)) * 45),
-      `Vá phẫu thuật ${secIssues.length} điểm tại mục ${i + 1}/${entries.length}...`
-    );
-    try {
-      const patch = await api.patchSection(session, secId, secIssues);
-      if (patch.applied && patch.content.trim()) {
-        // A search hit alone is not permission to substitute a different work.
-        const source = session.outline.find(s => s.id === secId);
-        const bibliography = session.outline.filter(s => isReferencesSectionTitle(s.title));
-        if (source && isBodySection(source) && bibliography.length) {
-          const before = auditEvidence([source], evidenceRecords).citations;
-          const after = auditEvidence([{ ...source, content: patch.content }], evidenceRecords).citations;
-          const normalize = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
-          const lines = bibliography.flatMap(s => s.content.split(/\r?\n/).map(normalize));
-          const unsafe = after.some(c => {
-            if (before.some(b => b.citation === c.citation)) return false;
-            const record = evidenceRecords.find(r => r.id === c.recordId);
-            return !record || !lines.some(line => line.includes(normalize(record.title)) &&
-              line.split(' ').includes(String(record.year)));
-          });
-          if (unsafe || (before.length && !after.length)) {
-            notes.push(`Giữ nguyên mục ${secId}: bản vá xóa trích dẫn hoặc thay bằng nguồn chưa đối chiếu được với danh mục tài liệu.`);
-            continue;
-          }
-        }
-        patchedCount += patch.fixedCount || secIssues.length;
-        for (const si of secIssues) patchedIssueIds.add(si.id);
-        if (secIssues.some((si) => si.id.startsWith('fact_unverified_cite_'))) {
-          rewrittenSections.push(secId);
-        }
-        session = {
-          ...session,
-          outline: session.outline.map((sec) =>
-            sec.id === secId ? { ...sec, content: patch.content } : sec
-          ),
-        };
-      }
-    } catch {
-      notes.push(`Giữ nguyên mục ${secId} do lỗi kết nối khi vá tự động.`);
+
+  for (let round = 0; round < 2; round++) {
+    const bySection = new Map<string, PaperAuditIssue[]>();
+    for (const iss of issues) {
+      if (round && iss.severity !== 'critical') continue;
+      if (!iss.autoFixable || !iss.sectionId) continue;
+      const arr = bySection.get(iss.sectionId) || [];
+      arr.push(iss);
+      bySection.set(iss.sectionId, arr);
     }
+
+    if (!bySection.size) break;
+    const entries = Array.from(bySection.entries());
+    for (let i = 0; i < entries.length; i += 1) {
+      const [secId, secIssues] = entries[i];
+      onProgress?.(
+        50 + Math.round(((i + 1) / Math.max(1, entries.length)) * 45),
+        `Vá phẫu thuật ${secIssues.length} điểm tại mục ${i + 1}/${entries.length}...`
+      );
+      try {
+        const patch = await api.patchSection(session, secId, secIssues);
+        if (patch.applied && patch.content.trim()) {
+          // A search hit alone is not permission to substitute a different work.
+          const source = session.outline.find(s => s.id === secId);
+          if (!source || patch.content.trim() === source.content.trim()) continue;
+          if (secIssues.some(issue => issue.id.startsWith('required_table_'))) {
+            const next = { ...source, content: patch.content };
+            const previous = auditEvidence([source], evidenceRecords).citations;
+            const updated = auditEvidence([next], evidenceRecords).citations;
+            if (previous.some(c => !updated.some(u => u.citation === c.citation))) continue;
+          }
+          const bibliography = session.outline.filter(s => isReferencesSectionTitle(s.title));
+          if (source && isBodySection(source) && bibliography.length) {
+            const before = auditEvidence([source], evidenceRecords).citations;
+            const after = auditEvidence([{ ...source, content: patch.content }], evidenceRecords).citations;
+            const normalize = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
+            const lines = bibliography.flatMap(s => s.content.split(/\r?\n/).map(normalize));
+            const unsafe = after.some(c => {
+              if (before.some(b => b.citation === c.citation)) return false;
+              const record = evidenceRecords.find(r => r.id === c.recordId);
+              return !record || !lines.some(line => line.includes(normalize(record.title)) &&
+                line.split(' ').includes(String(record.year)));
+            });
+            if (unsafe || (before.length && !after.length)) {
+              notes.push(`Giữ nguyên mục ${secId}: bản vá xóa trích dẫn hoặc thay bằng nguồn chưa đối chiếu được với danh mục tài liệu.`);
+              continue;
+            }
+          }
+          patchedCount += 1;
+
+          if (secIssues.some((si) => si.id.startsWith('fact_unverified_cite_'))) {
+            rewrittenSections.push(secId);
+          }
+          session = {
+            ...session,
+            outline: session.outline.map((sec) =>
+              sec.id === secId ? { ...sec, content: patch.content } : sec
+            ),
+          };
+        }
+      } catch {
+        notes.push(`Giữ nguyên mục ${secId} do lỗi kết nối khi vá tự động.`);
+      }
+    }
+    const current = await api.auditPaper(session);
+    const remaining = [...(current.issues ?? []), ...missingRequiredTables(order, session)];
+    for (const section of session.outline) {
+      if (!FORBIDDEN_PLACEHOLDER_RE.test(section.content) || !isBodySection(section)) continue;
+      remaining.push({ id: 'zero_placeholder_' + section.id, category: 'completeness',
+        title: 'Còn nội dung chưa tính toán', detail: section.title, sectionId: section.id,
+        severity: 'critical', autoFixable: true });
+    }
+    dataAudit = blackboard.dataBundle ? auditDataClaims(session.outline, blackboard.dataBundle) : undefined;
+    evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
+    remaining.push(...evidenceIssuesFrom(evidence));
+
+    issues.splice(0, issues.length, ...remaining);
   }
 
-  // Recompute the entire evidence audit from the patched version. Nothing is carried forward,
-  // so a replacement that invents a new author or changes a number is caught in the same run.
-  for (const id of Array.from(patchedIssueIds)) {
-    if (/^(fact_unverified_cite_|claim_unverified_|claim_qualitative_)/.test(id)) patchedIssueIds.delete(id);
-  }
-  const keptIssues = issues.filter(
-    (i) => !/^(fact_unverified_cite_|claim_unverified_|claim_qualitative_)/.test(i.id)
-  );
-  issues.splice(0, issues.length, ...keptIssues);
-  dataAudit = blackboard.dataBundle
-    ? auditDataClaims(session.outline, blackboard.dataBundle)
-    : undefined;
   if (blackboard.dataBundle) {
     const validN = blackboard.dataBundle.statsAnalysis?.validN ?? blackboard.dataBundle.sampleSize;
     const body = session.outline
@@ -1079,8 +1113,6 @@ export async function runRubricAuditorWorker(
       ? `Khớp số liệu cỡ mẫu N = ${validN} giữa Data Lab và bản thảo.`
       : `Cảnh báo: Chưa thấy nêu cỡ mẫu N = ${validN} trong nội dung phân tích.`);
   }
-  evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
-  issues.push(...evidenceIssuesFrom(evidence));
 
   // Deterministic data-to-prose mismatches are blocking: a coefficient or sample size that
   // disagrees with the generated tables cannot be shipped as a verified result.
@@ -1100,20 +1132,20 @@ export async function runRubricAuditorWorker(
   const factAudit: FactCitationAuditSummary = summarizeEvidenceAudit(evidence, evidenceRecords.length, rewrittenSections);
   const { review, wordCountActual, wordCountTarget, wordCountInRange, blockers, advisory } = reviewManuscript(order, session);
   if (advisory) notes.push(advisory);
-  const structuralCount = blockers.length;
+  const structuralCount = blockers.filter(message => !message.includes(' · Thiếu bảng bắt buộc')).length;
   const unresolvedCritical = issues.filter(
-    (i) => i.severity === 'critical' && !patchedIssueIds.has(i.id)
+    (i) => i.severity === 'critical'
   );
   const factPassed = factAudit.passed;
   const reviewerFindings = unresolvedCritical.map(issue =>
     [issue.sectionTitle, issue.title, issue.detail].filter(Boolean).join(' · '));
-  blockers.push(...reviewerFindings);
+  blockers.push(...reviewerFindings.filter(f => !blockers.includes(f)));
   const passed = blockers.length === 0 && factPassed;
 
   const unresolvedTotal = evidence.unresolvedClaims.length + evidence.unresolvedQualitativeClaims.length;
   onProgress?.(
     100,
-    `Thanh tra xong: ${issues.length + structuralCount} lỗi phát hiện, đã vá ${patchedCount}${
+    `Thanh tra xong: ${issues.length + structuralCount} lỗi phát hiện, đã áp dụng ${patchedCount} chỉnh sửa${
       !factPassed
         ? ` (còn ${evidence.unverifiedCitations.length} trích dẫn / ${unresolvedTotal} câu số liệu hoặc định tính chưa có nguồn)`
         : ''
@@ -1126,7 +1158,7 @@ export async function runRubricAuditorWorker(
     summary: {
       passed,
       blockers, review, reviewerFindings,
-      totalIssuesFound: issues.length + structuralCount,
+      totalIssuesFound: Math.max(initialCount, issues.length) + structuralCount,
       patchedCount,
       wordCountActual,
       wordCountTarget,
@@ -1459,7 +1491,8 @@ export async function runWordFormatterWorker(
         sizeBytes: formatted.sizeBytes,
         createdBy: 'word_formatter',
       });
-      if (formatted.risContent?.trim()) {
+      const docxOnly = /(?:chỉ\s+xuất\s+\.?docx\b|\bdocx\s+only\b|\bonly\s+export\s+docx\b)/i.test(order.rawPrompt);
+      if (!docxOnly && formatted.risContent?.trim()) {
         exports.push(
           makeTextExport({
             id: `exp_ris_${Date.now()}`,
@@ -1471,7 +1504,7 @@ export async function runWordFormatterWorker(
           })
         );
       }
-      if (formatted.bibContent?.trim()) {
+      if (!docxOnly && formatted.bibContent?.trim()) {
         exports.push(
           makeTextExport({
             id: `exp_bib_${Date.now()}`,
@@ -1487,6 +1520,10 @@ export async function runWordFormatterWorker(
       return exports;
     }
 
+    // Restored DOCX text may be a truncated preview without tables or formatting.
+    if (blackboard.uploadedFiles.some(f => /\.docx$/i.test(f.name) && !f.rawBase64)) {
+      throw new Error('Không còn dữ liệu Word đầy đủ. Hãy đính kèm lại tệp DOCX gốc.');
+    }
     const plainText =
       blackboard.uploadedFiles.map((f) => f.textContent).join('\n\n').trim() ||
       order.rawPrompt;
@@ -1515,7 +1552,7 @@ export async function runWordFormatterWorker(
     const built = await api.buildDocx(blackboard.writerSession);
     exports.push({
       id: `exp_paper_docx_${Date.now()}`,
-      label: 'Bài hoàn chỉnh (.DOCX chuẩn mục lục + ảnh bảng biểu)',
+      label: blackboard.auditSummary?.passed ? 'Bài đã kiểm tra (.DOCX)' : 'Bản nháp (.DOCX)',
       fileName: built.fileName,
       mimeType: built.mimeType,
       dataUrl: built.dataUrl,
