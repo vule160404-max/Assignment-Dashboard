@@ -721,7 +721,7 @@ export interface RunIndependentReviewOptions {
   budget?: ReviewBudgetState;
 }
 
-function reviewReportsGap(verdict: unknown, reason: string, quote: string): boolean {
+export function reviewReportsGap(verdict: unknown, reason: string, quote: string): boolean {
   // A reported absence in the case is not necessarily an omission by the writer.
   let critique = verdict === 'supported' && /\b(?:identifies|describes|recognizes|recognises|characterizes)\b/i.test(reason)
     ? reason.replace(/\bas (?:missing|absent)\b/gi, 'as unavailable')
@@ -730,6 +730,13 @@ function reviewReportsGap(verdict: unknown, reason: string, quote: string): bool
   if (verdict === 'supported' && /\bthe case (?:shows|describes|illustrates|reveals|highlights)\b/i.test(reason)) {
     critique = critique.replace(/\bunclear (?:decision rights|authority|roles|responsibilities|reporting lines)\b/gi,
       phrase => norm(quote).includes(norm(phrase)) ? 'ambiguous roles' : phrase);
+  }
+  // An assessment can contrast overused formal authority with a shortfall in personal influence.
+  // Require the cited answer itself to describe the shortfall and its type. Other objections still count.
+  if (verdict === 'supported' && /\b(?:evaluates|identifies|judges|contrasts|diagnoses)\b/i.test(reason) &&
+      /\b(?:missing|absent|lacks?|insufficient|too little)\b/i.test(quote)) {
+    critique = critique.replace(/\bmissing (expert|referent|personal) (?:power|coaching|influence)\b/gi,
+      (phrase, kind:string) => norm(quote).split(' ').includes(norm(kind)) ? 'underused influence' : phrase);
   }
   return verdict === 'gap' || /\b(?:missing|absent|unclear|incomplete|insufficient|lacks|fails? to|not (?:fully |clearly |explicitly )?(?:explained|discussed|stated|addressed|applied|supported|demonstrated|provided|detailed))\b|(?:thiếu|chưa (?:nêu|đủ|rõ|giải thích|chứng minh))/iu.test(critique);
 }

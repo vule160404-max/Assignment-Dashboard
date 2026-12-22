@@ -91,7 +91,7 @@ function isProposedGoal(sentence: string, assignment: string) {
   const text = sentence.replace(/\*\*|__/g, '').trim();
   // Proposed schedule boundaries are planning metadata. Retain every measured outcome.
   if (/\b(?:plan|action|days?)\b/i.test(assignment) &&
-      /\b(?:should|must|would|will|propos\w+|intended|programme launch|program launch|checking|baselines? use)\b/i.test(text) &&
+      /\b(?:should|must|would|will|propos\w+|recommended|intended|programme launch|program launch|checking|baselines? use)\b/i.test(text) &&
       !/\b(?:was|were|had|has|have|increased|decreased|achieved|reported|recorded|dropped|fell|rose|remained|lasted|took|averaged|results?)\b/i.test(text)) {
     const withoutDays=text.replace(/\bdays?\s+\d+(?:[-–]\d+)?\b|\b\d+[- ]days?\b/gi,'');
     if (withoutDays!==text && !numericValues(withoutDays).length && !/%/.test(text)) return true;

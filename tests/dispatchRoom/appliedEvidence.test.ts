@@ -181,3 +181,30 @@ test('acknowledge a matching course citation with a named section and inline bib
     /lý thuyết/,
   );
 });
+test('distinguish an evaluated shortfall at the company from missing work or unsupported criticism', () => {
+  const quote =
+    'The missing balance is expert power, developed through competent coaching, and referent power, earned through listening and keeping commitments.';
+  const reason =
+    'Evaluates excessive legitimate authority and missing expert coaching and referent influence while preserving budget accountability.';
+  assert.equal(reviewReportsGap('supported', reason, quote), false);
+  assert.equal(reviewReportsGap('supported', reason, 'Authority matters.'), true);
+  assert.equal(reviewReportsGap('gap', reason, quote), true);
+  assert.equal(reviewReportsGap('supported', reason + ' Evidence is missing.', quote), true);
+  assert.equal(
+    reviewReportsGap('supported', 'The answer is missing expert coaching and referent influence.', quote),
+    true,
+  );
+});
+import { reviewReportsGap } from '../../src/lib/dispatchRoom/independentReview';
+test('an explicit recommendation with a plan horizon does not assert a measured result', () => {
+  const claims = (content: string) =>
+    auditEvidence([{ id: 's', title: 'Plan', content }], [], undefined, 'Provide a 90-day plan.')
+      .unresolvedClaims;
+  assert.deepEqual(
+    claims('Three practical actions for the next 90 days are recommended to improve management practices.'),
+    [],
+  );
+  assert.ok(
+    claims('Three practical actions for the next 90 days are recommended because loss was 45%.').length,
+  );
+});
