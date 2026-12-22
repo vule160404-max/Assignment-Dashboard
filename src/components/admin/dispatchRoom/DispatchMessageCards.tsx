@@ -48,10 +48,38 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function RubricOrigins({ blueprint }: { blueprint: NonNullable<DispatchMission['workOrder']['blueprint']> }) {
-  const rubricCriteria = blueprint?.rubricCriteria ?? [];
-  const rubricLocations = blueprint?.rubricLocations ?? [];
+function RubricOrigins({ mission }: { mission: DispatchMission }) {
+  const blueprint = mission.workOrder.blueprint;
+  if (!blueprint) return null;
+  const rubricCriteria = blueprint.rubricCriteria ?? [];
+  const rubricLocations = blueprint.rubricLocations ?? [];
 
+  // A marked exam question is source evidence, not a separate grading rubric.
+  if (!rubricCriteria.length) {
+    const questions = mission.blackboard.uploadedFiles.flatMap(file => {
+      if (!/\.pdf$/i.test(file.name)) return [];
+      const lines = (file.textContent ?? '').split(/\r?\n/);
+      return lines.flatMap((line, index) => {
+        const headings = line.match(/\bQ(?:uestion)?\s*\d+[.):–-]\s*[^\n]{1,220}?\(\s*\d+(?:\.\d+)?\s*(?:marks?|pts?|điểm)\s*\)/gi) ?? [];
+        return headings.map(criterion => ({ criterion, fileName: file.name, line: index + 1 }));
+      });
+    });
+    if (questions.length) {
+      return (
+        <details className="rounded-xl bg-white border border-blue-200/80 p-3 text-[11px]">
+          <summary className="cursor-pointer font-bold text-[#0B2559]">Câu tính điểm &amp; vị trí gốc ({questions.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {questions.map((item, index) => (
+              <li key={index}>
+                <div className="font-semibold">{item.criterion}</div>
+                <div>Vị trí gốc: {formatCriterionOrigin(item)}</div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      );
+    }
+  }
   return (
     <details className="rounded-xl bg-white border border-blue-200/80 p-3 text-[11px]">
       <summary className="cursor-pointer font-bold text-[#0B2559]">
@@ -129,7 +157,7 @@ export function ClarificationGateCard({
       </div>
 
       <div className="space-y-3">
-        {mission.workOrder.blueprint && <RubricOrigins blueprint={mission.workOrder.blueprint} />}
+        {mission.workOrder.blueprint && <RubricOrigins mission={mission} />}
         {mission.readiness.questions.map((q) => (
           <div
             key={q.id}
@@ -295,7 +323,7 @@ export function WorkOrderApprovalCard({
       )}
 
       {blueprint && (
-        <RubricOrigins blueprint={blueprint} />
+        <RubricOrigins mission={mission} />
       )}
 
       <div className="flex flex-wrap gap-1.5">
