@@ -1195,3 +1195,66 @@ test('a rubric recheck closes only the indicated finding on fresh, supported evi
   assert.ok(prompt.includes(issue.id) && prompt.includes(issue.closureCondition));
  }
 });
+
+test('a claim about two staff actions needs distinct textual evidence for both with their effects',async()=>{
+ const criterion='T4.4: two justified actions addressing motivation, trust and retention (6)';
+ const order=makeOrder([criterion]);
+ const theory='Situational leadership can adapt to experience and to skill levels.';
+ const one='Supervisors agree fair shifts with staff to build trust and reduce departures.';
+ const two='Managers offer coaching to motivate staff and help them stay.';
+ for(const [parts,refs,expected] of [
+  [[theory],['1.1'],false],[[one,two],['1.1'],false],[[one,two],['1.1','1.1'],false],
+  [[one,two],['1.1','9.9'],false],[[one,one],['1.1','2.1'],false],
+  [[one,theory],['1.1','2.1'],false],[[one,two],['1.1','2.1'],true],
+  [[`First, ${one} Second, ${two}`],['1.1','1.2'],true],
+ ] as const){
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:parts.join('\n\n')}]);
+  const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:refs[0],actionRefs:refs,verdict:'supported',reason:'Managers offer two actions to motivate staff, increase trust and retain experienced employees.',repair:''}}})});
+  assert.equal(r.coverageComplete,expected,JSON.stringify({parts,refs,notes:r.notes}));
+  if(expected)assert.match(r.criteriaMatrix[0].evidence,/coaching/);
+ }
+});
+
+test('two references inside one numbered action cannot substitute for the second action',async()=>{
+ const order=makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+ const first='**Action 1: workload.** Supervisors review shifts with staff to build trust. HR checks fairness to reduce turnover.';
+ const second='**Action 2: development.** Managers offer coaching to motivate staff and help them stay.';
+ for (const [parts,actionRefs,expected] of [
+  [[first],['1.1','1.2'],false],[[first,second],['1.1','1.2'],false],
+  [[first,second],['1.1','2.1'],true],
+  [['First, supervisors review shifts with staff to build trust. Second, managers provide coaching.'],['1.1','1.2'],false],
+ ] as const){
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:parts.join('\n\n')}]);
+  const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',actionRefs,verdict:'supported',reason:'Managers offer two actions to motivate staff, increase trust and retain experienced employees.',repair:''}}})});
+  assert.equal(r.coverageComplete,expected,JSON.stringify({parts,actionRefs,notes:r.notes}));
+ }
+});
+
+test('both review formats request two separate action sources and allow an evidenced second reading',async()=>{
+ const criterion='T4.4: two justified actions addressing motivation, trust and retention (6)';
+ const order=makeOrder([criterion]);
+ const a='Supervisors hold workload reviews to rebuild trust.';
+ const b='Managers offer skill coaching to motivate people to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:a+'\n\n'+b}]);
+ let initial='',retry='';
+ const first=await runIndependentReview({order,session,round:1,versionId:'v1',callReviewer:async q=>{initial=q.systemPrompt;return JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'gap',reason:'The second measure lacks an explicit link to retention.',repair:'Explain why employees would stay.'}}})}});
+ const second=await runIndependentReview({order,session,round:2,versionId:'v2',previousFindings:first.findings,callReviewer:async q=>{retry=q.systemPrompt;return JSON.stringify({coverage:[{criterion,sectionId:'a',paragraphIndex:1,quote:a,reason:'The measures support retention through greater trust and skill development.',actions:[a,b]}],findings:[],closureDecisions:[]})}});
+ assert.doesNotMatch(initial,/with four fields/i);
+ assert.match(initial,/actionRefs/);
+ assert.match(retry,/actions/);
+ assert.equal(second.coverageComplete,true);
+ assert.ok(second.findings.some(f=>f.status==='open'&&f.criterion===criterion));
+});
+
+test('the reviewer sees the source IDs for labelled actions even after unrelated paragraphs',async()=>{
+ const order=makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+ const a='**Action 1: workload.** Supervisors hold workload reviews to rebuild trust.';
+ const b='**Action 2: coaching.** Managers offer skills coaching to motivate people to stay.';
+ for(const [parts,expected] of [[[filler(1),a,b],['2.1','3.1']],[[a,b],['1.1','2.1']],[[filler(1)],[]]] as const){
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:parts.join('\n\n')}]);
+  let prompt='';
+  await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async q=>{prompt=q.userPrompt;return '{}';}});
+  if(expected.length)assert.ok(prompt.includes(`Labelled action candidates: ${JSON.stringify(expected)}`));
+  else assert.doesNotMatch(prompt,/Labelled action candidates/);
+ }
+});
