@@ -1070,3 +1070,27 @@ test('a review that cites only benefits cannot also certify risks without a disc
  const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.2',verdict:'supported',reason:'Risks and benefits are identified.',repair:''}}})});
  assert.equal(review.coverageComplete,false);
 });
+
+test('a numbered goal is a single evidence line and the reviewer must justify every verdict',async()=>{
+ const criterion='T1.1: State a goal (4)';
+ const order=makeOrder([criterion]);
+ const text='1. **Reduce waste by 20% within one year.**';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:text}]);
+ let prompt='';
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async args=>{
+   prompt=args.systemPrompt;
+   return JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'supported',reason:'The goal sets a defined waste reduction and deadline.'}}});
+ }});
+ assert.equal(review.criteriaMatrix[0].evidence,text);
+ assert.match(prompt,/nonempty reason/i);
+});
+
+test('an absent case attribute is distinct from missing analysis in a verdict',async()=>{
+ const criterion='T4.2: Evaluate position power and personal power (5)';
+ const order=makeOrder([criterion]);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'The use of position power is excessive, while personal power is missing.'}]);
+ for(const [reason,valid] of [['The answer correctly identifies position power as overused and personal power as missing.',true],['The analysis is missing a specific application to the case.',false],['The answer identifies personal power as missing but evidence is missing.',false]] as const){
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T4.2':{ref:'1.1',verdict:'supported',reason}}})});
+ assert.equal(review.coverageComplete,valid,reason);
+ }
+});
