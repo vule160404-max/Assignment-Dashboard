@@ -590,6 +590,11 @@ function buildReviewPrompts(
   if (compact) {
     const refs = new Map<string, string>();
     splitParagraphs(sectionsToSend[0].content).forEach((para, index) => {
+      // Keep short multi-step explanations together so the first sentence does not hide the actor or follow-up.
+      if (para.length <= 600 && !para.includes('\n') && /\b(?:first|second) method\b|\bfirst,.*\bsecond,/i.test(para)) {
+        refs.set(`${index+1}.1`,para.trim());
+        return;
+      }
       para.split(/(?<=[.!?])(?<!^\d{1,4}\.)\s+|\r?\n/).filter(line=>line.trim() && !/^\|[-: |]+\|$/.test(line)).forEach((line,n)=>refs.set(`${index+1}.${n+1}`,line.trim()));
     });
     const tasks = order.blueprint?.exactSections.filter(s=>s.rubricCriteria?.some(c=>matrix.some(row=>row.criterion===c))).flatMap(s=>s.mandatoryElements ?? []) ?? [];

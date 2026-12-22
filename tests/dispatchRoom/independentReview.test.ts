@@ -1094,3 +1094,12 @@ test('an absent case attribute is distinct from missing analysis in a verdict',a
  assert.equal(review.coverageComplete,valid,reason);
  }
 });
+
+test('prose evidence keeps adjacent sentences for requirements spanning several responsibilities',async()=>{
+ const criterion='T3.3: two practical methods with decision rights, task responsibility and follow-up (10)';
+ const order=makeOrder([criterion]);
+ const text='The first method is delegation. The manager approves purchases. Staff share receipts and Finance reviews the log weekly.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:text}]);
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T3.3':{ref:'1.1',verdict:'supported',reason:'Staff share receipts and Finance reviews the log weekly.'}}})});
+ assert.equal(review.criteriaMatrix[0].evidence,text);
+});
