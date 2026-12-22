@@ -27,6 +27,26 @@ function withinPlan(text: string, requireTime = false) {
   );
 }
 
+// Validate the measurement cell, never rationale text which can mention another KPI.
+// Return cell locations so callers can repair only the mismatched definition.
+export function kpiMeasurementIssues(columns: string[], rows: string[][]) {
+  const name = columns.findIndex(c => /\b(?:KPI|indicator|metric)\b/i.test(c));
+  const measure = columns.findIndex(c => /measure|formula|definition|description|calculation/i.test(c));
+  if (name < 0 || measure < 0) return [];
+  return rows.flatMap((row, rowIndex) => {
+    const label = row[name].split('=')[0];
+    if (!/\bdeliver\w*\b/i.test(label) || !/\b(?:late|lateness|delays?|delayed)\b/i.test(label)) return [];
+    const definition = (name === measure ? row[measure].split('=').slice(1).join('=') : row[measure]).trim();
+    // A named late-event count/rate or comparison with the promised deadline is valid.
+    const lateEvents = /\b(?:late|delayed|overdue)\b.{0,30}\b(?:deliver\w*|orders?|arrivals?)\b/i.test(definition);
+    const deadline = /\b(?:promised|scheduled|agreed|expected|due|deadline|SLA)\b/i.test(definition);
+    const duration = /\b(?:time|duration|elapsed|hours?|minutes?)\b/i.test(definition);
+    if (!duration || lateEvents || deadline) return [];
+    return [{ rowIndex, columnIndex: measure, measurement: row[measure],
+      instruction: 'Define delivery lateness relative to the promised or scheduled delivery time, or count late deliveries. Total delivery duration measures service time, not delay. Preserve the other KPI rows; label new definitions as proposed and do not invent observed results.' }];
+  });
+}
+
 // Match tables in their own section. Separate requirements need separate tables.
 export function missingTables(elements: string[], content: string, brief = ''): string[] {
   const available = content
@@ -99,6 +119,7 @@ export function missingTables(elements: string[], content: string, brief = ''): 
       if (/\bfour KPIs\b/i.test(text))
         return (
           body.length >= 4 &&
+          kpiMeasurementIssues(columns, rows).length === 0 &&
           /measure|metric|formula|indicator|rate/i.test(table) &&
           /why|purpose|reason|relevance|impact|importance|rationale|matters/i.test(head)
         );

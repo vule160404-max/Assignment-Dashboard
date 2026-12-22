@@ -1,3 +1,4 @@
+import { isCourseReference } from './courseLocators';
 import { classifyBrief, parseSections, parseWordPolicy, separateBriefInstructions } from './briefInterpretation';
 import type { CitationStyle } from '../../types/domain';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
@@ -237,9 +238,9 @@ export function buildDeterministicBlueprint(params: {
   prompt: string;
   uploadedFiles: UploadedDispatchInputFile[];
 }): MissionBlueprint {
-  const brief = params.uploadedFiles.filter(f => !/\.csv$/i.test(f.name)).map(f => f.textContent).join('\n\n');
+  const brief = params.uploadedFiles.filter(f => !isCourseReference(f.textContent) && !/\.csv$/i.test(f.name)).map(f => f.textContent).join('\n\n');
   const { required, positive, rubricCriteria, rubricLocations, optionalResources } =
-    separateBriefInstructions(params.prompt, params.uploadedFiles);
+    separateBriefInstructions(params.prompt, params.uploadedFiles.filter(f=>!isCourseReference(f.textContent)));
   const writingLanguage = detectLanguageFromBrief(params.prompt, brief);
   const classification = classifyBrief(required, positive, params.uploadedFiles.some(f => /\.csv$/i.test(f.name)));
   const { target: targetWordCount, range: wordRange, policy: wordPolicy } = parseWordPolicy(required);
@@ -330,7 +331,7 @@ export async function analyzeBriefCognitively(params: {
   }
 
   // Use the entire brief or make fallback visible; never send a truncated rubric as complete.
-  const { required, positive } = separateBriefInstructions(params.prompt, params.uploadedFiles);
+  const { required, positive } = separateBriefInstructions(params.prompt, params.uploadedFiles.filter(f=>!isCourseReference(f.textContent)));
   const fail = (reason: string) => ({ ...fallback, fallbackReason: reason, rationaleSummary: `${reason} ${fallback.rationaleSummary}` });
   if (required.length + (fallback.rubricCriteria?.join('\n').length ?? 0) > 60000) return fail('Đề dài hơn giới hạn phân tích của mô hình.');
   try {

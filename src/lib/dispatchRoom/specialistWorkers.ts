@@ -1,3 +1,4 @@
+import { courseLocators, courseNote } from './courseLocators';
 import { missingTables, namedDepartments } from './requiredTables';
 import { normalizeHeading, generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
@@ -653,6 +654,14 @@ export async function runAcademicWriterWorker(
     const tail = first.content.slice(intro.facts.length);
     const content = `“${intro.facts}”` + (tail.includes(credit) ? '' : `\n\n${credit}.`) + tail;
     session = {...session,outline:[{...first,content},...session.outline.slice(1)]};
+  }
+  if (session.writingLanguage !== 'Vietnamese' && /acknowledge sources/i.test(brief) && /theories.*module/i.test(brief)) {
+    const entries=courseLocators(session);
+    session={...session,outline:session.outline.map(section=>{
+      if(isReferencesSectionTitle(section.title) || /Concept source:|\([^()]*, (?:n\.d\.|\d{4})/.test(section.content))return section;
+      const locator=courseNote(section.content,entries);
+      return locator?{...section,content:`${section.content}\n\n${locator}`}:section;
+    })};
   }
   const actualWords = session.outline.reduce(
     (sum, s) => sum + (isReferencesSectionTitle(s.title) ? 0 : countWords(s.content)),

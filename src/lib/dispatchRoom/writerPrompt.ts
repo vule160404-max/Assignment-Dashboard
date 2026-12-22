@@ -1,3 +1,4 @@
+import { courseLocators } from './courseLocators';
 import { caseOpening } from './manuscriptReview';
 import type { WriterSession } from '../../components/admin/writer/types';
 
@@ -31,6 +32,20 @@ function background(session: WriterSession, outline: boolean) {
   // Per-section criteria are already assigned by the architect. Do not reassign
   // the rest of a rubric, import studio-wide templates, or ship raw CSV rows.
   const files = session.contextFiles.filter(f => !/\.csv$/i.test(f.name) && f.content.trim());
+  // In a case assignment, worked examples in teaching materials describe other organisations.
+  // Only carry their theory definitions forward. Reserve the full case before allocating space.
+  if (files.some(file=>caseOpening(file.content))) {
+    const course = files.filter(file=>courseLocators({...session,contextFiles:[file]}).size>0);
+    if(course.length) {
+      const others=files.filter(file=>!course.includes(file));
+      const core=others.map(file=>`${file.name}:\n${excerpt(outline?file.content:withoutRubricLines(file.content),Math.floor(22000/others.length))}`).join('\n\n');
+      const focus=(session.instructions+' '+session.contextFiles.filter(f=>caseOpening(f.content)).map(f=>f.content).join(' ')).toLowerCase();
+      const definitions=[...courseLocators({...session,contextFiles:course})]
+        .sort(([,a],[,b])=>Number(focus.includes(b.toLowerCase()))-Number(focus.includes(a.toLowerCase())))
+        .map(([line])=>line);
+      return [core,'Course definitions only. Use the assignment as the sole source of company facts.', ...definitions.slice(0,22)].join('\n');
+    }
+  }
   const budget = Math.floor(28_000 / Math.max(1, files.length));
   return files.map(file => {
     const content = outline ? file.content : withoutRubricLines(file.content);

@@ -1,3 +1,4 @@
+import { courseLocators, courseNote } from './courseLocators';
 import { missingTables } from './requiredTables';
 import type { WriterSession } from '../../components/admin/writer/types';
 import type { DispatchMission, DispatchWorkOrder, ManuscriptReview } from './types';
@@ -29,6 +30,15 @@ export function argumentChecks(requirements: string[], text: string) {
     /label (?:any |each )?assumed external/i.test(line),
   );
   const paragraphs = text.split(/\r?\n/).filter(p=>p.trim() && !/^\s*\|/.test(p));
+  if (requirements.some(r => /planning,? organi[sz]ing,? leading.*controlling.*(?:cycle|connect|link)/i.test(r))) {
+    const list = paragraphs.find(p => /\bplanning,? organi[sz]ing,? (?:and )?leading,? (?:and )?controlling\b/i.test(p));
+    // A list can introduce a valid explanation in the following paragraphs.
+    const feedback = /\b(?:adjust|revis|chang|updat|adapt|inform|feed|return|rethink|correct|refin|modify|alter|replan|reset)\w*\b[^.!?]{0,95}\b(?:plans?|planning|priorities|targets?|goals?|schedules?|standards?|allocations?)\b|\b(?:feedback loop|close[sd]? the loop|plans? (?:are|is) (?:revised|updated|adjusted))\b/i;
+    if (list && !feedback.test(paragraphs.join(' '))) checks.push({
+      paragraph:list, problem:'Mới liệt kê các chức năng quản lý, chưa chỉ ra cách kết quả kiểm tra làm thay đổi kế hoạch.',
+      instruction:'Use one concrete problem from this case. In 95 words explain how planning sets a target, organising assigns responsibility, leading supports the team, and controlling compares outcomes. Explain why missing any link undermines the others. End with a specific example of how the manager revises the next plan if the problem persists. Keep the response hypothetical.'
+    });
+  }
   if (requirements.some(r=>/for each method.*who makes the decision.*communicate and follow up/i.test(r))) {
     for (const paragraph of paragraphs) {
       const method = paragraph.match(/\b(first|second) method\b/i)?.[1];
@@ -146,7 +156,7 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
   }
   // Recognise a no-date course citation only when its author and date suffix match a reference.
   const sources = new Set<string>();
-  const referenceHeading = /^\s*#{1,6}[ \t]+(?:references|bibliography|tài liệu tham khảo)[ \t]*\r?$/im;
+  const referenceHeading = /^\s*(?:#{1,6}[ \t]+)?(?:references|bibliography|tài liệu tham khảo)[ \t]*\r?$/im;
   const referenceLists = session.outline.flatMap(section => isReferencesSectionTitle(section.title)
     ? [section.content] : section.content.split(referenceHeading).slice(1));
   for (const list of referenceLists) {
@@ -163,11 +173,20 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
     !body.some(s => {
       const prose = s.content.split(referenceHeading, 1)[0];
       return analyzeInTextCitations(prose).primaryCitations.length || hasCourseCitation(prose) ||
-        (attribution && prose.includes(attribution));
+        (attribution && prose.includes(attribution)) || prose.split(/\r?\n/).some(line=>courseLocators(session).has(line));
     })
   ) {
     blockers.push('Đề yêu cầu ghi nguồn. Chưa tìm thấy trích dẫn hoặc chú thích nguồn trong thân bài.');
   }
+  const theoryRequired = /\btheor(?:y|ies)\b[^.!?\n]{0,105}\b(?:module|class|course)\b[^.!?\n]{0,65}\b(?:acknowledge|cite) (?:your |all )?sources\b/i.test(assignment);
+  const entries = theoryRequired ? courseLocators(session) : new Map<string,string>();
+  if (theoryRequired && !body.some(s => {
+    const prose = s.content.split(referenceHeading, 1)[0];
+    const parts=prose.split(/\r?\n/);
+    const applied=parts.filter(p=>!p.startsWith('Concept source:')).join(' ');
+    return analyzeInTextCitations(prose).primaryCitations.length || hasCourseCitation(prose) ||
+      parts.some(line => entries.has(line) && courseNote(applied,new Map([[line,entries.get(line)!]]))===line);
+  })) blockers.push('Thiếu nguồn cho lý thuyết môn học. Chú thích đề bài chỉ xác nhận dữ kiện tình huống.');
   const explicitRequest = assignment
     .split(/[.!?\n]/)
     .some(

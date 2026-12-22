@@ -1,5 +1,5 @@
 import { assignmentText } from './manuscriptReview';
-import { missingTables, namedDepartments } from './requiredTables';
+import { kpiMeasurementIssues, missingTables, namedDepartments } from './requiredTables';
 import type {
   AiChatbotSettingsStore,
   AiProviderProfile,
@@ -373,6 +373,26 @@ export function createLiveDispatchApi(
       if (issues.some(issue => /^(required_table_|calculation_)/.test(issue.id))) {
         const original = session.outline.find(row => row.id === sectionId)?.content ?? '';
         const task = issues.find(item => item.id.startsWith('required_table_'))?.detail;
+        if (task && /four KPIs\b/i.test(task)) {
+          const content = original.replace(/^\|[^\r\n]+(?:\r?\n\|[^\r\n]+)+/gm, block => {
+            const lines = block.split(/\r?\n/);
+            const [head, divider, ...rows] = lines.map(line => line.split('|'));
+            if (!divider?.join('').match(/^[ :\t-]+$/) || rows.some(row=>row.length!==head.length)) return block;
+            for (const {rowIndex,columnIndex} of kpiMeasurementIssues(head, rows)) {
+              if (!columnIndex || columnIndex === head.length-1) continue;
+              const cells = lines[rowIndex+2].split('|');
+              const name=head.findIndex(c=>/\b(?:KPI|indicator|metric)\b/i.test(c));
+              const label=cells[name].split('=')[0].trim();
+              const formula=/rate|percentage|percent|%/i.test(label)
+                ? 'late deliveries / completed deliveries x 100 (late means after the promised time)'
+                : 'count deliveries arriving after the promised delivery time each week';
+              cells[columnIndex]=` ${name===columnIndex?label+' = ':''}Proposed: ${formula} `;
+              lines[rowIndex+2]=cells.join('|');
+            }
+            return lines.join(block.includes('\r\n')?'\r\n':'\n');
+          });
+          if(content!==original) return {applied:true,content,fixedCount:0};
+        }
         if(task && /SMART goals?/i.test(task) && /cascade/i.test(task)) {
           const table=original.match(/^\|[^\r\n]*department action[^\r\n]*(?:\r?\n\|[^\r\n]+)+/im)?.[0];
           if(table){

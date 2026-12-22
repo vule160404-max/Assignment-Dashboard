@@ -73,7 +73,7 @@ function matchRecord(citation: string, records: readonly EvidenceRecord[]) {
 export function numericValues(sentence: string): string[] {
   const text = sentence
     .replace(/https?:\/\/\S+|\b10\.\d{4,9}\/\S+/gi, '')
-    .replace(/\b(?:tables?|figures?|sections?|chapters?|appendix|bảng|hình|mục|chương|phần|pp?\.|tr\.)\s*\d+(?:[.–-]\d+)*(?:(?:,\s*|\s+(?:and|và)\s+)\d+(?:[.–-]\d+)*(?![\d%]))*/giu, '')
+    .replace(/\b(?:tables?|figures?|tasks?|sections?|chapters?|appendix|bảng|hình|mục|chương|phần|pp?\.|tr\.)\s*\d+(?:[.–-]\d+)*(?:(?:,\s*|\s+(?:and|và)\s+)\d+(?:[.–-]\d+)*(?![\d%]))*/giu, '')
     .replace(/(?<![=<>$€£]\s*)\b(?:19|20)\d{2}[a-z]?\b(?!\s*(?:%|percent|participants|respondents|people|units|người|mẫu))/gi, '');
   return text.match(/(?<![\p{L}\d_])[+−-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s*(?:%|per\s*cent(?:age)?\b|phần trăm))?/giu) ?? [];
 }
@@ -89,6 +89,13 @@ export function claimSentences(content: string) {
 // A proposed change and deadline do not describe observed performance.
 function isProposedGoal(sentence: string, assignment: string) {
   const text = sentence.replace(/\*\*|__/g, '').trim();
+  // Proposed schedule boundaries are planning metadata. Retain every measured outcome.
+  if (/\b(?:plan|action|days?)\b/i.test(assignment) &&
+      /\b(?:should|must|would|will|propos\w+|intended|programme launch|program launch|checking|baselines? use)\b/i.test(text) &&
+      !/\b(?:was|were|had|has|have|increased|decreased|achieved|reported|recorded|dropped|fell|rose|remained|lasted|took|averaged|results?)\b/i.test(text)) {
+    const withoutDays=text.replace(/\bdays?\s+\d+(?:[-–]\d+)?\b|\b\d+[- ]days?\b/gi,'');
+    if (withoutDays!==text && !numericValues(withoutDays).length && !/%/.test(text)) return true;
+  }
   const plan = text.match(/^(?:three )?(?:practical )?actions for the next (\d+ days?) are recommended[:.]?$/i);
   if (plan) return assignment.toLowerCase().includes(`next ${plan[1].toLowerCase()}`);
   const horizon = text.match(/\b(\d+)-day (?:management improvement |action )plan\b/i);
@@ -317,7 +324,8 @@ export function auditEvidence(
 
   for (const section of sections) {
     if (isReferencesSectionTitle(section.title)) continue;
-    for (const sentence of claimSentences(section.content)) {
+    const prose=section.content.split(/^(?:#{1,6}[ \t]+)?(?:References|Bibliography|Tài liệu tham khảo)[ \t]*\r?$(?=\s*[\p{L} .,'-]+\((?:n\.d\.|\d{4}))/imu,1)[0];
+    for (const sentence of claimSentences(prose)) {
       if (/^\|/.test(sentence) || /^\[FIGURE:/i.test(sentence)) continue;
       const local: EvidenceRecord[] = [];
       const { primaryCitations } = analyzeInTextCitations(sentence);
