@@ -48,6 +48,43 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function RubricOrigins({ blueprint }: { blueprint: NonNullable<DispatchMission['workOrder']['blueprint']> }) {
+  const rubricCriteria = blueprint?.rubricCriteria ?? [];
+  const rubricLocations = blueprint?.rubricLocations ?? [];
+
+  return (
+    <details className="rounded-xl bg-white border border-blue-200/80 p-3 text-[11px]">
+      <summary className="cursor-pointer font-bold text-[#0B2559]">
+        Tiêu chí rubric &amp; vị trí gốc ({rubricCriteria.length})
+      </summary>
+      {rubricCriteria.length === 0 ? (
+        <p className="mt-1.5 text-slate-600">Chưa có tiêu chí rubric để đối chiếu.</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {rubricCriteria.map((criterion) => {
+            const location = rubricLocations.find(item => item.criterion === criterion);
+            const mapped = blueprint.exactSections
+              .filter(section => section.rubricCriteria?.includes(criterion))
+              .map(section => section.title);
+            return (
+              <li key={criterion} className="border-t border-blue-100 pt-1.5">
+                <div className="font-semibold text-slate-800">{criterion}</div>
+                <div className="text-zinc-600">Vị trí gốc: {formatCriterionOrigin(location)}</div>
+                <div className="text-zinc-600">Mục: {mapped.length ? mapped.join('; ') : 'Chưa gán vào mục'}</div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {rubricLocations.some(item => item.confirmedByUser) && (
+        <p className="mt-2 text-amber-800">
+          Tiêu chí ghi “người dùng xác nhận” lấy từ nội dung bạn dán sau khi đối chiếu ảnh, không phải chữ đọc tự động từ ảnh.
+        </p>
+      )}
+    </details>
+  );
+}
+
 export function ClarificationGateCard({
   mission,
   onSubmitAnswers,
@@ -92,6 +129,7 @@ export function ClarificationGateCard({
       </div>
 
       <div className="space-y-3">
+        {mission.workOrder.blueprint && <RubricOrigins blueprint={mission.workOrder.blueprint} />}
         {mission.readiness.questions.map((q) => (
           <div
             key={q.id}
@@ -205,9 +243,6 @@ export function WorkOrderApprovalCard({
   const { workOrder, readiness } = mission;
   const isExpress = workOrder.assignedRoster.length <= 2;
   const blueprint = workOrder.blueprint;
-  const rubricCriteria = blueprint?.rubricCriteria ?? [];
-  const rubricLocations = blueprint?.rubricLocations ?? [];
-
   return (
     <div className="mt-2.5 rounded-2xl border border-blue-200/90 bg-blue-50/50 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -260,35 +295,7 @@ export function WorkOrderApprovalCard({
       )}
 
       {blueprint && (
-        <details className="rounded-xl bg-white border border-blue-200/80 p-3 text-[11px]">
-          <summary className="cursor-pointer font-bold text-[#0B2559]">
-            Tiêu chí rubric &amp; vị trí gốc ({rubricCriteria.length})
-          </summary>
-          {rubricCriteria.length === 0 ? (
-            <p className="mt-1.5 text-slate-600">Chưa có tiêu chí rubric để đối chiếu.</p>
-          ) : (
-            <ul className="mt-2 space-y-1.5">
-              {rubricCriteria.map((criterion) => {
-                const location = rubricLocations.find(item => item.criterion === criterion);
-                const mapped = blueprint.exactSections
-                  .filter(section => section.rubricCriteria?.includes(criterion))
-                  .map(section => section.title);
-                return (
-                  <li key={criterion} className="border-t border-blue-100 pt-1.5">
-                    <div className="font-semibold text-slate-800">{criterion}</div>
-                    <div className="text-zinc-600">Vị trí gốc: {formatCriterionOrigin(location)}</div>
-                    <div className="text-zinc-600">Mục: {mapped.length ? mapped.join('; ') : 'Chưa gán vào mục'}</div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {rubricLocations.some(item => item.confirmedByUser) && (
-            <p className="mt-2 text-amber-800">
-              Tiêu chí ghi “người dùng xác nhận” lấy từ nội dung bạn dán sau khi đối chiếu ảnh, không phải chữ đọc tự động từ ảnh.
-            </p>
-          )}
-        </details>
+        <RubricOrigins blueprint={blueprint} />
       )}
 
       <div className="flex flex-wrap gap-1.5">
@@ -425,6 +432,44 @@ export function OutlineCheckpointCard({
 
 import { integrityMetrics, integrityReport } from '../../../lib/dispatchRoom/integrityShield';
 
+function RestoreWord({ session }: { session: NonNullable<DispatchMission['blackboard']['writerSession']> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ source: typeof session; url: string; name: string }>();
+
+  async function exportDraft() {
+    setBusy(true);
+    setError('');
+    try {
+      const { buildFormattedDocxFromSession } = await import('../../../lib/docxBuilder');
+      const file = await buildFormattedDocxFromSession(session);
+      const url = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      setResult({ source: session, url, name: file.name });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Xuất Word thất bại. Hãy thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (result?.source === session) {
+    return <a className="shrink-0 font-semibold text-blue-800 underline" href={result.url} download={result.name}>Tải bản thảo Word</a>;
+  }
+  return (
+    <div className="text-right">
+      <button type="button" disabled={busy} onClick={exportDraft} className="font-semibold text-blue-800 underline">
+        {busy ? 'Đang tạo bản thảo…' : 'Xuất lại Word từ bản thảo'}
+      </button>
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+    </div>
+  );
+}
+
 export function DeliveryDeskCard({
   mission,
   onOpenDataLab,
@@ -490,6 +535,9 @@ export function DeliveryDeskCard({
     return <section className="space-y-2 rounded-xl border border-blue-200 bg-white p-4 text-sm text-slate-800">
       <h3 className="font-bold">Báo cáo quét cục bộ</h3>
       <p>{summary.summaryHeadline}</p>
+      <p className="break-words text-xs text-slate-600">
+        Tài liệu đã lưu · {mission.blackboard.uploadedFiles.map(file => `${file.name} (${file.wordCount} từ)`).join(', ') || 'Không có tệp đính kèm'}
+      </p>
       <ul>{integrityMetrics(summary).map(metric => <li key={metric}>{metric}</li>)}</ul>
       {passages.length > 0 && <details><summary>Đọc các đoạn cần rà soát</summary>
         {passages.map((text,i) => <p key={i} className="mt-2 whitespace-pre-wrap">{text}</p>)}
@@ -665,6 +713,8 @@ export function DeliveryDeskCard({
                   <Download className="w-3 h-3" />
                   <span>Tải xuống</span>
                 </a>
+              ) : mission.workOrder.playbookId === 'full_research_dag' && writerSession?.outline.some(section => section.content?.trim()) && /\.docx$/i.test(item.fileName) ? (
+                <RestoreWord key={mission.id} session={writerSession} />
               ) : (
                 <span className="text-[10.5px] text-zinc-400">Không có tệp trong phiên này</span>
               )}
