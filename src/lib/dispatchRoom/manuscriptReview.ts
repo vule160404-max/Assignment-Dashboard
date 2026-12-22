@@ -135,18 +135,36 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
         .join(' ') || '';
     const figures =
       opening.facts.match(/\b\d+(?= (?:stores|shops|employees|workers|branches|staff)\b)/gi) || [];
-    if (figures.some((n) => !intro.match(/\b\d+\b/g)?.includes(n)))
+    const smallNumbers = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+    const mentioned = new Set(intro.toLowerCase().match(/\b\d+\b/g) ?? []);
+    for (const match of intro.toLowerCase().matchAll(/\b([a-z]+)(?=\s+(?:to \d+ )?(?:stores|shops|employees|workers|branches|staff)\b)/g)) {
+      const value = smallNumbers.indexOf(match[1]);
+      if (value >= 0) mentioned.add(String(value));
+    }
+    if (figures.some(n => !mentioned.has(n)))
       blockers.push('Thiếu dữ kiện quy mô tổ chức trong phần mở bài theo đề.');
   }
+  // Recognise a no-date course citation only when its author and date suffix match a reference.
+  const sources = new Set<string>();
+  const referenceHeading = /^\s*#{1,6}[ \t]+(?:references|bibliography|tài liệu tham khảo)[ \t]*\r?$/im;
+  const referenceLists = session.outline.flatMap(section => isReferencesSectionTitle(section.title)
+    ? [section.content] : section.content.split(referenceHeading).slice(1));
+  for (const list of referenceLists) {
+    for (const [, author, date] of list.matchAll(/^\s*([\p{L}'-]+),\s*(?:[\p{L} .-]{1,24})\((n\.d\.(?:-[a-z])?)\)/gimu)) {
+      sources.add(`${author} ${date}`.toLowerCase());
+    }
+  }
+  const hasCourseCitation = (text: string) => Array.from(text.matchAll(/(?:\(|;\s*)([\p{L}'-]+),\s*(n\.d\.(?:-[a-z])?)(?=[,;)])/giu))
+    .some(([, author, date]) => sources.has(`${author} ${date}`.toLowerCase()));
   const attribution = opening && `Source: Assignment brief, ${opening.heading}`;
 
   if (
     /\b(?:acknowledge|cite) (?:your |all )?sources\b/i.test(assignment) &&
-    !body.some(
-      (s) =>
-        analyzeInTextCitations(s.content).primaryCitations.length ||
-        (attribution && s.content.includes(attribution)),
-    )
+    !body.some(s => {
+      const prose = s.content.split(referenceHeading, 1)[0];
+      return analyzeInTextCitations(prose).primaryCitations.length || hasCourseCitation(prose) ||
+        (attribution && prose.includes(attribution));
+    })
   ) {
     blockers.push('Đề yêu cầu ghi nguồn. Chưa tìm thấy trích dẫn hoặc chú thích nguồn trong thân bài.');
   }
@@ -198,10 +216,22 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
       criteria: mapped,
     });
   }
+  const allowShort = /\bshort headings?\b/i.test(assignment) && !/\b(?:exact|verbatim|unchanged) (?:titles?|headings?)\b/i.test(assignment);
+  const number = (title: string) => title.match(/^\s*(?:task\s+)?(\d+)[.):\s-]/i)?.[1];
   for (const spec of required) {
-    const row = body.find(
+    let row = body.find(
       (s) => remaining.has(s) && normalizeHeading(s.title) === normalizeHeading(spec.title),
     );
+    if (!row && allowShort && number(spec.title) && spec.rubricCriteria?.length) {
+      // Only use a shortened task title with its original rubric mapping and a shared topic.
+      const topics = normalizeHeading(spec.title).split(' ').filter(w => w.length >= 4 && !/^(?:task|case|this|that|with|from|your|explain|analyse|evaluate|company)$/.test(w));
+      const candidates = body.filter(s => {
+        if (!remaining.has(s) || number(s.title) !== number(spec.title)) return false;
+        const notes = new Set((s.guidanceNotes ?? '').split(/\r?\n/).map(line => line.trim()));
+        return spec.rubricCriteria!.every(c => notes.has(c.trim())) && normalizeHeading(s.title).split(' ').some(w => topics.includes(w));
+      });
+      if (candidates.length === 1) row = candidates[0];
+    }
     if (row) remaining.delete(row);
     add(row, spec);
   }

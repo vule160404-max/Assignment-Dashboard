@@ -1103,3 +1103,74 @@ test('prose evidence keeps adjacent sentences for requirements spanning several 
  const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T3.3':{ref:'1.1',verdict:'supported',reason:'Staff share receipts and Finance reviews the log weekly.'}}})});
  assert.equal(review.criteriaMatrix[0].evidence,text);
 });
+
+test('a supported description of unclear authority in the case is different from unclear analysis',async()=>{
+  const criterion='T1.1: Identify two decision problems (5)';
+  const order=makeOrder([criterion]);
+  order.rawPrompt='Case study: Example\nSupervisors do not know who can approve orders. One voice dominates every meeting.\nRole\nAnalyse the case.';
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Dominant speakers control discussions and unclear decision rights create bottlenecks.\n\n'+filler(2)}]);
+  for (const [reason,expected] of [
+    ['The case shows dominant speakers control discussions and unclear decision rights create bottlenecks.',true],
+    ['The case highlights dominant speakers controlling discussions and unclear decision rights causing bottlenecks.',true],
+    ['The case shows dominant speakers control discussions but the analysis is unclear.',false],
+    ['The case shows unclear decision rights but a second problem is missing.',false],
+    ['The answer leaves unclear decision rights and does not explain the impact.',false],
+  ] as const) {
+    const result=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'supported',reason,repair:''}}})});
+    assert.equal(result.coverageComplete,expected,reason+' '+result.notes.join(' '));
+  }
+});
+
+test('read numbered methods and complete action rows without losing the owner or outcome',async()=>{
+ const order=makeOrder(['T1.1: methods, task responsibility and follow-up (5)']);
+ const method='**Method 1: record decisions.** The director approves orders. Buyers execute orders. Finance reviews expenses monthly.';
+ const row='| Director | Days 1-20 run weekly checks. Days 21-60 train staff. | Fewer customer complaints. |';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:method+'\n\n| Owner | When | Outcome |\n|---|---|---|\n'+row}]);
+ let prompt='';
+ await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async args=>{prompt=args.userPrompt;return '{}'}});
+ assert.ok(prompt.includes('[1.1] '+method),prompt);
+ assert.ok(prompt.includes('[2.2] '+row),prompt);
+});
+
+test('explicit short heading instructions allow mapped task titles but never unrelated, missing or misnumbered tasks',async()=>{
+ const criterion='T1.1: Identify primary causes (5)';
+ const order=makeOrder([criterion]);
+ order.rawPrompt='Use short headings that follow the five tasks.';
+ order.blueprint!.exactSections[0].title='1. Analyse decisions and explain the causes of delays.';
+ for (const [title,notes,expected] of [['1. Decisions',criterion,false],['3. Decisions',criterion,true],['1. Workload',criterion,true],['1. Decisions','',true],['',criterion,true]] as const) {
+  const session=makeSession(order,[{id:'a',title,guidanceNotes:notes,content:filler(2)},{id:'b',title:'2. Discussion',content:filler(2)}]);
+  const r=await runIndependentReview({order,session,versionId:'v',round:1});
+  assert.equal(r.findings.some(f=>f.rule==='missing_section'),expected,title);
+ }
+});
+
+test('reviewer cannot silently replace a gap with another verdict for the same criterion',async()=>{
+ const order=makeOrder(['T1.1: Practical issues (5)']);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:filler(2)}]);
+ const raw='{"checks":{"T1.1":{"ref":"1.1","verdict":"gap","reason":"The depot has no clear ownership of tasks and follow-up.","repair":"Assign an owner"},"T1.1":{"ref":"1.1","verdict":"supported","reason":"The depot explicitly recorded weekly handovers and explained all steps.","repair":""}}}';
+ const r=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>raw});
+ assert.equal(r.coverageComplete,false);
+});
+
+test('check both written and numeric headcounts and accept undated course citations with matching references',async()=>{
+ const {reviewManuscript}=await import('../../src/lib/dispatchRoom/manuscriptReview');
+ const order=makeOrder([]);
+ order.rawPrompt='Case study: Orchid\nOrchid expanded from 4 shops to 22 shops with 420 employees.\nPlease acknowledge sources.';
+ order.blueprint!.exactSections[0].mandatoryElements=['Begin with a two-sentence introduction covering company facts.'];
+ for (const [initial,author,wrongSize,uncited] of [['four','Chen',false,false],['five','Chen',true,false],['4','Smith',false,true],['fourteen','Smith',true,true]] as const) {
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:`Orchid expanded from ${initial} shops to 22 shops. It employs 420 employees. ${filler()} (Chen, n.d.-b, Chapter 4, Planning).`},{id:'b',title:'2. Discussion',content:filler()},{id:'ref',title:'References',content:`${author}, J. (n.d.-b). Management course. Chapter 4.`}]);
+  const {blockers}=reviewManuscript(order,session);
+  assert.equal(blockers.some(s=>s.includes('quy mô')),wrongSize,blockers.join(' '));
+  assert.equal(blockers.some(s=>s.includes('ghi nguồn')),uncited,blockers.join(' '));
+ }
+});
+
+test('inline bibliography counts for matching undated citations but never cites itself',async()=>{
+ const {reviewManuscript}=await import('../../src/lib/dispatchRoom/manuscriptReview');
+ const order=makeOrder([]);order.rawPrompt='Please acknowledge sources.';
+ for (const [citation,needsCitation] of [['(Chen, n.d.-a, Chapter 3)',false],['(Chen, n.d.-b, Chapter 3)',true],['',true]] as const) {
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:filler(2)+citation},{id:'b',title:'2. Discussion',content:filler(2)+'\n\n## References\n\nChen, J. (n.d.-a). Theory (Chen, n.d.-a, Chapter 3).'}]);
+  const {blockers}=reviewManuscript(order,session);
+  assert.equal(blockers.some(s=>s.includes('ghi nguồn')),needsCitation,blockers.join(' '));
+ }
+});
