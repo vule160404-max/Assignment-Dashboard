@@ -360,8 +360,16 @@ export function createLiveDispatchApi(
           systemPrompt:'Revise just one paragraph, in the same language. Preserve relevant facts. Return a single plain paragraph without preamble or heading. Keep the original length or shorter. Do not invent data, sources or observations.',
           userPrompt:['Previous paragraph:',snippet, argument.detail.includes('named departments') ? (assignmentText({rawPrompt:''},session).match(/Case study:[\s\S]{1,2500}?(?=\n\s*Role\b)/i)?.[0] ?? '') : argument.detail.includes('decision-making problem') ? (assignmentText({rawPrompt:''},session).split(/\r?\n/).filter(line=>/loudest|decisions? (are|based)|authority/i.test(line)).join(' ').slice(0,680)) : '', 'Return a concise replacement paragraph only. Do not repeat dates, numbers, figures or percentage thresholds. Use a hypothetical recommendation. Follow this revision request:',argument.detail].join('\n')});
           recordUsage('rubric_auditor',auditorProfile.provider,result.model || auditorProfile.model,result.usage);
-          const replacement=result.text.trim();
+          let replacement=result.text.trim();
           const numbers=(value:string):string[]=>value.match(/\d+(?:[.,]\d+)*%?/g)??[];
+          if (numbers(replacement).some(n=>!numbers(snippet).includes(n)) && argument.detail.includes('Explain the budget decision')) {
+            // A table target copied into prose violates the paragraph contract. Retry without figures.
+            const retry=await callAiChatbotDetailed({profile:auditorProfile,signal,enableWebSearch:false,maxOutputTokens:480,
+              systemPrompt:'Revise one paragraph in the same language. Return plain prose only. Do not include numbers or invent any evidence.',
+              userPrompt:[snippet,argument.detail.replace(/\d+(?:[.,]\d+)*%?/g,' '),'Use only qualitative descriptions of the proposed actions and their risks.'].join('\n')});
+            recordUsage('rubric_auditor',auditorProfile.provider,retry.model || auditorProfile.model,retry.usage);
+            replacement=retry.text.trim();
+          }
           if (numbers(replacement).some(n=>!numbers(snippet).includes(n))) continue;
           if (argument.detail.includes('named departments') && !/\b(?:first|second) method\b/i.test(replacement)) continue;
           if (replacement.length<snippet.length/2 || /[\r\n|]/.test(replacement) || replacement===snippet ||

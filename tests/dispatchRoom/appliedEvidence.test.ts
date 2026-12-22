@@ -208,3 +208,28 @@ test('an explicit recommendation with a plan horizon does not assert a measured 
     claims('Three practical actions for the next 90 days are recommended because loss was 45%.').length,
   );
 });
+test('retry a revision containing a copied target without accepting invented numbers', async (t) => {
+  const s = sample('');
+  const snippet = 'A budget makes the plan more practical and manageable.';
+  s.outline[0].content = snippet;
+  const api = createLiveDispatchApi(loadAiChatbotSettings(), []);
+  let count = 0;
+  const good = 'A budget cap limits the risk of overspending and protects service quality.';
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(
+        JSON.stringify({ text: ++count === 1 ? 'A budget should limit the risk to 5% of spending.' : good }),
+      ),
+  );
+  const result = await api.patchSection(s, '1', [
+    {
+      id: 'argument_1',
+      matchSnippet: snippet,
+      detail: '| Fiscal | 5% |\nExplain the budget decision and risk.',
+    } as any,
+  ]);
+  assert.equal(result.content, good);
+  assert.equal(count, 2);
+});
