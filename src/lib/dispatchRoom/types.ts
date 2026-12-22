@@ -791,6 +791,8 @@ export type ClaimEvidenceLevel =
   | 'metadata'
   | 'conflicting_sources'
   | 'inference'
+  | 'assignment'
+  | 'calculation'
   | 'local_data'
   | 'none';
 

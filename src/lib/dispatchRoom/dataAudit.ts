@@ -50,6 +50,7 @@ export function auditDataClaims(
   const stats = bundle.statsAnalysis;
   const reg = stats?.regression;
   const tables = tableRows(bundle.markdownTablesBlock ?? '');
+  const tableNotes = new Set(claimSentences(bundle.markdownTablesBlock ?? '').filter(s => /^\*?(?:Note|Ghi chú|Model fit|Độ phù hợp mô hình|Expected signs|Dấu kỳ vọng):\*?/i.test(s)));
   const known = bundle.provenance === 'uploaded_csv' || bundle.provenance === 'simulated';
   for (const section of sections) {
     if (isReferencesSectionTitle(section.title)) continue;
@@ -67,6 +68,10 @@ export function auditDataClaims(
       }
       const values = numericValues(sentence);
       if (!values.length) continue;
+      if (known && tableNotes.has(sentence) && before === issues.length) {
+        supportedClaims.push({sectionId,sentence,values,fields:['markdownTablesBlock']});
+        continue;
+      }
       if (known && stats && tables.get(sentence) && tables.get(sentence) === currentTables.get(sentence) && before === issues.length) {
         supportedClaims.push({ sectionId, sentence, values, fields: ['markdownTablesBlock'] });
         continue;

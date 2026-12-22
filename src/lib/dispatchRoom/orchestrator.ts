@@ -10,7 +10,7 @@ import {
 import { analyzeBriefCognitively, buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
 import { clarifyIntake } from './intake';
 import { auditDataClaims } from './dataAudit';
-import { deliveryStatus, reviewManuscript } from './manuscriptReview';
+import { deliveryStatus, assignmentText, reviewManuscript } from './manuscriptReview';
 import { auditEvidence, summarizeEvidenceAudit } from './evidenceAudit';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
 import { runDataSpecialist } from './dataSpecialistWorker';
@@ -822,7 +822,7 @@ export async function runMissionPipeline(
               const dataAudit = mission.blackboard.dataBundle
                 ? auditDataClaims(updatedSession.outline, mission.blackboard.dataBundle)
                 : undefined;
-              const evidence = auditEvidence(updatedSession.outline, records, dataAudit);
+              const evidence = auditEvidence(updatedSession.outline, records, dataAudit, assignmentText(mission.workOrder,updatedSession));
               const factPassed = evidence.gatePassed;
               const unresolvedTotal = evidence.unresolvedClaims.length + evidence.unresolvedQualitativeClaims.length;
               const prevAudit = mission.blackboard.auditSummary;

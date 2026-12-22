@@ -19,7 +19,7 @@ import {
 } from '../aiWriterClient';
 import { retrieveSecondBrainContext } from '../secondBrain/retrievalEngine';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
-import { reviewManuscript } from './manuscriptReview';
+import { budgetConflict, argumentChecks, assignmentText, caseOpening, reviewManuscript } from './manuscriptReview';
 import { countWords, MIN_HIX_CHUNK_WORDS } from '../wordHumanizer';
 import { sanitizeSurgicalReplacement } from '../surgicalRevision';
 import {
@@ -593,6 +593,12 @@ export async function runAcademicWriterWorker(
       `Đang viết (${i + 1}/${total}): ${sec.title.slice(0, 48)}`
     );
 
+    // A missing source bundle cannot support model-generated bibliographic entries.
+    // Preserve any reference text supplied in a resumed manuscript.
+    if (isReferencesSectionTitle(sec.title) && !session.researchedSources?.trim() && !blackboard.sourceBundle?.records?.length) {
+      onProgress?.(basePct, 'Chưa có nguồn để lập danh mục tài liệu tham khảo.');
+      continue;
+    }
     const isQuestionnaireAppendix =
       /appendix|phụ\s+lục/i.test(sec.title) &&
       Boolean(blackboard.dataBundle?.questionnaireAppendixMarkdown);
@@ -615,6 +621,12 @@ export async function runAcademicWriterWorker(
     };
   }
 
+  // Do not send an empty bibliography through calibration or export.
+  session = {
+    ...session,
+    outline: session.outline.filter(s => !isReferencesSectionTitle(s.title) || s.content.trim()),
+  };
+
   onProgress?.(90, 'Cân chỉnh tổng số từ khớp yêu cầu đề bài...');
   try {
     await api.calibrateWordCount(session, (secId, newText) => {
@@ -632,6 +644,16 @@ export async function runAcademicWriterWorker(
     // Non-fatal: keep full written sections intact
   }
 
+  // Credit a literal extract only. No external authority is inferred from the case.
+  const brief = assignmentText(order,session);
+  const intro = caseOpening(brief);
+  const first = session.outline[0];
+  if (intro && first?.content.split(/\r?\n/)[0] === intro.facts && /acknowledge sources/i.test(brief)) {
+    const credit = `Source: Assignment brief, ${intro.heading}`;
+    const tail = first.content.slice(intro.facts.length);
+    const content = `“${intro.facts}”` + (tail.includes(credit) ? '' : `\n\n${credit}.`) + tail;
+    session = {...session,outline:[{...first,content},...session.outline.slice(1)]};
+  }
   const actualWords = session.outline.reduce(
     (sum, s) => sum + (isReferencesSectionTitle(s.title) ? 0 : countWords(s.content)),
     0
@@ -651,13 +673,24 @@ const FORBIDDEN_PLACEHOLDER_RE =
   /\b(to calculate|not estimated|not available|dataset was not supplied|no compiled dataset was provided|cannot establish whether|remains unanswered|pending data compilation|tbd|\[insert\s+(?:table|figure|data)[^\]]*\])\b/i;
 
 // Validate explicit table instructions against their assigned section, including after patching.
-function missingRequiredTables(order: DispatchWorkOrder, session: WriterSession): PaperAuditIssue[] {
+function sectionContractIssues(order: DispatchWorkOrder, session: WriterSession): PaperAuditIssue[] {
   const bp = order.blueprint;
-  if (!bp?.sectionsPrescribed) return [];
   const issues: PaperAuditIssue[] = [];
+  for (const row of session.outline) {
+    const detail = budgetConflict(order.rawPrompt, row.content);
+    if (detail) issues.push({
+      id: `calculation_${row.id}`, category: 'completeness', severity: 'critical',
+      title: 'Mâu thuẫn số tiền còn lại', detail, sectionId: row.id, sectionTitle: row.title, autoFixable: true,
+    });
+  }
+  if (!bp?.sectionsPrescribed) return issues;
   for (const spec of bp.exactSections) {
     const row = session.outline.find(item => normalizeHeading(item.title) === normalizeHeading(spec.title));
     if (!row) continue;
+    for (const check of argumentChecks(spec.mandatoryElements ?? [],row.content)) {
+      issues.push({id:`argument_${row.id}_${row.content.indexOf(check.paragraph)}`,category:'structure_and_content',severity:'critical',
+        title:check.problem,detail:check.instruction,matchSnippet:check.paragraph,sectionId:row.id,sectionTitle:row.title,autoFixable:true});
+    }
     const instructions = missingTables(spec.mandatoryElements ?? [],row.content);
     if (instructions.length) issues.push({
       id: `required_table_${row.id}`, category: 'completeness', severity: 'critical',
@@ -679,7 +712,7 @@ export async function runRubricAuditorWorker(
 
   onProgress?.(20, 'Thanh tra trích dẫn, DOI, lỗi bảng trống (Zero-Placeholder) & cấu trúc bài...');
   const auditRes = await api.auditPaper(session);
-  const issues: PaperAuditIssue[] = [...(auditRes.issues || []), ...missingRequiredTables(order, session)];
+  const issues: PaperAuditIssue[] = [...(auditRes.issues || []), ...sectionContractIssues(order, session)];
   const notes: string[] = [];
 
   // 1. Running Header & Title Guard (NEVER ship "Làm bài assignment này")
@@ -1011,7 +1044,7 @@ export async function runRubricAuditorWorker(
     return out;
   };
 
-  let evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
+  let evidence = auditEvidence(session.outline, evidenceRecords, dataAudit, assignmentText(order,session));
   issues.push(...evidenceIssuesFrom(evidence));
   if (!evidenceRecords.length) {
     notes.push(
@@ -1050,7 +1083,7 @@ export async function runRubricAuditorWorker(
           // A search hit alone is not permission to substitute a different work.
           const source = session.outline.find(s => s.id === secId);
           if (!source || patch.content.trim() === source.content.trim()) continue;
-          if (secIssues.some(issue => issue.id.startsWith('required_table_'))) {
+          if (secIssues.some(issue => /^(required_table_|calculation_)/.test(issue.id))) {
             const next = { ...source, content: patch.content };
             const previous = auditEvidence([source], evidenceRecords).citations;
             const updated = auditEvidence([next], evidenceRecords).citations;
@@ -1073,24 +1106,42 @@ export async function runRubricAuditorWorker(
               continue;
             }
           }
+          // Recheck the candidate before it replaces the working copy. A model's
+          // change log and its reported fix count are not evidence of a repair.
+          const candidate = {
+            ...session,
+            outline: session.outline.map(sec => sec.id === secId ? { ...sec, content: patch.content } : sec),
+          };
+          const checked = await api.auditPaper(candidate);
+          const candidateData = blackboard.dataBundle ? auditDataClaims(candidate.outline, blackboard.dataBundle) : undefined;
+          const findings = [
+            ...(checked.issues ?? []),
+            ...sectionContractIssues(order, candidate),
+            ...evidenceIssuesFrom(auditEvidence(candidate.outline, evidenceRecords, candidateData, assignmentText(order,candidate))),
+          ];
+          const matches = (a: PaperAuditIssue, b: PaperAuditIssue) => a.sectionId === b.sectionId &&
+            (a.id === b.id || (a.category === b.category && a.title === b.title));
+          const improved = secIssues.some(old => !findings.some(issue => matches(old, issue)));
+          const regression = findings.some(issue => issue.severity === 'critical' &&
+            !issues.some(old => old.severity === 'critical' && matches(old, issue)));
+          const invalidData = candidateData?.issues.some(issue => issue.sectionId === secId);
+          if (!improved || regression || invalidData || (isBodySection(source) && FORBIDDEN_PLACEHOLDER_RE.test(patch.content))) {
+            notes.push(`Giữ nguyên mục ${source.title} sau lần sửa ${round + 1} vì chưa xác nhận được cải thiện an toàn.`);
+            continue;
+          }
           patchedCount += 1;
 
           if (secIssues.some((si) => si.id.startsWith('fact_unverified_cite_'))) {
             rewrittenSections.push(secId);
           }
-          session = {
-            ...session,
-            outline: session.outline.map((sec) =>
-              sec.id === secId ? { ...sec, content: patch.content } : sec
-            ),
-          };
+          session = candidate;
         }
       } catch {
         notes.push(`Giữ nguyên mục ${secId} do lỗi kết nối khi vá tự động.`);
       }
     }
     const current = await api.auditPaper(session);
-    const remaining = [...(current.issues ?? []), ...missingRequiredTables(order, session)];
+    const remaining = [...(current.issues ?? []), ...sectionContractIssues(order, session)];
     for (const section of session.outline) {
       if (!FORBIDDEN_PLACEHOLDER_RE.test(section.content) || !isBodySection(section)) continue;
       remaining.push({ id: 'zero_placeholder_' + section.id, category: 'completeness',
@@ -1098,7 +1149,7 @@ export async function runRubricAuditorWorker(
         severity: 'critical', autoFixable: true });
     }
     dataAudit = blackboard.dataBundle ? auditDataClaims(session.outline, blackboard.dataBundle) : undefined;
-    evidence = auditEvidence(session.outline, evidenceRecords, dataAudit);
+    evidence = auditEvidence(session.outline, evidenceRecords, dataAudit, assignmentText(order,session));
     remaining.push(...evidenceIssuesFrom(evidence));
 
     issues.splice(0, issues.length, ...remaining);

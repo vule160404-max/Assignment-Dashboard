@@ -47,6 +47,13 @@ export function missingTables(elements: string[], content: string): string[] {
     ),
   ];
   return directives.filter((text) => {
+    const categories = text.match(
+      /\bdistinguish\s+([a-z-]+(?:,\s*[a-z-]+)*,?\s+and\s+[a-z-]+)\s+responsibilities\b/i,
+    );
+    if (categories) {
+      const labels = categories[1].split(/,\s*|\s*\band\b\s*/i).filter(Boolean);
+      if (labels.some((label) => !new RegExp(`\\b${label}\\b`, 'i').test(content))) return true;
+    }
     const idx = available.findIndex(({ head, body }) => {
       const table = [head, ...body].join(' ');
       if (/\bSMART goals?\b/i.test(text) && /cascade/i.test(text)) {
@@ -66,6 +73,13 @@ export function missingTables(elements: string[], content: string): string[] {
       if (/three.*actions?/i.test(text) && /owner/i.test(text))
         return (
           body.length >= 3 &&
+          (!/\b90[- ]day/i.test(text) ||
+            body.every(
+              (row) =>
+                ![...row.matchAll(/\b(\d+)\s+(days?|weeks?|months?)\b/g)].some(
+                  ([, n, u]) => Number(n) > (u.startsWith('month') ? 3 : u.startsWith('week') ? 12 : 90),
+                ),
+            )) &&
           /owner|responsible|lead/i.test(head) &&
           /when|time|timing|date|week|day|period/i.test(table) &&
           /KPI|measur|metric/i.test(head) &&

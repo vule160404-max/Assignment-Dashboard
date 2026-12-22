@@ -105,8 +105,8 @@ function makeFakeApi(): DispatchApi {
       beforeBodyWords: 1600,
       afterBodyWords: 1600,
     }),
-    auditPaper: async () => ({
-      issues: [
+    auditPaper: async (draft) => ({
+      issues: draft.outline.some(row => row.content.includes('kiểm định định lượng ở phần tiếp theo')) ? [] : [
         {
           id: 'i1',
           severity: 'warning',

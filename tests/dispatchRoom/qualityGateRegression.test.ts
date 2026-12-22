@@ -130,10 +130,10 @@ test('P0: post-patch recomputation catches newly invented citation and mutated p
   const res = await runRubricAuditorWorker(order, bb, api);
   assert.equal(res.summary.passed, false);
   assert.equal(res.summary.factAudit?.passed, false);
-  assert.ok(
-    res.summary.factAudit?.unverifiedCitations.some((c) => /Invented.*2099/i.test(c)),
-    `expected Invented, 2099 in ${JSON.stringify(res.summary.factAudit?.unverifiedCitations)}`
-  );
+  assert.equal(res.session.outline[0].content, original);
+  assert.equal(res.summary.patchedCount, 0);
+  assert.ok(res.summary.factAudit?.unverifiedCitations.some(c => /Fakely.*2098/.test(c)));
+  assert.ok(!res.summary.factAudit?.unverifiedCitations.some(c => /Invented.*2099/.test(c)));
   assert.ok((res.summary.factAudit?.unresolvedClaimCount ?? 0) >= 1);
 });
 
@@ -151,17 +151,19 @@ test('P0: post-patch data audit rejects a changed sample size', async () => {
   const baseline = await runRubricAuditorWorker(order, bb, makeApi());
   assert.equal(baseline.summary.factAudit?.passed, true);
   const res = await runRubricAuditorWorker(order, bb, makeApi({
-    auditPaper: async () => ({ issues: [{
+    auditPaper: async session => ({ issues: session.outline[0].content === patched ? [] : [{
       id: 'fix_wording', severity: 'critical', category: 'completeness',
       title: 'Revise wording', detail: 'Revise this sentence',
       sectionId: 'sec_1', autoFixable: true,
     }] }),
     patchSection: async () => ({ applied: true, content: patched, fixedCount: 1 }),
   }));
-  assert.equal(res.session.outline[0].content, patched);
-  assert.ok(!res.summary.notes.some(note => /Khớp số liệu cỡ mẫu N = 80/.test(note)), 'stale pre-patch verdict');
+  assert.equal(res.session.outline[0].content, original);
+  assert.equal(res.summary.patchedCount, 0);
+  assert.ok(res.summary.notes.some(note => /Khớp số liệu cỡ mẫu N = 80/.test(note)));
   assert.equal(res.summary.passed, false);
-  assert.equal(res.summary.factAudit?.passed, false);
+  assert.equal(res.summary.factAudit?.passed, true);
+
 });
 test('P0: unmeasured similarity reports not_measured instead of fake 0%', async () => {
   const order = makeOrder(200);

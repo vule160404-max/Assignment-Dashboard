@@ -4,7 +4,7 @@ import type { WriterSession } from '../../components/admin/writer/types';
 import { formatCriterionOrigin } from './briefInterpretation';
 import { auditDataClaims, type DataAudit } from './dataAudit';
 import { auditEvidence } from './evidenceAudit';
-import { reviewManuscript } from './manuscriptReview';
+import { assignmentText, reviewManuscript } from './manuscriptReview';
 import type {
   AuditArtifactSummary,
   ClaimLedgerEntry,
@@ -477,7 +477,7 @@ function buildDeterministicFindings(
 
   let ledger: ClaimLedgerEntry[] | undefined;
   if (options.records !== undefined) {
-    ledger = auditEvidence(session.outline, options.records, dataAudit).claimLedger;
+    ledger = auditEvidence(session.outline, options.records, dataAudit, assignmentText(order,session)).claimLedger;
   } else if (options.auditSummary?.factAudit?.claimLedger) {
     ledger = options.auditSummary.factAudit.claimLedger;
   }

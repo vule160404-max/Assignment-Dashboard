@@ -1,3 +1,4 @@
+import { caseOpening } from './manuscriptReview';
 import type { WriterSession } from '../../components/admin/writer/types';
 
 /** Keep the conclusion as well as the opening when compacting long prior arguments. */
@@ -85,6 +86,8 @@ Return only a JSON array of sections with keys title, headingLevel (h1, h2 or h3
   }
   const section = session.outline[sectionIndex];
   const prior = priorArguments(session, sectionIndex);
+  const opening = sectionIndex===0 && /(?:begin|start|open) .*introduction covering/i.test(section.guidanceNotes) &&
+    caseOpening(session.contextFiles.map(file=>file.content).join('\n'));
   const userPrompt = [
     materials,
     `Document structure: ${session.outline.map(s => s.title).join(' → ')}`,
@@ -93,7 +96,27 @@ Return only a JSON array of sections with keys title, headingLevel (h1, h2 or h3
     section.targetWords > 0 && `Aim for ${section.targetWords} words as this section's share of the overall budget.`,
     `Section requirements and assigned criteria:\n${section.guidanceNotes}`,
     'Use the brief for context. Address only the criteria assigned here, without printing instruction labels or rubric codes. If a table is required use editable Markdown. Keep supplied figure tags verbatim on separate lines.',
+    /distinguish .+ responsibilities/i.test(section.guidanceNotes) && 'Include a responsibility column in the action table. Explicitly label each required responsibility type and show who decides and what they do.',
+    /SMART goals?.*cascade/i.test(section.guidanceNotes) && 'Use one row per proposed goal. Include the proposed numerical target, deadline, management decision, department action and team action, not just names.',
+    session.outline.length === 1 && 'When relevant, show plain arithmetic and units. Check chronological order, eligibility and constraints. Use only supplied dates. Give calculations in plain text. Never invent calendar years.',
+    session.outline.length === 1 && chronologicalCheck(session.instructions.split('=== CHIEF DISPATCHER')[0] || session.topic),
+    opening && `Start this section directly with the case context in two or three sentences. Preserve the supplied scale figures and relationships exactly. Then give the following case-source line verbatim on its own line. This credits case facts only. Do not attribute theory to the case.\n${opening.facts}\nSource: Assignment brief, ${opening.heading}.`,
     'Return the section text without a duplicate heading, code fence or commentary.',
   ].filter(Boolean).join('\n\n');
   return { systemPrompt, userPrompt };
+}
+
+function chronologicalCheck(topic: string): string {
+  const dates = Array.from(topic.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/g));
+  if (dates.length !== 2 || Boolean(dates[0][3]) !== Boolean(dates[1][3]) || !/hiệu lực/i.test(topic)) return '';
+  const values = dates.map(([,d,m,y]) => {
+    const n = Number(y || 2001);
+    const date = new Date(Date.UTC(n,Number(m)-1,Number(d)));
+    if (date.getUTCDate()!==Number(d) || date.getUTCMonth()+1!==Number(m) || date.getUTCFullYear()!==n) return null;
+    return { time: date.getTime(), label: `${d.padStart(2,'0')}/${m.padStart(2,'0')}${y ? '/'+y : ''}` };
+  });
+  const [first,second] = values;
+  if (!first || !second) return '';
+  const op = second.time < first.time ? '<' : second.time > first.time ? '>' : '=';
+  return `Đối chiếu ngày${dates[0][3]?'':' (giả định cùng năm)'} ${second.label} ${op} ${first.label}. Phân biệt phạm vi áp dụng của quy chế với tính hợp lệ của giao dịch.`;
 }

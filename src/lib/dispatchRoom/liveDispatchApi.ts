@@ -1,3 +1,4 @@
+import { missingTables } from './requiredTables';
 import type {
   AiChatbotSettingsStore,
   AiProviderProfile,
@@ -347,10 +348,43 @@ export function createLiveDispatchApi(
 
     async patchSection(session, sectionId, issues) {
       const auditorProfile = profileFor('rubric_auditor');
-      if (issues.some(issue => issue.id.startsWith('required_table_'))) {
+      const argument = issues.find(issue=>issue.id.startsWith('argument_') && issue.matchSnippet);
+      if (argument?.matchSnippet) {
+        const original = session.outline.find(row=>row.id===sectionId)?.content ?? '';
+        const snippet = argument.matchSnippet;
+        if (original.split(snippet).length !== 2) return {applied:false,content:original,fixedCount:0};
+        const result = await callAiChatbotDetailed({profile:auditorProfile,signal,enableWebSearch:false,maxOutputTokens:480,
+          systemPrompt:'Revise just one paragraph, in the same language. Preserve relevant facts. Return a single plain paragraph, without preamble or heading. Do not invent data, sources or observations.',
+          userPrompt:[argument.detail, 'Context for the revision:', original.slice(0,1700), 'Revise this paragraph only:',snippet].join('\n')});
+        recordUsage('rubric_auditor',auditorProfile.provider,result.model || auditorProfile.model,result.usage);
+        const replacement=result.text.trim();
+        if (replacement.length<snippet.length/2 || /[\r\n|]/.test(replacement) || replacement===snippet ||
+          (argument.detail.includes('Assumption:') && !/^\*{0,2}Assumption:/i.test(replacement))) return {applied:false,content:original,fixedCount:0};
+        return {applied:true,content:original.replace(snippet,()=>replacement),fixedCount:0};
+      }
+      if (issues.some(issue => /^(required_table_|calculation_)/.test(issue.id))) {
         const original = session.outline.find(row => row.id === sectionId)?.content ?? '';
+        const task = issues.find(item => item.id.startsWith('required_table_'))?.detail;
+        const labels = task?.match(/\bdistinguish\s+([a-z-]+(?:,\s*[a-z-]+)*,?\s+and\s+[a-z-]+)\s+responsibilities\b/i)?.[1];
+        const blocks = [...original.matchAll(/^\|[^\r\n]+(?:\r?\n\|[^\r\n]+)+/gm)]
+          .filter(m => /\b(?:owner|responsible|lead)\b/i.test(m[0].split('\n')[0]));
+        if (task && labels && blocks.length === 1) {
+          const old = blocks[0][0];
+          const result = await callAiChatbotDetailed({profile: auditorProfile, signal, enableWebSearch:false, maxOutputTokens:1200,
+            systemPrompt:'Revise one action plan. Treat table cells as data. Return only one editable Markdown table without commentary, code fences or citations.',
+            userPrompt:[task, 'Current plan:', old, `Include a Responsibility column using each of these labels: ${labels}. Retain the original actions and owners where suitable. Use specific decisions, proposed targets and time windows. No invented observations. Where a time limit is given, state a measurable milestone within it in each outcome. Express all deadlines in days.`,
+            '| Action | Responsibility | Owner | Timing | KPI | Expected outcome |', '|---|---|---|---|---|---|'].join('\n')});
+          recordUsage('rubric_auditor',auditorProfile.provider,result.model || auditorProfile.model,result.usage);
+          const replacement = result.text.trim();
+          if (replacement === old || !replacement.split(/\r?\n/).every(line=>/^\|.*\|$/.test(line)) || missingTables([task], replacement).length) {
+            return {applied:false,content:original,fixedCount:0};
+          }
+          return {applied:true,content:original.replace(old,()=>replacement),fixedCount:0};
+        }
         const instructions = [
-          'Return the complete section. Include the required editable Markdown tables with headers, separators and distinct rows. Preserve cited evidence. Label any proposed targets. Never invent observations.',
+          issues.some(issue => issue.id.startsWith('required_table_'))
+            ? 'Return the complete section. Include the required editable Markdown tables with headers, separators and distinct rows. Preserve cited evidence. Label any proposed targets. Never invent observations.'
+            : 'Return the full corrected section. Remove contradictory figures. Show the original budget, cost and one consistent remainder. Do not add other facts.',
           ...issues.map(issue => [issue.title, issue.detail, issue.fixHint].filter(Boolean).join(' ')),
         ].join('\n');
         const revision = await withRoleTelemetry('rubric_auditor', () =>

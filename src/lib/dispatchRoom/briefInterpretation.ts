@@ -336,6 +336,14 @@ export function parseSections(text: string, total: number, language: MissionBlue
       current.mandatoryElements.push(line);
     }
   }
+  // Opening instructions often sit between the case narrative and the first task.
+  const preamble = text.split('\n');
+  const firstHeading = preamble.findIndex(line => heading.test(line));
+  if (sections.length && firstHeading > 0) {
+    const opening = preamble.slice(0,firstHeading).join('\n').split(/(?<=[.!?])\s+|\n/)
+      .map(s => s.trim()).find(s => /^(?:begin|start|open) (?:your (?:answer|report|paper) )?with\b.*\bintroduction\b/i.test(s));
+    if (opening) sections[0].mandatoryElements.unshift(opening);
+  }
   const weights = sections.map(s => {
     if (s.markWeight) return s.markWeight;
     if (/overview|introduction|giới thiệu|tổng quan/i.test(s.title)) return 1;

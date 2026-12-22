@@ -80,10 +80,22 @@ export function numericValues(sentence: string): string[] {
 
 export function claimSentences(content: string) {
   return content
-    .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:\d+(?:\.\d+)*[.)]|\d+(?:\.\d+)+)[ \t]+(?=\p{Lu})/gmu, '')
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:\d+(?:\.\d+)*[.)]|\d+(?:\.\d+)+)[ \t]+(?=(?:\*\*|__)?\p{Lu})/gmu, '')
     .replace(/^[ \t]*#{1,6}[ \t]+\d+[ \t]+(?=\p{Lu})/gmu, '')
     .split(/\r?\n|(?<!\b(?:al|pp?|tr|adj)\.)(?<=[.!?])\s+(?=[\p{Lu}\d])/iu)
     .map(line => line.trim()).filter(Boolean);
+}
+
+// A proposed change and deadline do not describe observed performance.
+function isProposedGoal(sentence: string, assignment: string) {
+  const text = sentence.replace(/\*\*|__/g, '').trim();
+  const plan = text.match(/^(?:three )?(?:practical )?actions for the next (\d+ days?) are recommended[:.]?$/i);
+  if (plan) return assignment.toLowerCase().includes(`next ${plan[1].toLowerCase()}`);
+  const horizon = text.match(/\b(\d+)-day (?:management improvement |action )plan\b/i);
+  if (horizon && numericValues(text).length === 1 && assignment.toLowerCase().includes(`next ${horizon[1]} days`) &&
+      (text===horizon[0] || /\b(?:may|can|could) (?:address|improve|help)\b/i.test(text)) && !/\b(?:was|were|has|had|increased|delivered|achieved)\b/i.test(text)) return true;
+  const goal = text.match(/^(Proposed (?:target|goal):\s*|For example, [\p{L} -]{1,55} could set an? (?:strategic|tactical|operational) goal to )?(?:increase|reduce|improve|decrease|cut) [\p{L} -]{2,60} (?:by|to) \d+(?:[.,]\d+)?% (?:within|in) \d+ (?:days?|weeks?|months?|years?)[.!]?( This goal is specific(?:,? (?:and )?[a-z-]+)*[.]?)?$/iu);
+  return !!goal && !!(goal[1] || goal[2]);
 }
 
 function statement(value: string) {
@@ -290,7 +302,10 @@ export function auditEvidence(
   sections: readonly { id: string; title: string; content: string }[],
   records: readonly EvidenceRecord[] = [],
   dataAudit?: DataAudit,
+  assignment = '',
 ): EvidenceAudit {
+  const givens = new Set(claimSentences(assignment));
+  const operands = new Set(numericValues(assignment.replace(/\d+\s*\/\s*\d+(?:\/\d+)?/g, ' ')));
   const usable = records.filter(r => r.id?.trim() && r.title?.trim() && r.authors?.length &&
     r.authors.every(a => a.trim()) && /^(?:19|20)\d{2}[a-z]?$/i.test(String(r.year)));
   const citations: CitationMatch[] = [];
@@ -314,6 +329,11 @@ export function auditEvidence(
       const nextId = () => `${section.id}:${claimLedger.length + 1}`;
       const values = numericValues(sentence);
       if (values.length) {
+        if (!primaryCitations.length && isProposedGoal(sentence,assignment)) {
+          claimLedger.push({id:nextId(),sectionId:section.id,sentence,kind:'numeric',status:'inference',
+            evidenceLevel:'inference',citations:[],recordIds:[],reason:'Mục tiêu đề xuất hoặc thời hạn kế hoạch, chưa phải kết quả đo.'});
+          continue;
+        }
         const claim = { sectionId: section.id, sentence, values };
         if (dataAudit?.supportedClaims.some(c => c.sectionId === section.id && c.sentence === sentence)) {
           claimLedger.push({
@@ -322,6 +342,15 @@ export function auditEvidence(
             reason: 'Khớp bảng/số liệu cục bộ',
           });
           continue;
+        }
+        if (assignment && !primaryCitations.length && !dataAudit?.issues.length) {
+          const calculated = checkEquation(sentence, operands);
+          if (calculated || (!sentence.includes('=') && givens.has(sentence.replace(/^“|”$/g,'')))) {
+            claimLedger.push({id:nextId(),sectionId:section.id,sentence,kind:'numeric',status:'supported',
+              evidenceLevel:calculated?'calculation':'assignment',citations:[],recordIds:[],excerpt:sentence,
+              reason:calculated?'Đã tính lại từ dữ kiện trong đề':'Nguyên văn đề, chưa xác minh độc lập'});
+            continue;
+          }
         }
         const assertion = statement(primaryCitations.reduce((text, cite) => text.replace(cite, ''), sentence));
         let matched = false;
@@ -515,4 +544,14 @@ export async function supplementReferenceRecords(
     }
   }
   return out;
+}
+
+/** Only a standalone equality is checked. Never infer empirical support from arithmetic. */
+function checkEquation(sentence: string, operands: ReadonlySet<string>): boolean {
+  const match = sentence.match(/^(-?\d+(?:[.,]\d+)?)\s*([-−+*/×÷])\s*(-?\d+(?:[.,]\d+)?)\s*=\s*(-?\d+(?:[.,]\d+)?)\.?$/u);
+  if (!match || !operands.has(match[1]) || !operands.has(match[3])) return false;
+  const [a,b,c]=[match[1],match[3],match[4]].map(value=>Number(value.replace(',', '.')));
+  if (![a,b,c].every(n=>Number.isFinite(n) && Math.abs(n)<1e9)) return false;
+  const result=match[2]==='+' ? a+b : /[-−]/.test(match[2]) ? a-b : /[*×]/.test(match[2]) ? a*b : a/b;
+  return Number.isFinite(result) && Math.abs(result-c)<=Number.EPSILON*Math.max(Math.abs(c), Math.abs(result))*4;
 }

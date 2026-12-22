@@ -38,6 +38,8 @@ const evidenceLevelLabel: Record<ClaimEvidenceLevel, string> = {
   metadata: 'chỉ metadata/DOI',
   conflicting_sources: 'nguồn mâu thuẫn',
   inference: 'suy luận của tác giả',
+  assignment: 'dữ kiện trong đề',
+  calculation: 'phép tính từ đề',
   local_data: 'bảng dữ liệu cục bộ',
   none: 'không có nguồn',
 };

@@ -62,6 +62,8 @@ for (const solved of [true, false]) {
     const zip = await JSZip.loadAsync(doc.dataUrl!.split(',')[1], { base64: true });
     const xml = await zip.file('word/document.xml')!.async('text');
     assert.equal(attempts, 2);
+    assert.equal(result.summary.patchedCount, solved ? 1 : 0);
+    assert.ok(!xml.includes('Still incomplete.'), 'a failed change must not overwrite the original prose');
     assert.equal(result.summary.reviewerFindings?.length, solved ? 0 : 1);
     assert.equal(xml.includes('Year three'), solved);
     if (!solved) assert.match(doc.label, /nháp/i);
