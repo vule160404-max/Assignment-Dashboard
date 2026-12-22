@@ -6,7 +6,7 @@ import { countWords } from '../wordHumanizer';
 import { normalizeHeading } from './writerContract';
 
 /** Include brief attachments only. Never treat an answer draft as assignment evidence. */
-export function assignmentText(order: DispatchWorkOrder, session: WriterSession) {
+export function assignmentText(order: Pick<DispatchWorkOrder, "rawPrompt">, session: WriterSession) {
   const briefs = (session.contextFiles ?? []).filter(
     (file) =>
       !/(?:draft|answer|solution|response|bản nháp|bài làm)/i.test(file.name) &&
@@ -28,7 +28,30 @@ export function argumentChecks(requirements: string[], text: string) {
   const flagAssumptions = requirements.some((line) =>
     /label (?:any |each )?assumed external/i.test(line),
   );
+  const paragraphs = text.split(/\r?\n/).filter(p=>p.trim() && !/^\s*\|/.test(p));
+  const indicatorTable = text.match(/^\|\s*KPI\s*\|[^\n]+\n\|[-: |]+\|\r?\n((?:\|[^\n]+\|\s*(?:\n|$))+)/im)?.[1] ?? '';
+  const indicators = indicatorTable.trim().split(/\r?\n/).map(line=>line.split('|')[1]?.trim()).filter(Boolean);
+  const linked = (paragraph:string)=>!indicators.length || indicators.some(name=>paragraph.toLowerCase().includes(name.toLowerCase()));
+  const guidance=indicators.length?`Use one of these exact KPI names as your example: ${indicators.join(', ')}. Do not change industries or invent business activities.`:'';
+  const control = paragraphs.find(p=>/\bcontrol (?:process|loop)\b/i.test(p));
+  if (requirements.some(r=>/explain the control process/i.test(r)) && control &&
+    (!linked(control) || !(/\b(?:compar\w*|deviations?|against|benchmark\w*|thresholds?)\b/i.test(control) && /\b(?:correct\w*|adjust\w*|remed\w*|interven\w*)\b/i.test(control)))) {
+    checks.push({paragraph:control,problem:'Chưa nêu cách so sánh kết quả và điều chỉnh.',instruction:guidance+' In 55 words describe a proposed control process applied to one existing KPI. Use an agreed benchmark without a numeric value. Measure and compare actual results against that benchmark, diagnose the cause of deviations, explain who takes corrective action and recheck at the next weekly meeting. Use no numerical dates or quantities.'});
+  }
+  const plans=[...text.matchAll(/^\s*\|[^\n]*\bowner\b[^\n]*\|\s*\n(?:[ \t]*\|[^\n]*\|[ \t]*(?:\n|$))+/gim)];
+  const plan=plans.at(-1)?.[0];
+  if(plan && requirements.some(r=>/action[- ]plan table/i.test(r)) && requirements.some(r=>/\brisks?\b/i.test(r))){
+    const explanation=text.slice(text.lastIndexOf(plan)+plan.length).trim();
+    const paragraph=explanation.split(/\r?\n/)[0];
+    if(paragraph && (!/\b(?:risks?|trade[- ]?offs?|drawbacks?|pitfalls?|mitigat\w*|downsides?)\b/i.test(explanation) || (/\bfiscal\b/i.test(plan)&&!/\b(?:costs?|budget\w*|spend\w*|financ\w*|fiscal|expenditure)\b/i.test(explanation)))){
+      checks.push({paragraph,problem:'Cần giải thích hành động, lợi ích và rủi ro theo bảng.',instruction:`${plan}\nUse only those actions. Explain the budget decision, a concrete risk created by the plan, how to limit it and the expected benefits. Use the words budget and risk.`});
+    }
+  }
   for (const paragraph of text.split(/\r?\n/)) {
+    const level=paragraph.match(/^(?:- )?\**(strategic|tactical|operational) control\b/i)?.[1];
+    if(level && requirements.some(r=>/strategic, tactical and operational control/i.test(r)) && (!linked(paragraph) || /\bplanning\b/i.test(paragraph) && !/\b(?:compar\w*|deviation\w*|thresholds?|against|corrective|variance analysis)\b/i.test(paragraph))) {
+      checks.push({paragraph,problem:`Cần phân biệt ${level} control với lập kế hoạch.`,instruction:`Start with ${level} Control. ${guidance} Explain how ${level.toLowerCase()==='operational'?'a shift supervisor each day':level.toLowerCase()==='tactical'?'a department manager each month':'the executive team each quarter'} could apply ${level} control in 45 to 55 words, comparing actual performance against a target. Name the decision maker, metric, review frequency and corrective response. Avoid planning definitions. Do not invent numbers.`});
+    }
     const claim = paragraph
       .split(/(?<=[.!?])\s+/)
       .find((sentence) =>
@@ -49,15 +72,16 @@ export function argumentChecks(requirements: string[], text: string) {
           'Start with the exact prefix Assumption: and state the external condition as a hypothetical. Explain the planning implications if it holds. Do not repeat any unsupported statement as fact.',
       });
     }
+    const powerConflict = /\boverreliance on personal power\b.*\b(?:prioriti[sz]e|rely on|favo[u]?r|use) formal (?:position power|authority)\b/i.test(paragraph);
     const contrast = paragraph.match(
       /\boverreliance on ([a-z-]+(?: [a-z-]+)?)\. [^.]*?\buse (?:formal )?([a-z-]+(?: [a-z-]+)?) more than \1\b/i,
     );
-    if (contrast && contrast[1].toLowerCase() !== contrast[2].toLowerCase()) {
+    if (powerConflict || (contrast && contrast[1].toLowerCase() !== contrast[2].toLowerCase())) {
       checks.push({
         paragraph,
-        problem: `Lập luận có thể mâu thuẫn giữa ${contrast[1]} và ${contrast[2]}.`,
+        problem: !contrast ? 'Lập luận về quyền lực cá nhân mâu thuẫn với bằng chứng.' : `Lập luận có thể mâu thuẫn giữa ${contrast[1]} và ${contrast[2]}.`,
         instruction:
-          'Explain a specific process or decision-making problem that follows from the case facts. Resolve the contradictory comparison and explain its consequences.',
+          'Explain a specific process or decision-making problem that follows from the case facts. Replace the contradictory power comparison with evidence of a group decision problem. Explain the mechanism and consequences.',
       });
     }
   }
@@ -138,9 +162,9 @@ export function reviewManuscript(order: DispatchWorkOrder, session: WriterSessio
     const conflict = row && budgetConflict(order.rawPrompt, row.content);
     if (conflict) blockers.push(title + ' · ' + conflict);
     if (spec && row) {
-      for (const issue of argumentChecks(spec.mandatoryElements ?? [], row.content))
+      for (const issue of argumentChecks([...(spec.mandatoryElements ?? []), ...(spec.rubricCriteria ?? [])], row.content))
         blockers.push(`${title} · ${issue.problem}`);
-      const missing = missingTables(spec.mandatoryElements ?? [], row.content);
+      const missing = missingTables(spec.mandatoryElements ?? [], row.content, assignment);
       if (missing.length)
         blockers.push(`${title} · Thiếu bảng bắt buộc hoặc bảng chưa đáp ứng đề · ${missing.join(' ')}`);
     }
@@ -185,7 +209,10 @@ export function deliveryStatus(mission: DispatchMission) {
     mission.workOrder.playbookId === 'full_research_dag' ||
     mission.workOrder.playbookId === 'surgical_revision';
   const fact = audit?.factAudit;
+  const independent=mission.blackboard.independentReview;
+  const incomplete=independent?.coverageComplete===false;
   const blocked =
+    incomplete || independent?.openCritical || independent?.openMajor ||
     audit?.passed === false ||
     audit?.blockers?.length ||
     fact?.passed === false ||
@@ -207,7 +234,7 @@ export function deliveryStatus(mission: DispatchMission) {
   else state = 'technical';
   const label = {
     unchecked: 'Bản nháp chưa kiểm định',
-    blocked: 'Bản nháp cần sửa · Kiểm định CHƯA ĐẠT',
+    blocked: incomplete ? 'Bản nháp cần đối chiếu đủ tiêu chí · Kiểm định CHƯA ĐẠT' : 'Bản nháp cần sửa · Kiểm định CHƯA ĐẠT',
     limited: 'Chưa đối chiếu được trích dẫn',
     technical: 'Qua kiểm tra kỹ thuật',
     not_applicable: 'Kết quả tác vụ',

@@ -132,7 +132,7 @@ test('targeted table revision must preserve unrelated prose and correctly writte
   assert.equal((await api.patchSection(s, 's', [issue])).applied, false);
 });
 import { buildDeterministicBlueprint } from '../../src/lib/dispatchRoom/cognitiveDispatcher';
-import { reviewManuscript } from '../../src/lib/dispatchRoom/manuscriptReview';
+import { argumentChecks, reviewManuscript } from '../../src/lib/dispatchRoom/manuscriptReview';
 import { runRubricAuditorWorker } from '../../src/lib/dispatchRoom/specialistWorkers';
 import type { DispatchApi } from '../../src/lib/dispatchRoom/dispatchApi';
 
@@ -323,4 +323,98 @@ test('repair just the unsupported assumption and preserve its neighbors', async 
   );
   assert.equal(result.session.outline[0].content, original.replace(paragraph, revised));
   assert.equal(result.summary.patchedCount, 1);
+});
+
+test('bind fiscal decisions, deadlines and named department owners to the actual plan rows', () => {
+  const task = 'Recommend three actions for the next 90 days. State the owner. Present a table and distinguish fiscal, staffing and directional responsibilities.';
+  const brief = 'The group has three main departments: operations, finance and HR.';
+  const plan = `| Action | Responsibility | Owner | Timing | KPI | Expected outcome |
+|---|---|---|---|---|---|
+| Approve a spending cap | Fiscal | Finance Department | Day 45 | Cost | Save 2% |
+| Train staff | Staffing | HR | Days 1-30 | Completion | Train all staff |
+| Set service standards | Directional | Operations | 90 days | Waiting time | Reduce queues |`;
+  assert.deepEqual(missingTables([task],plan,brief),[]);
+  for(const bad of ['Logistics Department','Finance Department']) {
+    const row=bad==='Finance Department'?plan.replace('Approve a spending cap','Improve delivery efficiency').replace('Cost | Save 2%','Delays | Shorter waits'):plan.replace('Finance Department',bad);
+    assert.deepEqual(missingTables([task],row,brief),[task],bad);
+  }
+  for (const timing of ['Day 91','Days 45-130','Soon','Week 16']) assert.deepEqual(missingTables([task],plan.replace('Day 45',timing),brief),[task],timing);
+});
+
+test('a plan requires a matching rationale with tradeoffs and an actual control loop',()=>{
+ const required=['Explain the control process and apply it to the organisation.', 'Recommend three practical actions for the next 90 days. Present this as an action-plan table.', 'Explain why these actions are suitable. Discuss risks and future benefits.'];
+ const intro='The control process has three steps. Strategic planning sets the direction. Tactical planning turns it into goals. Operational planning implements actions.';
+ const plan='| Responsibility | Owner | Action | Timing | KPI | Expected outcome |\n|---|---|---|---|---|---|\n| Fiscal | Finance | Approve a cost ceiling | Day 30 | Budget variance | Prevent overspend |\n| Staffing | HR | Train supervisors | Day 50 | Completion | Improve retention |\n| Directional | Operations | Set standards | Day 90 | Service | Improve scores |';
+ const reason='These actions suit the company. The new delivery routes will reduce delivery times.';
+ const inspect=(a:string,b:string)=>argumentChecks(required,[a,plan,b].join('\n\n'));
+ const good='Compare actual cost to a budget benchmark every week, investigate deviations, correct orders and measure again.';
+ const tradeoff='The spending cap reduces exposure to waste but risks underfunding training. Finance should review exceptions.';
+ assert.equal(inspect(intro,reason).length,2);
+ assert.equal(inspect(good,reason).length,1);
+ assert.equal(inspect(good,tradeoff).length,0);
+ assert.equal(inspect(good,'The shipping change risks late deliveries.').length,1);
+});
+
+
+test('a planning horizon does not by itself demonstrate control at that level',()=>{
+ const instruction = ['Include examples of strategic, tactical and operational control.'];
+ const planning = '- **Strategic Control**: This involves long-term planning and decision-making. Set a strategic goal.';
+ const applied = '- **Strategic Control**: Compare service trends against the annual target and revise strategy if the gap persists.';
+ assert.equal(argumentChecks(instruction,planning).length,1);
+ assert.equal(argumentChecks(instruction,applied).length,0);
+});
+
+test('repair multiple distinct flagged passages within a section without rewriting unrelated paragraphs',async t=>{
+ const prompt='1. Review the management cycle. (CLO1; 10 marks)\nInclude examples of strategic, tactical and operational control.\n2. Explain changes. (CLO2; 10 marks)\nExplain.';
+ const {workOrder,blackboard}=createMissionFromInput({prompt,blueprint:buildDeterministicBlueprint({prompt,uploadedFiles:[]})});
+ const session=createSessionFromWorkOrder(workOrder,blackboard);
+ const levels=['Strategic','Tactical','Operational'];
+ const before=levels.map(level=>`${level} Control: This involves planning. The manager develops a plan.`);
+ const after=levels.map(level=>`${level} Control: Compare results against targets and take corrective action.`);
+ const original=['Keep this introduction unchanged.',...before].join('\n\n');
+ session.outline=[{...session.outline[0],id:'s',title:workOrder.blueprint!.exactSections[0].title,content:original}];
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({text:after[calls++]})));
+ const result=await runRubricAuditorWorker(workOrder,{...blackboard,writerSession:session},{...createLiveDispatchApi(loadAiChatbotSettings(),[]),auditPaper:async()=>({issues:[]})});
+ assert.equal(result.session.outline[0].content,['Keep this introduction unchanged.',...after].join('\n\n'));
+ assert.equal(calls,3);
+});
+
+test('company is not evidence of a comparison with an established standard',()=>{
+ assert.equal(argumentChecks(['Include examples of strategic, tactical and operational control.'],'- **Strategic Control**: This involves planning for the company.').length,1);
+});
+
+test('ignore invented percentages in a prose-only repair and retain the rest',async t=>{
+ const prompt='1. Review controls. (CLO1; 10 marks)\nInclude examples of strategic, tactical and operational control.\n2. Other. (CLO2; 10 marks)\nExplain.';
+ const {workOrder,blackboard}=createMissionFromInput({prompt,blueprint:buildDeterministicBlueprint({prompt,uploadedFiles:[]})});
+ const session=createSessionFromWorkOrder(workOrder,blackboard);
+ const original='Operational Control: This is short-term planning.';
+ session.outline=[{...session.outline[0],id:'s',title:workOrder.blueprint!.exactSections[0].title,content:original}];
+ t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({text:'Operational control: Compare delivery delays against the benchmark of 10% every month.'})));
+ const api=createLiveDispatchApi(loadAiChatbotSettings(),[]);
+ const result=await api.patchSection(session,'s',[{id:'argument_s_0',category:'structure_and_content',severity:'critical',title:'Explain control',detail:'Describe control without adding data.',matchSnippet:original,sectionId:'s',sectionTitle:'Control',autoFixable:true}]);
+ assert.equal(result.content,original);
+});
+
+test('a contradictory statement of personal power remains a problem even when word order changes',()=>{
+ const p='The overreliance on personal power at a retailer leads to conflict, as managers prioritize formal authority over collaborative decision-making.';
+ assert.equal(argumentChecks(['Identify two decision-making biases or group decision-making problems.'],p).length,1);
+});
+
+test('control examples must stay connected to the chosen indicators when rewriting',()=>{
+ const table='| KPI | Description | Why it matters |\n|---|---|---|\n| Delivery Delays | Late orders | Customer trust |\n| Budget Variance | Costs | Cost control |';
+ const tasks=['Include examples of strategic, tactical and operational control.','Choose four useful KPIs and explain why each one matters.'];
+ const issues=argumentChecks(tasks,table+'\n\nOperational Control. A supervisor compares actual machinery output against a production target and adjusts machinery.');
+ assert.equal(issues.length,1);assert.match(issues[0].instruction,/Delivery Delays/);
+ assert.equal(argumentChecks(tasks,table+'\n\nOperational Control. A supervisor compares delivery delays to the agreed service level and reallocates staff.').length,0);
+});
+
+test('a department name is not a delegated action in a goal cascade',()=>{
+ const task='Write two SMART goals. Present their cascade in a table.';
+ const table=`| Goal | Department Action | Team Action |
+|---|---|---|
+| Cut waste 5% | Finance department | Audit waste weekly |
+| Improve retention 8% | HR department | Conduct exit interviews |`;
+ assert.deepEqual(missingTables([task],table),[task]);
+ assert.deepEqual(missingTables([task],table.replace('Finance department','Finance audits purchases').replace('HR department','HR reviews workloads')),[]);
 });

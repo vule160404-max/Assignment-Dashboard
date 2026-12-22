@@ -1090,6 +1090,7 @@ export interface IndependentReviewRecord {
   round: number;
   createdAt: string;
   reviewer: 'deterministic' | 'ai_assisted';
+  coverageComplete?: boolean;
   hasOfficialRubric: boolean;
   rubricNotice: string;
   criteriaMatrix: ReviewCriterionRow[];

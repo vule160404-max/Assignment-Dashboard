@@ -587,6 +587,7 @@ function buildWordTableXml(
           </w:tcPr>
           <w:p>
             <w:pPr>
+              ${isHeader ? '<w:keepNext/>' : ''}
               <w:spacing w:before="40" w:after="40" w:line="240" w:lineRule="auto"/>
               <w:jc w:val="left"/>
             </w:pPr>

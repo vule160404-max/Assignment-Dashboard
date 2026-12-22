@@ -1,5 +1,34 @@
+export function namedDepartments(brief: string): string[] {
+  const list = brief.match(/\b(?:main )?departments\s*:\s*([a-z &,-]{3,180})(?=[.\r\n]|$)/i)?.[1];
+  return list
+    ? list
+        .toLowerCase()
+        .split(/,|\band\b/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+}
+
+function withinPlan(text: string, requireTime = false) {
+  const matches = [
+    ...text.matchAll(
+      /\b(?:(days?|weeks?|months?)\s+(\d+)(?:\s*[-–]\s*(\d+))?|(\d+)\s+(days?|weeks?|months?))\b/gi,
+    ),
+  ];
+  return (
+    (!requireTime || matches.length > 0) &&
+    matches.every(([, unit, n, end, count, suffix]) => {
+      const u = (unit || suffix).toLowerCase();
+      return (
+        Math.max(Number(n || count), Number(end || 0)) <=
+        (u.startsWith('month') ? 3 : u.startsWith('week') ? 12 : 90)
+      );
+    })
+  );
+}
+
 // Match tables in their own section. Separate requirements need separate tables.
-export function missingTables(elements: string[], content: string): string[] {
+export function missingTables(elements: string[], content: string, brief = ''): string[] {
   const available = content
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -29,6 +58,8 @@ export function missingTables(elements: string[], content: string): string[] {
         ),
     )
     .map(([head, , ...body]) => ({
+      columns: head,
+      rows: body,
       head: head.join(' '),
       body: [...new Set(body.map((row) => row.join(' ').toLowerCase()))],
     }));
@@ -54,13 +85,14 @@ export function missingTables(elements: string[], content: string): string[] {
       const labels = categories[1].split(/,\s*|\s*\band\b\s*/i).filter(Boolean);
       if (labels.some((label) => !new RegExp(`\\b${label}\\b`, 'i').test(content))) return true;
     }
-    const idx = available.findIndex(({ head, body }) => {
+    const idx = available.findIndex(({ head, body, columns, rows }) => {
       const table = [head, ...body].join(' ');
       if (/\bSMART goals?\b/i.test(text) && /cascade/i.test(text)) {
         return (
           body.length >= (/\btwo\b/i.test(text) ? 2 : 1) &&
           /department|function|division/i.test(table) &&
           /team|staff|individual/i.test(table) &&
+          columns.every((label,i)=>!/(department|team) action/i.test(label) || rows.every(row=>!/(?:^| )(?:department|team)$/i.test(row[i]) && row[i].split(/\s+/).length>=3)) &&
           body.every((r) => /\d/.test(r))
         );
       }
@@ -70,21 +102,49 @@ export function missingTables(elements: string[], content: string): string[] {
           /measure|metric|formula|indicator|rate/i.test(table) &&
           /why|purpose|reason|relevance|impact|importance|rationale|matters/i.test(head)
         );
-      if (/three.*actions?/i.test(text) && /owner/i.test(text))
+      if (/three.*actions?/i.test(text) && /owner/i.test(text)) {
+        const owner = columns.findIndex((c) => /owner|responsible|lead/i.test(c));
+        const time = columns.findIndex((c) => /when|time|timing|date|week|day|period/i.test(c));
+        const role = columns.findIndex((c) => /responsibility|category|type/i.test(c));
+        const departments = namedDepartments(brief);
+        if (owner < 0 || time < 0) return false;
+        if (
+          categories &&
+          role >= 0 &&
+          categories[1]
+            .split(/,|\band\b/i)
+            .some(
+              (label) =>
+                label.trim() &&
+                !rows.some((row) => row[role].toLowerCase().includes(label.trim().toLowerCase())),
+            )
+        )
+          return false;
         return (
           body.length >= 3 &&
-          (!/\b90[- ]day/i.test(text) ||
-            body.every(
-              (row) =>
-                ![...row.matchAll(/\b(\d+)\s+(days?|weeks?|months?)\b/g)].some(
-                  ([, n, u]) => Number(n) > (u.startsWith('month') ? 3 : u.startsWith('week') ? 12 : 90),
-                ),
-            )) &&
+          rows.every((row) => {
+            const name = row[owner].match(/^([a-z &-]+) department$/i)?.[1];
+            if (name && departments.length && !departments.includes(name.toLowerCase()))
+              return false;
+            if (
+              categories &&
+              /\bfiscal\b/i.test(row[role] ?? '') &&
+              !/\b(?:budget\w*|costs?|fund\w*|spend\w*|finance\w*|savings?|cash|fees?|profit\w*|revenue\w*|expenses?|purchas\w*|prices?|expenditure)\b/i.test(
+                row.filter((_, i) => i !== owner && i !== role).join(' '),
+              )
+            )
+              return false;
+            return (
+              !/\b90[- ]day/i.test(text) ||
+              (withinPlan(row[time], true) && withinPlan(row.join(' ')))
+            );
+          }) &&
           /owner|responsible|lead/i.test(head) &&
           /when|time|timing|date|week|day|period/i.test(table) &&
           /KPI|measur|metric/i.test(head) &&
           /outcome|result|benefit/i.test(head)
         );
+      }
       return true;
     });
     if (idx < 0) return true;

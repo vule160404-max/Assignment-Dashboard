@@ -1,3 +1,4 @@
+import { deliveryStatus } from '../../src/lib/dispatchRoom/manuscriptReview';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildWorkOrderFromPromptAndFiles } from '../../src/lib/dispatchRoom/chiefDispatcher';
@@ -972,4 +973,100 @@ test('delivery card renders the independent review matrix, correction slip, befo
   assert.match(html, /Đoạn 1 mới chỉ mô tả/);
   assert.match(html, /describes the regional rollout/);
   assert.doesNotMatch(html, /High Distinction|đạt HD/i);
+});
+
+test('audit a stable version once against the supplied rubric, require located evidence per criterion',async()=>{
+ const criterion='T1.1: Explain regional change (4)';
+ const order=makeOrder([criterion]);
+ order.estimatedWaves=[['rubric_auditor']];
+ const s=makeSession(order,[{id:'a',title:'1. Introduction',content:filler(2)},{id:'b',title:'2. Discussion',content:filler(2)}]);
+ for (const mode of ['empty','wrong','valid','omitted','invalid']) {
+  const mission=createMissionFromInput({prompt:order.rawPrompt});
+  mission.status='ready_to_dispatch';mission.readiness={...mission.readiness,ready:true,questions:[],blockingReasons:[]};mission.workOrder=order;mission.blackboard.writerSession=s;
+  let calls=0;
+  const api=makeApi({callAi:async args=>{
+    calls++;assert.equal(args.role,'rubric_auditor');
+    assert.ok(args.userPrompt.includes(criterion));
+    const coverage=mode==='omitted'?[]:[{criterion,sectionId:mode==='wrong'?'b':'a',paragraphIndex:1,quote:'Regional depots coordinated weekly handovers',reason:'The change and its impact are explained in the example.'}];
+    return mode==='empty'?'{}':JSON.stringify({findings:mode==='invalid'?[{criterion,sectionId:'b'}]:[],closureDecisions:[],coverage});
+  }});
+  const done=await runMissionPipeline(mission,{api});
+  assert.equal(calls,1);assert.equal(done.blackboard.manuscriptVersions?.length,1);
+  const review=done.blackboard.independentReview!;
+  assert.equal(review.criteriaMatrix[0].academicallyMet,'not_assessed');
+  assert.equal(review.coverageComplete,mode==='valid',mode);
+  if(mode!=='valid')assert.equal(deliveryStatus(done).state,'blocked');
+  if(mode==='valid') assert.match(review.criteriaMatrix[0].evidence,/Regional depots/);
+ }
+});
+
+test('large rubric is reviewed section by section with quotes bound to the real paragraphs',async()=>{
+  const criteria=Array.from({length:6},(_,i)=>`T${i<3?1:2}.${i%3+1}: Effect ${i}`);
+  const order=makeOrder(criteria);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria.slice(0,3);
+  order.blueprint!.exactSections[1].rubricCriteria=criteria.slice(3);
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Town office changes.\n\n'+filler(1)},{id:'b',title:'2. Discussion',content:'Depot inventory.\n\n'+filler(1)}]);
+  const inputs:string[]=[];
+  const review=await runIndependentReview({order,session,versionId:'v2',round:1,callReviewer:async({userPrompt})=>{
+    inputs.push(userPrompt);
+    const sectionId=userPrompt.includes('Town office')?'a':'b';
+    return JSON.stringify({coverage:criteria.filter(c=>userPrompt.includes(c)).map(criterion=>({criterion,sectionId,paragraphIndex:1,quote:'Regional depots coordinated weekly handovers',reason:'A concrete example of coordinated handover.'})),findings:[],closureDecisions:[]});
+  }});
+  assert.equal(inputs.length,2);
+  assert.ok(inputs.every(x=>!x.includes('Town office')||!x.includes('Depot inventory')));
+  assert.equal(review.coverageComplete,true);
+  assert.ok(review.criteriaMatrix.every(c=>c.locationLabel.endsWith('đoạn 2')));
+});
+
+test('short review codes must identify a unique rubric row and an exact excerpt in its own section', async () => {
+  const criteria = Array.from({length:6}, (_,i) => `T${i<3?1:2}.${i%3+1}: Effect ${i} (4)`);
+  const order = makeOrder(criteria);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria.slice(0,3);
+  order.blueprint!.exactSections[1].rubricCriteria=criteria.slice(3);
+  const session = makeSession(order,[{id:'a',title:'1. Introduction',content:filler(1)},{id:'b',title:'2. Discussion',content:filler(1)}]);
+  for (const mode of ['valid','fabricated','missing','wrong-code','duplicate','partial']) {
+    let calls=0;
+    const r=await runIndependentReview({order,session,versionId:'v1',round:1,callReviewer:async()=>{
+      const offset=3*calls++;
+      const coverage=criteria.slice(offset,offset+3).map(c=>({criterion:c.split(':')[0],paragraphIndex:1,quote:'Regional depots coordinated weekly handovers',reason:'The handover is a specific example of coordination.'}));
+      if(offset===0){
+        if(mode==='fabricated') coverage[0].quote='A sentence that is absent.';
+        if(mode==='missing') coverage.pop();
+        if(mode==='wrong-code') coverage[0].criterion='T2.1';
+        if(mode==='duplicate') coverage[0]=coverage[1];
+        if(mode==='partial') return '{';
+      }
+      return JSON.stringify({coverage,findings:[],closureDecisions:[]});
+    }});
+    assert.equal(r.coverageComplete,mode==='valid',mode);
+    assert.ok(r.criteriaMatrix.slice(3).every(row=>row.evidence.includes('Regional depots')));
+  }
+});
+
+test('an unresolved gap reported only in coverage must block a clean review',async()=>{
+ const criterion='T1.1: Explain the handover (4)';
+ const order=makeOrder([criterion]);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:filler(2)}]);
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({coverage:[{criterion,sectionId:'a',paragraphIndex:1,quote:'Regional depots coordinated weekly handovers',reason:'The specific impact is not clearly explained.',verdict:'gap'}],findings:[],closureDecisions:[]})});
+ assert.ok(review.openMajor>0 || review.coverageComplete===false);
+});
+
+test('a compact review can select a numbered sentence and identify a gap without rewriting the evidence',async()=>{
+ const criterion='T1.1: Explain the handover (4)';
+ const order=makeOrder([criterion]);
+ order.rawPrompt='Case study: Example\nOur depots have two teams that work different shifts.\nRole\nAnalyse the change.';
+ order.blueprint!.exactSections[0].mandatoryElements=['Explain who signs after each shift.'];
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Regional depots coordinated weekly handovers. No supervisor was named.'}]);
+ let prompt='';
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async args=>{prompt=args.userPrompt;return JSON.stringify({checks:{'T1.1':{ref:'1.2',verdict:'gap',reason:'There is no owner to sign off.',repair:'Name the supervisor who signs each shift.'}}})}});
+ assert.match(prompt,/two teams/);assert.match(prompt,/who signs/);
+ assert.equal(review.findings.filter(f=>f.severity==='major' && f.criterion===criterion).length,1);assert.equal(review.criteriaMatrix[0].evidence,'No supervisor was named.');assert.equal(review.findings.find(f=>f.severity==='major' && f.criterion===criterion)?.location.quote,'No supervisor was named.');
+});
+
+test('a review that cites only benefits cannot also certify risks without a discussion in that section',async()=>{
+ const criterion='T1.1: Suitability, risks and benefits (4)';
+ const order=makeOrder([criterion]);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'The proposed schedule will help teams collaborate and coordinate. The benefits include faster deliveries and fewer lost items.'}]);
+ const review=await runIndependentReview({order,session,versionId:'v',round:1,callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.2',verdict:'supported',reason:'Risks and benefits are identified.',repair:''}}})});
+ assert.equal(review.coverageComplete,false);
 });

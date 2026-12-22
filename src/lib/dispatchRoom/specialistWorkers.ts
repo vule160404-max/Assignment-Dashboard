@@ -1,4 +1,4 @@
-import { missingTables } from './requiredTables';
+import { missingTables, namedDepartments } from './requiredTables';
 import { normalizeHeading, generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
 import { auditDataClaims } from './dataAudit';
@@ -687,15 +687,17 @@ function sectionContractIssues(order: DispatchWorkOrder, session: WriterSession)
   for (const spec of bp.exactSections) {
     const row = session.outline.find(item => normalizeHeading(item.title) === normalizeHeading(spec.title));
     if (!row) continue;
-    for (const check of argumentChecks(spec.mandatoryElements ?? [],row.content)) {
+    for (const check of argumentChecks([...(spec.mandatoryElements ?? []), ...(spec.rubricCriteria ?? [])],row.content)) {
       issues.push({id:`argument_${row.id}_${row.content.indexOf(check.paragraph)}`,category:'structure_and_content',severity:'critical',
         title:check.problem,detail:check.instruction,matchSnippet:check.paragraph,sectionId:row.id,sectionTitle:row.title,autoFixable:true});
     }
-    const instructions = missingTables(spec.mandatoryElements ?? [],row.content);
+    const brief = assignmentText(order,session);
+    const departments = namedDepartments(brief);
+    const instructions = missingTables(spec.mandatoryElements ?? [],row.content,brief);
     if (instructions.length) issues.push({
       id: `required_table_${row.id}`, category: 'completeness', severity: 'critical',
       title: `Thiếu bảng bắt buộc hoặc bảng chưa đáp ứng đề`,
-      detail: instructions.join(' '), sectionId: row.id, sectionTitle: row.title, autoFixable: true,
+      detail: instructions.join(' ') + (departments.length ? ` Named departments: ${departments.join(', ')}.` : ''), sectionId: row.id, sectionTitle: row.title, autoFixable: true,
     });
   }
   return issues;

@@ -425,14 +425,15 @@ export async function runMissionPipeline(
   ) => {
     const existingVersions = mission.blackboard.manuscriptVersions ?? [];
     const fingerprint = fingerprintSession(session);
-    if (
-      existingVersions.length > 0 &&
-      existingVersions[existingVersions.length - 1].fingerprint === fingerprint
-    ) {
-      return;
-    }
+    const latest = existingVersions.at(-1);
+    const same = latest?.fingerprint === fingerprint;
+    const previous = mission.blackboard.independentReview;
+    const rubric = mission.workOrder.blueprint?.rubricCriteria?.filter(line=>line.trim()) ?? [];
+    const reviewNeeded = source !== 'writer_draft' && rubric.length > 0 &&
+      (!same || previous?.versionId!==latest.id || previous.coverageComplete===undefined);
+    if (same && !reviewNeeded) return;
     const nowIso = new Date().toISOString();
-    const version = createManuscriptVersion(
+    const version = same ? latest : createManuscriptVersion(
       session,
       source,
       existingVersions.length + 1,
@@ -449,12 +450,14 @@ export async function runMissionPipeline(
       records: mission.blackboard.sourceBundle?.records ?? [],
       dataBundle: mission.blackboard.dataBundle,
       auditSummary,
+      callReviewer: reviewNeeded ? args => api.callAi({...args, role:'rubric_auditor',
+        maxOutputTokens: Math.min(8000, Math.max(2600, rubric.length * 260))}) : undefined,
     });
     mission = {
       ...mission,
       blackboard: {
         ...mission.blackboard,
-        manuscriptVersions: [...existingVersions, version],
+        manuscriptVersions: same ? existingVersions : [...existingVersions, version],
         independentReview: review,
         reviewRounds: [...(mission.blackboard.reviewRounds ?? []), review],
       },
