@@ -406,8 +406,9 @@ export function createLiveDispatchApi(
           if(table){
             const lines=table.split(/\r?\n/);
             const cols=lines[0].split('|');
+            const allowed=namedDepartments(assignmentText({rawPrompt:''},session));
             const result=await callAiChatbotDetailed({profile:auditorProfile,signal,enableWebSearch:false,maxOutputTokens:850,
-              systemPrompt:'The data is a proposed plan. For each goal write one department action and one team action, each with a responsible actor, a specific verb and a review frequency. Name alone is insufficient. Keep to twelve words per cell. Return ONLY a Markdown table with three columns: Row | Department Action | Team Action. Number the rows starting at 1.',userPrompt:table});
+              systemPrompt:'The data is a proposed plan. For each goal write one department action and one team action, each with a responsible actor, a specific verb and a review frequency. Name alone is insufficient. Keep to twelve words per cell. Return ONLY a Markdown table with three columns: Row | Department Action | Team Action. Number the rows starting at 1.',userPrompt:(allowed.length?`Only these departments exist: ${allowed.join(', ')}. Replace any other department with the best match.\n`:'')+table});
             recordUsage('rubric_auditor',auditorProfile.provider,result.model || auditorProfile.model,result.usage);
             const rows=result.text.trim().split(/\r?\n/).map(line=>line.split('|').map(c=>c.trim()));
             if(rows.length===lines.length && rows.every((row,i)=>row.length===5 && (i<2 || row[1]===String(i-1))) && /department/i.test(rows[0][2]) && /team/i.test(rows[0][3])){

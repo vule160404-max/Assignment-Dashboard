@@ -47,6 +47,15 @@ export function kpiMeasurementIssues(columns: string[], rows: string[][]) {
   });
 }
 
+// Word count alone accepts lists of actors in place of delegated actions.
+function hasDelegatedAction(cell: string, departments: string[]) {
+  if (cell.split(/\s+/).length < 3 || /(?:^| )(?:department|team)$/i.test(cell)) return false;
+  const remaining = cell.toLowerCase().replace(/\b(?:and|or|the)\b|[,;&/]/g, ' ').trim().split(/\s+/);
+  const names = new Set(departments.flatMap(name => name.split(/\s+/)));
+  return remaining.some(word => !names.has(word) &&
+    !/^(?:stores?|supervisors?|managers?|management|staff|employees?|teams?|members?|leaders?|departments?|operations|marketing|finance|hr|customer|service|purchasing|sales|logistics)$/.test(word));
+}
+
 // Match tables in their own section. Separate requirements need separate tables.
 export function missingTables(elements: string[], content: string, brief = ''): string[] {
   const available = content
@@ -112,7 +121,7 @@ export function missingTables(elements: string[], content: string, brief = ''): 
           body.length >= (/\btwo\b/i.test(text) ? 2 : 1) &&
           /department|function|division/i.test(table) &&
           /team|staff|individual/i.test(table) &&
-          columns.every((label,i)=>!/(department|team) action/i.test(label) || rows.every(row=>!/(?:^| )(?:department|team)$/i.test(row[i]) && row[i].split(/\s+/).length>=3)) &&
+          columns.every((label,i)=>!/(department|team) action/i.test(label) || rows.every(row=>hasDelegatedAction(row[i],namedDepartments(brief)))) &&
           body.every((r) => /\d/.test(r))
         );
       }

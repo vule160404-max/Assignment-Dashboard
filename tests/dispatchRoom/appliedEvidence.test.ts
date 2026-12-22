@@ -233,3 +233,22 @@ test('retry a revision containing a copied target without accepting invented num
   assert.equal(result.content, good);
   assert.equal(count, 2);
 });
+import { missingTables } from '../../src/lib/dispatchRoom/requiredTables';
+test('a list of departments and staff roles is not an action, even with many words', () => {
+  const task = 'Write two SMART goals. Present their cascade in a table.';
+  const brief = 'Five main departments: operations, purchasing, finance, HR and customer service.';
+  const head = '| Goal | Department Action | Team Action |\n|---|---|---|\n';
+  const row =
+    '| Cut waits 10% by June | Operations, purchasing, finance, HR, and customer service | Store supervisors and managers |\n';
+  const good = '| Cut waits 10% by June | Operations analyses queues weekly | Staff open tills at peaks |\n';
+  const assess = (r: string) => missingTables([task], head + r + good.replace('10%', '15%'), brief);
+  assert.deepEqual(assess(row), [task]);
+  assert.deepEqual(assess(good), []);
+  assert.deepEqual(
+    assess(good.replace('Operations analyses queues weekly', 'Marketing, operations, and customer service')),
+    [task],
+  );
+  assert.deepEqual(assess(good.replace('Staff open tills at peaks', 'Store supervisors and managers')), [
+    task,
+  ]);
+});
