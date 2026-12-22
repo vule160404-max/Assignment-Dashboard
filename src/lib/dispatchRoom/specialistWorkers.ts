@@ -28,6 +28,7 @@ import {
 } from '../wordFormatter/typesAndPresets';
 import { isGenericCommandPrompt } from './cognitiveDispatcher';
 import type { DispatchApi } from './dispatchApi';
+import { integrityInput } from './integrityShield';
 import { runLocalAiDetectorV3OnText } from './liveDispatchApi';
 import { searchFreeScholarlySources } from './scholarlySearchClient';
 import type {
@@ -1324,6 +1325,7 @@ export async function runVoiceEditorHumanizationPass(
     aiAfterPct,
     ...(plagiarismPercent === undefined ? {} : { plagiarismPercent }),
     plagiarismStatus,
+    reviewParagraphs: finalScan.flaggedParagraphs.map(p => p.text),
     flaggedParagraphCount: finalScan.flaggedParagraphs.length,
     hixEligibleParagraphs,
     roundsRun: roundHistory.length,
@@ -1342,8 +1344,17 @@ export async function runIntegrityHumanizerWorker(
   api: DispatchApi,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<IntegrityWorkerResult> {
+  if (order.playbookId === 'integrity_shield' && !blackboard.writerSession) {
+    const text = integrityInput(order.rawPrompt, blackboard.uploadedFiles, blackboard.writerSession);
+    if (!text) throw new Error('Cần ít nhất 30 từ nội dung gốc để quét.');
+    const params = {text, isVietnamese: order.writingLanguage === 'Vietnamese', disableRemoteLookup: true};
+    const scan = await (api.analyzeLocalAiAndPlagiarism?.(params) ?? runLocalAiDetectorV3OnText(params));
+    const paragraphs = scan.flaggedParagraphs.map(p => p.text);
+    return {aiPercent: scan.aiPercent, aiBeforePct: scan.aiPercent, aiAfterPct: scan.aiPercent, plagiarismPercent: scan.plagiarismPercent, plagiarismStatus: scan.plagiarismStatus, detectorEngine: scan.detectorEngine, roundsRun: 0, flaggedParagraphCount: paragraphs.length,
+      reviewParagraphs: paragraphs, hixEligibleParagraphs: [], summaryHeadline: 'Đã quét văn bản gốc bằng bộ dò cục bộ.'};
+  }
   // Prefer local ai-detector-v3 + surgical Voice Editor + browser-plagiarism-engine whenever available
-  if (api.analyzeLocalAiAndPlagiarism) {
+  if (api.analyzeLocalAiAndPlagiarism || order.playbookId === 'integrity_shield') {
     return runVoiceEditorHumanizationPass(order, blackboard, api, onProgress);
   }
 

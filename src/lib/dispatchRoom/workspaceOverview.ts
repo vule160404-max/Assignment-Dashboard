@@ -1,3 +1,4 @@
+import { OFFICE_ROSTER } from './types';
 import { isReferencesSectionTitle } from '../aiWriterClient';
 import { countWords } from '../wordHumanizer';
 import { deliveryStatus } from './manuscriptReview';
@@ -512,6 +513,30 @@ export function buildMissionPipeline(
     not_applicable: 'Không áp dụng kiểm định luận văn',
   }[delivery.state];
 
+  const playbook = mission.workOrder.playbookId;
+  if (['integrity_shield', 'express_format', 'express_data', 'slide_deck'].includes(playbook)) {
+    const compact: MissionPipelineStep[] = [{...steps[0], label: 'Tiếp nhận'}];
+    for (const role of roster) {
+      if (role === 'chief_dispatcher') continue;
+      const stage: MissionPipelineStep = {id: 'dispatch', label: OFFICE_ROSTER[role].shortTitle,
+        targetTab: 'office', state: 'pending', detail: 'Chờ xử lý'};
+      if (role === 'integrity_humanizer') {stage.id = 'audit'; stage.label = 'Quét cục bộ';}
+      if (role === 'data_specialist') {stage.id = 'evidence'; stage.targetTab = 'data';}
+      if (role === 'knowledge_curator') {stage.id = 'evidence'; stage.targetTab = 'sources';}
+      if (role === 'slide_architect') {stage.id = 'draft'; stage.targetTab = 'exports';}
+      const status = agentStatus(mission, role);
+      stage.state = status === 'completed' || (role === 'integrity_humanizer' && mission.blackboard.integritySummary) ? 'done'
+        : status === 'error' || status === 'waiting_user' ? 'attention' : ['running', 'walking'].includes(status) ? 'active' : 'pending';
+      stage.detail = mission.agents[role]?.lastActionSummary || agentStatusLabel(status);
+      compact.push(stage);
+    }
+    const hasReport = playbook === 'integrity_shield' && Boolean(mission.blackboard.integritySummary);
+    compact.push({id: 'delivery', label: 'Kết quả', targetTab: 'exports',
+      state: hasReport || readyExports ? 'done' : deliveryState,
+      detail: hasReport ? 'Có báo cáo quét cục bộ' : deliveryDetail});
+    return {steps: compact, statusChips: [{label: 'Vận hành', value: MISSION_STATUS_LABEL[mission.status], tone: opsTone}],
+      attentionNote: mission.status === 'completed' ? (hasReport || readyExports ? '' : deliveryDetail) : attentionNote, openReviewCount: null, completedSteps: compact.filter(s => s.state === 'done').length, totalSteps: compact.length};
+  }
   const reviewTone: PipelineTone = !review
     ? 'neutral'
     : openCount && openCount > 0

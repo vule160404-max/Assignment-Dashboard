@@ -433,7 +433,7 @@ export function MissionPipelineRail({
           </div>
         )}
 
-        <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+        <ol className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${pipeline.totalSteps === 3 ? '' : pipeline.totalSteps === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-4 xl:grid-cols-7'}`}>
           {pipeline.steps.map((step, index) => {
             const isCurrent = activeTab === step.targetTab;
             return (

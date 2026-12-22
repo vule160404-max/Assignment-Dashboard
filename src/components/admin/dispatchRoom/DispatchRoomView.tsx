@@ -1905,7 +1905,7 @@ export function DispatchRoomView({
               </div>
 
               {!activeMission ||
-              activeMission.blackboard.exports.length === 0 ? (
+              (activeMission.blackboard.exports.length === 0 && !(activeMission.workOrder.playbookId === 'integrity_shield' && activeMission.blackboard.integritySummary)) ? (
                 <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#C9D9F0] bg-[#F8FBFF] px-4 py-10 text-center">
                   <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[#12489B] shadow-sm">
                     <Layers className="h-5 w-5" />

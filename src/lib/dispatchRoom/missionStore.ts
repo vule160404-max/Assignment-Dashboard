@@ -8,8 +8,14 @@ import { buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from 
 
 import { datasetPlan } from './orchestrator';
 
+import { integrityReport } from './integrityShield';
+
 function restoreSavedPlan(saved: DispatchMission): DispatchMission {
   const previous = saved?.workOrder;
+  if (previous?.playbookId === 'integrity_shield' && saved.blackboard.integritySummary &&
+      !saved.blackboard.exports.some(e => e.id === 'integrity-report' && e.dataUrl)) {
+    return {...saved, blackboard: {...saved.blackboard, exports: [...saved.blackboard.exports.filter(e => e.id !== 'integrity-report'), integrityReport(saved.blackboard.integritySummary)]}};
+  }
   if (saved?.status === 'awaiting_clarification' && saved.nextWaveIndex === 0 &&
       previous?.blueprint?.needsDataset && previous.blueprint.topicOptions === undefined &&
       saved.readiness.questions.some(q => q.field === 'dataset') &&

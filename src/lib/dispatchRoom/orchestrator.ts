@@ -69,6 +69,8 @@ function toBase64Utf8(text: string): string {
   return btoa(bin);
 }
 
+import { integrityInput, integrityReport, integrityTextQuestion } from './integrityShield';
+
 export function datasetPlan(order: DispatchMission['workOrder']) {
   const bp = order.blueprint;
   if (!bp?.needsDataset) return '';
@@ -269,6 +271,16 @@ export function resolveMissionClarifications(
     });
     base.knowledgeConfirmedByUser = mission.workOrder.knowledgeConfirmedByUser;
   }
+  if (base.playbookId === 'integrity_shield' && answers.integrityText?.trim()) {
+    const textContent = answers.integrityText.trim();
+    const uploadedFiles = [...mission.blackboard.uploadedFiles.filter(f => f.id !== 'integrity-text'), {
+      id: 'integrity-text', name: 'van-ban.txt', mimeType: 'text/plain', textContent, wordCount: textContent.split(/\s+/).length,
+    }];
+    if (integrityInput('', uploadedFiles, mission.blackboard.writerSession)) {
+      clarified = {prompt: base.rawPrompt, uploadedFiles};
+      base = {...base, intakeQuestions: base.intakeQuestions?.filter(q => q.field !== 'integrityText')};
+    }
+  }
   const nextOrder = applyClarificationAnswers(base, answers);
   nextOrder.id = mission.workOrder.id;
   const nextReadiness = evaluateDispatchReadiness(nextOrder, vaultSnapshot);
@@ -278,6 +290,7 @@ export function resolveMissionClarifications(
     .filter(([, v]) => Boolean(v && v.trim()))
     .map(([k, v]) => {
       if (k === 'deliverableId' && clarified) return `Đề đã chọn: ${mission.blackboard.uploadedFiles.find(f => f.id === v)?.name}. Tạo nhiệm vụ riêng cho các đề còn lại.`;
+      if (k === 'integrityText') return 'Đã gửi văn bản để rà soát';
       if (k === 'rubricText') return 'Đã gửi nội dung ảnh để kiểm tra';
       return `${k}: ${v}`;
     });
@@ -330,6 +343,13 @@ export async function runMissionPipeline(
   initialMission: DispatchMission,
   options: RunMissionPipelineOptions
 ): Promise<DispatchMission> {
+  const {workOrder, blackboard} = initialMission;
+  if (workOrder.playbookId === 'integrity_shield' && !integrityInput(workOrder.rawPrompt, blackboard.uploadedFiles, blackboard.writerSession)) {
+    const order = {...workOrder, intakeQuestions: [integrityTextQuestion]};
+    const pending: DispatchMission = {...initialMission, workOrder: order, readiness: evaluateDispatchReadiness(order), status: 'awaiting_clarification'};
+    options.onMissionUpdate?.(pending);
+    return pending;
+  }
   if (!initialMission.readiness.ready || initialMission.status === 'awaiting_clarification') return initialMission;
   const { api, vaultSnapshot = null, onMissionUpdate, dataDepsOverride } = options;
 
@@ -850,6 +870,9 @@ export async function runMissionPipeline(
                   : {}),
                 ...(refreshedAudit ? { auditSummary: refreshedAudit } : {}),
                 integritySummary,
+                ...(mission.workOrder.playbookId === 'integrity_shield' ? {exports: [
+                  ...mission.blackboard.exports.filter(e => e.id !== 'integrity-report'), integrityReport(integritySummary),
+                ]} : {}),
               },
             };
             if (updatedSession) {

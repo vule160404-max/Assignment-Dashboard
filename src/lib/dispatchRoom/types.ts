@@ -280,6 +280,7 @@ export interface ClarificationQuestion {
     | 'deliverableId'
     | 'selectedCaseEntity'
     | 'caseReuse'
+    | 'integrityText'
     | 'rubricText'
     | 'rubricConfirmed'
     | 'dataset'
@@ -883,6 +884,7 @@ export interface VoiceEditorRoundMetric {
 }
 
 export interface IntegrityArtifactSummary {
+  reviewParagraphs?: string[];
   aiPercent: number;
   aiBeforePct?: number;
   aiAfterPct?: number;

@@ -21,6 +21,7 @@ import { isGenericCommandPrompt } from './cognitiveDispatcher';
 
 import type { UploadedDispatchInputFile } from './types';
 export type { UploadedDispatchInputFile } from './types';
+import { integrityInput, integrityTextQuestion } from './integrityShield';
 import { inspectIntake } from './intake';
 import { separateInstructions } from './briefInterpretation';
 
@@ -597,7 +598,7 @@ export function buildWorkOrderFromPromptAndFiles(params: {
     runIntegrityCheck,
     alsoBuildSlides,
     rawPrompt: params.prompt,
-    intakeQuestions: playbookId === 'express_format' || playbookId === 'integrity_shield' ? [] : intakeQuestions,
+    intakeQuestions: playbookId === 'integrity_shield' ? (integrityInput(params.prompt, files) ? [] : [integrityTextQuestion]) : playbookId === 'express_format' ? [] : intakeQuestions,
     selectedCaseEntity: intake.selectedCaseEntity,
     caseReuse: intake.caseReuse,
     extractedTasks,

@@ -160,7 +160,9 @@ export function ClarificationGateCard({
                 />
               </>
             )}
-            {q.allowCustomText && q.field !== 'rubricText' && (
+            {q.field === 'integrityText' && <textarea rows={5} aria-label={q.question} value={selected.integrityText || ''}
+              onChange={e => setSelected({...selected, integrityText: e.target.value})} className="w-full rounded-lg border p-2" />}
+            {q.allowCustomText && q.field !== 'integrityText' && q.field !== 'rubricText' && (
               <input
                 aria-label={q.question}
                 type="text"
@@ -421,6 +423,8 @@ export function OutlineCheckpointCard({
   );
 }
 
+import { integrityMetrics, integrityReport } from '../../../lib/dispatchRoom/integrityShield';
+
 export function DeliveryDeskCard({
   mission,
   onOpenDataLab,
@@ -478,6 +482,21 @@ export function DeliveryDeskCard({
     } finally { setChecking(false); }
   };
   const { draft, label, files, state } = deliveryStatus(mission);
+  if (mission.workOrder.playbookId === 'integrity_shield') {
+    const summary = mission.blackboard.integritySummary;
+    if (!summary) return <p className="p-3 text-sm">Chưa có kết quả quét.</p>;
+    const file = exports.find(e => e.id === 'integrity-report' && e.dataUrl) ?? integrityReport(summary);
+    const passages = summary.reviewParagraphs ?? summary.hixEligibleParagraphs ?? [];
+    return <section className="space-y-2 rounded-xl border border-blue-200 bg-white p-4 text-sm text-slate-800">
+      <h3 className="font-bold">Báo cáo quét cục bộ</h3>
+      <p>{summary.summaryHeadline}</p>
+      <ul>{integrityMetrics(summary).map(metric => <li key={metric}>{metric}</li>)}</ul>
+      {passages.length > 0 && <details><summary>Đọc các đoạn cần rà soát</summary>
+        {passages.map((text,i) => <p key={i} className="mt-2 whitespace-pre-wrap">{text}</p>)}
+      </details>}
+      <a className="inline-block font-semibold text-blue-800 underline" href={file.dataUrl} download={file.fileName}>Tải báo cáo (.txt)</a>
+    </section>;
+  }
   const review = audit?.review;
   return (
     <div className={`mt-2.5 overflow-hidden rounded-2xl border bg-white shadow-[0_12px_30px_-24px_rgba(10,22,46,0.4)] ${draft ? 'border-amber-300/90' : 'border-emerald-200'}`}>
