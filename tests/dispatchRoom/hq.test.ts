@@ -100,3 +100,13 @@ test("a seated colleague waits, types, requests input and acknowledges completio
   assert.ok(pose("completed", 0.5).lift > 1);
   assert.equal(pose("completed", 5).lift, 0);
 });
+import { wings } from "../../src/components/admin/hq/hub";
+test("the five business wings leave the ten specialist desks and circulation clear", () => {
+  assert.deepEqual(wings.map((w) => w.id).sort(), [0, 2, 3, 4, 5]);
+  for (const a of wings) {
+    assert.ok(a.x - 3.6 >= 9.3 && a.x + 3.6 < 27);
+    for (const b of wings)
+      if (a !== b)
+        assert.ok(Math.abs(a.x - b.x) >= 7.5 || Math.abs(a.z - b.z) >= 4);
+  }
+});

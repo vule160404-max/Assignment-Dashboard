@@ -84,3 +84,22 @@
     padding: 6px;
   }
 }
+.am-office {
+  display: block;
+  background: #edf2f7;
+  color: #224066;
+  border-radius: 0;
+  box-shadow: none;
+}
+.am-office nav {
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+}
+.am-office aside {
+  margin: 0;
+  max-height: 310px;
+  overflow: auto;
+}
+.am-office button[aria-pressed="true"] {
+  background: #12489b;
+  color: white;
+}

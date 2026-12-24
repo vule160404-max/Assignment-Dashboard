@@ -1,3 +1,7 @@
+import {Hub,wings} from '../hq/hub'
+import {crew,pose} from '../hq/motion'
+import {rooms} from '../hq/state'
+import {useContext} from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -301,7 +305,7 @@ export function VirtualOffice3DView({
   onFocusComposer,
   activityFeed = [],
 }: VirtualOffice3DViewProps) {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  const hub=useContext(Hub), current=useRef(hub);current.current=hub;const room=hub?.room??1; const mountRef = useRef<HTMLDivElement | null>(null);
   const agentsRef = useRef(agents);
   const handoffsRef = useRef(activeHandoffs);
   const selectedRoleRef = useRef(selectedRole);
@@ -333,11 +337,12 @@ export function VirtualOffice3DView({
   useEffect(() => {
     selectedRoleRef.current = selectedRole;
     const layout = DESK_LAYOUT_3D.find((d) => d.role === selectedRole);
-    if (layout) {
+    if (layout && (!current.current||current.current.room===1)) {
       focusTargetRef.current = new THREE.Vector3(layout.x, 0.85, layout.z);
     }
   }, [selectedRole]);
 
+  useEffect(()=>{const dest=wings.find(w=>w.id===room);focusTargetRef.current=new THREE.Vector3(dest?.x??0,.65,dest?.z??.4)},[room]);
   // Day / Night smooth lighting switch
   useEffect(() => {
     const l = lightsRef.current;
@@ -394,7 +399,7 @@ export function VirtualOffice3DView({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 7;
-    controls.maxDistance = 26;
+    controls.maxDistance = current.current?60:26;
     controls.maxPolarAngle = Math.PI / 2.25;
     controls.minPolarAngle = 0.32;
     controls.target.set(0, 0.5, 0.4);
@@ -725,6 +730,26 @@ export function VirtualOffice3DView({
       });
     }
 
+    const extra:Array<(t:number)=>void>=[];
+    if(current.current){
+      const extension=floor.clone();extension.position.x=18.6;scene.add(extension);
+      for(const wall of [backWallLower,mezzanineBand,rail]){const addition=wall.clone();addition.position.x=18.6;scene.add(addition)} const grid=floorGrid.clone();grid.position.x=18;scene.add(grid);
+      for(const x of [-6,6]){
+        const spare=rigs[8].group.clone();spare.position.set(x,0,4.3);
+        spare.children.at(-1)?.removeFromParent();
+        spare.traverse(o=>{if(o instanceof THREE.Mesh&&o.material.map)o.material=new THREE.MeshStandardMaterial({color:0x334155})});scene.add(spare)
+      }
+      for(const {x,z,id} of wings){
+        const badge=new THREE.Mesh(new THREE.PlaneGeometry(5.7,1),new THREE.MeshBasicMaterial({map:makeWallSignTexture(rooms[id].name,crew[id].join('    /    '),'#17375b','#ffffff'),side:THREE.DoubleSide}));badge.position.set(x,2.1,z-1.37);scene.add(badge)
+        const wall=new THREE.Mesh(new THREE.BoxGeometry(7.45,1.8,.07),new THREE.MeshStandardMaterial({color:rooms[id].color,transparent:true,opacity:.25}));wall.position.set(x,.9,z-1.45);scene.add(wall)
+        for(const j of [0,1]){
+          const template=rigs[(id+j)%8];const desk=template.group.clone();desk.position.set(x+(j?1.8:-1.8),0,z);desk.children.at(-1)?.removeFromParent();
+          const actor=buildVoxelCharacter(DESK_LAYOUT_3D[(id+j)%8]);actor.avatarGroup.position.set(0,.14,-.22);desk.add(actor.avatarGroup);scene.add(desk);
+          desk.traverse(o=>{if(o instanceof THREE.Mesh){o.userData={wing:id};clickableMeshes.push(o);if(o.material.map)o.material=new THREE.MeshBasicMaterial({map:makeWallSignTexture(crew[id][j],'AssignMart','#153755','#ffffff')})}})
+          let since=0,last='';extra.push(t=>{const status=current.current?.tasks[id][j]||'idle';if(status!==last){since=t;last=status}const p=pose(status,t-since);actor.headGroup.rotation.set(p.nod,p.turn,0);actor.rightArm.rotation.x=-.6+p.typing;actor.leftArm.rotation.x=-.6-p.typing;actor.rightArm.rotation.z=p.lift})
+        }
+      }
+    }
     // Animated 3D Glowing Packet Cubes for Live Wave Handoffs
     const packetGroup = new THREE.Group();
     const packetPool: THREE.Mesh[] = [];
@@ -762,7 +787,7 @@ export function VirtualOffice3DView({
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(clickableMeshes, false);
       if (hits.length > 0) {
-        const hitRole = hits[0].object.userData.role as DispatchAgentRole | undefined;
+        const wing=hits[0].object.userData.wing;if(wing!==undefined){current.current?.select(wing);return}current.current?.select(1);const hitRole = hits[0].object.userData.role as DispatchAgentRole | undefined;
         if (hitRole) onSelectRole(hitRole);
       }
     };
@@ -789,12 +814,12 @@ export function VirtualOffice3DView({
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
-      const curAgents = agentsRef.current;
+      extra.forEach(fn=>fn(t));const curAgents = agentsRef.current;
       const curSelected = selectedRoleRef.current;
 
       // Smoothly ease OrbitControls target when selecting an employee
       if (focusTargetRef.current) {
-        controls.target.lerp(focusTargetRef.current, 0.08);
+        camera.position.addScaledVector(focusTargetRef.current.clone().sub(controls.target),.08);controls.target.lerp(focusTargetRef.current, 0.08);
         if (controls.target.distanceTo(focusTargetRef.current) < 0.04) {
           focusTargetRef.current = null;
         }
@@ -946,11 +971,12 @@ export function VirtualOffice3DView({
   );
 
   return (
-    <div
+<>    <div
       className={`relative bg-[#EDF2F7] border border-zinc-200/90 rounded-2xl overflow-hidden shadow-sm select-none ${
         isExpanded ? 'fixed inset-4 z-40 h-[calc(100vh-2rem)]' : 'h-[530px]'
       }`}
     >
+      {hub&&<button className="absolute bottom-4 left-4 z-20 rounded-full bg-white px-3 py-2 text-xs font-bold shadow" onClick={()=>{const cam=cameraRef.current,c=controlsRef.current;if(!cam||!c)return;focusTargetRef.current=null;c.target.set(9,.5,0);cam.position.set(11,32,26);c.update()}}>Toàn cảnh</button>}
       {/* Left Vertical Staff Avatar Rail (ClawExperts style!) */}
       <div className="absolute left-2.5 top-14 bottom-16 z-20 flex flex-col gap-1.5 overflow-y-auto py-1 px-1 bg-white/85 backdrop-blur-md rounded-2xl border border-zinc-200/80 shadow-md">
         {OFFICE_ROLES_ORDERED.map((role) => {
@@ -989,7 +1015,7 @@ export function VirtualOffice3DView({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white border border-zinc-200 shadow-sm text-xs font-bold text-slate-800"
         >
           <Activity className="w-3.5 h-3.5 text-[#12489B]" />
-          <span>Activity</span>
+          <span>Hoạt động</span>
           {activityFeed.length > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-blue-100 text-[#12489B] text-[10px]">
               {activityFeed.length}
@@ -1004,7 +1030,7 @@ export function VirtualOffice3DView({
             }`}
           />
           <span>
-            10 nhân sự · {workingCount} đang làm việc
+            10 chuyên môn · {workingCount} đang làm việc
           </span>
         </div>
       </div>
@@ -1174,6 +1200,6 @@ export function VirtualOffice3DView({
           <span>Giao việc cho đội ngũ</span>
         </button>
       )}
-    </div>
+    </div>{hub?.panel}</>
   );
 }
