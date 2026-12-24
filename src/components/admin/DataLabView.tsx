@@ -1,3 +1,4 @@
+import { SurveySimulation } from './SurveySimulation';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -990,6 +991,7 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
               </div>
             </div>
 
+            <SurveySimulation />
             {/* Goal-Seek Backwards Data Engine (Chạy Ngược Số Liệu SPSS theo Kịch Bản) */}
             <div className="bg-gradient-to-br from-[#F4F7FB] to-white border border-blue-200/90 rounded-2xl p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
@@ -998,11 +1000,11 @@ export function DataLabView({ onPushToAiWriter, onToast }: DataLabViewProps) {
                   <span>Chạy Ngược Số Liệu theo Kịch Bản (Goal-Seek SPSS)</span>
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-orange-100 text-[#EA580C] font-mono text-[10px] font-bold">
-                  Khớp SPSS 100%
+                  Mô phỏng hồi quy
                 </span>
               </div>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                Khóa trước <strong>Adjusted R²</strong>, chọn nhân tố nào <strong>Chấp nhận (Sig. &lt; 0.05)</strong> hoặc <strong>Bác bỏ (Sig. &gt; 0.05)</strong> và sắp xếp thứ tự <strong>Beta chuẩn hóa</strong>. Hệ thống tự giải ngược ra bảng dữ liệu thô <code>.CSV</code> khớp kịch bản Chương 4.
+                Khóa trước <strong>Adjusted R²</strong>, chọn nhân tố nào <strong>Chấp nhận (Sig. &lt; 0.05)</strong> hoặc <strong>Bác bỏ (Sig. &gt; 0.05)</strong> và sắp xếp thứ tự <strong>Beta chuẩn hóa</strong>. Hệ thống sinh dữ liệu mô phỏng <code>.CSV</code> theo mục tiêu gần đúng.
               </p>
 
               {/* Target Adjusted R2 Slider */}

@@ -1,0 +1,1 @@
+Local deterministic worker, independent panel, no persistence or API. P1 test feasible and invalid summaries then build solver. P2 check Markdown, CSV and release with production UI smoke test. No changes to roles, payments or customer data.
