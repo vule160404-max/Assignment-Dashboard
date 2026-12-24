@@ -437,3 +437,12 @@ test('generic placeholders for responsibility do not count as an assigned method
  const req=['For each method, identify who makes the decision, who carries out the related management tasks and how departments communicate and follow up.'];
  assert.equal(argumentChecks(req,'The first method is a manager approves a specific decision, a team updates a shared log and reviews it weekly.').length,1);
 });
+test('numbered observations must not be rewritten as procedures during method review',()=>{
+ const req=['Identify two decision-making biases or group decision-making problems.', 'Recommend two practical methods.', 'For each method, identify who makes the decision, who carries out the related management tasks and how departments communicate and follow up.'];
+ const observation='Habitual choices and dominant speakers distort decisions in two ways. First, habitual choices lead managers to rely on past decisions. Second, dominant speakers can sway decisions without evidence.';
+ assert.equal(argumentChecks(req,observation).length,0);
+ const weak='The second method is better evidence.';
+ const strong='The first method is delegation. The store manager approves a rota. HR records changes in a shared log. The manager reviews outcomes weekly.';
+ assert.deepEqual(argumentChecks(req,[observation,strong,weak].join('\n\n')).map(x=>x.paragraph),[weak]);
+ assert.equal(argumentChecks(req,'First, delegate scheduling to supervisors. Second, use a weekly review.').length,2);
+});

@@ -1,3 +1,5 @@
+import { officeHint, withOfficeBrain } from './officeBrain';
+import { repairAfterReview } from './repairAfterReview';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
 import {
   applyClarificationAnswers,
@@ -10,6 +12,8 @@ import {
 import { analyzeBriefCognitively, buildDeterministicBlueprint, buildDelegatedTicketsFromBlueprint } from './cognitiveDispatcher';
 import { clarifyIntake } from './intake';
 import { auditDataClaims } from './dataAudit';
+import { courseSources } from './courseSources';
+import { caseConsistency } from './caseConsistency';
 import { deliveryStatus, assignmentText, reviewManuscript } from './manuscriptReview';
 import { auditEvidence, summarizeEvidenceAudit } from './evidenceAudit';
 import type { DataSpecialistDeps } from './dataSpecialistWorker';
@@ -228,7 +232,7 @@ export async function createMissionCognitively(params: {
     prompt: params.prompt,
     uploadedFiles,
     vaultSnapshot: params.vaultSnapshot,
-    callAi: prelimOrder.intakeQuestions?.some(q => q.field === 'rubricText') ? undefined : params.callAi,
+    callAi: prelimOrder.intakeQuestions?.some(q => q.field === 'rubricText') ? undefined : params.callAi && (a=>params.callAi!({...a,userPrompt:a.userPrompt+officeHint(params.vaultSnapshot,'chief_dispatcher','intake')})),
   });
 
   return createMissionFromInput({
@@ -351,7 +355,8 @@ export async function runMissionPipeline(
     return pending;
   }
   if (!initialMission.readiness.ready || initialMission.status === 'awaiting_clarification') return initialMission;
-  const { api, vaultSnapshot = null, onMissionUpdate, dataDepsOverride } = options;
+  const { vaultSnapshot = null, onMissionUpdate, dataDepsOverride } = options;
+  const api=withOfficeBrain(options.api,vaultSnapshot);
 
   // Deep-ish clone top-level mutable containers so React state updates cleanly
   let mission: DispatchMission = {
@@ -502,6 +507,10 @@ export async function runMissionPipeline(
       await Promise.all(
         waveRoles.map(async (role) => {
           const startedAt = Date.now();
+          const intake=officeHint(vaultSnapshot,role,'intake');
+          const work=officeHint(vaultSnapshot,role,'work');
+          const check=officeHint(vaultSnapshot,role,'check');
+          if(intake && work && check) setAgent(role,{},`Obsidian · ${role} · 3/3`);
           const modelLabel = api.getRoleModelLabel?.(role);
           setAgent(
             role,
@@ -786,13 +795,19 @@ export async function runMissionPipeline(
               ...mission,
               blackboard: {
                 ...mission.blackboard,
-                sourceBundle: mission.blackboard.sourceBundle && { ...mission.blackboard.sourceBundle, records },
+                sourceBundle: mission.blackboard.sourceBundle ? { ...mission.blackboard.sourceBundle, records } : records.length ? {
+                  formattedSourcesBlock: '', sourceCount: records.length, records,
+                  obsidianCitationsUsed: [], perplexityUsed: false, summaryHeadline: 'Nguồn đối chiếu trong lượt rà soát',
+                } : undefined,
                 writerSession: auditedSession,
                 outlineSections: auditedSession.outline,
                 auditSummary: summary,
               },
             };
             await recordManuscriptReview(auditedSession, 'auditor_patch', summary);
+            const checked = await repairAfterReview(mission.workOrder,mission.blackboard,api);
+            mission = { ...mission, blackboard: { ...mission.blackboard, ...checked } };
+            const afterReview = checked.auditSummary ?? summary;
             const usage = api.getRoleTokenUsage?.(role);
             setAgent(
               role,
@@ -802,8 +817,8 @@ export async function runMissionPipeline(
                 completedAt: new Date().toISOString(),
                 durationMs: Date.now() - startedAt,
                 speechBubble: deliveryStatus(mission).label,
-                lastActionSummary: `${summary.wordCountActual.toLocaleString('vi-VN')}w · Vá ${summary.patchedCount}/${summary.totalIssuesFound}${summary.factAudit ? ` · Cite ${summary.factAudit.verifiedCitations}/${summary.factAudit.totalInTextCitations}` : ''}`,
-                artifactCount: summary.notes.length,
+                lastActionSummary: `${afterReview.wordCountActual.toLocaleString('vi-VN')}w · Vá ${afterReview.patchedCount}/${afterReview.totalIssuesFound}${afterReview.factAudit ? ` · Cite ${afterReview.factAudit.verifiedCitations}/${afterReview.factAudit.totalInTextCitations}` : ''}`,
+                artifactCount: afterReview.notes.length,
                 ...(usage ? { tokenUsage: usage } : {}),
               },
               `Hoàn tất thanh tra Rubric & Fact/Citation`
@@ -843,13 +858,22 @@ export async function runMissionPipeline(
                   );
                 }
                 const final = reviewManuscript(mission.workOrder, updatedSession);
+                const finalCourseSources = courseSources(updatedSession);
+                const courseProblems = finalCourseSources.filter(source => source.status !== 'located');
+                const finalCaseIssues = caseConsistency(updatedSession.outline, assignmentText(mission.workOrder, updatedSession));
+                const finalEvidenceBlockers = [
+                  ...courseProblems.map(source => `Course source ${source.status}: ${source.title}, Chapter ${source.chapter}, ${source.term} (${source.sectionId}).`),
+                  ...finalCaseIssues.map(issue => `${issue.title}: ${issue.detail}`),
+                ];
                 // Recompute mutable checks; retain outstanding reviewer findings separately.
-                const blockers = [...new Set([...(prevAudit.reviewerFindings ?? prevAudit.blockers ?? []), ...final.blockers,
+                const blockers = [...new Set([...(prevAudit.reviewerFindings ?? prevAudit.blockers ?? []), ...final.blockers, ...finalEvidenceBlockers,
                   ...(dataAudit?.issues ?? []).map(issue => issue.detail)])];
                 if (final.advisory && !postNotes.includes(final.advisory)) postNotes.push(final.advisory);
                 refreshedAudit = {
                   ...prevAudit,
                   review: final.review, blockers,
+                  courseSources: finalCourseSources,
+                  reviewerFindings: [...new Set([...(prevAudit.reviewerFindings ?? prevAudit.blockers ?? []), ...finalCaseIssues.map(issue => issue.title)])],
                   wordCountActual: final.wordCountActual, wordCountInRange: final.wordCountInRange,
                   passed: (prevAudit.reviewerFindings !== undefined || prevAudit.passed) && factPassed && !blockers.length,
                   factAudit: summarizeEvidenceAudit(

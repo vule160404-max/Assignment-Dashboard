@@ -2074,7 +2074,7 @@ STRICT RULES:
     callAiChatbotDetailed({
       profile: researchProfile,
       systemPrompt,
-      userPrompt,
+      userPrompt: userPrompt + (session.officeGuidance || ''),
       enableWebSearch: true,
       isResearchStep: true,
       maxOutputTokens: 1800,
@@ -3088,8 +3088,9 @@ export async function generateOutlineWithAi(
   signal?: AbortSignal
 ): Promise<WriterOutlineSection[]> {
   if (session.dispatchBrief) {
+    const prompt = buildDispatchWritingPrompt(session);
     const result = await callAiChatbotDetailed({
-      ...buildDispatchWritingPrompt(session), profile, signal,
+      ...prompt, userPrompt: prompt.userPrompt + (session.officeGuidance || ''), profile, signal,
       enableWebSearch: false, maxOutputTokens: 6000,
     });
     // The architect owns the bounded retry. Do not silently substitute a generic outline.
@@ -3139,7 +3140,7 @@ REQUIREMENTS:
   const rawText = await callAiChatbot({
     profile,
     systemPrompt,
-    userPrompt,
+    userPrompt: userPrompt + (session.officeGuidance || ''),
     images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
     enableWebSearch,
     maxOutputTokens: 3200,
@@ -3195,7 +3196,7 @@ MANDATORY OUTLINE STRUCTURE:${tasksDigest || `\nCover the topic "${session.topic
       const retryRaw = await callAiChatbot({
         profile,
         systemPrompt,
-        userPrompt: retryPrompt,
+        userPrompt: retryPrompt + (session.officeGuidance || ''),
         enableWebSearch: false,
         maxOutputTokens: 3200,
         reasoningEffort: 'low',
@@ -5812,7 +5813,7 @@ export function detectTruncatedSectionOutput(
     };
   }
 
-  const lastLine = lines[lastIdx].trim();
+  const lastLine = lines[lastIdx].trim().replace(/([.!?])[”’]$/, '$1').replace(/^(\*{1,2}|_{1,2})([^\r\n]+[.!?])\1$/, '$2');
   let prevIdx = lastIdx - 1;
   while (prevIdx >= 0 && !lines[prevIdx].trim()) prevIdx -= 1;
   const prevLine = prevIdx >= 0 ? lines[prevIdx].trim() : '';
@@ -5824,7 +5825,7 @@ export function detectTruncatedSectionOutput(
     /^[-*•]\s+/.test(lastLine) ||
     /^\[FIGURE:/i.test(lastLine) ||
     /https?:\/\/\S+|10\.\d{4,9}\/\S+/i.test(lastLine);
-  const hasTerminalPunct = /[.!?…)"'\]»]$/.test(lastLine);
+  const hasTerminalPunct = /[.!?…][”’]$|[.!?…)"'\]»]$/.test(lastLine);
   const isExplicitNumberedSubheading = /^\d+(?:\.\d+)+\s+[A-Za-zÀ-ỹ]/.test(
     lastLine
   );
@@ -6527,7 +6528,15 @@ Provide 6 to 8 authoritative, strictly formatted ${session.citationStyle} schola
   }
 
   if (session.dispatchBrief) {
-    const { systemPrompt, userPrompt } = buildDispatchWritingPrompt(session, sectionIdx);
+    const { systemPrompt, userPrompt: briefPrompt, segments } = buildDispatchWritingPrompt(session, sectionIdx);
+    const userPrompt = briefPrompt + (session.officeGuidance || '');
+    if (segments) {
+      const body = await segments(async prompt => {
+        const reply = await callAiChatbotDetailed({profile,signal,systemPrompt,userPrompt:prompt+(session.officeGuidance||''),maxOutputTokens:1200,enableWebSearch:false});
+        return reply.truncated ? '' : reply.text;
+      });
+      if (body && !detectTruncatedSectionOutput(body,targetSection.targetWords,/\[REQUIRED TABLE/i.test(targetSection.guidanceNotes)).truncated) return body;
+    }
     const images = (session.contextImages || [])
       .filter(img => img.insertIntoPaper && img.dataUrl && targetSection.guidanceNotes.includes(`[FIGURE: ${img.tag}]`))
       .map(img => ({ dataUrl: img.dataUrl, mimeType: img.mimeType, label: `${img.tag}: ${img.caption || img.name}` }));
@@ -6659,7 +6668,7 @@ MANDATORY RULES:
   const detailedRes = await callAiChatbotDetailed({
     profile,
     systemPrompt,
-    userPrompt,
+    userPrompt: userPrompt + (session.officeGuidance || ''),
     images: sessionVisionImages.length > 0 ? sessionVisionImages : undefined,
     enableWebSearch,
     maxOutputTokens: maxOutTokens,
@@ -7520,7 +7529,7 @@ ${currentText}`;
         const rawRes = await callAiChatbotDetailed({
           profile,
           systemPrompt,
-          userPrompt,
+          userPrompt: userPrompt + (session.officeGuidance || ''),
           enableWebSearch: false,
           maxOutputTokens: Math.min(
             8192,
@@ -7544,7 +7553,7 @@ ${currentText}`;
             const contRes = await callAiChatbotDetailed({
               profile,
               systemPrompt,
-              userPrompt: `Continue SEAMLESSLY from the exact end below without repeating earlier text. Complete the unfinished sentence/paragraph cleanly with full punctuation.\n\n=== END OF DRAFT ===\n${calTrunc.cleanPrefix.slice(-1800)}`,
+              userPrompt: `Continue SEAMLESSLY from the exact end below without repeating earlier text. Complete the unfinished sentence/paragraph cleanly with full punctuation.\n\n=== END OF DRAFT ===\n${calTrunc.cleanPrefix.slice(-1800)}` + (session.officeGuidance || ''),
               enableWebSearch: false,
               maxOutputTokens: 1600,
               reasoningEffort: 'low',
@@ -7654,7 +7663,7 @@ Tighten phrasing evenly while preserving ALL core rubric points, Markdown pipe t
 Output ONLY the condensed section text without markdown '#' headings.
 
 === CURRENT SECTION TEXT (${item.actual} words) ===
-${item.sec.content}`,
+${item.sec.content}` + (session.officeGuidance || ''),
           enableWebSearch: false,
           maxOutputTokens: Math.min(8192, Math.max(2400, Math.round(strictTarget * 5))),
           reasoningEffort: 'low',
@@ -8203,7 +8212,7 @@ ${t.matchedText}`;
     const rawFix = await callAiChatbot({
       profile,
       systemPrompt,
-      userPrompt: prompt,
+      userPrompt: prompt + (session.officeGuidance || ''),
       enableWebSearch,
       maxOutputTokens: Math.min(1200, Math.max(350, Math.round(t.matchedText.length * 2.4))),
       signal,
@@ -8591,12 +8600,13 @@ export async function runDeterministicPaperAudit(
         fixHint: `Viết tiếp đầy đủ đoạn phân tích triển khai cho tiêu đề "${lastLine}".`,
       });
     } else {
+      const completeQuotation = /[.!?…][”’]$/.test(lastLine);
       const endsCleanly =
         /[.!?…)"'\]»]$|https?:\/\/\S+$|10\.\d{4,9}\/\S+$/.test(lastLine);
-      if (
+      if (!completeQuotation && (
         truncAudit.reason === 'mid_sentence' ||
         (lastLine.length > 25 && !endsCleanly && !isPipeTableLine(lastLine))
-      ) {
+      )) {
         pushIssue({
           severity: 'critical',
           category: 'completeness',

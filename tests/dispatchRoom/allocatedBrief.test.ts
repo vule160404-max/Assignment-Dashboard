@@ -166,3 +166,32 @@ test('allocated points appear with the matching criterion in independent review'
     ['7 điểm', '8 điểm', '13 điểm', '12 điểm'],
   );
 });
+
+test('terminal table reserves a one-point paragraph and allocates more room for long text', async () => {
+  const { workOrder, blackboard } = create({prompt, blueprint: bp});
+  const s = seed(workOrder, blackboard);
+  s.outline = [{...s.outline[0], title:'Plan', content:'| Task | Responsibility | Owner | Timing | Indicator | Outcome |\n|---|---|---|---|---|---|\n| Audit | Fiscal | Finance | Today | Cost | '+ 'Pause if projected spending exceeds the approved limit. '.repeat(6)+'|'}];
+  const doc=await buildAndReadDocx(s);
+  const zip=await JSZip.loadAsync(Buffer.from(doc.dataUrl.split(',')[1], 'base64'));
+  const xml=await zip.file('word/document.xml')!.async('string');
+  const widths=Array.from(xml.matchAll(/<w:gridCol w:w="(\d+)"/g), m=>Number(m[1]));
+  assert.equal(widths.length,6);
+  assert.ok(widths[5]>=1.5*widths[3]);
+  assert.equal(widths.reduce((a,b)=>a+b,0),Number(xml.match(/<w:tblW w:w="(\d+)"/)![1]));
+  for (const row of xml.matchAll(/<w:tr>[\s\S]*?<\/w:tr>/g)) assert.deepEqual(Array.from(row[0].matchAll(/<w:tcW w:w="(\d+)"/g),m=>Number(m[1])),widths);
+  assert.match(xml.slice(xml.lastIndexOf('</w:tbl>')), /w:after="0" w:line="20" w:lineRule="exact"/);
+});
+
+test('export preserves adjacent multiplication operators and genuine emphasis',async()=>{
+ const {workOrder,blackboard}=create({prompt,blueprint:bp});
+ const s=seed(workOrder,blackboard);
+ const math='The probability is (2/5)*(3/10) = 0.12. The sample size is 2*3 = 6.';
+ s.outline=[{...s.outline[0],title:'Calculation',content:math+'\nThe checks are *independent* and **required**.\nTwo products are (2)*(3) and (4)*(5).'}];
+ const doc=await buildAndReadDocx(s);
+ const zip=await JSZip.loadAsync(Buffer.from(doc.dataUrl.split(',')[1],'base64'));
+ const xml=await zip.file('word/document.xml')!.async('string');
+ const text=[...xml.matchAll(/<w:t(?: [^>]*)?>(.*?)<\/w:t>/gs)].map(m=>m[1]).join('');
+ assert.ok(text.includes(math),text.slice(-450));
+ assert.ok(text.includes('Two products are (2)*(3) and (4)*(5).'));
+ assert.ok(text.includes('The checks are independent and required.'));
+});

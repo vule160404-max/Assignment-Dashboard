@@ -331,6 +331,7 @@ export async function extractTextFromSkillFile(file: File): Promise<string> {
 }
 
 interface InlineRun {
+  align?: 'subscript' | 'superscript';
   text: string;
   bold?: boolean;
   italic?: boolean;
@@ -348,7 +349,7 @@ const INLINE_BOLD_SOURCE =
 const INLINE_UNDERLINE_SOURCE =
   '(?<![A-Za-zÀ-ỹ0-9_:/])(?!__(?:init|main|name|file|doc|dict|class|str|repr|len|iter|next|enter|exit|call|new|del|all|slots|version)__(?![A-Za-zÀ-ỹ0-9_]))__(?![\\s_])([^_\n]+?)(?<![\\s_])__(?![A-Za-zÀ-ỹ0-9_])';
 const INLINE_ITALIC_SOURCE =
-  '(?<![A-Za-zÀ-ỹ0-9*])\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*(?![A-Za-zÀ-ỹ0-9*])';
+  '(?<![A-Za-zÀ-ỹ0-9*)])\\*(?![\\s*])([^*\n]+?)(?<![\\s*])\\*(?![A-Za-zÀ-ỹ0-9*(])';
 
 const INLINE_BOLD_RE = new RegExp(INLINE_BOLD_SOURCE, 'g');
 const INLINE_UNDERLINE_RE = new RegExp(INLINE_UNDERLINE_SOURCE, 'g');
@@ -393,7 +394,33 @@ function parseInlineRuns(line: string): InlineRun[] {
     runs.push({ text: line });
   }
 
-  return runs;
+  return runs.flatMap(renderSimpleMath);
+}
+
+// Limit conversion to self-contained math. Leave currency and unknown TeX intact.
+function renderSimpleMath(run: InlineRun): InlineRun[] {
+  const parts: InlineRun[] = [];
+  let cursor = 0;
+  // Leave the closing dollar available as a possible opening delimiter when a
+  // candidate is rejected. A prefix on another price cannot close a formula.
+  const formula = /(?<![\\$])\$([^$\r\n]{1,300})(?=\$(?![$\d]|\.\d))/g;
+  for (const m of run.text.matchAll(formula)) {
+    if (m.index! < cursor) continue;
+    const expression = m[1].trim().replace(/\\times\b/g, '×').replace(/\\cdot\b/g, '·');
+    if (!/[=_^×·]/.test(expression) || !/^[A-Za-z0-9+*/().= ×·-]+(?:[_^](?:\{[a-zA-Z0-9]+\}|[a-zA-Z0-9])[A-Za-z0-9+*/().= ×·-]*)*$/.test(expression)) continue;
+    if (cursor < m.index!) parts.push({...run,text:run.text.slice(cursor,m.index)});
+    let start=0;
+    for (const token of expression.matchAll(/([_^])(?:\{([a-zA-Z0-9]+)\}|([a-zA-Z0-9]))/g)) {
+      if(start<token.index!)parts.push({...run,text:expression.slice(start,token.index)});
+      parts.push({...run,text:token[2]??token[3],align:token[1]==='_'?'subscript':'superscript'});
+      start=token.index!+token[0].length;
+    }
+    if(start<expression.length)parts.push({...run,text:expression.slice(start)});
+    cursor=m.index!+m[0].length+1;
+  }
+  if(!cursor)return [run];
+  if(cursor<run.text.length)parts.push({...run,text:run.text.slice(cursor)});
+  return parts;
 }
 
 function stripInlineMarkdown(str: string): string {
@@ -431,6 +458,7 @@ function buildRunXml(
       ${isUnderline ? '<w:u w:val="single"/>' : ''}
       <w:sz w:val="${sizeHalfPt}"/>
       <w:szCs w:val="${sizeHalfPt}"/>
+      ${run.align ? `<w:vertAlign w:val="${run.align}"/>` : ''}
     </w:rPr>
     <w:t xml:space="preserve">${escapeXml(run.text)}</w:t>
   </w:r>`;
@@ -562,12 +590,19 @@ function buildWordTableXml(
   const colCount = Math.max(...dataRows.map((r) => r.length));
   const marginTwips = Math.round((format.marginInch || 1.0) * 1440);
   const contentWidthTwips = Math.max(7200, 11906 - marginTwips * 2);
-  const colWidthTwips = Math.floor(contentWidthTwips / colCount);
+  // Reserve space for every column. Give longer text more room, with a cap for outliers.
+  const weights = Array.from({ length: colCount }, (_, column) => {
+    const longest = dataRows.reduce((max, row) => Math.max(max, row[column]?.length ?? 0), 0);
+    return Math.sqrt(Math.max(16, Math.min(196, longest)));
+  });
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  const widths = weights.map(w => Math.floor(contentWidthTwips * (0.52 / colCount + 0.48 * w / total)));
+  widths[widths.length - 1] += contentWidthTwips - widths.reduce((sum, w) => sum + w, 0);
   const escapedFont = escapeXml(format.fontFamily);
   const cellHalfPt = Math.max(18, Math.round(format.fontSizePt * 2) - 2);
 
   const gridColsXml = Array.from({ length: colCount })
-    .map(() => `<w:gridCol w:w="${colWidthTwips}"/>`)
+    .map((_, i) => `<w:gridCol w:w="${widths[i]}"/>`)
     .join('');
 
   const rowsXml = dataRows
@@ -582,7 +617,7 @@ function buildWordTableXml(
             .join('');
           return `<w:tc>
           <w:tcPr>
-            <w:tcW w:w="${colWidthTwips}" w:type="dxa"/>
+            <w:tcW w:w="${widths[colIdx]}" w:type="dxa"/>
             <w:vAlign w:val="top"/>
           </w:tcPr>
           <w:p>
@@ -1270,12 +1305,10 @@ export async function buildFormattedDocxFromSession(
       const currentPage =
         startPageOffset + Math.floor(cumulativeWords / wordsPerPage);
 
-      const cleanLine = trimmed
-        .replace(/^[ \t]*#{1,6}[ \t]*/, '')
-        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-        .replace(/__([^_\n]+)__/g, '$1')
-        .replace(/\*([^*\n]+)\*/g, '$1')
-        .trim();
+      // Use the same inline boundaries for outline detection and body text.
+      // Asterisks between factors belong to the expression, even across sentences.
+      const unheaded = trimmed.replace(/^[ \t]*#{1,6}[ \t]*/, '').trim();
+      const cleanLine = stripInlineMarkdown(unheaded);
       const hasMarkdownH3 = /^#{3,6}[ \t]+/.test(trimmed);
       const hasMarkdownH2 = /^##[ \t]+/.test(trimmed);
       const hasMarkdownH1 = /^#[ \t]+/.test(trimmed);
@@ -1376,7 +1409,7 @@ export async function buildFormattedDocxFromSession(
       } else {
         const displayLine = activeRefSection
           ? italicizeBookOrVenueInReference(cleanLine)
-          : cleanLine;
+          : unheaded;
         bodyParagraphsXml.push(
           buildParagraphXml({
             text: displayLine,
@@ -1460,6 +1493,15 @@ export async function buildFormattedDocxFromSession(
           format,
         })
       : '';
+
+  // Word needs a paragraph after a final table. Keep it from becoming a blank page.
+  const last = bodyParagraphsXml.length - 1;
+  if (last >= 0 && bodyParagraphsXml[last].includes('</w:tbl>')) {
+    bodyParagraphsXml[last] = bodyParagraphsXml[last].replace(
+      /w:after="120" w:line="240" w:lineRule="auto"(?=\/><\/w:pPr><\/w:p>\s*$)/,
+      'w:after="0" w:line="20" w:lineRule="exact"',
+    );
+  }
 
   const postTocBodyBlocks = [
     ...(!coverPageXml ? titleParagraphsXml : []),

@@ -236,3 +236,15 @@ test('persisted claim ledger clips long text and caps the number of entries', as
   assert.equal(capped.unresolvedClaimCount, 0);
   assert.equal(capped.supportedClaimCount, 100);
 });
+
+test('a percentage formula with a zero-denominator note is not an observed value', () => {
+  const formula = '((actual spending - approved budget) / approved budget) x 100; positive = overspend; match scope and period.';
+  const row = (cell: string) => `| KPI | Formula |\n| --- | --- |\n| Budget variance | ${cell} |`;
+  for (const note of ['Zero denominator: undefined.', 'Undefined at zero denominator.', '']) {
+    const cell = `${formula} ${note}`.trim();
+    assert.deepEqual(audit(row(cell), []).unresolvedClaims, []);
+    const mixed = audit(row(`${cell} Actual spending increased by 12%.`), []);
+    assert.ok(mixed.unresolvedClaims.some(c => c.sentence.includes('12%')));
+  }
+  assert.ok(audit(row(formula.replace('100', '127')), []).unresolvedClaims.length);
+});

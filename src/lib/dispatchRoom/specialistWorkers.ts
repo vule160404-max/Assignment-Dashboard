@@ -1,9 +1,16 @@
-import { courseLocators, courseNote } from './courseLocators';
+import { deliveryReview } from './deliveryReview';
+import { sourceOverlap } from './sourceOverlap';
+import { reviewShortAnswer } from './shortAnswerReview';
+import { shortExercise } from './shortExercises';
+import { preservesCaseDraft } from './caseSegments';
+import { caseConsistency, preservesRates } from './caseConsistency';
+import { courseSources } from './courseSources';
+import { courseLocators, courseNote, shapeCourseParagraphs } from './courseLocators';
 import { missingTables, namedDepartments } from './requiredTables';
 import { normalizeHeading, generateCheckedOutline, scopedInstructions, scopedKnowledge } from './writerContract';
 import { preservesVoiceEvidence } from './voiceEvidence';
 import { auditDataClaims } from './dataAudit';
-import { supplementReferenceRecords, auditEvidence, summarizeEvidenceAudit, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
+import { supplementUploadedSourceRecords, supplementReferenceRecords, auditEvidence, summarizeEvidenceAudit, type EvidenceAudit, type EvidenceRecord } from './evidenceAudit';
 import {
   ACADEMIC_FORMAT_PRESETS,
   type AcademicPresetKey,
@@ -20,7 +27,7 @@ import {
 } from '../aiWriterClient';
 import { retrieveSecondBrainContext } from '../secondBrain/retrievalEngine';
 import type { SecondBrainIndexSnapshot } from '../secondBrain/types';
-import { budgetConflict, argumentChecks, assignmentText, caseOpening, reviewManuscript } from './manuscriptReview';
+import { proposedFormulaRepair, planningTableAdvice, deliveryStatus, budgetConflict, argumentChecks, assignmentText, caseOpening, reviewManuscript } from './manuscriptReview';
 import { countWords, MIN_HIX_CHUNK_WORDS } from '../wordHumanizer';
 import { sanitizeSurgicalReplacement } from '../surgicalRevision';
 import {
@@ -319,8 +326,8 @@ export async function runKnowledgeCurator(
     writingLanguage: order.writingLanguage || undefined,
     instructions: `${order.rawPrompt}\n${filesExcerpt}`.slice(0, 4500),
     mode: 'outline',
-    maxChunks: 14,
-    maxCharsBudget: 12000,
+    maxChunks: 6,
+    maxCharsBudget: 3600,
   });
 
   const matchedMap = new Map<string, SecondBrainNoteMatch>();
@@ -630,7 +637,10 @@ export async function runAcademicWriterWorker(
 
   onProgress?.(90, 'Cân chỉnh tổng số từ khớp yêu cầu đề bài...');
   try {
+    const protectCase = !!caseOpening(assignmentText(order,session));
     await api.calibrateWordCount(session, (secId, newText) => {
+      const original = session.outline.find(s=>s.id===secId)?.content;
+      if(protectCase && original && !preservesCaseDraft(original,newText))return;
       const updated = session.outline.map((item) =>
         item.id === secId
           ? { ...item, content: newText, status: 'completed' as const }
@@ -659,10 +669,17 @@ export async function runAcademicWriterWorker(
     const entries=courseLocators(session);
     session={...session,outline:session.outline.map(section=>{
       if(isReferencesSectionTitle(section.title) || /Concept source:|\([^()]*, (?:n\.d\.|\d{4})/.test(section.content))return section;
+      const allowChoice = /apply one leadership approach from class,? such as/i.test(section.guidanceNotes ?? '');
+      section = {...section,content:shapeCourseParagraphs(section.content,entries,allowChoice)};
       const locator=courseNote(section.content,entries);
       return locator?{...section,content:`${section.content}\n\n${locator}`}:section;
     })};
   }
+  if (session.outline.length===1 && !session.contextFiles?.length && !blackboard.uploadedFiles?.length && !blackboard.dataBundle && !session.researchedSources?.trim() && session.targetWordCount<=150) {
+    const solution=shortExercise(order.rawPrompt);
+    if (solution) session={...session, outline:[{...session.outline[0],content:solution}]};
+  }
+  session = await reviewShortAnswer(order.rawPrompt, session, blackboard, api);
   const actualWords = session.outline.reduce(
     (sum, s) => sum + (isReferencesSectionTitle(s.title) ? 0 : countWords(s.content)),
     0
@@ -685,6 +702,15 @@ const FORBIDDEN_PLACEHOLDER_RE =
 function sectionContractIssues(order: DispatchWorkOrder, session: WriterSession): PaperAuditIssue[] {
   const bp = order.blueprint;
   const issues: PaperAuditIssue[] = [];
+  for (const ref of courseSources(session)) {
+    if (ref.status === 'located') continue;
+    issues.push({
+      id: `course_${ref.sectionId}_${ref.chapter}_${ref.term}`, category: 'citation_sync', severity: 'critical',
+      title: `Kiểm tra lại nguồn học phần cho ${ref.term}`,
+      detail: `Check ${ref.title}, Chapter ${ref.chapter}, ${ref.term} against the uploaded handout (${ref.status}). Do not invent definitions.`,
+      sectionId: ref.sectionId, autoFixable: ref.status !== 'ambiguous',
+    });
+  }
   for (const row of session.outline) {
     const detail = budgetConflict(order.rawPrompt, row.content);
     if (detail) issues.push({
@@ -692,21 +718,56 @@ function sectionContractIssues(order: DispatchWorkOrder, session: WriterSession)
       title: 'Mâu thuẫn số tiền còn lại', detail, sectionId: row.id, sectionTitle: row.title, autoFixable: true,
     });
   }
+  const brief = assignmentText(order, session);
+  for (const row of session.outline) {
+    if (isReferencesSectionTitle(row.title) || !row.content || !row.content.includes('|')) continue;
+    if (proposedFormulaRepair(row.content, brief) === row.content) continue;
+    issues.push({
+      id: `proposed_formula_${row.id}`, category: 'completeness', severity: 'critical',
+      title: 'KPI hoặc kế hoạch đề xuất thiếu cách đo trong kỳ',
+      detail: 'Define the period and eligible population for proposed indicators.' +
+        (/\b(?:next 90 days|90[- ]day (?:action|management|improvement|plan))\b/i.test(brief) ? ' Include a checkpoint for the next 90 days.' : ''),
+      sectionId: row.id, sectionTitle: row.title, autoFixable: true,
+    });
+  }
+  issues.push(...caseConsistency(session.outline.filter(s => !isReferencesSectionTitle(s.title)), brief));
+  if (/\bno (?:survey |response |questionnaire )?data (?:have been |has been |were )?collected\b/i.test(brief) &&
+      /\b(?:questionnaire|respondents|surveys?|responses)\b/i.test(brief) && /\b(?:validat\w*|collection plan)\b/i.test(brief)) {
+    const parts=session.outline.filter(p=>!isReferencesSectionTitle(p.title));
+    const text=parts.map(p=>p.content).join('\n');
+    const missing=[];
+    if (!/\b(?:no (?:survey |response )?data (?:have been |were )?collected|data (?:have |has )?not (?:yet )?been collected|no responses (?:yet|received))\b/i.test(text)) missing.push('acknowledge that data have not been collected');
+    if (!/\b(?:cannot|cannot yet|unable to|premature to)\b[^.\n]{0,80}\b(?:conclusions?|results?|findings?|estimates?)\b/i.test(text) || /\b(?:survey|analysis|results|respondents|participants) (?:showed|revealed|confirmed|demonstrated|reported|agreed)\b/i.test(text)) missing.push('withhold empirical findings and remove invented results');
+    const consentRequired = /\bconsent\w*/i.test(brief);
+    const uniqueRequired = /\bunique\b/i.test(brief);
+    const omitted = /\b(?:ignore|omit|skip|without|do not|don't|fail to)\b[^.\n]{0,30}\bconsent\b/i;
+    const accepted = /\b(?:obtain|request|check|verify|confirm|record|require|ensure)\s+(?:each participant's |informed |explicit |written )*consent\b/i;
+    if (consentRequired && (!accepted.test(text) || omitted.test(text))) missing.push('check consent');
+    const duplicates = /\b(?:(?:remove|exclude|reject|flag|detect|screen for|filter out|check for) duplicate(?:s| submissions| entries| responses)|deduplication checks?|deduplicate (?:entries|responses|submissions))\b/i;
+    const retained = /\b(?:keep|include|ignore|retain|skip|without|do not|don't)\b[^.\n]{0,30}\b(?:duplicates?|deduplicat\w+)\b/i;
+    if (uniqueRequired && (!duplicates.test(text) || retained.test(text))) missing.push('exclude duplicates');
+    const target = brief.match(/\b(?:target|require|collect)\s+(\d+)\s+valid\b/i)?.[1];
+    if (target && !new RegExp(`\\b(?:until|once|after|at least) (?:at least )?${target} valid (?:unique )?(?:consenting )?responses\\b`, 'i').test(text)) missing.push(`wait for ${target} valid responses before analysis`);
+    const row=parts.find(p=>/method|survey|validation|collection/i.test(p.title))??parts[0];
+    if (row && missing.length) issues.push({id:`survey_plan_${row.id}`,category:'completeness',severity:'critical',title:'Kế hoạch khảo sát thiếu điều kiện thu thập hoặc kết luận khi chưa có dữ liệu',detail:missing.join('. '),sectionId:row.id,sectionTitle:row.title,autoFixable:parts.length===1});
+  }
   if (!bp?.sectionsPrescribed) return issues;
   for (const spec of bp.exactSections) {
     const row = session.outline.find(item => normalizeHeading(item.title) === normalizeHeading(spec.title));
     if (!row) continue;
-    for (const check of argumentChecks([...(spec.mandatoryElements ?? []), ...(spec.rubricCriteria ?? [])],row.content)) {
+    for (const check of argumentChecks([...(spec.mandatoryElements ?? []), ...(spec.rubricCriteria ?? [])],row.content, session.outline.slice(0, session.outline.indexOf(row)).map(other=>other.content).join('\n'))) {
       issues.push({id:`argument_${row.id}_${row.content.indexOf(check.paragraph)}`,category:'structure_and_content',severity:'critical',
-        title:check.problem,detail:check.instruction,matchSnippet:check.paragraph,sectionId:row.id,sectionTitle:row.title,autoFixable:true});
+        title:check.problem,detail:check.instruction,matchSnippet:check.paragraph,sectionId:row.id,sectionTitle:row.title,autoFixable:!/^\s*\|/.test(check.paragraph)});
     }
     const brief = assignmentText(order,session);
     const departments = namedDepartments(brief);
     const instructions = missingTables(spec.mandatoryElements ?? [],row.content,brief);
-    if (instructions.length) issues.push({
-      id: `required_table_${row.id}`, category: 'completeness', severity: 'critical',
+    // A repaired table must keep its identity across re-audits, even if a
+    // different table in the section still fails. Use the original brief order.
+    for (const task of instructions) issues.push({
+      id: `required_table_${row.id}_${spec.mandatoryElements?.indexOf(task)}`, category: 'completeness', severity: 'critical',
       title: `Thiếu bảng bắt buộc hoặc bảng chưa đáp ứng đề`,
-      detail: instructions.join(' ') + (departments.length ? ` Named departments: ${departments.join(', ')}.` : ''), sectionId: row.id, sectionTitle: row.title, autoFixable: true,
+      detail: task + (departments.length ? ` Named departments: ${departments.join(', ')}.` : ''), sectionId: row.id, sectionTitle: row.title, autoFixable: true,
     });
   }
   return issues;
@@ -715,7 +776,7 @@ function sectionContractIssues(order: DispatchWorkOrder, session: WriterSession)
 export async function runRubricAuditorWorker(
   order: DispatchWorkOrder,
   blackboard: DispatchBlackboard,
-  api: DispatchApi,
+  api: Pick<DispatchApi,'auditPaper'|'patchSection'>,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<{ session: WriterSession; summary: AuditArtifactSummary; records: EvidenceRecord[] }> {
   let session =
@@ -972,7 +1033,7 @@ export async function runRubricAuditorWorker(
   // 5. Fact, Citation & Claim Gate — record-level identity plus excerpt support.
   // Every check is recomputed from the current text; no earlier verdict is reused.
   const rewrittenSections: string[] = [];
-  const initialRecords = blackboard.sourceBundle?.records ?? [];
+  const initialRecords = supplementUploadedSourceRecords(blackboard.uploadedFiles ?? [], blackboard.sourceBundle?.records ?? []);
   const evidenceRecords = typeof window !== 'undefined' && auditEvidence(session.outline, initialRecords).unverifiedCitations.length
     ? await supplementReferenceRecords(session.outline, initialRecords)
     : initialRecords;
@@ -1070,11 +1131,17 @@ export async function runRubricAuditorWorker(
   const initialCount = issues.length;
   let patchedCount = 0;
 
-  for (let round = 0; round < 2; round++) {
+  // When both passes are reserved for a table, still attempt independent
+  // prose fixes once. Keep an unresolved table intact and its blocker open.
+  const deferredProse = new Set<string>();
+  for (let round = 0; round < 3; round++) {
+    if (round === 2 && !deferredProse.size) break;
     const bySection = new Map<string, PaperAuditIssue[]>();
     for (const iss of issues) {
       if (round && iss.severity !== 'critical') continue;
       if (!iss.autoFixable || !iss.sectionId) continue;
+      if (round === 2 && (!deferredProse.has(iss.sectionId) ||
+          !iss.id.startsWith('argument_') || !iss.matchSnippet)) continue;
       const arr = bySection.get(iss.sectionId) || [];
       arr.push(iss);
       bySection.set(iss.sectionId, arr);
@@ -1089,11 +1156,25 @@ export async function runRubricAuditorWorker(
         `Vá phẫu thuật ${secIssues.length} điểm tại mục ${i + 1}/${entries.length}...`
       );
       try {
+        if (round === 1 && secIssues.some(i => i.id.startsWith('required_table_')) &&
+            secIssues.some(i => i.id.startsWith('argument_') && i.matchSnippet)) deferredProse.add(secId);
         const patch = await api.patchSection(session, secId, secIssues);
         if (patch.applied && patch.content.trim()) {
           // A search hit alone is not permission to substitute a different work.
           const source = session.outline.find(s => s.id === secId);
           if (!source || patch.content.trim() === source.content.trim()) continue;
+          const assignment = [assignmentText(order, session),...session.contextFiles.map(file=>file.content)].join('\n');
+          if (/\bCase study:/i.test(assignment)) {
+            const unsupported = patch.content.match(/\b(?:recent|past|documented|previous) incident\b[^.!?]*/gi) ?? [];
+            if (unsupported.some(claim => !assignment.includes(claim) && !source.content.includes(claim))) {
+              notes.push(`Giữ lại ${source.title} vì bản sửa thêm sự kiện chưa có bằng chứng trong đề.`);
+              continue;
+            }
+          }
+          if (round === 2) {
+            const tableLines = (text: string) => text.split(/\r?\n/).filter(line => /^\s*\|/.test(line)).join('\n');
+            if (tableLines(source.content) !== tableLines(patch.content)) continue;
+          }
           if (secIssues.some(issue => /^(required_table_|calculation_)/.test(issue.id))) {
             const next = { ...source, content: patch.content };
             const previous = auditEvidence([source], evidenceRecords).citations;
@@ -1123,6 +1204,15 @@ export async function runRubricAuditorWorker(
             ...session,
             outline: session.outline.map(sec => sec.id === secId ? { ...sec, content: patch.content } : sec),
           };
+          if (secIssues.some(i => i.id.startsWith('argument_rate_')) && !preservesRates(source, { ...source, content: patch.content })) continue;
+          const priorSources = courseSources(session).filter(ref=>ref.sectionId===secId);
+          if (priorSources.length) {
+            const revised = courseSources(candidate).filter(ref=>ref.sectionId===secId && ref.status==='located');
+            if (priorSources.some(ref=>!revised.some(r=>r.term===ref.term))) {
+              notes.push(`Giữ lại ${source.title} vì bản sửa làm mất hoặc chưa khớp nguồn học phần.`);
+              continue;
+            }
+          }
           const checked = await api.auditPaper(candidate);
           const candidateData = blackboard.dataBundle ? auditDataClaims(candidate.outline, blackboard.dataBundle) : undefined;
           const findings = [
@@ -1131,7 +1221,7 @@ export async function runRubricAuditorWorker(
             ...evidenceIssuesFrom(auditEvidence(candidate.outline, evidenceRecords, candidateData, assignmentText(order,candidate))),
           ];
           const matches = (a: PaperAuditIssue, b: PaperAuditIssue) => a.sectionId === b.sectionId &&
-            (a.id === b.id || (a.category === b.category && a.title === b.title));
+            (a.id === b.id || (!a.id.startsWith('required_table_') && !b.id.startsWith('required_table_') && a.category === b.category && a.title === b.title));
           const improved = secIssues.some(old => !findings.some(issue => matches(old, issue)));
           const regression = findings.some(issue => issue.severity === 'critical' &&
             !issues.some(old => old.severity === 'critical' && matches(old, issue)));
@@ -1176,6 +1266,18 @@ export async function runRubricAuditorWorker(
       : `Cảnh báo: Chưa thấy nêu cỡ mẫu N = ${validN} trong nội dung phân tích.`);
   }
 
+  // Advisory only. Match the revised text and never send snippets for automatic patching.
+  for (const section of session.outline.filter(isBodySection)) {
+    const comparison = deliveryReview(session.instructions || '', section.content || '');
+    if (comparison) notes.push(`${section.title} — ${comparison}`);
+  }
+  const handouts = (blackboard.uploadedFiles ?? []).filter(file =>
+    /handout|lecture|chapter|học liệu|giáo trình|bài giảng/i.test(file.name) &&
+    !/assignment|brief|solution|draft|answer/i.test(file.name) && file.textContent);
+  for (const hit of sourceOverlap(session.outline.filter(isBodySection), handouts)) {
+    notes.push(`${hit.title} — ${hit.sectionTitle} — ${hit.detail} “${hit.matchSnippet}”`);
+  }
+
   // Deterministic data-to-prose mismatches are blocking: a coefficient or sample size that
   // disagrees with the generated tables cannot be shipped as a verified result.
   for (const issue of dataAudit?.issues ?? []) {
@@ -1194,6 +1296,19 @@ export async function runRubricAuditorWorker(
   const factAudit: FactCitationAuditSummary = summarizeEvidenceAudit(evidence, evidenceRecords.length, rewrittenSections);
   const { review, wordCountActual, wordCountTarget, wordCountInRange, blockers, advisory } = reviewManuscript(order, session);
   if (advisory) notes.push(advisory);
+  for (const section of session.outline.filter(isBodySection)) notes.push(...planningTableAdvice(section.content));
+  const courseRefs = courseSources(session);
+  if (courseRefs.length) notes.push(`Tìm được ${courseRefs.filter(ref=>ref.status==='located').length}/${courseRefs.length} vị trí khái niệm trong học liệu. Cần kiểm tra riêng cách áp dụng và thông tin xuất bản.`);
+  // Ask for a justification when a short proof asserts sufficiency from necessity alone.
+  if (session.writingLanguage === 'English' && session.outline.length === 1 && wordCountTarget <= 150 &&
+      /\b(?:is necessary (?:to|for)|only if)\b/i.test(order.rawPrompt) &&
+      !/\b(?:is sufficient|necessary and sufficient|if and only if|suffices)\b/i.test(order.rawPrompt)) {
+    const claim = session.outline[0].content.replace(/\*/g, '').split(/[.?!]\s+/).find(sentence =>
+      /\b(?:is|are) (?:guaranteed|certain|assured)\b/i.test(sentence) &&
+      /\b(?:because|since|therefore|thus|hence)\b/i.test(sentence) &&
+      !/\b(?:not|never|cannot|whether|incorrect|false)\b/i.test(sentence));
+    if (claim) blockers.push(`Kiểm tra điều kiện cần và đủ. Nêu căn cứ bảo đảm kết luận hoặc ghi chưa đủ dữ kiện. Đoạn cần xem lại “${claim.slice(0,220)}”.`);
+  }
   const structuralCount = blockers.filter(message => !message.includes(' · Thiếu bảng bắt buộc')).length;
   const unresolvedCritical = issues.filter(
     (i) => i.severity === 'critical'
@@ -1227,6 +1342,7 @@ export async function runRubricAuditorWorker(
       wordCountInRange,
       dataConsistencyChecked,
       factAudit,
+      ...(courseRefs.length && {courseSources: courseRefs}),
       notes,
     },
   };
@@ -1611,10 +1727,11 @@ export async function runWordFormatterWorker(
   // Case B: Export completed WriterSession to publication-ready .DOCX (with embedded IMG_X PNGs)
   if (blackboard.writerSession) {
     onProgress?.(40, 'Xuất bản file Word .DOCX chuẩn mục lục & nhúng ảnh bảng biểu...');
+    const checked = deliveryStatus({workOrder: order, blackboard}).state === 'technical';
     const built = await api.buildDocx(blackboard.writerSession);
     exports.push({
       id: `exp_paper_docx_${Date.now()}`,
-      label: blackboard.auditSummary?.passed ? 'Bài đã kiểm tra (.DOCX)' : 'Bản nháp (.DOCX)',
+      label: checked ? 'Đã đối chiếu tiêu chí (.DOCX)' : 'Bản nháp (.DOCX)',
       fileName: built.fileName,
       mimeType: built.mimeType,
       dataUrl: built.dataUrl,
@@ -1735,6 +1852,7 @@ export async function runSlideArchitectWorker(
 
   try {
     const raw = await api.callAi({
+      role: 'slide_architect',
       systemPrompt:
         'Bạn là chuyên gia thiết kế Slide thuyết trình bảo vệ luận văn/đề tài. Chỉ trả về JSON hợp lệ không markdown.',
       userPrompt: `Tạo bộ ${order.slideCount} slide thuyết trình cho đề tài "${order.topic}" (ngôn ngữ: ${order.writingLanguage || 'Vietnamese'}).

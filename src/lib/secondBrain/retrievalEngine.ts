@@ -347,7 +347,7 @@ export function retrieveSecondBrainContext(
   const mutedSet = new Set(query.mutedNoteIds || []);
   const pinnedSet = new Set(query.pinnedNoteIds || []);
   const activeNotes = index.notes.filter(
-    (n) => n.status === 'active' && !mutedSet.has(n.id) && n.chunks.length > 0
+    (n) => !n.vaultPath.startsWith('07_AssignMart_Office/') && n.status === 'active' && !mutedSet.has(n.id) && n.chunks.length > 0
   );
 
   if (activeNotes.length === 0) {

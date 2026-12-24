@@ -40,6 +40,12 @@ import {
   WorkspaceTabBar,
 } from '../../src/components/admin/dispatchRoom/DispatchWorkspaceChrome';
 
+import {
+  createSessionFromWorkOrder,
+} from '../../src/lib/dispatchRoom/specialistWorkers';
+import { createManuscriptVersion } from '../../src/lib/dispatchRoom/independentReview';
+import type { MissionBlueprint } from '../../src/lib/dispatchRoom/types';
+
 const NOW = '2026-12-21T10:00:00.000Z';
 
 function baseMission(id: string, title = `Nhiệm vụ ${id}`): DispatchMission {
@@ -55,6 +61,59 @@ function baseMission(id: string, title = `Nhiệm vụ ${id}`): DispatchMission 
 
 function markTechnicalPass(mission: DispatchMission): void {
   mission.workOrder.playbookId = 'full_research_dag';
+  const criteria = ['P1: Compare drivers for change.', 'P2: Explain the impact.'];
+  const bb = mission.blackboard;
+  const session = createSessionFromWorkOrder(mission.workOrder, bb);
+  mission.workOrder.blueprint = {
+    ...mission.workOrder.blueprint,
+    rubricCriteria: criteria,
+  } as MissionBlueprint;
+  session.outline = [
+    {
+      id: 'intro',
+      order: 1,
+      title: 'Introduction',
+      headingLevel: 'h1',
+      targetWords: 40,
+      guidanceNotes: criteria.join('\n'),
+      content: 'Regional depots coordinate handovers (Smith, 2024).',
+      status: 'completed',
+    },
+  ];
+  bb.writerSession = session;
+  const version = createManuscriptVersion(session, 'writer_draft', 1);
+  bb.manuscriptVersions = [version];
+  bb.independentReview = {
+    id: 'review',
+    versionId: version.id,
+    round: 1,
+    createdAt: version.createdAt,
+    reviewer: 'ai_assisted',
+    coverageComplete: true,
+    hasOfficialRubric: true,
+    rubricNotice: '',
+    criteriaMatrix: criteria.map((criterion) => ({
+      criterion,
+      sectionId: 'intro',
+      sectionTitle: 'Introduction',
+      locationLabel: 'Introduction, paragraph 1',
+      evidence: session.outline[0].content,
+      gap: '',
+      owner: 'author',
+      closureCondition: 'Read the evidence.',
+      hasSection: true,
+      academicallyMet: 'not_assessed',
+      status: 'located',
+      kind: 'official',
+    })),
+    findings: [],
+    notes: [],
+    openCritical: 0,
+    openMajor: 0,
+    openMinor: 0,
+    closedCount: 0,
+    budget: { roundsUsed: 1, maxRounds: 2, exhausted: false },
+  };
   mission.blackboard.auditSummary = {
     passed: true,
     totalIssuesFound: 0,

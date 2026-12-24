@@ -863,6 +863,7 @@ export interface ManuscriptReview {
 }
 
 export interface AuditArtifactSummary {
+  courseSources?: import('./courseSources').CourseSource[];
   review?: ManuscriptReview;
   blockers?: string[];
   reviewerFindings?: string[];
@@ -1001,6 +1002,7 @@ export interface ReviewCriterionRow {
   sectionId?: string;
   sectionTitle?: string;
   locationLabel: string;
+  excerpts?: string[];
   evidence: string;
   gap: string;
   owner: string;

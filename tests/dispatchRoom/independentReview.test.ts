@@ -538,6 +538,14 @@ test('significant changes (numbers, sources, hypotheses, certainty) are detected
   assert.equal(stale.applied, false);
   assert.equal(stale.reason, 'stale_approval');
 
+  for (const pending of [
+    { ...blocked.pendingRevision!, baseVersionId: 'absent' },
+    { ...blocked.pendingRevision!, findingId: 'another_ticket' },
+  ]) {
+    const refused = applyApprovedPendingRevision({order,session,versions:[v1],pending,finding});
+    assert.equal(refused.reason,'stale_approval');
+    assert.equal(refused.applied,false);
+  }
   const applied = applyApprovedPendingRevision({
     order,
     session,
@@ -1016,6 +1024,7 @@ test('large rubric is reviewed section by section with quotes bound to the real 
   assert.ok(inputs.every(x=>!x.includes('Town office')||!x.includes('Depot inventory')));
   assert.equal(review.coverageComplete,true);
   assert.ok(review.criteriaMatrix.every(c=>c.locationLabel.endsWith('đoạn 2')));
+  for(const row of review.criteriaMatrix) assert.match(row.closureCondition,/Đoạn 2\b/u);
 });
 
 test('short review codes must identify a unique rubric row and an exact excerpt in its own section', async () => {
@@ -1256,5 +1265,651 @@ test('the reviewer sees the source IDs for labelled actions even after unrelated
   await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async q=>{prompt=q.userPrompt;return '{}';}});
   if(expected.length)assert.ok(prompt.includes(`Labelled action candidates: ${JSON.stringify(expected)}`));
   else assert.doesNotMatch(prompt,/Labelled action candidates/);
+ }
+});
+
+test('review requires a causal explanation and reconciles monitoring windows with KPI definitions',async()=>{
+ const criterion='T5.2: four relevant and explained KPIs (8)';
+ const order=makeOrder([criterion]);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Supervisors use a weekly complaint rate each day.'}]);
+ let instruction='';
+ await runIndependentReview({order,session,round:1,versionId:'v1',callReviewer:async q=>{instruction=q.systemPrompt;return JSON.stringify({checks:{'T5.2':{ref:'1.1',verdict:'gap',reason:'Daily control uses a weekly rate with no defined daily window.',repair:'Check pending reports daily.'}}})}});
+ assert.match(instruction,/measurement window/i);
+ assert.match(instruction,/causal mechanism/i);
+});
+
+test('distinguish organisational gaps from a critique of the report in a supported review', async()=>{
+ const {reviewReportsGap}=await import('../../src/lib/dispatchRoom/independentReview');
+ const quote='Habit suggests nonrational decisions. Choices lack consistent comparison of evidence and alternatives.';
+ assert.equal(reviewReportsGap('supported','Purpose and values address unclear direction by evaluating tradeoffs.',quote),false);
+ assert.equal(reviewReportsGap('supported','Habit and unused records support nonrational judgement through absent evidence and alternatives comparison.',quote),false);
+ assert.equal(reviewReportsGap('supported','The proposal leaves unclear direction and absent evidence for the decision.',quote),true);
+ assert.equal(reviewReportsGap('supported','The report contains absent evidence and alternatives comparison.',quote),true);
+ assert.equal(reviewReportsGap('gap','Purpose and values address unclear direction but the strategy is missing.',quote),true);
+});
+
+test('a specific danger with a safeguard counts as risk analysis even without a risk label',async()=>{
+ const criterion='T5.5: suitability, risks and future benefits justified (3)';
+ const order=makeOrder([criterion]);
+ for (const [body,expected] of [['To guard against complaint suppression, customer service should reconcile contacts with logged cases.',true],['The plan would help the company improve future service.',false]] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:body+'\n\n'+filler(2)}]);
+ const review=await runIndependentReview({order,session,round:1,versionId:'v1',callReviewer:async()=>JSON.stringify({checks:{'T5.5':{ref:'1.1',verdict:'supported',reason:'Logging and reconciling contacts would guard against complaint suppression by teams under pressure.',repair:''}}})});
+ assert.equal(review.coverageComplete,expected);
+ }
+});
+
+test('an effect may be documented in a later sentence of the same intervention, with no cross-credit',async()=>{
+ const order=makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+ const a='First, supervisors discuss rosters with staff. They publish agreed changes. This reduces a reason for leaving.';
+ const b='Second, team leads organise voluntary coaching. Staff get a development opportunity. HR checks whether employees trust their supervisors.';
+ for(const [parts,expected] of [[[a,b],true],[[a,b.split('.')[0]+'.'],false],[[a.split('.')[0]+'.',b],false]] as const){
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:parts.join('\n\n')}]);
+  const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',actionRefs:['1.1','2.1'],verdict:'supported',reason:'Supervisors use roster reviews and coaching to reduce departures and restore employee trust.',repair:''}}})});
+  assert.equal(r.coverageComplete,expected,JSON.stringify({parts,notes:r.notes}));
+ }
+});
+
+test('review recognises an adverse reporting effect paired with a cross-check',async()=>{
+ const order=makeOrder(['T5.5: suitability, risks and future benefits justified (3)']);
+ for(const [body,expected] of [['Better logging could raise recorded complaints even if service improves. Compare original messages with logged cases.',true],['Better logging could raise recorded sales. More sales would help the company grow.',false]] as const){
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:body+'\n\n'+filler(2)}]);
+  const review=await runIndependentReview({order,session,round:1,versionId:'v1',callReviewer:async()=>JSON.stringify({checks:{'T5.5':{ref:'1.1',verdict:'supported',reason:'Matching messages to logs helps distinguish reporting changes from service problems.',repair:''}}})});
+  assert.equal(review.coverageComplete,expected);
+ }
+});
+
+test('voice and follow-through explain a staff intervention only if there is an effect',async()=>{
+ const order=makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+ const a='First, supervisors would hold a weekly workload review and record decisions.';
+ const b='Second, supervisors offer paid coaching. Protected learning could strengthen reasons to stay.';
+ for (const [effect,expected] of [[' Staff feel ignored.',false],[' HR records staff comments.',false],[' Demonstrating that staff evidence changes work would make the shared direction credible and address feeling ignored.',true]] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:a+effect+'\n\n'+b}]);
+ const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',actionRefs:['1.1','2.1'],verdict:'supported',reason:'Workload decisions restore confidence and coaching encourages staff to stay.',repair:''}}})});
+ assert.equal(r.coverageComplete,expected,r.notes.join(' '));
+ }
+});
+
+test('a resource conflict requires a safeguard, and benefit alone cannot certify risk',async()=>{
+ const order=makeOrder(['T5.5: suitability, risks and future benefits justified (3)']);
+ const risk='Given reported overwork, paid coaching competes with delivery coverage.';
+ for(const [body,expected] of [[risk,false],['Supervisors would replace duties to improve service.',false],[risk+' Supervisors would replace duties, not add unpaid hours. This protects learning time.',true]] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:body+'\n\n'+filler(2)}]);
+ const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T5.5':{ref:'1.1',verdict:'supported',reason:'Reallocating duties prevents the training programme from disrupting service coverage.',repair:''}}})});
+ assert.equal(r.coverageComplete,expected,r.notes.join(' '));
+ }
+});
+
+test('review prompt separates missing case data from missing analysis and scopes each verdict',async()=>{
+ const order=makeOrder(['T1.1: definition in own words (4)','T1.2: consequences (4)']);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Managers coordinate resources. Poor coordination can delay orders.'}]);
+ let prompt='';
+ await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{prompt=req.systemPrompt;return '{}';}});
+ for (const rule of [/separate requirements/i,/missing case facts/i,/strongest contrary evidence/i,/specific missing step/i])assert.match(prompt,rule);
+});
+
+test('invalid repeated criterion yields one corrective attempt without accepting the last duplicate',async()=>{
+ const order=makeOrder(['T1.1: definition in own words (4)','T1.2: consequences (4)']);
+ order.blueprint!.exactSections[0].rubricCriteria = order.blueprint!.rubricCriteria;
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Managers coordinate resources across stores.\n\nPoor coordination can delay orders and undermine trust.'}]);
+ const a=JSON.stringify({ref:'1.1',verdict:'supported',reason:'Managers coordinate resources across stores in pursuit of common goals.',repair:''});
+ const b=JSON.stringify({ref:'2.1',verdict:'supported',reason:'Poor coordination can delay customer orders and undermine trust.',repair:''});
+ const bad=`{"checks":{"T1.1":${a},"T1.2":${a},"T1.2":${b}}}`;
+ for(const valid of [false,true]){
+  const calls:string[]=[];
+  const r=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{calls.push(req.systemPrompt);return calls.length===2 && valid ? `{"checks":{"T1.1":${a},"T1.2":${b}}}` : bad;}});
+  assert.equal(calls.length,2);assert.match(calls[1],/duplicate/i);assert.equal(r.coverageComplete,valid,r.notes.join(' '));
+ }
+});
+
+test('reviewer schema errors must not become instructions to the author', async () => {
+  const order = makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+  const session = makeSession(order, [{ id: 'a', title: '1. Introduction', content:
+    'First, supervisors would redistribute duties fairly to improve trust.\n\nSecond, supervisors would protect coaching time to improve retention.' }]);
+  const invalid = { ref: '1.1', verdict: 'gap', reason: 'The actionRefs are missing, and the justification for the two actions is not clearly provided.', repair: 'Include two distinct actionRefs from the answer that justify the two leadership actions.' };
+  const valid = { ref: '1.1', verdict: 'supported', reason: 'Fair workloads build trust and protected coaching encourages retention.', actionRefs: ['1.1', '2.1'], repair: '' };
+  for (const recover of [true, false]) {
+    const prompts: string[] = [];
+    const review = await runIndependentReview({order, session, round: 1, versionId: 'local', callReviewer: async req => {
+      prompts.push(req.systemPrompt);
+      return JSON.stringify({checks:{'T4.4': prompts.length === 2 && recover ? valid : invalid}});
+    }});
+    assert.equal(review.findings.some(f => /actionRefs/i.test(f.problem + f.fixInstruction)), false);
+    assert.match(prompts[1], /firstEvidence and secondEvidence/);
+    assert.equal(prompts.length, 2);
+    assert.equal(review.coverageComplete, recover, review.notes.join(' '));
+  }
+});
+
+test('action review recovery uses two independent evidence slots and rejects repeated IDs', async () => {
+  const order = makeOrder(['T4.4: two justified actions addressing motivation, trust and retention (6)']);
+  const session = makeSession(order,[{id:'a',title:'1. Introduction',content:'First, supervisors would redistribute duties fairly to improve trust.\n\nSecond, supervisors would protect coaching time to improve retention.'}]);
+  for(const other of ['1.1','2.1','9.9']) {
+    const calls: string[] = [];
+    const result = await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{
+      calls.push(req.systemPrompt+'\n'+req.userPrompt);
+      const bad = {ref:'1.1',verdict:'gap',reason:'The actionRefs are missing from the first action.',repair:'Include two actionRefs for these measures.'};
+      const fresh = {ref:'1.1',verdict:'supported',reason:'Fair workloads build trust and protected coaching encourages retention.',firstEvidence:'1.1',secondEvidence:other,repair:''};
+      return JSON.stringify({checks:{'T4.4':calls.length===1?bad:fresh}});
+    }});
+    assert.equal(calls.length,2);
+    assert.doesNotMatch(calls[1], /actionRefs/);
+    assert.match(calls[1],/firstEvidence/);
+    const template = calls[1].split('\n').find(line=>line.startsWith('{"checks":'));
+    assert.ok(template, 'retry must demonstrate one verdict for the whole criterion');
+    const shape = JSON.parse(template).checks['T4.4'];
+    assert.equal(Array.isArray(shape),false);
+    assert.deepEqual(Object.keys(shape).sort(),['firstEvidence','reason','ref','repair','secondEvidence','verdict']);
+    assert.equal(result.coverageComplete,other==='2.1');
+  }
+});
+
+test('retry only a malformed action check when the other verdicts are valid', async () => {
+ const order=makeOrder(['T4.1: leadership roles (4)','T4.4: two justified actions addressing motivation, trust and retention (6)']);
+ order.blueprint!.exactSections[0].rubricCriteria = order.blueprint!.rubricCriteria;
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Managers plan shifts while leaders inspire staff.\n\nFirst, supervisors would redistribute duties fairly to improve trust.\n\nSecond, supervisors would protect coaching time to improve retention.'}]);
+ const calls:string[]=[];
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{
+ calls.push(req.systemPrompt);
+ const first = {'T4.1':{ref:'1.1',verdict:'supported',reason:'Managers plan shifts and leaders inspire staff to change.',repair:''},'T4.4':{ref:'2.1',verdict:'gap',reason:'The actionRefs are missing in this essay.',repair:'Add actionRefs for each of these actions.'}};
+ const second = {'T4.4':{ref:'2.1',verdict:'supported',reason:'Fair workloads build trust and protected coaching encourages retention.',firstEvidence:'2.1',secondEvidence:'3.1',repair:''}};
+ return JSON.stringify({checks:calls.length===1?first:second});}});
+ assert.equal(calls.length,2);assert.equal(result.coverageComplete,true,result.notes.join(' '));assert.doesNotMatch(calls[1],/T4\.1/);
+});
+
+test('a critique requesting verbatim existing evidence is sent back for adjudication instead of reopening an identical edit',async()=>{
+ const order=makeOrder(['T1.2: coordinating departments (4)']);
+ const sentence='Organising would assign purchasing to confirm availability, operations to allocate dispatch capacity and customer service to communicate the promise.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:sentence}]);
+ for(const outcome of ['confirmed','still-redundant','real-gap']) {
+   const calls:string[]=[];
+   const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{
+    calls.push(req.systemPrompt+'\n'+req.userPrompt);
+    const gap={ref:'1.1',verdict:'gap',reason:'Organising step does not assign staff to specific tasks for coordination',repair:'Assign purchasing to confirm availability, operations to allocate dispatch capacity, and customer service to communicate the promise'};
+    const second=outcome==='confirmed'?{ref:'1.1',verdict:'supported',reason:'Purchasing checks availability, operations sets capacity and customer service handles promises.',repair:''}:outcome==='real-gap'?{...gap,reason:'No escalation owner handles a disagreement between purchasing and operations.',repair:'Name the escalation owner for disputed dispatch capacity.'}:gap;
+    return JSON.stringify({checks:{'T1.2':calls.length===1?gap:second}});
+   }});
+   assert.equal(calls.length,2);assert.match(calls[1],/already present/i);
+   assert.equal(result.coverageComplete,outcome!=='still-redundant');const flags = result.findings.filter(f => f.criterion.startsWith('T1.2:'));
+   assert.equal(flags.length,outcome==='real-gap'?1:0, JSON.stringify(flags));
+   if (flags.length) assert.match(flags[0].fixInstruction, /escalation owner/);
+ }
+});
+
+test('a repeated verdict only invalidates its own criterion even when the follow-up fails', async () => {
+  const order = makeOrder(['T4.1: leadership roles (4)', 'T4.4: two justified actions addressing motivation, trust and retention (6)']);
+  order.blueprint!.exactSections[0].rubricCriteria = order.blueprint!.rubricCriteria;
+  const session = makeSession(order, [{ id: 'a', title: '1. Introduction', content: 'Managers plan shifts while leaders inspire staff.\n\nFirst, supervisors would redistribute duties fairly to improve trust.\n\nSecond, supervisors would protect coaching time to improve retention.' }]);
+  const good = JSON.stringify({ref:'1.1',verdict:'supported',reason:'Managers allocate shifts while leaders inspire teams to act.',repair:''});
+  const bad = JSON.stringify({ref:'2.1',verdict:'gap',reason:'Training support is missing in the answer.',repair:'Give a specific example of protected coaching.'});
+  const joint = JSON.stringify({ref:'2.1',verdict:'supported',reason:'Fair workloads build trust and protected coaching encourages retention.',firstEvidence:'2.1',secondEvidence:'3.1',repair:''});
+  for (const mode of ['recover','throw','nested','invalid','missing','array','malformed']) {
+    const calls:string[]=[];
+    const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{
+      calls.push(req.systemPrompt+'\n'+req.userPrompt);
+      if (calls.length===1) {
+        if(mode==='missing') return `{"checks":{"T4.1":${good}}}`;
+        if(mode==='array') return `{"checks":{"T4.1":${good},"T4.4":[${joint}]}}`;
+        if(mode==='malformed') return '{"checks":';
+        return `{"checks":{"T4.1":${good},"T4.4":${bad},"T4.4":${joint}}}`;
+      }
+      if(mode==='throw')throw new Error('offline');
+      if(mode==='invalid')return '{"checks":';
+      if(mode==='nested')return `{"checks":{"T4.4":${joint.slice(0,-1)},"T4.1":${bad}}}}`;
+      if(mode==='malformed')return `{"checks":{"T4.1":${good},"T4.4":${joint}}}`;
+      return `{"checks":{"T4.4":${joint}}}`;
+    }});
+    assert.equal(calls.length,2,mode);
+    if (mode!=='malformed') assert.doesNotMatch(calls[1],/T4\.1/,mode);
+    const failed=['throw','invalid','nested'].includes(mode);
+    assert.equal(review.coverageComplete,!failed,mode+' '+review.notes.join(' '));
+    if(failed)assert.match(review.notes.join(' '),/1\/2/,mode);
+    assert.equal(review.openMajor,0,mode);
+  }
+});
+
+test('challenge a table heading, overlooked neighbouring evidence and requests to rewrite the source case',async()=>{
+  const tasks=['T1.1: define coordination (5)','T1.2: cascade two goals (5)','T1.3: evaluate habit (5)'];
+  const order=makeOrder(tasks); order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1); order.blueprint!.exactSections[0].rubricCriteria=tasks;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Coordination means aligning people, time, money and information toward a goal. I think of this as matching tasks to available means.\n\n| Goal | Department | Team |\n|---|---|---|\n| Reliability | Allocate stock | Check inventory before dispatch |\n| Quality | Review service | Log defects after deliveries |\n\nThe case does not establish that repeated orders caused shortages.'}]);
+  const gap=(ref:string,reason:string,repair:string)=>({ref,verdict:'gap',reason,repair});
+  const checks={'T1.1':gap('1.2','The answer lacks a definition that identifies resources and purpose.','Define coordination as aligning people time money and information toward a goal.'),'T1.2':gap('2.1','The two goals do not show what teams actually do.','Show the team decisions for each goal in turn.'),'T1.3':gap('3.1','It is unclear whether habits directly caused inventory shortages.','The case should clarify whether habit directly caused shortages.')};
+  let attempt=0;
+  const review=await runIndependentReview({order,session,round:1,versionId:'v',callReviewer:async args=>{
+    attempt++;
+    if(attempt===1)return JSON.stringify({checks});
+    const ok=(ref:string,reason:string)=>({ref,verdict:'supported',reason,repair:''});
+    return JSON.stringify({checks:{'T1.1':ok('1.1','Coordination explicitly links people and information to the common goal.'),'T1.2':ok('2.2','Inventory checks and defect logging are two distinct team decisions.'),'T1.3':gap('3.1','The answer mentions uncertainty but does not evaluate habitual reordering.','Explain why relying on habit may prevent adjusting stock.') }});
+  }});
+  assert.equal(attempt,2);
+  assert.equal(review.coverageComplete,true,review.notes.join(' '));
+  assert.deepEqual(review.findings.map(x=>x.criterion),[tasks[2]]);
+});
+
+test('a table heading is context only for either verdict and retries explain the actual fault', async () => {
+  const criteria = ['T1.1: cascade two goals (5)'];
+  const order = makeOrder(criteria);
+  order.blueprint!.exactSections = order.blueprint!.exactSections.slice(0,1);
+  order.blueprint!.exactSections[0].rubricCriteria = criteria;
+  const session = makeSession(order,[{id:'a', title:'1. Introduction', content:'| Goal | Department | Team |\n|---|---|---|\n| Reliability | Allocate stock | Check inventory before dispatch |\n| Quality | Review service | Log defects after deliveries |'}]);
+  for (const verdict of ['supported','gap']) for (const next of ['1.1','1.2']) {
+    const calls: string[]=[];
+    const result = await runIndependentReview({order, session, round:1, versionId:'v', callReviewer:async args=>{
+      calls.push(args.systemPrompt);
+      const ref = calls.length===1?'1.1':next;
+      const check = verdict==='supported' ? {ref,verdict,reason:'Inventory checks and defect logging demonstrate two team decisions.',repair:''} : {ref,verdict,reason:'The team lacks a time limit to confirm available inventory.',repair:'Specify a deadline for stock checks before handing off orders.'};
+      return JSON.stringify({checks:{'T1.1':check}});
+    }});
+    assert.equal(calls.length,2,verdict);
+    assert.match(calls[1],/table (?:heading|header)/i);
+    assert.doesNotMatch(calls[1],/already present|duplicate key/i);
+    assert.equal(result.coverageComplete, next==='1.2', verdict);
+    assert.equal(result.findings.length, Number(next==='1.2' && verdict==='gap'));
+  }
+});
+
+test('show table labels as context without offering a header ID to the reviewer', async () => {
+  const criteria=['T1.1: set goals (5)'];
+  const order=makeOrder(criteria);
+  order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'| Goal | Owner |\n|---|---|\n| Improve dispatch | Logistics manager |'}]);
+  const questions:string[]=[];
+  const review=await runIndependentReview({order,session,round:1,versionId:'v',callReviewer:async args=>{
+    questions.push(args.userPrompt);
+    return JSON.stringify({checks:{'T1.1':{ref:questions.length===1?'1.1':'1.2',verdict:'supported',reason:'Logistics takes responsibility for improving dispatch performance.',repair:''}}});
+  }});
+  assert.equal(questions.length,2);
+  for(const prompt of questions){
+    assert.match(prompt,/Goal \| Owner/);
+    assert.doesNotMatch(prompt,/\[1\.1\]/);
+    assert.match(prompt,/\[1\.2\] \| Improve dispatch/);
+  }
+  assert.equal(review.coverageComplete,true);
+});
+
+test('challenge requests for values already in the cited row, without borrowing from other rows', async () => {
+  const criteria=['T1.1: list the owner, timing, KPI and expected outcome of each action (6)'];
+  const order=makeOrder(criteria);
+  order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'| Action | Owner | Timing | KPI | Expected Outcome |\n|---|---|---|---|---|\n| Review orders | Service lead | Week 3 | Delayed orders | Improve service |\n| Confirm stock | Shift lead | Week 4 | Stock checks | Fewer shortages |'}]);
+  for (const mode of ['valid','repeated','corrected','different-row','different-metric']) {
+    const calls:string[]=[];
+    const review=await runIndependentReview({order,session,round:1,versionId:'v',callReviewer:async args=>{
+      calls.push(args.systemPrompt);
+      const target=mode==='different-row'?'Shift lead':'Service lead';
+      const kpi=mode==='different-metric'?'Delayed orders per week':'Delayed orders';
+      const check=mode==='valid'||(calls.length===2 && mode==='corrected')?
+        {ref:'1.2',verdict:'gap',reason:'The expected result lacks a numerical threshold for taking action.',repair:'Define a threshold for delayed orders before supervisors intervene.'}:
+        {ref:'1.2',verdict:'gap',reason:'The action lacks a specific owner, timing, and measurable KPI.',repair:`Specify the owner as ${target}, set timing as Week 3, and define the KPI as ${kpi}.`};
+      return JSON.stringify({checks:{'T1.1':check}});
+    }});
+    assert.equal(calls.length,mode==='repeated'||mode==='corrected'?2:1,mode);
+    assert.equal(review.coverageComplete,mode!=='repeated',mode);
+    assert.equal(review.openMajor,mode==='repeated'?0:1,mode);
+    if(mode==='corrected')assert.match(review.findings[0].problem,/threshold/);
+  }
+});
+
+test('contradictory supported evidence gets one targeted verification and preserves valid siblings', async () => {
+  const criteria = ['T4.1: leadership roles (4)', 'T4.2: power evaluation (4)'];
+  const order = makeOrder(criteria);
+  order.blueprint!.exactSections[0].rubricCriteria = criteria;
+  const session = makeSession(order, [{id:'a',title:'1. Introduction',content:'Managers plan shifts while leaders inspire staff.\n\nPosition power is overused while personal power is missing in the case.'}]);
+  const good = {ref:'1.1',verdict:'supported',reason:'Managers allocate shifts while leaders inspire teams to act.',repair:''};
+  const contradiction = {ref:'2.1',verdict:'supported',reason:'Position power is identified as overused and personal power as missing in the case.',repair:''};
+  for (const outcome of ['supported','gap','repeated','throw','malformed']) {
+    const calls:string[]=[];
+    const review = await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async args=>{
+      calls.push(args.systemPrompt);
+      if(calls.length===1)return JSON.stringify({checks:{'T4.1':good,'T4.2':contradiction}});
+      if(outcome==='throw')throw new Error('offline');
+      if(outcome==='malformed')return '{}';
+      const fresh=outcome==='supported'?{ref:'2.1',verdict:'supported',reason:'The answer contrasts overused formal authority with underused personal influence.',repair:''}:outcome==='gap'?{ref:'2.1',verdict:'gap',reason:'The answer does not explain how personal influence affects staff trust.',repair:'Explain how personal influence affects staff trust in this organisation.'}:contradiction;
+      return JSON.stringify({checks:{'T4.2':fresh}});
+    }});
+    assert.equal(calls.length,2,outcome);
+    assert.match(calls[1],/contradict/i);
+    assert.doesNotMatch(calls[1],/T4\.1/);
+    assert.equal(review.coverageComplete,['supported','gap'].includes(outcome),outcome+' '+review.notes.join(' '));
+    if(!review.coverageComplete)assert.match(review.notes.join(' '),/1\/2/);
+    assert.equal(review.findings.filter(f=>f.criterion===criteria[1]).length,outcome==='gap'?1:0);
+    assert.ok(review.criteriaMatrix.every(row=>row.academicallyMet==='not_assessed'));
+  }
+});
+
+test('recheck literal missing phrases against the cited sentence only, without suppressing real gaps',async()=>{
+  const criteria=['T1.1: Define the objective of a depot (4)'];
+  const order=makeOrder(criteria);
+  order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'A depot coordinates resources to meet regional demand. Delivery teams also reduce operating costs.'}]);
+  for(const mode of ['repeated','corrected','other-sentence','explanation','longer']){
+    let calls=0;
+    const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>{
+      calls++;
+      const phrase=mode==='other-sentence'?'reduce operating costs':mode==='longer'?'meet regional demand reliably':'meet regional demand';
+      const check=mode==='corrected' && calls===2 ? {ref:'1.1',verdict:'supported',reason:'The sentence defines the depot purpose in terms of demand.',repair:''}:
+      {ref:'1.1',verdict:'gap',reason:mode==='explanation'?`The definition is missing the explanation of '${phrase}'.`:`The definition is missing the '${phrase}' part`,repair:`Add '${phrase}' to complete the definition.`};
+      return JSON.stringify({checks:{'T1.1':check}});
+    }});
+    const challenge=['repeated','corrected'].includes(mode);
+    assert.equal(calls,challenge?2:1,mode);
+    assert.equal(review.coverageComplete,mode!=='repeated',mode);
+    assert.equal(review.findings.filter(f=>f.verification==='independent_rereview').length,challenge?0:1,mode+' '+JSON.stringify(review.findings));
+  }
+});
+
+test('challenge an unquoted absence contradicted by a quoted insertion in the definition', async()=>{
+ const criteria=['T1.1: Define management (4)'];
+ const order=makeOrder(criteria);
+ order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+ order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Management involves balancing resources to achieve organizational goals.'}]);
+ for(const detail of ['',' while using resources efficiently']){
+  let calls=0;
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>{
+   calls++;
+   return JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason:`Definition of management is missing the key element of achieving organizational goals${detail}`,repair:`Include 'to achieve organizational goals${detail}' in the definition of management`}}});
+  }});
+  assert.equal(calls,detail?1:2);
+  assert.equal(review.coverageComplete,Boolean(detail));
+ }
+});
+
+test('challenge a blanket action table omission only when all three rows contain evidence',async()=>{
+ const criteria=['T5.4: Three actions with owners, timing, measures and expected outcomes (6)'];
+ const order=makeOrder(criteria);
+ order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+ order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const table=['| Action | Responsibility | Owner | Timing | KPI | Expected outcome |','| --- | --- | --- | --- | --- | --- |','| Check invoices | Fiscal | Treasurer | Weekly | Budget variance | Stop spending above cap |','| Change rota | Staffing | Supervisor | Day 5 | Overtime | Reduce overtime |','| Decide expansion | Directional | Board | Day 90 | Returns | Halt if returns rise |'].join('\n');
+ for(const mode of ['complete','empty','placeholder','specific','missing-row','retry-fails','singular','singular-blank','one-row','wrong-ref','other-table','wrong-blank']){
+  let calls=0;
+  const preface='Management would track the two outcomes over a common period.';
+  const content=mode==='wrong-ref'?preface+'\n\n'+table:mode==='wrong-blank'?preface+'\n\n'+table.replace('Board',''):mode==='other-table'?preface+'\n\n'+table+'\n\n'+table:mode==='empty'||mode==='singular-blank'?table.replace('Board',''):mode==='placeholder'?table.replace('Board','TBD'):mode==='missing-row'?table.slice(0,table.lastIndexOf('\n')):table;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async(input)=>{
+   calls++;
+   if(calls===2)assert.match(JSON.stringify(input),/identify the row and column/i);
+   if(calls===2&&mode==='wrong-ref'){assert.match(input.userPrompt,/\[2\.2\].*Treasurer/);assert.ok(!input.userPrompt.includes(preface));}
+   const reason=mode.startsWith('singular')?'The proposed action lacks a specific owner, timing, measure, and expected outcome for each of the three actions.':mode==='one-row'?'The second of the three actions lacks an owner, timing, measure and expected outcome.':mode==='specific'?'The fiscal action lacks a precise budget variance threshold.':'The three actions are not clearly defined with owners, timing, measures, and expected outcomes.';
+   return JSON.stringify({checks:{'T5.4':calls===2&&['complete','singular','wrong-ref'].includes(mode)?{ref:mode==='wrong-ref'?'2.2':'1.2',verdict:'supported',reason:'Treasurer, supervisor and board each have deadlines, outcomes and measures.',repair:''}:{ref:mode.startsWith('wrong')||mode==='other-table'?'1.1':'1.2',verdict:'gap',reason,repair:'Define the three actions with owners, timing, measures and expected outcomes.'}}});
+  }});
+  const challenge=['complete','retry-fails','singular','wrong-ref'].includes(mode);assert.equal(calls,challenge?2:1,mode);assert.equal(review.coverageComplete,mode!=='retry-fails',mode);
+  if(!challenge)assert.ok(review.findings.some(f=>f.problem.includes('fiscal action')||f.problem.includes('three actions')),mode);
+ }
+});
+
+test('compact review prompts ignore session timestamps but findings retain their real section',async()=>{
+ const criteria=['T5.4: Three actions with owners, timing, measures and expected outcomes (6)'];
+ const prompts:string[]=[];
+ for(const id of ['sec_1798043268333_4','sec_1798043279999_4']){
+  const order=makeOrder(criteria);
+  order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+  order.blueprint!.exactSections[0].rubricCriteria=criteria;
+  const session=makeSession(order,[{id,title:'1. Introduction',content:'The board will check returns on day ninety before deciding on expansion.'}]);
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async input=>{
+   prompts.push(input.systemPrompt+'\n'+input.userPrompt);
+   return JSON.stringify({checks:{'T5.4':{ref:'1.1',verdict:'gap',reason:'Only one action lists its owner and a specific deadline.',repair:'Specify the other two actions and their owners.'}}});
+  }});
+  assert.ok(review.findings.some(f=>f.location.sectionId===id),JSON.stringify([prompts.length,review.findings]).slice(0,800));
+ }
+ assert.equal(prompts.length,2);assert.equal(prompts[0],prompts[1]);
+});
+
+test('recheck blanket SMART cascade omissions against both rows without dismissing precise defects',async()=>{
+ const criteria=['T2.4: two SMART goals and their cascade (8).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const table=['| SMART goal | Proposed target | Top management decision | Department action | Team action |','| --- | --- | --- | --- | --- |','| Cut refunds | Proposed five percent reduction against the previous period, conditional on pilot results and sufficient staffing | Approve one hour | Finance department: Audit each refund | Team: File receipts daily |','| Cut defects | Three percent | Approve fixtures | Quality department: Inspect samples | Team: Test every batch |'].join('\n');
+ for(const mode of ['full','empty','specific','placeholder','unresolved','single-goal','initial-only']){
+  const content=mode==='empty'?table.replace('Team: Test every batch',''):mode==='placeholder'?table.replace('Team: Test every batch','Team: TBD'):table;
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);let calls=0;
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async input=>{
+   calls++;if(calls===2){assert.match(input.systemPrompt,/both goals/i);assert.match(input.userPrompt,/Test every batch/);
+    assert.match(input.systemPrompt,/one joint verdict for both rows/i);
+    assert.match(input.userPrompt,/BEGIN GOAL 1 \[1\.2\][\s\S]+END GOAL 1\s+BEGIN GOAL 2 \[1\.3\][\s\S]+END GOAL 2/);
+    const sections=input.userPrompt.split('BEGIN GOAL ');
+    assert.doesNotMatch(sections[1],/Inspect samples/);
+    assert.doesNotMatch(sections[2],/Audit each refund/);
+    assert.match(input.systemPrompt,/first row action.*second row action/i);
+    assert.match(input.systemPrompt,/"checks":\{"T2\.4":\{"ref":/);
+    assert.match(input.userPrompt,/\[1\.2\] SMART goal: Cut refunds\nTop management decision: Approve one hour\nDepartment action: Finance department: Audit each refund\nTeam action: Team: File receipts daily/);
+    assert.match(input.userPrompt,/\[1\.3\] SMART goal: Cut defects[\s\S]*Team action: Team: Test every batch\nProposed target: Three percent/);}
+   return JSON.stringify({checks:{'T2.4':(mode==='initial-only'||(calls===2&&mode==='single-goal'))?{ref:'1.2',verdict:'supported',reason:'The SMART goal is specific and measurable. Finance audits refunds and teams file receipts daily.',repair:''}:calls===2&&mode==='full'?{ref:'1.2',verdict:'supported',reason:'Finance audits refunds and Quality inspects samples while teams file receipts and test every batch.',repair:''}:{ref:'1.2',verdict:'gap',reason:mode==='unresolved'&&calls===2?'The SMART goal lacks a specific strategy for cascading to departments and teams.':mode==='specific'?'The second team action lacks a precise sampling threshold.':'The SMART goal cascade lacks clear department and team actions.',repair:'Give concrete department and team actions for both goals.'}}});
+  }});
+  assert.equal(calls,['full','unresolved','single-goal','initial-only'].includes(mode)?2:1,mode);assert.equal(review.coverageComplete,!['unresolved','single-goal','initial-only'].includes(mode),mode);
+  if(mode==='unresolved'){
+   const row=review.criteriaMatrix[0];
+   assert.equal(row.academicallyMet,'not_assessed');
+   for(const action of ['Audit each refund','File receipts daily','Inspect samples','Test every batch'])assert.ok(row.evidence.includes(action),row.evidence);
+  }
+  if(mode==='specific'||mode==='empty'||mode==='placeholder')assert.ok(review.findings.length>0);
+ }
+});
+
+test('recheck claimed omissions across the section without accepting headings or dismissing real gaps',async()=>{
+ const criteria=['T5.3: strategic, tactical and operational control examples (4)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ for(const mode of ['full','separate','absent','specific','unresolved','heading']){
+  const content=['Operational control should have supervisors review delayed shipments every day.', 'Tactical control should require managers to reassign shifts after reviewing costs.',mode==='absent'?'':mode==='heading'?'Strategic control':'Strategic control should require directors to defer expansion if costs exceed budget.'].join(mode==='separate'?'\n\n':' ');
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);let calls=0;
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async input=>{
+   calls++;if(calls===2)assert.match(input.userPrompt,/defer expansion/);
+   return JSON.stringify({checks:{'T5.3':calls===2&&mode!=='unresolved'?{ref:'1.1',verdict:'supported',reason:'Supervisors review shipments, managers reassign shifts and directors defer expansion.',repair:''}:{ref:'1.1',verdict:'gap',reason:mode==='unresolved'&&calls===2?"The CEO's goal is strategic but no tactical or operational control examples are provided.":mode==='specific'?'Tactical and strategic examples lack precise budget thresholds.':'Operational control example is provided but tactical and strategic examples are missing.',repair:'Include strategic and tactical control examples in the answer.'}}});
+  }});
+  const check=['full','separate','unresolved'].includes(mode);
+  assert.equal(calls,check?2:1,mode);assert.equal(review.coverageComplete,mode!=='unresolved',mode);
+  assert.equal(review.findings.some(f=>f.verification==='independent_rereview'),!check,mode);
+ }
+});
+
+test('challenge a blanket denial of two labelled interventions without granting credit automatically',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const first='My first action is to redistribute duties fairly to improve trust.';
+ const second='My second action is to protect coaching time to improve motivation and retention.';
+ for(const mode of ['both','one','repeat','specific','context','split','unrelated','resolved']){
+  const content=mode==='split'||mode==='unrelated'?'A weekly meeting could be introduced where supervisors reallocate duties.'+(mode==='split'?' ':'\n\n')+'This improves trust.\n\nMy second action is to protect coaching time. This helps retention.':mode==='context'?'Trust could be weak when shifts are overloaded.\n\nStaff turnover could be increasing when contracts end.':first+'\n\n'+(mode==='one'?'':mode==='repeat'?first.replace('first','second'):second);
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);let calls=0;
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async input=>{
+   calls++;if(calls===2){assert.match(input.userPrompt,/redistribute duties|reallocate duties/);assert.match(input.userPrompt,/protect coaching/);}
+   return JSON.stringify({checks:{'T4.4':calls===2&&mode==='resolved'?{ref:'1.1',verdict:'supported',reason:'Fair workloads build trust and protected coaching encourages retention.',firstEvidence:'1.1',secondEvidence:'2.1',repair:''}:{ref:'1.1',verdict:'gap',reason:mode==='specific'?'The second action lacks a credible explanation for lower turnover.':'The answer does not provide two distinct leadership actions that directly address motivation, trust, and retention.',repair:'Provide two justified actions.'}}});
+  }});
+  const check=['both','split','resolved'].includes(mode);
+  assert.equal(calls,check?2:1,mode);assert.equal(review.coverageComplete,!['both','split'].includes(mode),mode);
+  assert.equal(review.findings.some(f=>f.verification==='independent_rereview'),!check,mode);
+ }
+});
+
+test('locate the criticised intervention from its evidence instead of an unrelated opening reference',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const paragraphs=['Managers assign work and leaders build trust through example.', 'Weekly meetings allow staff to redistribute duties fairly. This can build trust.', 'Paid coaching helps staff earn more responsibility. This can improve retention.'];
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:paragraphs.join('\n\n')}]);
+ for(const level of ['first','second']){
+  const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'gap',reason:`The answer lacks specific evidence for the ${level} intervention addressing motivation, trust, and retention`,repair:'Explain the effect on staff.',firstEvidence:'2.1',secondEvidence:'3.1'}}})});
+  const ticket=review.findings.find(f=>f.criterionCode==='T4.4');assert.ok(ticket);assert.equal(ticket.beforeText,paragraphs[level==='first'?1:2]);
+ }
+});
+
+test('contradictory action instructions cannot redirect a repair to an unrelated introduction',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='Managers assign work and leaders influence others.\n\nRedistributing duties can restore trust.\n\nPaid coaching can improve retention.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'gap',reason:'The first intervention lacks an example.',repair:'Add realistic evidence for the second action.',firstEvidence:'2.1',secondEvidence:'3.1'}}})});
+ assert.equal(review.coverageComplete,false);assert.ok(!review.findings.some(f=>f.verification==='independent_rereview'));
+});
+
+test('review challenges a case intervention offered as a correction to an evidenced judgement',async()=>{
+ const order=makeOrder(['T1.1: Rational/nonrational decision-making judgement (5)']);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'I judge the reported decisions predominantly nonrational because habit and the loudest voice often guide the choice. '+filler(2)}]);
+ const misplaced={ref:'1.1',verdict:'gap',reason:'The decision-making process is nonrational as managers rely on habit and the loudest voice, not evidence.',repair:'Implement a structured decision-making process that requires evidence-based analysis.'};
+ const real={...misplaced,reason:'The author fails to explain why habit overrides the evidence in this example.',repair:'Explain how a specific decision ignored a conflicting inventory record.'};
+ const supported={...misplaced,verdict:'supported',reason:'The author judges reliance on habit and dominant voices to be nonrational.',repair:''};
+ for(const [first,second] of [[misplaced,supported],[misplaced,misplaced],[misplaced,real],[real,real]]){
+  const prompts:string[]=[];
+  const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async req=>{
+    prompts.push(req.systemPrompt);return JSON.stringify({checks:{'T1.1':prompts.length===1?first:second}});
+  }});
+  assert.equal(prompts.length,first===real?1:2);
+  if(first===misplaced)assert.match(prompts[1],/organisational problem/i);
+  if(first===misplaced)assert.match(prompts[1],/writer.s conclusion.*case evidence.*missing link/i);
+  assert.equal(result.coverageComplete,second!==misplaced);
+  assert.equal(result.findings.some(f=>f.problem===real.reason),second===real);
+  assert.ok(!result.findings.some(f=>f.problem===misplaced.reason));
+ }
+});
+
+test('a disputed either-or omission stays unverified after two unsupported critiques',async()=>{
+ const order=makeOrder(['T1.1: Classify the decision (5)']);
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'I judge the reported decisions predominantly nonrational because habit and the loudest voice often guide the choice. '+filler(2)}]);
+ const gap={ref:'1.1',verdict:'gap',reason:'The answer does not explicitly state whether the decisions are rational or nonrational based on the case evidence.',repair:'State whether decisions are rational or nonrational.'};
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T1.1':gap}})});
+ assert.equal(result.coverageComplete,false);
+ assert.ok(!result.findings.some(f=>f.problem===gap.reason));
+});
+
+test('on disputed actions prioritise intervention paragraphs but preserve all original references',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='As a manager, a supervisor assigns work. As a leader, she invites objections.\n\nMy first action is a weekly meeting to redistribute unsafe workloads. Fair workloads build trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+  const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const calls:string[]=[];
+ await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async({userPrompt})=>{calls.push(userPrompt);if(calls.length===1)return '{"checks":{"T4.4":{},"T4.4":{}}}';return JSON.stringify({checks:{'T4.4':{ref:'2.1',verdict:'gap',reason:'The answer does not provide two distinct leadership actions that directly address motivation, trust, and retention.',repair:'Provide two justified actions.'}}});}});
+ assert.equal(calls.length,2);assert.match(calls[1],/\[2\.1\][\s\S]*\[3\.1\][\s\S]*\[1\.1\]/);
+ assert.match(calls[1],/First candidate[^\n]*\n\[2\.1\][\s\S]*Second candidate[^\n]*\n\[3\.1\][\s\S]*Other context\n\[1\.1\]/);
+});
+
+test('generic criticism cannot ignore a labelled second action with a null reference',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='I propose weekly meetings to redistribute unsafe workloads. Fair workloads build trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'gap',reason:'The proposed action lacks specific evidence of how it addresses motivation, trust, and retention in the case',repair:'Provide concrete evidence of how this will improve staff motivation, trust and retention.',firstEvidence:'1.1',secondEvidence:null}}})});
+ assert.equal(review.coverageComplete,false);assert.equal(review.findings.length,0);
+});
+
+test('a joint retry must cite each explicitly numbered intervention even for an actionable gap',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='As a manager, a supervisor assigns work.\n\nMy first action is a weekly meeting to redistribute unsafe workloads. Supervisors should move work to a colleague with spare capacity to protect trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ for(const secondEvidence of ['2.2','3.1']){
+ let calls=0;
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>++calls===1?'{"checks":{"T4.4":{},"T4.4":{}}}':JSON.stringify({checks:{'T4.4':{ref:'2.1',verdict:'gap',reason:'The second intervention does not explain how coaching builds trust.',repair:'Explain why coaching builds trust.',firstEvidence:'2.1',secondEvidence}}})});
+ assert.equal(calls,2);assert.equal(review.coverageComplete,secondEvidence==='3.1',secondEvidence);assert.equal(review.findings.length,secondEvidence==='3.1'?1:0);
+ }
+});
+
+test('report why a joint review retry was rejected without creating a finding against the author',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='My first action is a weekly meeting to redistribute unsafe workloads. Supervisors should move work to a colleague with spare capacity to protect trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ let calls=0;
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>++calls===1?'{"checks":{"T4.4":{},"T4.4":{}}}':JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'supported',reason:'Weekly meetings and workload balancing improve motivation, trust and retention.',repair:'',firstEvidence:'1.1',secondEvidence:'1.2'}}})});
+ assert.equal(calls,2);assert.equal(review.coverageComplete,false);assert.equal(review.findings.length,0);
+ assert.match(review.notes.join('\n'),/T4\.4[^\n]*hai biện pháp/);
+});
+
+test('retry shows distinct eligible sentence IDs for each labelled intervention without preselecting a verdict',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='Management allocates tasks.\n\nMy first action is a weekly meeting to redistribute unsafe workloads. Fair workloads build trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const calls:string[]=[];
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async({systemPrompt})=>{calls.push(systemPrompt);return calls.length===1?'{"checks":{"T4.4":{},"T4.4":{}}}':JSON.stringify({checks:{'T4.4':{ref:'2.1',verdict:'gap',reason:'The second intervention does not explain how coaching builds trust.',repair:'Explain why coaching builds trust.',firstEvidence:'2.1',secondEvidence:'3.1'}}});}});
+ assert.equal(calls.length,2);assert.equal(review.findings.length,1);
+ assert.match(calls[1],/firstEvidence.*2\.1, 2\.2.*secondEvidence.*3\.1, 3\.2/);
+});
+
+test('a generic demand for evidence across both actions cannot trigger a rewrite when neither action is discussed',async()=>{
+ const criteria=['T4.4: two justified actions addressing motivation, trust and retention (6).'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content='Management allocates tasks.\n\nMy first action is a weekly meeting to redistribute unsafe workloads. Fair workloads build trust.\n\nMy second action is protected coaching during paid shifts. Skills practice could encourage staff to stay.';
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T4.4':{ref:'1.1',verdict:'gap',reason:'The answer lacks specific evidence of how the proposed actions will improve motivation, trust, and retention in the context of the case.',repair:'Provide concrete examples of how the leadership approach addresses low motivation, trust and turnover.',firstEvidence:'2.1',secondEvidence:'3.1'}}})});
+ assert.equal(review.findings.length,0);assert.equal(review.coverageComplete,false);
+ assert.match(review.notes.join('\n'),/T4\.4.*lý do.*biện pháp/i);
+ assert.doesNotMatch(review.notes.join('\n'),/đúng thứ tự/i);
+});
+
+test('reject repeated or swapped cascade evidence in named rows even for a gap verdict',async()=>{
+ const criteria=['T2.4: two SMART goals and cascade to departments and teams (8)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const content=['| SMART goal | Proposed target | Top management decision | Department action | Team action |','|---|---|---|---|---|','| Cut refunds | Two percent | Approve one hour | Finance department: Audit each refund | Team: File receipts daily |','| Cut defects | Three percent | Approve training | Quality department: Inspect samples | Team: Test every batch |'].join('\n');
+ for(const [first,second,valid] of [['Audit each refund','File receipts daily',false],['Inspect samples','File receipts daily',false],['Audit each refund','Test every batch',true]] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content}]);
+ const review=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T2.4':{ref:'1.2',verdict:'gap',reason:`First row action: ${first}. Second row action: ${second}. There is no sample size specified.`,repair:'Define the sample size for each batch.'}}})});
+ assert.equal(review.coverageComplete,valid,first+second);assert.equal(review.findings.length,valid?1:0);
+ }
+});
+
+test('a gap in the source cannot justify requesting unsupported case examples',async()=>{
+ const order=makeOrder(['T1.1: Rational/nonrational decision-making judgement (5)']);
+ order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);
+ order.blueprint!.exactSections[0].rubricCriteria=['T1.1: Rational/nonrational decision-making judgement (5)'];
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'I judge the reported decisions predominantly nonrational because habit and the loudest voice often guide the choice. '+filler(2)}]);
+ const reason='The case lacks explicit evidence of rational decision-making processes, such as data-driven choices or systematic analysis.';
+ for(const [repair,valid] of [['The answer should provide specific examples of rational decision-making in the case study.',false],['Acknowledge that the case does not report the alternatives considered and qualify the inference.',true]] as const){
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason,repair}}})});
+ assert.equal(result.coverageComplete,valid,repair+JSON.stringify(result.notes));assert.equal(result.findings.length,valid?1:0);
+ }
+});
+
+test('distinguish explicit causal reasoning from a bare classification or an unrelated explanation',async()=>{
+ const criteria=['T3.1: Rational/nonrational decision-making judgement (5)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const reason='The answer claims decisions are nonrational but does not explicitly link the evidence to the conclusion.';
+ const repair='The answer should explicitly connect the habit and loudest voice evidence to the nonrational decision-making conclusion.';
+ for(const [conclusion,valid] of [['I judge the reported decisions predominantly nonrational because habit and the loudest voice often guide the choice.',false],['I judge the decisions nonrational.',true],['I judge decisions nonrational because the company is large.',true]] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:conclusion+' '+filler(2)}]);
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T3.1':{ref:'1.1',verdict:'gap',reason,repair}}})});
+ assert.equal(result.coverageComplete,valid,conclusion);assert.equal(result.findings.length,valid?1:0);
+ }
+});
+
+test('a control-level example request cannot stand in for assessing whether the proposal fits the case',async()=>{
+ const repair='Include specific examples of strategic, tactical, and operational control in the answer to justify suitability and future benefits.';
+ const misplaced='The case does not provide evidence of strategic, tactical, and operational control examples beyond the mentioned ones.';
+ for(const [criterion,reason,valid] of [
+ ['suitability, risks and future benefits justified',misplaced,false],
+ ['suitability, risks and future benefits justified','The case does not provide evidence of future benefits or risks from the recommended actions.',false],
+ ['suitability, risks and future benefits justified','The answer assumes the pilot will cut complaints without explaining how the training changes handovers.',true],
+ ['suitability, risks and future benefits justified','Complaints KPI is defined but not linked to strategic, tactical, or operational controls in the answer.',false],
+ ['suitability, risks and future benefits justified','The strategic, tactical and operational controls are not linked to the risk of exhausting the staffing budget.',true],
+ ['suitability, risks and future benefits justified','The answer does not explain why the pilot could leave later shifts short of staff or why the controls reduce that risk.',true],
+ ['examples of strategic, tactical and operational controls','The answer omits an operational example while describing strategic and tactical controls.',true]
+ ] as const){
+ const criteria=[`T1.1: ${criterion} (3)`];const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'The assignment brief reports growth from 3 to 17 stores across three management levels. I would pilot the checks in one store before expanding. Extra checks could increase workload and delay service. Supervisors should protect shift cover. The future benefit is earlier detection of errors across stores. '+filler(2)}]);
+ const prompts:string[]=[];
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async({systemPrompt})=>{prompts.push(systemPrompt);return JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason,repair}}})}});
+ if(!valid){assert.equal(prompts.length,2);assert.doesNotMatch(prompts[1],/selected classification/i);assert.match(prompts[1],/why the proposal fits/i);}
+ assert.equal(result.coverageComplete,valid,reason+JSON.stringify(result.notes));assert.equal(result.findings.length,valid?1:0);
+ }
+});
+
+test('read the follow-up in the same paragraph before accepting an absence claim',async()=>{
+ const criteria=['T1.1: Delegation and accountability (4)'];
+ const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ for(const [tail,problem,valid] of [
+ ['Operations should use its weekly review to stop transfers if they cause shortages at the sending store.','The proposed stock transfer rule allows supervisors to act independently but lacks follow-up mechanisms.',false],
+ ['Operations should use its weekly review to stop transfers if they cause shortages at the sending store.','The weekly review fails to identify who restarts transfers after a shortage.',true],
+ ['Operations should use its weekly review to stop overtime if staff are exhausted.','The transfer rule lacks follow-up mechanisms.',true]
+ ] as const){
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'Supervisors may approve stock transfers between stores. Purchasing checks stock and cost. '+tail+' '+filler(2)}]);
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason:problem,repair:'Describe follow-up responsibility for transfers in the proposal.'}}})});
+ assert.equal(result.coverageComplete,valid,problem+JSON.stringify(result.notes));assert.equal(result.findings.length,valid?1:0);
+ }
+});
+
+test('check whether a proposed activity already occurs later in the cited paragraph',async()=>{
+ const criteria=['T1.1: Staff participation (4)'];const order=makeOrder(criteria);order.blueprint!.exactSections=order.blueprint!.exactSections.slice(0,1);order.blueprint!.exactSections[0].rubricCriteria=criteria;
+ const session=makeSession(order,[{id:'a',title:'1. Introduction',content:'I would ask staff to flag any order they cannot deliver on time safely. For example, a weekly meeting could be introduced where staff challenge an unsafe workload, and the supervisor reallocates tasks to ensure a balanced workload. Following through could build trust and motivate staff to raise risks earlier. '+filler(2)}]);
+ for(const [repair,valid] of [['Implement a weekly meeting where staff challenge unsafe workloads and the supervisor reallocates tasks to ensure balanced workloads.',false],['Implement a weekly meeting where staff challenge unsafe workloads and the supervisor records unresolved requests in a confidential register.',true]] as const){
+ const result=await runIndependentReview({order,session,round:1,versionId:'local',callReviewer:async()=>JSON.stringify({checks:{'T1.1':{ref:'1.1',verdict:'gap',reason:'The proposed action does not directly address motivation, trust, or retention as required.',repair}}})});
+ assert.equal(result.coverageComplete,valid,repair+JSON.stringify(result.notes));
  }
 });

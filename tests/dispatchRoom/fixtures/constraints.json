@@ -1,0 +1,22 @@
+[
+  {
+    "id": "MKT",
+    "prompt": "In a classroom simulation, a campaign costs 240 credits and yields 36 orders at 25 credits each. Six orders are fully refunded. Each retained order has a variable cost of 9 credits; refunded orders have no other cost. Calculate net contribution after campaign cost and the minimum retained orders needed to break even."
+  },
+  {
+    "id": "FIN",
+    "prompt": "A fictional loan starts at 800 credits. Interest is 5 percent of the opening balance each period, followed by a payment of 300 credits at each period end. Find the balance after two payments and total interest. Ignore all fees."
+  },
+  {
+    "id": "LAW",
+    "prompt": "In a fictional classroom rule, an application is accepted only if the fee is paid and either two credits are completed or a waiver is granted. A has paid, completed one credit, and has a waiver. B has two credits but has not paid. Decide both cases using only this rule."
+  },
+  {
+    "id": "ENG",
+    "prompt": "In an ideal circuit, a 6-ohm resistor is in series with a parallel pair of 12-ohm and 24-ohm resistors across a 28-volt source. Find source current and each branch current, then check power balance."
+  },
+  {
+    "id": "SOC",
+    "prompt": "In a sampling-theory exercise, independently select two of five fictional departments uniformly without replacement, then three of ten students uniformly within each selected department. Find one student's inclusion probability and the expected sample size. Does this design alone remove nonresponse bias? Do not invent responses."
+  }
+]

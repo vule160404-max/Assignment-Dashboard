@@ -31,6 +31,7 @@ import { readBriefDocument, type BriefImage } from '../../../lib/dispatchRoom/br
 import { countWords } from '../../../lib/wordHumanizer';
 import {
   loadCachedSecondBrainIndex,
+  resyncConnectedObsidianDirectory,
   pullSecondBrainIndexFromCloud,
   type VaultConnectionState,
 } from '../../../lib/secondBrain/vaultConnector';
@@ -383,11 +384,13 @@ export function DispatchRoomView({
         serverKeysConfigured: serverKeys,
       });
 
+      const refreshed = await resyncConnectedObsidianDirectory(vaultIndex).catch(()=>null);
+      if(refreshed?.snapshot) setVaultIndex(refreshed.snapshot);
       const mission = await createMissionCognitively({
         prompt: enrichedPrompt,
         uploadedFiles: pendingFiles,
         linkedOrderCode,
-        vaultSnapshot: vaultIndex,
+        vaultSnapshot: refreshed?.snapshot ?? vaultIndex,
         callAi: anyProviderReady
           ? ({ systemPrompt, userPrompt, maxOutputTokens }) =>
               liveApi.callAi({
@@ -722,6 +725,7 @@ export function DispatchRoomView({
         session,
         versions: existingVersions,
         pending,
+        pendingRevisions: target.blackboard.pendingRevisions,
         finding,
         now: () => new Date().toISOString(),
       });
@@ -734,9 +738,7 @@ export function DispatchRoomView({
         return;
       }
       const versions = [...existingVersions, applied.version];
-      const pendingRevisions = (target.blackboard.pendingRevisions ?? []).filter(
-        (item) => item.findingId !== findingId
-      );
+      const pendingRevisions = applied.remainingPending ?? [];
       const approvals = applied.approval
         ? [...(target.blackboard.reviewApprovals ?? []), applied.approval]
         : (target.blackboard.reviewApprovals ?? []);

@@ -326,7 +326,9 @@ test('delivery distinguishes no audit, technical checks, missing exports and non
   assert.match(deliveryStatus(m).label, /chưa đối chiếu/i);
   m.blackboard.auditSummary = (await runRubricAuditorWorker(order,
     makeBlackboard('analysis '.repeat(38) + '(Kotter, 2012).', [{id:'k',authors:['John Kotter'],year:2012,title:'Leading Change'}]), makeApi())).summary;
-  assert.equal(deliveryStatus(m).state,'technical');
+  // Structured citations alone do not verify a missing manuscript.
+  assert.equal(deliveryStatus(m).state,'unchecked');
+  assert.match(deliveryStatus(m).message,/phản biện độc lập/i);
   assert.doesNotMatch(deliveryStatus(m).message,/sẵn sàng|High Distinction/i);
   assert.match(deliveryStatus(m).message,/chưa có tệp/i);
   m.blackboard.auditSummary.passed = false;
@@ -405,4 +407,31 @@ test('rendered delivery card shows the claim-source ledger, evidence levels and 
   assert.match(html, /chỉ metadata\/DOI/);
   assert.match(html, /suy luận của tác giả/);
   assert.doesNotMatch(html, /Qua kiểm tra kỹ thuật/);
+});
+
+test('two successive table repairs must not starve the deferred paragraph check', async () => {
+  const order = makeOrder(50);
+  const first = 'Compare the current service results.';
+  const initial = `${first} The workforce measure needs a denominator. The plan needs a named owner.`;
+  const bb = makeBlackboard(initial);
+  const corrected = 'The service manager compares weekly service time with the agreed limit and investigates excess delays.';
+  const edits = [['needs a denominator', 'uses scheduled employee days'], ['needs a named owner', 'assigns the weekly rota to Operations'], [first, corrected]];
+  const applied: number[] = [];
+  const result = await runRubricAuditorWorker(order, bb, makeApi({
+    auditPaper: async session => {
+      const row = session.outline[0];
+      const tables = edits.slice(0,2).filter(([before])=>row.content.includes(before));
+      const issue = {category:'completeness' as const, severity:'critical' as const, autoFixable:true, sectionId:row.id, sectionTitle:row.title, detail:'Improve the report'};
+      return {issues:[...tables.map(([title])=>({...issue,id:`required_table_service_${title}`,title})),
+        ...(row.content.includes(first) ? [{...issue,id:'argument_service_0',title:'Control example',matchSnippet:first}] : [])]};
+    },
+    patchSection: async (session, _sectionId, issues) => {
+      const content=session.outline[0].content;
+      const index=issues.some(i=>i.id.startsWith('required_table_')) ? edits.findIndex(([before])=>content.includes(before)) : 2;
+      applied.push(index);
+      return {applied:true,content:content.replace(edits[index][0],edits[index][1]),fixedCount:1};
+    },
+  }));
+  assert.deepEqual(applied, [0,1,2]);
+  assert.ok(result.session.outline[0].content.includes(corrected));
 });

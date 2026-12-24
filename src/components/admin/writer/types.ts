@@ -336,6 +336,8 @@ export interface SessionSecondBrainConfig {
 }
 
 export interface WriterSession {
+  /** Transient local role guidance, separate from the original assignment. */
+  officeGuidance?: string;
   /** Only Dispatch Room sessions carry this validated academic brief. */
   dispatchBrief?: {
     genre?: 'essay' | 'report' | 'research' | 'other';
