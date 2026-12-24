@@ -672,7 +672,7 @@ export async function runMissionPipeline(
             );
             pushMessage(
               'data_specialist',
-              `Đã chạy xong dữ liệu (${dataBundle.summaryHeadline}) và đồng bộ trực tiếp vào tab Khảo sát & Dữ liệu (Data Lab).`,
+              `Đã chạy xong dữ liệu (${dataBundle.summaryHeadline}).`,
               'wave_handoff'
             );
             return;

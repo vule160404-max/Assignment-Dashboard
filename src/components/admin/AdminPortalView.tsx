@@ -1114,7 +1114,7 @@ export function AdminPortalView({
     { key: 'dispatch_room', label: 'Phòng Điều Phối 3D', icon: Bot, group: 'AI & Công cụ' },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
-    { key: 'data_lab', label: 'Khảo sát & Dữ liệu', icon: BarChart3, group: 'AI & Công cụ' },
+    { key: 'data_lab', label: 'Prompt khảo sát', icon: BarChart3, group: 'AI & Công cụ' },
     { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText, group: 'AI & Công cụ' },
     { key: 'checker', label: 'Check AI & Turnitin', icon: FileCheck2, group: 'AI & Công cụ' },
     { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true, group: 'Quản trị' },
@@ -2004,13 +2004,7 @@ export function AdminPortalView({
                   </div>
                 }
               >
-                <DataLabView
-                  onPushToAiWriter={(payload) => {
-                    setPendingDataLabPayload(payload);
-                    setActiveTab('ai_writer');
-                  }}
-                  onToast={onToast}
-                />
+                <DataLabView />
               </Suspense>
             </div>
           )}
