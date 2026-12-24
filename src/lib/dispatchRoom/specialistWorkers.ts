@@ -1207,8 +1207,21 @@ export async function runRubricAuditorWorker(
           if (secIssues.some(i => i.id.startsWith('argument_rate_')) && !preservesRates(source, { ...source, content: patch.content })) continue;
           const priorSources = courseSources(session).filter(ref=>ref.sectionId===secId);
           if (priorSources.length) {
-            const revised = courseSources(candidate).filter(ref=>ref.sectionId===secId && ref.status==='located');
-            if (priorSources.some(ref=>!revised.some(r=>r.term===ref.term))) {
+            // Consume each occurrence once. Preserve verified citations first, then
+            // allow an unresolved citation to stay unchanged or become verified.
+            const revised = courseSources(candidate).filter(ref => ref.sectionId === secId);
+            priorSources.sort((a,b) => Number(b.status === 'located') - Number(a.status === 'located'));
+            const lost = priorSources.some(ref => {
+              let i = revised.findIndex(r => r.term === ref.term && r.title === ref.title &&
+                r.chapter === ref.chapter && r.status === ref.status);
+              if (i < 0 && ref.status !== 'located') {
+                i = revised.findIndex(r => r.term === ref.term && r.status === 'located');
+              }
+              if (i < 0) return true;
+              revised.splice(i, 1);
+              return false;
+            });
+            if (lost || revised.some(r => r.status !== 'located')) {
               notes.push(`Giữ lại ${source.title} vì bản sửa làm mất hoặc chưa khớp nguồn học phần.`);
               continue;
             }

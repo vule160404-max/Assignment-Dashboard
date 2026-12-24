@@ -41,6 +41,11 @@ function method(v:Vault,section?:{title:string;guidanceNotes?:string}){
  if(key==='method-survey' && /ambiguit|ambiguous|mơ hồ|khó diễn giải/iu.test(notes) && card(v,'method-survey-ambiguity'))key='method-survey-ambiguity';
  return {key,hint:key?card(v,key):''};
 }
+export function officeCoverage(v:Vault, roles:DispatchAgentRole[], tasks:string[]){
+ const activeRoles = roles.flatMap(role => (['intake','work','check'] as const).filter(stage => officeHint(v,role,stage)));
+ const methods = new Set(tasks.map(title => method(v,{title}).key).filter(Boolean));
+ return `${activeRoles.length} thẻ vai trò khả dụng · ${methods.size} thẻ phương pháp khớp`;
+}
 function card(v:Vault,id:string){
  const matches=v?.notes.filter(n=>n.id===`am-${id}` && n.status==='active' && n.vaultPath===`07_AssignMart_Office/${id}.md`);
  if(matches?.length!==1)return '';

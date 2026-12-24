@@ -1,3 +1,4 @@
+import { officeCoverage } from './officeBrain';
 import type { CitationStyle } from '../../types/domain';
 import type { WriterDocumentType } from '../../components/admin/writer/types';
 import { retrieveSecondBrainContext, tokenizeAcademicText } from '../secondBrain/retrievalEngine';
@@ -551,7 +552,7 @@ export function buildWorkOrderFromPromptAndFiles(params: {
       ) {
         return false;
       }
-      if (!note) return false;
+      if (!note || note.vaultPath.startsWith('07_AssignMart_Office/')) return false;
       const meta = new Set(
         tokenizeAcademicText(
           [
@@ -632,6 +633,8 @@ export function evaluateDispatchReadiness(
     order.playbookId === 'express_data' ||
     order.playbookId === 'integrity_shield';
 
+  const officeSummary = officeCoverage(vaultSnapshot, order.assignedRoster,
+    [order.rawPrompt, ...order.extractedTasks.map(task => task.label)]);
   const knowledgeSummary =
     matchedNotesCount > 0
       ? `Đã kết nối ${matchedNotesCount} ghi chú học thuật liên quan từ Obsidian Second Brain (điểm khớp cao nhất: ${topMatchScore}).`
@@ -756,7 +759,8 @@ export function evaluateDispatchReadiness(
       matchedNotesCount,
       topMatchScore,
       sufficient: knowledgeSufficient,
-      summary: knowledgeSummary,
+      officeSummary,
+      summary: `${knowledgeSummary} ${officeSummary}.`,
     },
   };
 }

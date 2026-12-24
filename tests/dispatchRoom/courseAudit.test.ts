@@ -224,3 +224,19 @@ test('a short exact handout credit counts only when the prose uses its term and 
  assert.equal(await missing(body+'\n'+note,source+'\n| Management | Something quite different about office duties. |'),true);
  assert.equal(await missing(body+'\n'+note),false);
 });
+
+test('separate full locators joined by and do not create a phantom term',async()=>{
+ const text=`${book}, Chapter 4, Mission and ${book}, Chapter 4, Vision describe distinct concepts.`;
+ assert.deepEqual((await inspect(text)).summary.courseSources?.map(x=>x.term),['Mission','Vision']);
+});
+test('one verified correction may proceed while a separate missing source stays flagged',async()=>{
+ const text=`${book}, Chapter 4, Power matters. ${book}, Chapter 4, Magic.`;
+ const result=await inspect(text,text.replace('4, Power','5, Power'));
+ assert.equal(result.summary.patchedCount,1);
+ assert.equal(result.summary.passed,false);
+ assert.ok(result.summary.blockers?.some(b=>b.includes('Magic')));
+});
+test('duplicate citations cannot be dropped while repairing a different locator',async()=>{
+ const text=`${valid} ${valid} ${book}, Chapter 4, Power matters.`;
+ assert.equal((await inspect(text,text.replace(valid,'').replace('4, Power','5, Power'))).summary.patchedCount,0);
+});

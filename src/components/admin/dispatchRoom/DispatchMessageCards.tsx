@@ -371,7 +371,8 @@ export function WorkOrderApprovalCard({
         <div className="rounded-lg bg-white border border-zinc-200/80 px-2.5 py-1.5">
           <div className="text-zinc-500">Obsidian Vault</div>
           <div className="font-bold text-purple-700">
-            {readiness.knowledgeCoverage.matchedNotesCount} ghi chú khớp
+            {readiness.knowledgeCoverage.matchedNotesCount} ghi chú chuyên ngành
+            <div className="text-xs font-normal">{readiness.knowledgeCoverage.officeSummary}</div>
           </div>
         </div>
       </div>

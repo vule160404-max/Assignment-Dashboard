@@ -90,6 +90,8 @@ export function courseSources(session: WriterSession): CourseSource[] {
             const next = tail.match(/^(?:,\s+(?:and )?| and )([\p{Lu}].*)/u)
               ?? tail.match(/^[^.!?;]{1,140}?, (?:while|whereas) ([\p{Lu}].*)/u);
             if (!next || (!terms.some(t=>next[1].startsWith(t)) && !/^,? and /.test(tail))) break;
+            // A second explicit citation has its own title and chapter, not a shared term.
+            if (/^[\p{L}\d .-]{2,71} Chapters? \d+(?: and \d+)?,\s*Chapter \d+,/u.test(next[1])) break;
             tail = next[1];
           }
         }

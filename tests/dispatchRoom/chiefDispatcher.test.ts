@@ -148,3 +148,13 @@ test('affirmative survey in a writing brief asks for sample size', () => {
   assert.equal(order.dataSpec.required, true);
   assert.ok(evaluateDispatchReadiness(order, vault).questions.some(q => q.field === 'sampleSize'));
 });
+
+import {buildSecondBrainIndex} from '../../src/lib/secondBrain/markdownVaultParser';
+test('intake distinguishes active office guidance from subject evidence',()=>{
+ const vault=buildSecondBrainIndex(['academic_writer-work','method-management','method-leadership'].map(id=>({relativePath:`07_AssignMart_Office/${id}.md`,content:`---\nid: am-${id}\ncategory: method\nstatus: active\n---\nExplain management with evidence from the case study.`})),'test');
+ const order=buildWorkOrderFromPromptAndFiles({prompt:'Explain management in a 2000 word English essay.',vaultSnapshot:vault});
+ const ready=evaluateDispatchReadiness(order,vault);
+ assert.match(ready.knowledgeCoverage.summary,/1 thẻ vai trò.*1 thẻ phương pháp/);
+ assert.equal(ready.knowledgeCoverage.matchedNotesCount,0);
+ assert.ok(ready.questions.some(q=>q.field==='knowledgeScope'));
+});

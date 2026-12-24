@@ -563,6 +563,7 @@ export interface DispatchReadinessResult {
   knowledgeCoverage: {
     hasVaultIndex: boolean;
     matchedNotesCount: number;
+    officeSummary?: string;
     topMatchScore: number;
     sufficient: boolean;
     summary: string;
