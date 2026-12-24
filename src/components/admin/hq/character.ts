@@ -1,3 +1,4 @@
+import { pose } from "./motion";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 export function part(
@@ -57,15 +58,48 @@ export function staff(room: T.Group, x: number, i: number, c: number) {
     wrist.position.set(0, -0.27, 0.18);
     part(wrist, skin, 0, 0, 0.22, 0.14, 0.14, 0.51, 0.06);
     part(wrist, skin, 0, 0, 0.49, 0.16, 0.1, 0.17, -1);
-    return wrist;
+    return { arm, wrist, s };
   });
-  return (t: number) => {
-    const a = t + i * 2;
-    body.rotation.x = 0.055 + 0.025 * Math.sin(a * 2);
-    head.rotation.y = 0.23 * Math.sin(a * 1.8);
-    head.rotation.x = 0.14 + 0.08 * Math.cos(a);
-    hands.forEach(
-      (w, j) => (w.rotation.x = 0.05 * Math.sin(13 * a + j * 3) - 0.09),
-    );
+  const card = part(
+    hands[0].wrist,
+    0xfff3cc,
+    0,
+    0.14,
+    0.54,
+    0.34,
+    0.38,
+    0.02,
+    0.01,
+  );
+  part(head, 0x873b36, 0, 0.09, 0.202, 0.08, 0.016, 0.015, -1);
+  let prev = "",
+    start = 0;
+  body.name = "employee";
+  return (t: number, status = "idle") => {
+    if (prev !== status) {
+      prev = status;
+      start = t;
+    }
+    const a = t - start,
+      p = pose(status, a),
+      work = status === "running",
+      wait = status === "waiting_user";
+    body.userData.status = status;
+    body.rotation.x = 0.035 + 0.015 * Math.sin(2 * t + i) + (work ? 0.06 : 0);
+    head.rotation.y = p.turn + (work ? 0 : 0.16 * Math.sin(t + i));
+    head.rotation.x = p.nod;
+    card.visible = wait || status === "failed";
+    hands.forEach(({ arm, wrist, s }) => {
+      const target = s > 0 ? p.lift : 0;
+      arm.rotation.z += (s * target * 0.54 - arm.rotation.z) * 0.18;
+      arm.rotation.x += (-target * 0.25 - arm.rotation.x) * 0.18;
+      wrist.rotation.x +=
+        ((s < 0 && card.visible
+          ? -0.68
+          : -0.11 - target * 0.62 + s * p.typing) -
+          wrist.rotation.x) *
+        0.35;
+      wrist.rotation.y = target * 0.12 * Math.sin(7 * a);
+    });
   };
 }

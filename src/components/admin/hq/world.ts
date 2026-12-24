@@ -73,7 +73,19 @@ export function world(scene: T.Scene) {
         0.3,
         -1,
       ).rotation.z = -j * 0.39;
-    const workers = [-1, 1].map((s) => {
+    const root = room;
+    const workers = Array.from({ length: i === 1 ? 10 : 2 }, (_, idx) => {
+      const room = new T.Group();
+      const s = idx % 2 ? 1 : -1;
+      if (i === 1) {
+        room.scale.setScalar(0.41);
+        room.position.set(
+          ((idx % 5) - 2) * 1.02 - s * 0.41,
+          idx < 5 ? 0.49 : 0.1,
+          idx < 5 ? -0.95 : 0.86,
+        );
+      }
+      root.add(room);
       part(room, oak, s, 0.76, 0.54, 1.96, 0.13, 0.88, 0.04);
       for (const k of [-1, 1])
         part(room, ink, s + k * 0.84, 0.45, 0.54, 0.07, 0.62, 0.74);
@@ -86,8 +98,8 @@ export function world(scene: T.Scene) {
     });
     return {
       room,
-      update(t: number, active: boolean) {
-        workers.forEach((fn) => fn(t));
+      update(t: number, active: boolean, statuses: string[] = []) {
+        workers.forEach((fn, j) => fn(t, statuses[j]));
         band.material.emissive.setHex(active ? color : 0);
         band.material.emissiveIntensity = 0.65 + 0.35 * Math.sin(t * 3);
         room.position.y += ((active ? 0.24 : 0) - room.position.y) * 0.13;

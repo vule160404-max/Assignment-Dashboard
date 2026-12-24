@@ -1,3 +1,4 @@
+import { crew } from "./motion";
 import { useRef, useState, useEffect, type ReactNode } from "react";
 import { rooms, campaign } from "./state";
 import { Sales, money } from "./Sales";
@@ -23,12 +24,40 @@ export default function Office({
   const selected = useRef(0),
     view = useRef<HTMLDivElement>(null);
   selected.current = room;
+  const [tasks, setTasks] = useState(() => rooms.map(() => ["idle", "idle"]));
+  const live = useRef(tasks);
+  live.current = tasks;
+  function signal(index: number, a: string, b: string) {
+    setTasks((old) => old.map((v, i) => (i === index ? [a, b] : v)));
+  }
+  function select(n: number) {
+    if (n === 1) {
+      W(true);
+      return;
+    }
+    show("");
+    R(n);
+  }
+  const [report, show] = useState("");
+  const labels: Record<string, string> = {
+    idle: "Sẵn sàng",
+    running: "Đang xử lý",
+    waiting_user: "Chờ bạn",
+    completed: "Hoàn tất",
+    failed: "Cần kiểm tra",
+  };
   useEffect(() => {
     let ended = false,
       stop: () => void;
     import("./camera")
       .then((m) => {
-        if (!ended) stop = m.mount(view.current!, () => selected.current, R);
+        if (!ended)
+          stop = m.mount(
+            view.current!,
+            () => selected.current,
+            select,
+            () => live.current,
+          );
       })
       .catch(() => F(true));
     return () => {
@@ -51,12 +80,12 @@ export default function Office({
             <nav>
               {rooms.map((r, i) => (
                 <button
-                  key={r.name}
+                  key={i === 1 ? "Chuyên môn · 10" : r.name}
                   aria-pressed={room === i}
-                  onClick={() => R(i)}
+                  onClick={() => select(i)}
                 >
                   <span style={{ color: "#" + r.color.toString(16) }}>● </span>
-                  {r.name}
+                  {i === 1 ? "Chuyên môn · 10" : r.name}
                 </button>
               ))}
             </nav>
@@ -64,8 +93,17 @@ export default function Office({
           <aside>
             <small>ASSIGNMART　/　0{room + 1}</small>
             <h2>{rooms[room].name}</h2>
+            {crew[room].map((name, j) => (
+              <p key={name}>
+                {name} · <b role="status">{labels[tasks[room][j]]}</b>
+              </p>
+            ))}
             <div hidden={room !== 0}>
-              <Sales clients={clients} orders={orders} />
+              <Sales
+                signal={(a, b) => signal(0, a, b)}
+                clients={clients}
+                orders={orders}
+              />
             </div>
             {room === 1 && (
               <>
@@ -80,7 +118,10 @@ export default function Office({
                 <input
                   placeholder="Chủ đề chiến dịch"
                   value={topic}
-                  onChange={(e) => T(e.target.value)}
+                  onChange={(e) => {
+                    T(e.target.value);
+                    signal(2, e.target.value ? "running" : "idle", "idle");
+                  }}
                 />
                 <select value={channel} onChange={(e) => C(e.target.value)}>
                   <option>Facebook</option>
@@ -88,7 +129,10 @@ export default function Office({
                 </select>
                 <button
                   disabled={!topic.trim()}
-                  onClick={() => P(campaign(topic, channel))}
+                  onClick={() => {
+                    P(campaign(topic, channel));
+                    signal(2, "completed", "waiting_user");
+                  }}
                 >
                   Tạo bài theo mẫu
                 </button>
@@ -99,10 +143,72 @@ export default function Office({
                 />
                 <button
                   disabled={!post}
-                  onClick={() => navigator.clipboard.writeText(post)}
+                  onClick={async () => {
+                    signal(2, "completed", "running");
+                    try {
+                      await navigator.clipboard.writeText(post);
+                      signal(2, "completed", "completed");
+                    } catch {
+                      signal(2, "completed", "failed");
+                    }
+                  }}
                 >
                   Sao chép bài viết
                 </button>
+              </>
+            )}
+            {room >= 3 && (
+              <>
+                <button
+                  onClick={() => {
+                    const n = room;
+                    signal(n, "completed", "waiting_user");
+                    show(
+                      n === 3
+                        ? `Còn phải thu ${money(valid.reduce((a, o) => a + Math.max(0, o.totalAmount - o.paidAmount), 0))}`
+                        : n === 4
+                          ? `Quá hạn ${due.filter((o) => o.deadlineAt < Date.now()).length} đơn`
+                          : `${clients.filter((c) => c.tier === "vip").length} khách VIP`,
+                    );
+                  }}
+                >
+                  Giao việc ·{" "}
+                  {room === 3
+                    ? "Đối soát"
+                    : room === 4
+                      ? "Rà hạn giao"
+                      : "Lọc VIP"}
+                </button>
+                {report && (
+                  <>
+                    <p>{report}</p>
+                    <button
+                      onClick={() => {
+                        signal(room, "completed", "completed");
+                        show(
+                          report +
+                            " · " +
+                            (room === 3
+                              ? valid.filter(
+                                  (o) => o.paidAmount < o.totalAmount,
+                                )
+                              : room === 4
+                                ? due.filter((o) => o.deadlineAt < Date.now())
+                                : clients.filter((c) => c.tier === "vip")
+                            )
+                              .slice(0, 8)
+                              .map((o) =>
+                                "subject" in o ? o.subject : o.displayName,
+                              )
+                              .join(", "),
+                        );
+                      }}
+                      disabled={tasks[room][1] === "completed"}
+                    >
+                      Lập danh sách · tối đa 8
+                    </button>
+                  </>
+                )}
               </>
             )}
             {room === 3 && (

@@ -4,6 +4,7 @@ export function mount(
   el: HTMLDivElement,
   selected: () => number,
   choose: (n: number) => void,
+  live: () => string[][],
 ) {
   const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
@@ -49,7 +50,11 @@ export function mount(
   renderer.setAnimationLoop((t) => {
     if (!el.clientWidth || t - last < 32) return;
     last = t;
-    desks.forEach((d, i) => d.update(t / 1000, selected() === i));
+    desks.forEach((d, i) => d.update(t / 1000, selected() === i, live()[i]));
+    const dest = desks[selected()].room.position;
+    camera.zoom += (2.35 - camera.zoom) * 0.1;
+    camera.position.lerp(new T.Vector3(3 + dest.x, 21, 22 + dest.z), 0.1);
+    camera.updateProjectionMatrix();
     renderer.render(scene, camera);
   });
   return () => {

@@ -92,3 +92,11 @@ test("a repeated approval can reuse only the same transaction", () => {
     false,
   );
 });
+import { pose } from "../../src/components/admin/hq/motion";
+test("a seated colleague waits, types, requests input and acknowledges completion", () => {
+  assert.ok(pose("waiting_user", 1).lift > 1.8);
+  assert.equal(pose("idle", 1).typing, 0);
+  assert.notEqual(pose("running", 1).typing, 0);
+  assert.ok(pose("completed", 0.5).lift > 1);
+  assert.equal(pose("completed", 5).lift, 0);
+});

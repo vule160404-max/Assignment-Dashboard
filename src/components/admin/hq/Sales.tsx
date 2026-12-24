@@ -5,9 +5,11 @@ import { recordSale } from "./ledger";
 export const money = (n: number) => n.toLocaleString("vi-VN") + " ₫";
 export function Sales({
   clients,
+  signal,
   orders,
 }: {
   clients: ClientRecord[];
+  signal: (a: string, b: string) => void;
   orders: OrderRecord[];
 }) {
   const [text, T] = useState(""),
@@ -24,6 +26,7 @@ export function Sales({
       const sale = parseSale(s);
       if (!sale)
         return M("Nhập một đơn kèm số tiền, ví dụ “xong đơn Marketing 800k”.");
+      signal("waiting_user", "idle");
       D({
         ...sale,
         code:
@@ -39,21 +42,25 @@ export function Sales({
     if (action === "wait") return M("Nhập OK hoặc Hủy.");
     if (action === "cancel") {
       D(null);
+      signal("idle", "idle");
       M("Đã bỏ phiếu.");
       T("");
       return;
     }
     lock.current = true;
+    signal("completed", "running");
     B(true);
     try {
       const client = clients.find((c) => c.id === id);
       if (id && !client) throw Error();
       await recordSale(draft, paid, draft.code, client);
+      signal("completed", "completed");
       M(`Đã lưu ${draft.code} · +${money(draft.amount)}`);
       D(null);
       T("");
       I("");
     } catch {
+      signal("waiting_user", "failed");
       M(
         "Chưa xác nhận được giao dịch. Kiểm tra đơn trước khi thử lại với cùng mã.",
       );
@@ -115,7 +122,10 @@ export function Sales({
         <input
           aria-label="Lệnh kinh doanh"
           value={text}
-          onChange={(e) => T(e.target.value)}
+          onChange={(e) => {
+            T(e.target.value);
+            if (!draft) signal(e.target.value ? "running" : "idle", "idle");
+          }}
           placeholder={draft ? "OK hoặc Hủy" : "Nhập lệnh ghi đơn…"}
         />
         {draft ? (
