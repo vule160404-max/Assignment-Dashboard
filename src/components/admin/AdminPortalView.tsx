@@ -96,6 +96,7 @@ import { OrderWorkspaceModal } from './OrderWorkspaceModal';
 import { TeamManagementView } from './TeamManagementView';
 import type { PendingAutoHumanizeJob } from './WordHumanizerView';
 
+const Office = lazy(()=>import('./hq/Office'));
 const DispatchRoomView = lazy(() =>
   import('./dispatchRoom/DispatchRoomView').then((m) => ({
     default: m.DispatchRoomView,
@@ -1957,12 +1958,19 @@ export function AdminPortalView({
                   </div>
                 }
               >
-                <DispatchRoomView
+                {isAdmin ? <Office clients={clients} orders={orders} go={setActiveTab}>
+                  <DispatchRoomView
                   orders={orders}
                   onOpenDataLab={() => setActiveTab('data_lab')}
                   onOpenAiWriter={() => setActiveTab('ai_writer')}
                   onToast={onToast}
                 />
+                </Office> : (<DispatchRoomView
+                  orders={orders}
+                  onOpenDataLab={() => setActiveTab('data_lab')}
+                  onOpenAiWriter={() => setActiveTab('ai_writer')}
+                  onToast={onToast}
+                />)}
               </Suspense>
             </div>
           )}

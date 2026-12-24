@@ -1,0 +1,86 @@
+.am-office {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 35% 36%, #34596b, #112233 72%);
+  color: #e2edf3;
+  font: 500 14px/1.6 system-ui;
+  box-shadow: 0 15px 38px #11223326;
+}
+.am-floor {
+  aspect-ratio: 1.68;
+  cursor: pointer;
+  overflow: hidden;
+}
+.am-office nav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 12px;
+}
+.am-office button,
+.am-office input:not([type="checkbox"]),
+.am-office select,
+.am-office textarea {
+  padding: 10px;
+  border-radius: 11px;
+  width: 100%;
+  border: 1px solid #93a9bb55;
+  min-width: 0;
+}
+.am-office button {
+  background: #ffffff0c;
+  cursor: pointer;
+  font-weight: 600;
+}
+.am-office button:hover,
+.am-office button[aria-pressed="true"] {
+  background: #fff;
+  color: #182c40;
+}
+.am-office aside {
+  margin: 10px;
+  padding: 22px;
+  border-radius: 16px;
+  background: #f6f9fb;
+  color: #1b344a;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.am-office aside button {
+  background: #115e59;
+  color: white;
+}
+.am-office aside button:hover {
+  background: #17485d;
+}
+.am-office aside h2 {
+  font-size: 23px;
+  font-weight: 750;
+}
+.am-office aside small {
+  letter-spacing: 0.18em;
+  font-weight: bold;
+  color: #08766c;
+}
+.am-office fieldset {
+  min-width: 0;
+}
+.am-office button:disabled {
+  opacity: 0.6;
+}
+.am-office [hidden] {
+  display: none;
+}
+@media (max-width: 1020px) {
+  .am-office {
+    grid-template-columns: 100%;
+  }
+  .am-office nav button {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
