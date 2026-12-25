@@ -393,6 +393,11 @@ export function AdminPortalView({
     setDataLoading(true);
     const unsubOrders = subscribeOrders({ uid: user.uid, isAdmin }, (list) => {
       setOrders(list);
+      if(isAdmin) void import('../../lib/salesSnapshot').then(async ({snapshot})=>{
+        const {getAdminAuthHeaders}=await import('../../services/apiClient');
+        const response=await fetch('/api/assistant/assistant',{method:'POST',headers:{...await getAdminAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({action:'sales',sales:snapshot(list)})});
+        if(!response.ok)throw Error();
+      }).catch(()=>console.warn('Chưa đồng bộ tổng doanh thu cho trợ lý.'));
       setDataLoading(false);
     });
 

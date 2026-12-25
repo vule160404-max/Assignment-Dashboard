@@ -1,3 +1,4 @@
+import { validate } from "./revenue.js";
 import { endpoints } from "./lifeSync.js";
 import { telegramLife } from "./lifeAnswer.js";
 import { handle } from "./assistantTasks.js";
@@ -39,6 +40,17 @@ export function registerAssistant(
         return connectTelegram(req, res, () => {});
       const { db, version } = await store.readMemory();
       const { action, text, id } = req.body || {};
+      if (action === "sales") {
+        try {
+          const next = validate(req.body.sales);
+          if (db.sales && db.sales.at > next.at) return res.sendStatus(409);
+          db.sales = next;
+        } catch {
+          return res.sendStatus(400);
+        }
+        await store.saveMemory(db, version);
+        return res.json({ ok: true });
+      }
       if (action === "sync") {
         const v = req.body.index;
         if (

@@ -1,3 +1,4 @@
+import { revenue } from "./revenue.js";
 import { think } from "./assistantTasks.js";
 import { life, personal } from "./life.js";
 import type { Memory } from "./assistant.js";
@@ -9,6 +10,10 @@ export async function telegramLife(db: Memory, msg: any, id: number) {
     delete db.chat;
     delete b.confirm;
     return "Đã xóa ngữ cảnh trò chuyện. Ghi chú vẫn còn.";
+  }
+  if (!msg.forward_origin && !msg.forward_date) {
+    const r = revenue(db, text);
+    if (r) return r;
   }
   const result = personal(db, msg, id);
   if (b.seen.includes(id)) {
@@ -27,13 +32,19 @@ export async function telegramLife(db: Memory, msg: any, id: number) {
   const missing = result.startsWith("Chưa tìm thấy");
   if (!missing && process.env.LIFE_AI_ENABLED !== "true") return result;
   const history = db.chat?.turns || [];
-  const reply = await think(
+  const fullReply = await think(
     JSON.stringify({ history, current: text }),
     missing
       ? []
       : [{ id: "local", title: "Kết quả tra cứu", text: result, path: "" }],
     true,
   );
+  const reply =
+    fullReply &&
+    !/chi tiết|phân tích kỹ|giải thích kỹ/i.test(text) &&
+    fullReply.length > 320
+      ? fullReply.slice(0, 315).replace(/\s+\S*$/, "") + "…"
+      : fullReply;
   if (!reply)
     return missing
       ? "Em tạm thời chưa kết nối được AI. Anh vẫn có thể dùng /tim hoặc /lich."
