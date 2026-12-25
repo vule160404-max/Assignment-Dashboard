@@ -102,7 +102,7 @@ test("switches retrieved Obsidian chunks dynamically per outline section role an
 });
 import { prepareWriterPrompt } from "../../src/lib/aiWriterClient";
 import { auth } from "../../src/lib/firebase";
-test("writer uses per-request private context, honors disable and omits legacy skill dump", async () => {
+test("writer never requests assistant context, honors disable and omits legacy skill dump", async () => {
   const session = makeMockSession();
   const old = globalThis.fetch;
   const prev = Object.getOwnPropertyDescriptor(auth, "currentUser");
@@ -135,17 +135,17 @@ test("writer uses per-request private context, honors disable and omits legacy s
       { content: "obsolete-library-directive", enabled: true },
     ] as any;
     const first = await prepareWriterPrompt(session, skills, "outline");
-    assert.match(first, /simulation-rule-1/);
+    assert.doesNotMatch(first, /simulation-rule-1/);
     assert.doesNotMatch(first, /obsolete-library-directive/);
     const next = await prepareWriterPrompt(session, skills, "body", "Methods");
-    assert.match(next, /simulation-rule-2/);
+    assert.doesNotMatch(next, /simulation-rule-2/);
     assert.doesNotMatch(next, /simulation-rule-1/);
     session.secondBrain!.enabled = false;
     assert.doesNotMatch(
       await prepareWriterPrompt(session, skills, "body"),
       /simulation-rule/,
     );
-    assert.equal(calls, 2);
+    assert.equal(calls, 0);
   } finally {
     globalThis.fetch = old;
     if (prev) Object.defineProperty(auth, "currentUser", prev);

@@ -15,4 +15,16 @@ Mở `/admin/assistant` với tài khoản chủ. Đường dẫn `/admin/dispat
 - `/tim Logistics` để lấy mã. Thay `MÃ` dưới đây bằng mã nhận được.
 - `/gan MÃ | Logistics` để giới hạn theo cụm chủ đề, `/bo MÃ` để trở lại tìm tự động.
 - `/sua MÃ | Tiêu đề | Nội dung`, `/an MÃ`, `/da_an`, `/hien MÃ`, `/xem MÃ 2`.
-- Tạo bài Logistics trong AI Writer. Kiểm tra tên ghi chú trên thanh trạng thái sau khi lập dàn ý. Tắt tự nạp nếu không muốn dùng kho cho bài đó.
+
+## Quản lý cá nhân trên Telegram
+
+Các lệnh quản trị kho cũ ở trên chỉ dành cho web. Trong chat riêng, chuyển tiếp tin hoặc gửi `Nhớ giúp anh ...`. `/tim từ khóa` tra cả ghi chú cá nhân và kho đã kết nối ở chế độ chỉ đọc. Không chia sẻ sang công cụ viết. `LIFE_AI_ENABLED` mặc định tắt. Bật sẽ cho phép gửi câu hỏi và tối đa bốn ghi chú cá nhân liên quan tới dịch vụ AI.
+
+- `/viec gọi lại Minh ngày mai`, `/lich` xem bảy ngày, `/doi mã 12/03/2027`, `/xong mã`.
+- `Anh đang chờ Minh gửi hợp đồng` rồi hỏi `Anh đang chờ ai?` hoặc `/cho`.
+- `/sotay` đếm theo nhóm, `/sotay Gia đình`, `/muctieu`, `/moi`.
+- `/xem mã`, `/sua mã nội dung`, `/gan mã mã`, `/undo mã` dùng với ghi chú riêng.
+
+Dùng khóa ngẫu nhiên LIFE_SYNC_KEY riêng tối thiểu 40 ký tự ở máy chủ và máy cá nhân. Sau khi triển khai, chạy `node --import tsx scripts/life-sync.ts --watch` trong phiên người dùng để đồng bộ 60 giây một lần. `--export` xuất JSON cá nhân ở thư mục người dùng. Quản lý file life-<mã>.md trong 08_Personal. Xóa qua /quen mã và OK. File đã xuất độc lập không tự xóa. /undo mã phục hồi phiên bản nội dung trước. Không dùng khóa Telegram làm khóa đồng bộ.
+
+/ngay và /tuan xem ngay. /gio day 07:00 hoặc /gio week 19:00 để chọn giờ, thay giờ bằng off để tắt. Báo cáo chỉ gửi khi có dịch vụ gọi GET /api/assistant/report mỗi phút với Bearer CRON_SECRET riêng từ 32 ký tự. Giờ Việt Nam, báo cáo tuần vào Chủ nhật. Chưa cấu hình lịch chạy mặc định.

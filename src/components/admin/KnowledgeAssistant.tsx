@@ -89,7 +89,7 @@ export default function KnowledgeAssistant() {
         {busy
           ? "Đang xử lý…"
           : reply ||
-            "Bạn muốn tìm gì trong kho? Dùng /luu tiêu đề | nội dung để thêm ghi chú. AI Writer sẽ chọn theo từng bài."}
+            "Bạn muốn tìm gì trong kho? Dùng /luu tiêu đề | nội dung để thêm ghi chú."}
       </p>
       <form
         onSubmit={(e) => {

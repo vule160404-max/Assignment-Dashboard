@@ -1,4 +1,4 @@
-import {assemble,type Personal} from './assistantWriter';
+import {assemble} from './assistantWriter';
 import {
   AiChatbotSettingsStore,
   AiHybridPipelineConfig,
@@ -2608,16 +2608,11 @@ export function resolveSessionSecondBrainMatches(
 }
 
 export async function prepareWriterPrompt(session:WriterSession,skills:SkillDocument[],mode:'outline'|'body',cue=''){
- const local=loadCachedSecondBrainIndex();let remote:Personal|undefined;
+ const local=loadCachedSecondBrainIndex();
  const query=[session.subject,session.topic,session.title,cue,session.instructions].join(' ');
  const active=session.secondBrain?.enabled!==false;
  let state=active?'Kho tại máy':'Đã tắt';
- if(active&&auth.currentUser){
- try{const resp=await fetch('/api/assistant/assistant',{method:'POST',headers:{...await getTeamAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({action:'writer',text:query.slice(0,5000)}),signal:AbortSignal.timeout(8000)});
- if(resp.ok){remote=await resp.json();state='Trợ lý'}else if(resp.status!==403)state='Mất kết nối, dùng kho tại máy';
- }catch{state='Mất kết nối, dùng kho tại máy'}
- }
- const {index,parts}=assemble(local,remote,query,mode==='outline',session.secondBrain?.mutedNoteIds||[],cue);
+ const {index,parts}=assemble(local,undefined,query,mode==='outline',session.secondBrain?.mutedNoteIds||[],cue);
  const used=active?parts:[];
  const matches=resolveSessionSecondBrainMatches(session,mode,cue,index);
  if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('writer-sources',{detail:{id:session.id,state,sources:[...used.map(p=>p.title),...index.notes.filter(n=>matches.matchedNoteIds.includes(n.id)).map(n=>n.title)]}}));

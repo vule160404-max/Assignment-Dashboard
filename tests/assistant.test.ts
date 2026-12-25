@@ -35,7 +35,7 @@ import { buildSecondBrainIndex } from "../src/lib/secondBrain/markdownVaultParse
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-test("private Telegram -> web -> session context", async (t) => {
+test("Telegram stays private and retired endpoint returns 410", async (t) => {
   const app = express();
   app.use(express.json({ limit: "4mb" }));
   let db = empty();
@@ -113,13 +113,10 @@ test("private Telegram -> web -> session context", async (t) => {
   };
   for (let i = 0; i < 2; i++)
     assert.match((await (await post(body, "brain")).json()).text, /Đã lưu/);
-  assert.equal(Object.keys(db.notes).length, 1);
-  const a = await (
-    await post({ action: "writer", text: "Logistics SPSS" })
-  ).json();
-  const used = assemble(index, a, "Logistics SPSS", false, []).parts;
-  assert.match(JSON.stringify(used), /Private TEU/);
-  assert.ok(used.length > 1);
+  assert.equal(Object.keys(db.notes).length, 0);
+  const a = await post({ action: "writer", text: "Private TEU" });
+  assert.equal(a.status, 410);
+  assert.doesNotMatch(await a.text(), /Private TEU/);
 });
 import { ingestVaultFromFileList } from "../src/lib/secondBrain/vaultConnector.js";
 import { connectTelegram } from "../server/assistantTelegram.js";
@@ -206,8 +203,8 @@ test("register verified bot, never replace a different webhook", async () => {
   }
 });
 import { cards } from "../server/assistant.js";
-import { writerContext } from "../server/assistantRoutes.js";
-test("sections select the right specialist method and honor private overrides", () => {
+
+test("sections select the right specialist method and ignore assistant changes", () => {
   const index = buildSecondBrainIndex(
     ["regression", "cashflow", "synthesis"].map((name) => ({
       relativePath: `07_AssignMart_Office/method-${name}.md`,
@@ -219,18 +216,7 @@ test("sections select the right specialist method and honor private overrides", 
   const base = cards(index);
   const render = (cue: string) =>
     JSON.stringify(
-      assemble(
-        index,
-        {
-          index,
-          personal: true,
-          ...writerContext(db, index, "Bài nghiên cứu " + cue),
-        },
-        "Bài nghiên cứu",
-        false,
-        [],
-        cue,
-      ).parts,
+      assemble(index, undefined, "Bài nghiên cứu", false, [], cue).parts,
     );
   assert.match(render("2.1 Hồi quy tuyến tính"), /Rule-regression/);
   assert.doesNotMatch(render("Tổng quan"), /Rule-regression/);
@@ -239,8 +225,8 @@ test("sections select the right specialist method and honor private overrides", 
   assert.doesNotMatch(render("Không dùng hồi quy"), /Rule-regression/);
   const card = base.find((c) => c.path.endsWith("method-regression.md"))!;
   run(db, base, "/sua " + card.id + " | Quy tắc mới | ABC-specific", "4");
-  assert.match(render("Hồi quy"), /ABC-specific/);
-  assert.doesNotMatch(render("Hồi quy"), /Rule-regression/);
+  assert.doesNotMatch(render("Hồi quy"), /ABC-specific/);
+  assert.match(render("Hồi quy"), /Rule-regression/);
   run(db, base, "/an " + card.id, "5");
-  assert.doesNotMatch(render("Hồi quy"), /ABC-specific|Rule-regression/);
+  assert.doesNotMatch(render("Hồi quy"), /ABC-specific/);
 });

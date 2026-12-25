@@ -1,4 +1,5 @@
-import { messageInput } from "./dailyAssistant.js";
+import { endpoints } from "./lifeSync.js";
+import { telegramLife } from "./lifeAnswer.js";
 import { handle } from "./assistantTasks.js";
 import {
   connectTelegram,
@@ -7,64 +8,19 @@ import {
 } from "./assistantTelegram.js";
 import type { Express, RequestHandler } from "express";
 import { randomUUID } from "node:crypto";
-import {
-  authorize,
-  cards,
-  run,
-  select,
-  type Memory,
-  type Card,
-} from "./assistant.js";
+import { type Memory, authorize, cards, run } from "./assistant.js";
 import { readMemory, saveMemory } from "./assistantStore.js";
 import { validateSecondBrainSnapshotPayload } from "../src/lib/secondBrain/vaultConnector.js";
 import type { SecondBrainIndexSnapshot } from "../src/lib/secondBrain/types.js";
 import { loadBuiltInStarterSecondBrainIndex } from "../src/lib/secondBrain/starterVault.js";
 
-export function writerContext(
-  db: Memory,
-  index: SecondBrainIndexSnapshot,
-  query: string,
-) {
-  const base = cards(index);
-  const excluded = new Set([
-    ...db.hidden,
-    ...Object.keys(db.notes),
-    ...Object.keys(db.topics),
-  ]);
-  const extra = select(
-    db,
-    base.filter((n) => db.topics[n.id]),
-    query,
-    true,
-  );
-  return {
-    overrides: Object.values(db.notes)
-      .filter(
-        (n) =>
-          n.path.startsWith("07_AssignMart_Office/") &&
-          !db.hidden.includes(n.id) &&
-          !db.topics[n.id],
-      )
-      .map((n) => ({
-        title: n.title,
-        text: n.text.slice(0, 850),
-        path: n.path,
-      })),
-    notes: extra.map((n) => ({
-      title: n.title,
-      text: n.text.slice(0, 850),
-      id: n.id,
-      path: n.path,
-    })),
-    exclude: base.filter((n) => excluded.has(n.id)).map((n) => n.path),
-  };
-}
 export function registerAssistant(
   app: Express,
   auth: RequestHandler,
   shared: () => Promise<SecondBrainIndexSnapshot | null>,
   store = { readMemory, saveMemory },
 ) {
+  endpoints(app);
   const api = "/api/assistant/assistant";
   const owner: RequestHandler = (_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -78,12 +34,19 @@ export function registerAssistant(
     db.vault || (await shared()) || loadBuiltInStarterSecondBrainIndex();
   app.post(api, auth, owner, async (req, res) => {
     try {
+      if (req.body?.action === "writer") return res.sendStatus(410);
       if (["connect", "check"].includes(req.body?.action))
         return connectTelegram(req, res, () => {});
       const { db, version } = await store.readMemory();
       const { action, text, id } = req.body || {};
       if (action === "sync") {
         const v = req.body.index;
+        if (
+          v?.notes?.some?.((x: any) =>
+            /08_personal|life-[a-z0-9-]+\.md/i.test(x?.vaultPath),
+          )
+        )
+          return res.sendStatus(400);
         if (
           !validateSecondBrainSnapshotPayload(v).ok ||
           !v.notes.length ||
@@ -106,12 +69,6 @@ export function registerAssistant(
           name: index.vaultName,
           telegram: telegramReady(),
           personal: !!db.vault,
-        });
-      if (action === "writer")
-        return res.json({
-          personal: !!db.vault,
-          index,
-          ...writerContext(db, index, String(text || "").slice(0, 5000)),
         });
       if (typeof text !== "string" || !text.trim() || text.length > 4096)
         return res.sendStatus(400);
@@ -145,14 +102,8 @@ export function registerAssistant(
     if (!Number.isSafeInteger(req.body.update_id)) return res.sendStatus(400);
     try {
       const { db, version } = await store.readMemory();
-      const text = messageInput(msg);
-      const out = await handle(
-        db,
-        cards(await source(db)),
-        text,
-        "tg" + req.body.update_id,
-      );
-      if (out.changed) await store.saveMemory(db, version);
+      const out = { reply: await telegramLife(db, msg, req.body.update_id) };
+      await store.saveMemory(db, version);
       return res.json({
         method: "sendMessage",
         chat_id: uid,

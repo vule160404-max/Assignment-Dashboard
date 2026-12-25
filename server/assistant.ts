@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { SecondBrainIndexSnapshot } from "../src/lib/secondBrain/types.js";
 export type Card = { id: string; title: string; text: string; path: string };
 export type Memory = {
+  life?: import("./life.js").Life;
   notes: Record<string, Card>;
   hidden: string[];
   topics: Record<string, string>;
@@ -185,7 +186,11 @@ export function run(db: Memory, base: Card[], text: string, request: string) {
   }
   if (cmd === "/luu" || (cmd === "/sua" && n)) {
     const title = cmd === "/luu" ? first : second,
-      body = arg.split("|").slice(cmd === "/luu" ? 1 : 2).join("|").trim();
+      body = arg
+        .split("|")
+        .slice(cmd === "/luu" ? 1 : 2)
+        .join("|")
+        .trim();
     if (!title || title.length > 120 || !body) return result(help);
     const target = cmd === "/luu" ? "m" + key(request) : id;
     if (cmd === "/luu") {
