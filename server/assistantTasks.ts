@@ -1,3 +1,4 @@
+import { daily } from "./dailyAssistant.js";
 import { run, select, type Memory, type Card } from "./assistant.js";
 export function aiConfig() {
   const e = process.env;
@@ -58,6 +59,8 @@ export async function handle(
     db.seen[key] = reply;
     return out(reply, true);
   };
+  const brief = daily(db, base, text);
+  if (brief) return text === "/hoantac" ? save(brief) : out(brief);
   const pending = db.pending?.[ch];
   const tasks = (db.tasks ??= []);
   if (/^(ok|đồng ý|hủy|huy|huỷ)$/iu.test(text)) {
@@ -85,9 +88,15 @@ export async function handle(
       : out("Xem /viec để chọn số.");
   }
   const direct = text.startsWith("/viec ");
-  if (text.startsWith("/") && !direct) return run(db, base, text, id);
+  const capture = text.startsWith("/nhap ");
+  if (text.startsWith("/") && !direct && !capture)
+    return run(db, base, text, id);
   const hits = select(db, base, text);
-  const answer = direct ? "TASK\n" + text.slice(6) : await think(text, hits);
+  const answer = capture
+    ? "NOTE\n" + text.slice(6)
+    : direct
+      ? "TASK\n" + text.slice(6)
+      : await think(text, hits);
   if (!answer) return out("AI chưa phản hồi. " + run(db, base, text, id).reply);
   if (answer === "LIST") return list();
   const match = /^(TASK|NOTE)\s+([\s\S]+)/.exec(answer);
@@ -96,7 +105,7 @@ export async function handle(
   const value = match[2].trim();
   if (
     !value ||
-    value.startsWith("/") ||
+    (!note && value.startsWith("/")) ||
     (note && !/^[^|]{1,120}\|\s*\S/.test(value))
   )
     return out("Hãy ghi rõ /viec nội dung hoặc /luu tiêu đề | nội dung.");
@@ -107,7 +116,9 @@ export async function handle(
   return save(
     (note ? "Lưu ghi chú" : "Thêm việc, chưa đặt báo thức") +
       "?\n" +
-      value +
+      (value.length > 3600
+        ? value.slice(0, 3500) + "… (sẽ lưu toàn bộ)"
+        : value) +
       "\nTrả lời OK hoặc hủy trong 10 phút.",
   );
 }

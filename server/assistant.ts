@@ -7,6 +7,7 @@ export type Memory = {
   topics: Record<string, string>;
   seen: Record<string, string>;
   pending?: Record<string, { value: string; expires: number }>;
+  history?: { id: string; before?: Card }[];
   tasks?: { title: string; id: string }[];
   vault?: SecondBrainIndexSnapshot;
 };
@@ -119,6 +120,9 @@ export function select(
     .map((x) => x.n);
 }
 const help = `Giao việc bằng tiếng Việt hoặc dùng lệnh
+/ngay • /moi • /web
+Chuyển tiếp tin hoặc trả lời “lưu tiêu đề” rồi xác nhận OK.
+/them mã | nội dung • /hoantac
 /viec [nội dung] • /xong số
 /tim từ khóa • /xem mã [trang]
 /kho [trang] • /an mã • /hien mã
@@ -168,11 +172,30 @@ export function run(db: Memory, base: Card[], text: string, request: string) {
       cmd === "/tim" ? [] : hits,
     );
   }
+  if (cmd === "/them" && n) {
+    const extra = arg.split("|").slice(1).join("|").trim();
+    if (!extra) return result(help);
+    if (n.text.endsWith(extra)) return result("Nội dung đã có.");
+    return run(
+      db,
+      base,
+      `/sua ${id} | ${n.title.replaceAll("|", "-")} | ${n.text}\n${extra}`,
+      request,
+    );
+  }
   if (cmd === "/luu" || (cmd === "/sua" && n)) {
     const title = cmd === "/luu" ? first : second,
-      body = (cmd === "/luu" ? [second, ...tail] : tail).join("|").trim();
+      body = arg.split("|").slice(cmd === "/luu" ? 1 : 2).join("|").trim();
     if (!title || title.length > 120 || !body) return result(help);
     const target = cmd === "/luu" ? "m" + key(request) : id;
+    if (cmd === "/luu") {
+      const existing = all.find((x) => x.text.trim() === body);
+      if (existing) return result("Đã có trong kho · " + label(existing));
+    }
+    db.history = [
+      { id: target, before: db.notes[target] },
+      ...(db.history || []),
+    ].slice(0, 20);
     db.notes[target] = {
       id: target,
       title,

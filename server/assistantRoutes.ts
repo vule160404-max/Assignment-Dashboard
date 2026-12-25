@@ -1,3 +1,4 @@
+import { messageInput } from "./dailyAssistant.js";
 import { handle } from "./assistantTasks.js";
 import {
   connectTelegram,
@@ -144,7 +145,7 @@ export function registerAssistant(
     if (!Number.isSafeInteger(req.body.update_id)) return res.sendStatus(400);
     try {
       const { db, version } = await store.readMemory();
-      const text = typeof msg.text === "string" ? msg.text : "/help";
+      const text = messageInput(msg);
       const out = await handle(
         db,
         cards(await source(db)),
