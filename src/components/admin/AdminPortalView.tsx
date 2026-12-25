@@ -96,6 +96,7 @@ import { OrderWorkspaceModal } from './OrderWorkspaceModal';
 import { TeamManagementView } from './TeamManagementView';
 import type { PendingAutoHumanizeJob } from './WordHumanizerView';
 
+const Assistant = lazy(()=>import('./KnowledgeAssistant'));
 const Office = lazy(()=>import('./hq/Office'));
 const DispatchRoomView = lazy(() =>
   import('./dispatchRoom/DispatchRoomView').then((m) => ({
@@ -320,6 +321,7 @@ export function AdminPortalView({
   const [writerOrderCode, setWriterOrderCode] = useState('');
   const [pendingDataLabPayload, setPendingDataLabPayload] =
     useState<DataLabAiWriterPayload | null>(null);
+  const [showLegacy,setShowLegacy] = useState(false);
   const syncedNotifKeyRef = useRef('');
 
   const isSuspended = userProfile?.status === 'suspended';
@@ -1111,7 +1113,7 @@ export function AdminPortalView({
       group: 'Vận hành',
     },
     { key: 'calendar', label: 'Lịch Deadline', icon: Calendar, group: 'Vận hành' },
-    { key: 'dispatch_room', label: 'Phòng Điều Phối 3D', icon: Bot, group: 'AI & Công cụ' },
+    { key: 'dispatch_room', label: 'Trợ lý tri thức', icon: Bot, group: 'AI & Công cụ' },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Prompt khảo sát', icon: BarChart3, group: 'AI & Công cụ' },
@@ -1958,7 +1960,8 @@ export function AdminPortalView({
                   </div>
                 }
               >
-                {isAdmin ? <Office clients={clients} orders={orders} go={setActiveTab}>
+                {effectiveRole === 'owner' && <Assistant key={user?.uid} />}
+              <details className="mt-5" onToggle={e=>{if(e.currentTarget.open)setShowLegacy(true)}}><summary className="cursor-pointer">Công cụ nghiệp vụ và lịch sử điều phối</summary>{showLegacy && (isAdmin ? <Office clients={clients} orders={orders} go={setActiveTab}>
                   <DispatchRoomView
                   orders={orders}
                   onOpenDataLab={() => setActiveTab('data_lab')}
@@ -1970,7 +1973,7 @@ export function AdminPortalView({
                   onOpenDataLab={() => setActiveTab('data_lab')}
                   onOpenAiWriter={() => setActiveTab('ai_writer')}
                   onToast={onToast}
-                />)}
+                />))}</details>
               </Suspense>
             </div>
           )}

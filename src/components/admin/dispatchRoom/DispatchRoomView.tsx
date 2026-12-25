@@ -91,7 +91,6 @@ import {
   type PipelineTargetTab,
 } from '../../../lib/dispatchRoom/workspaceOverview';
 import { VirtualOffice2DView } from './VirtualOffice2DView';
-import { VirtualOffice3DView } from './VirtualOffice3DView';
 import { RoleApiMatrixModal } from './RoleApiMatrixModal';
 import {
   AgentRosterStrip,
@@ -170,7 +169,6 @@ export function DispatchRoomView({
     () => loadLocalMissions()[0]?.id || ''
   );
   const [stageTab, setStageTab] = useState<StageTab>('office');
-  const [officeViewMode, setOfficeViewMode] = useState<'3d' | '2d'>('3d');
   const [selectedRole, setSelectedRole] =
     useState<DispatchAgentRole>('chief_dispatcher');
   const [showHistoryRail, setShowHistoryRail] = useState(false);
@@ -829,10 +827,7 @@ export function DispatchRoomView({
     promptInputRef.current?.focus();
   };
 
-  const handleSetOfficeViewMode = (mode: '3d' | '2d') => {
-    setOfficeViewMode(mode);
-    setStageTab('office');
-  };
+
 
   const handleOpenPipelineTab = (tab: PipelineTargetTab) => {
     setStageTab(tab);
@@ -869,7 +864,7 @@ export function DispatchRoomView({
   const workspaceTabs: WorkspaceTabItem[] = [
     {
       id: 'office',
-      label: `Văn phòng ${officeViewMode.toUpperCase()}`,
+      label: 'Lịch sử điều phối',
       shortLabel: 'Văn phòng',
       icon: Users,
     },
@@ -911,10 +906,8 @@ export function DispatchRoomView({
         activeProvider={activeProvider}
         activeProviderReady={activeProviderReady}
         vaultNoteCount={vaultIndex.notes.length}
-        officeViewMode={officeViewMode}
         historyOpen={showHistoryRail}
         quickScenarios={QUICK_SCENARIOS}
-        onSetOfficeViewMode={handleSetOfficeViewMode}
         onOpenRoleMatrix={() => setShowRoleMatrixModal(true)}
         onToggleHistory={() => setShowHistoryRail((value) => !value)}
         onOpenVault={() => setShowVaultModal(true)}
@@ -1005,7 +998,7 @@ export function DispatchRoomView({
                     Gửi đề bài (.docx, .pdf, .csv, .txt) hoặc mô tả nhiệm vụ
                     bên dưới. Trưởng phòng sẽ đối chiếu kho Obsidian Second
                     Brain, hỏi xác nhận nếu thiếu thông số rồi điều động đúng
-                    phòng ban trên bản đồ 2D/3D.
+                    phòng ban trên bản đồ 2D.
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-2 pt-1 text-left sm:grid-cols-3">
@@ -1313,34 +1306,12 @@ export function DispatchRoomView({
               aria-labelledby="dispatch-tab-office"
               className="dispatch-tab-enter space-y-3"
             >
-              {officeViewMode === '3d' ? (
-                <VirtualOffice3DView
-                  agents={currentAgents}
-                  activeHandoffs={currentHandoffs}
-                  selectedRole={selectedRole}
-                  onSelectRole={setSelectedRole}
-                  onFocusComposer={() => promptInputRef.current?.focus()}
-                  activityFeed={
-                    activeMission
-                      ? OFFICE_ROLES_ORDERED.flatMap((role) =>
-                          currentAgents[role].logs.map((ln, idx) => ({
-                            id: `${role}_${idx}`,
-                            role,
-                            text: ln,
-                            time: activeMission.updatedAt.slice(11, 19),
-                          }))
-                        )
-                      : []
-                  }
-                />
-              ) : (
-                <VirtualOffice2DView
+              <VirtualOffice2DView
                   agents={currentAgents}
                   activeHandoffs={currentHandoffs}
                   selectedRole={selectedRole}
                   onSelectRole={setSelectedRole}
                 />
-              )}
 
               <AgentRosterStrip
                 agents={currentAgents}

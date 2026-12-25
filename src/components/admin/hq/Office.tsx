@@ -1,4 +1,3 @@
-import { Hub } from "./hub";
 import { crew } from "./motion";
 import { useState, type ReactNode } from "react";
 import { rooms, campaign } from "./state";
@@ -45,12 +44,12 @@ export default function Office({
       <nav>
         {rooms.map((r, i) => (
           <button
-            key={i === 1 ? "Chuyên môn · 10" : r.name}
+            key={r.name}
             aria-pressed={room === i}
             onClick={() => select(i)}
           >
             <span style={{ color: "#" + r.color.toString(16) }}>● </span>
-            {i === 1 ? "Chuyên môn · 10" : r.name}
+            {r.name}
           </button>
         ))}
       </nav>
@@ -197,8 +196,6 @@ export default function Office({
     </section>
   );
   return (
-    <Hub.Provider value={{ room, select, tasks, panel }}>
-      {children}
-    </Hub.Provider>
+    <>{panel}<div hidden={room!==1}>{children}</div></>
   );
 }

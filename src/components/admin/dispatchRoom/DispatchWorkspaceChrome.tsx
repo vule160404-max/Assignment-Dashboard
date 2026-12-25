@@ -129,10 +129,8 @@ export interface DispatchHeroHeaderProps {
   activeProvider: string;
   activeProviderReady: boolean;
   vaultNoteCount: number;
-  officeViewMode: '3d' | '2d';
   historyOpen: boolean;
   quickScenarios: ReadonlyArray<{ id: string; label: string; prompt: string }>;
-  onSetOfficeViewMode: (mode: '3d' | '2d') => void;
   onOpenRoleMatrix: () => void;
   onToggleHistory: () => void;
   onOpenVault: () => void;
@@ -146,10 +144,8 @@ export function DispatchHeroHeader({
   activeProvider,
   activeProviderReady,
   vaultNoteCount,
-  officeViewMode,
   historyOpen,
   quickScenarios,
-  onSetOfficeViewMode,
   onOpenRoleMatrix,
   onToggleHistory,
   onOpenVault,
@@ -199,7 +195,7 @@ export function DispatchHeroHeader({
           <div className="min-w-0 space-y-2">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10.5px] font-bold tracking-wide text-sky-100 backdrop-blur-sm">
               <Box className="h-3.5 w-3.5" />
-              <span>Phòng Điều Phối Học Thuật Đa Tác Tử · Văn phòng 3D / 2D</span>
+              <span>Phòng Điều Phối Học Thuật Đa Tác Tử</span>
             </div>
             <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
               Trung tâm Điều phối Trợ lý &amp; 10 Phòng ban Chuyên trách
@@ -212,27 +208,7 @@ export function DispatchHeroHeader({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 xl:max-w-[430px] xl:justify-end">
-            <div
-              role="group"
-              aria-label="Chế độ văn phòng"
-              className="inline-flex items-center rounded-full border border-white/15 bg-white/10 p-0.5 text-[11px] font-bold backdrop-blur-sm"
-            >
-              {(['2d', '3d'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => onSetOfficeViewMode(mode)}
-                  aria-pressed={officeViewMode === mode}
-                  className={`rounded-full px-3 py-1.5 uppercase tracking-wide transition-colors ${
-                    officeViewMode === mode
-                      ? 'bg-white text-[#0B2559] shadow-sm'
-                      : 'text-sky-100/80 hover:text-white'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
+
 
             <button
               type="button"

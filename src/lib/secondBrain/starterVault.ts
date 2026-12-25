@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { buildSecondBrainIndex } from './markdownVaultParser';
+import { buildSecondBrainIndex } from './markdownVaultParser.js';
 import type { RawVaultFileInput, SecondBrainIndexSnapshot } from './types';
 
 export const STARTER_OBSIDIAN_VAULT_FILES: ReadonlyArray<RawVaultFileInput> = [

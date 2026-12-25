@@ -29,7 +29,7 @@ export interface ParsedAppRoute {
 const ADMIN_TAB_SLUGS: Record<AdminTabKey, string> = {
   orders: 'orders',
   calendar: 'calendar',
-  dispatch_room: 'dispatch-room',
+  dispatch_room: 'assistant',
   ai_writer: 'ai-writer',
   grader: 'grader',
   data_lab: 'data-lab',
@@ -44,6 +44,7 @@ const ADMIN_TAB_SLUGS: Record<AdminTabKey, string> = {
 const SLUG_TO_ADMIN_TAB: Record<string, AdminTabKey> = {
   orders: 'orders',
   calendar: 'calendar',
+  assistant: 'dispatch_room',
   'dispatch-room': 'dispatch_room',
   dispatch_room: 'dispatch_room',
   'ai-writer': 'ai_writer',

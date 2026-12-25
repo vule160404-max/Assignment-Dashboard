@@ -12,7 +12,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { SecondBrainIndexSnapshot } from '../../../lib/secondBrain/types';
-import { resolveSessionSecondBrainMatches } from '../../../lib/aiWriterClient';
 import { CITATION_STYLES, CitationStyle } from '../../../types/domain';
 import {
   compressImageToContextItem,
@@ -124,28 +123,7 @@ export function WriterBriefPanel({
   );
   const [showSubjectBankList, setShowSubjectBankList] = useState(false);
 
-  const secondBrainMatch = useMemo(() => {
-    if (!secondBrainIndex) return null;
-    return resolveSessionSecondBrainMatches(
-      session,
-      'outline',
-      undefined,
-      secondBrainIndex
-    );
-  }, [session, secondBrainIndex]);
 
-  const topMatchedTitles = useMemo(() => {
-    if (!secondBrainMatch) return [];
-    const seen = new Set<string>();
-    const titles: string[] = [];
-    for (const chunk of secondBrainMatch.matchedChunks) {
-      if (seen.has(chunk.noteId)) continue;
-      seen.add(chunk.noteId);
-      titles.push(chunk.noteTitle);
-      if (titles.length >= 3) break;
-    }
-    return titles;
-  }, [secondBrainMatch]);
 
   useEffect(() => {
     setSubjectBank(loadSubjectSourceBank());
@@ -593,7 +571,7 @@ export function WriterBriefPanel({
             <div className="flex items-center gap-1.5 min-w-0">
               <Brain className="w-3.5 h-3.5 text-[#12489B] shrink-0" />
               <span className="text-[11px] font-bold text-[#0B2559] truncate">
-                Bộ não Obsidian ({secondBrainMatch?.matchedNoteIds.length || 0} khớp)
+                Tự nạp kiến thức
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -603,7 +581,7 @@ export function WriterBriefPanel({
                   onClick={() => onOpenSecondBrain('inspector')}
                   className="text-[10.5px] font-semibold text-[#12489B] hover:underline"
                 >
-                  Xem/Ghim ({secondBrainIndex.noteCount})
+                  Kho chung ({secondBrainIndex.noteCount})
                 </button>
               )}
               <label className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-zinc-600 cursor-pointer">
@@ -627,18 +605,7 @@ export function WriterBriefPanel({
             </div>
           </div>
 
-          {session.secondBrain?.enabled !== false && topMatchedTitles.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {topMatchedTitles.map((title) => (
-                <span
-                  key={title}
-                  className="px-1.5 py-0.5 rounded bg-white border border-blue-200/80 text-[10px] font-medium text-[#12489B] truncate max-w-full"
-                >
-                  {title}
-                </span>
-              ))}
-            </div>
-          )}
+
         </div>
       )}
 

@@ -1,3 +1,4 @@
+import {registerAssistant} from './assistantRoutes.js';
 import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -5700,6 +5701,13 @@ export function createApiApp(): express.Express {
     }
   });
 
+  registerAssistant(app,requireTeamAuth,async()=>{
+    const r=getR2();
+    try{
+      if(r){const obj=await r.client.send(new GetObjectCommand({Bucket:r.config.bucket,Key:SECOND_BRAIN_R2_KEY}));return JSON.parse((await streamToBuffer(obj.Body)).toString())}
+      return JSON.parse(await fs.promises.readFile(SECOND_BRAIN_INDEX_FILE,'utf8'));
+    }catch(e:any){if(e.code==='ENOENT'||e.name==='NoSuchKey')return null;throw e}
+  });
   // --- Obsidian Second Brain Cloud Index Mirror (R2 + Local Fallback) ---
   app.get(
     '/api/second-brain/index',

@@ -10,3 +10,4 @@ package-lock.json
 !.env.example
 .preview-shots/
 .agents/skills/impeccable/
+.vercel

@@ -29,7 +29,6 @@ interface WriterWorkspaceTabsProps {
   concurrencyLimit: number;
   exportingAll: boolean;
   cloudSyncState: CloudSyncState;
-  enabledSkillsCount: number;
   secondBrainCount?: number;
   activeModelName: string;
   hasApiKey: boolean;
@@ -49,7 +48,6 @@ interface WriterWorkspaceTabsProps {
   onConcurrencyChange: (limit: number) => void;
   onExportAllDocx: () => void;
   onLoadFromOrder: (orderCode: string) => void;
-  onOpenSkills: () => void;
   onOpenSecondBrain?: () => void;
   onOpenApiSettings: () => void;
   onAttachToLinkedOrder?: () => void;
@@ -86,7 +84,6 @@ export function WriterWorkspaceTabs({
   concurrencyLimit,
   exportingAll,
   cloudSyncState,
-  enabledSkillsCount,
   secondBrainCount,
   activeModelName,
   hasApiKey,
@@ -106,7 +103,6 @@ export function WriterWorkspaceTabs({
   onConcurrencyChange,
   onExportAllDocx,
   onLoadFromOrder,
-  onOpenSkills,
   onOpenSecondBrain,
   onOpenApiSettings,
   onAttachToLinkedOrder,
@@ -191,22 +187,14 @@ export function WriterWorkspaceTabs({
               className="px-3.5 py-1.5 text-[11.5px] font-semibold rounded-md text-zinc-600 hover:text-[#12489B] hover:bg-zinc-50 inline-flex items-center gap-1.5"
             >
               <Brain className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>Bộ não Obsidian ({secondBrainCount ?? 0})</span>
+              <span>Kho dùng chung</span>
             </button>
           )}
         </div>
 
         {/* Right: compact built-in rules toggle, cloud sync & API */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenSkills}
-            title={`Quy tắc viết cốt lõi (${enabledSkillsCount} đang bật) — mở nếu cần chỉnh luật hệ thống`}
-            className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-zinc-500 hover:text-slate-800 hover:bg-zinc-50"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="font-mono text-[10.5px]">{enabledSkillsCount}</span>
-          </button>
+
           {onOpenSecondBrain && (
             <button
               type="button"

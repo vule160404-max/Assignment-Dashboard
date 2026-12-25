@@ -8,7 +8,7 @@ export function officeHint(v:Vault,role:DispatchAgentRole,stage:Stage){
  const id=`${role}-${stage}`;
  return card(v,id);
 }
-function method(v:Vault,section?:{title:string;guidanceNotes?:string}){
+export function method(v:Vault,section?:{title:string;guidanceNotes?:string}){
  const rules:[RegExp,string][]=[
   [/literature review|tổng quan|systematic review/i,'method-synthesis'],
   [/regression|hồi quy/i,'method-regression'],

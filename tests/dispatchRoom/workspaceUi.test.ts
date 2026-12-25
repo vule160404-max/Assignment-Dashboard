@@ -290,12 +290,10 @@ test('hero header presents stats, quick scenarios and API readiness warning', ()
     activeProvider: 'perplexity',
     activeProviderReady: false,
     vaultNoteCount: 5,
-    officeViewMode: '3d' as const,
     historyOpen: false,
     quickScenarios: [
       { id: 'spss_crop', label: 'Chạy SPSS & Cắt ảnh bảng Data Lab', prompt: 'prompt' },
     ],
-    onSetOfficeViewMode: () => {},
     onOpenRoleMatrix: () => {},
     onToggleHistory: () => {},
     onOpenVault: () => {},
@@ -303,7 +301,8 @@ test('hero header presents stats, quick scenarios and API readiness warning', ()
     onPickScenario: () => {},
   };
   const html = renderToStaticMarkup(createElement(DispatchHeroHeader, baseProps));
-  assert.match(html, /Phòng Điều Phối Học Thuật Đa Tác Tử · Văn phòng 3D \/ 2D/);
+  assert.match(html, /Phòng Điều Phối Học Thuật Đa Tác Tử/);
+  assert.doesNotMatch(html, /Văn phòng 3D|Chế độ văn phòng/);
   assert.match(html, /Trung tâm Điều phối Trợ lý &amp; 10 Phòng ban Chuyên trách/);
   assert.match(html, /aria-label="Tổng hồ sơ: 3"/);
   assert.match(html, /aria-label="Đang vận hành: 1"/);
@@ -454,7 +453,7 @@ test('workspace tab bar marks the active panel and exposes accessible tab semant
       activeTab: 'data',
       onSelectTab: () => {},
       tabs: [
-        { id: 'office', label: 'Văn phòng 3D', shortLabel: 'Văn phòng', icon: Users },
+        { id: 'office', label: 'Lịch sử điều phối', shortLabel: 'Văn phòng', icon: Users },
         { id: 'data', label: 'Bảng biểu & CSV', shortLabel: 'Dữ liệu', icon: BarChart3, count: 2 },
         { id: 'sources', label: 'Nguồn & Obsidian', shortLabel: 'Nguồn', icon: Brain, count: 1 },
         { id: 'draft', label: 'Dàn ý & Bản thảo', shortLabel: 'Bản thảo', icon: BookOpen, count: 3 },

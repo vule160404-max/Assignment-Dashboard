@@ -4,11 +4,11 @@ import {
   isIgnoredVaultPath,
   normalizeVaultRelativePath,
   parseObsidianMarkdownNote,
-} from './markdownVaultParser';
+} from './markdownVaultParser.js';
 import {
   STARTER_OBSIDIAN_VAULT_FILES,
   loadBuiltInStarterSecondBrainIndex,
-} from './starterVault';
+} from './starterVault.js';
 import type {
   RawVaultFileInput,
   SecondBrainIndexSnapshot,
@@ -300,7 +300,8 @@ export async function ingestVaultFromFileList(
     text: () => Promise<string>;
     lastModified?: number;
   }>,
-  prev?: SecondBrainIndexSnapshot | null
+  prev?: SecondBrainIndexSnapshot | null,
+  cache = true
 ): Promise<SecondBrainIndexSnapshot> {
   let detectedVaultName = 'ObsidianFolderVault';
   const rawFiles: RawVaultFileInput[] = [];
@@ -323,7 +324,7 @@ export async function ingestVaultFromFileList(
   }
 
   const snapshot = buildSecondBrainIndex(rawFiles, detectedVaultName, prev);
-  saveCachedSecondBrainIndex(snapshot);
+  if (cache) saveCachedSecondBrainIndex(snapshot);
   return snapshot;
 }
 

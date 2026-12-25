@@ -24,7 +24,6 @@ import {
   isGenericFallbackOutline,
   isReferencesSectionTitle,
   loadAiChatbotSettings,
-  loadGlobalSkillLibrary,
   loadWriterSessions,
   clearCachedBriefAssets,
   parseAiOutlineJson,
@@ -40,7 +39,6 @@ import {
   runDeterministicPaperAudit,
   sanitizeWriterSession,
   saveAiChatbotSettings,
-  saveGlobalSkillLibrary,
   saveWriterSessions,
   stripMarkdownHashesFromText,
   surgicalPatchAuditSnippetsWithAi,
@@ -55,12 +53,9 @@ import {
   compressDataUrlForCloud,
   deleteWriterSessionFromCloud,
   mergeAiSettingsInitial,
-  mergeSkillLibrariesInitial,
   saveAiWriterSettingsToCloud,
-  saveAiWriterSkillsToCloud,
   saveWriterSessionToCloud,
   subscribeAiWriterSettings,
-  subscribeAiWriterSkills,
   subscribeWriterSessions,
 } from '../../services/writerSyncService';
 import { getAdminAuthHeaders } from '../../services/apiClient';
@@ -124,7 +119,6 @@ import {
   SectionTypingAnimState,
   WriterPaperCanvas,
 } from './writer/WriterPaperCanvas';
-import { WriterSkillLibraryModal } from './writer/WriterSkillLibraryModal';
 import {
   type SecondBrainModalTab,
   WriterSecondBrainModal,
@@ -328,9 +322,7 @@ export function AiWriterStudioView({
   const [aiSettings, setAiSettings] = useState<AiChatbotSettingsStore>(() =>
     loadAiChatbotSettings()
   );
-  const [skills, setSkills] = useState<SkillDocument[]>(() =>
-    loadGlobalSkillLibrary()
-  );
+  const skills = useMemo<SkillDocument[]>(() => [], []);
   const [sessions, setSessions] = useState<WriterSession[]>(() => {
     const deletedIds = loadDeletedSessionIds();
     const saved = loadWriterSessions().filter((s) => !deletedIds.has(s.id));
@@ -382,7 +374,11 @@ export function AiWriterStudioView({
   const [pinScrollLeftPanel, setPinScrollLeftPanel] = useState(false);
   const [focusPaperMode, setFocusPaperMode] = useState(false);
   const [showApiModal, setShowApiModal] = useState(false);
-  const [showSkillModal, setShowSkillModal] = useState(false);
+  const [sources,updateSources]=useState<Record<string,string>>({});
+  useEffect(()=>{
+    function listener(event:Event){const {id,state,sources}=(event as CustomEvent).detail;updateSources(old=>({...old,[id]:state+' · '+(sources.join(' · ')||'Không có ghi chú phù hợp')}))}
+    window.addEventListener('writer-sources',listener);return ()=>window.removeEventListener('writer-sources',listener);
+  },[]);
   const [showSecondBrainModal, setShowSecondBrainModal] = useState(false);
   const [secondBrainModalTab, setSecondBrainModalTab] =
     useState<SecondBrainModalTab>('sync');
@@ -884,17 +880,13 @@ export function AiWriterStudioView({
   sessionsRef.current = sessions;
   const aiSettingsRef = useRef<AiChatbotSettingsStore>(aiSettings);
   aiSettingsRef.current = aiSettings;
-  const skillsRef = useRef<SkillDocument[]>(skills);
-  skillsRef.current = skills;
   const pausedSessionIdsRef = useRef<Set<string>>(new Set());
   const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hydratedSettingsRef = useRef(false);
-  const hydratedSkillsRef = useRef(false);
   const hydratedSessionsRef = useRef(false);
   const lastSyncedSessionAtRef = useRef<Record<string, string>>({});
   const lastToastedCloudErrRef = useRef<string>('');
   const cloudPushTimerRef = useRef<number | null>(null);
-  const skillSyncTimerRef = useRef<number | null>(null);
 
   const syncSessionToCloudWithResult = async (
     session: WriterSession
@@ -1042,7 +1034,7 @@ export function AiWriterStudioView({
     });
   }, []);
 
-  // Real-time Firestore Cloud Sync for AI API Settings, Skills Library, and Paper Sessions
+  // Real-time Firestore Cloud Sync for AI API Settings and Paper Sessions
   useEffect(() => {
     hydratedSessionsRef.current = false;
     const updateSyncState = (next: CloudSyncState) => {
@@ -1075,31 +1067,6 @@ export function AiWriterStudioView({
       if (cloudSettings) {
         setAiSettings(cloudSettings);
         saveAiChatbotSettings(cloudSettings);
-      }
-    }, updateSyncState);
-
-    const unsubSkills = subscribeAiWriterSkills((cloudSkills) => {
-      if (!hydratedSkillsRef.current) {
-        hydratedSkillsRef.current = true;
-        if (!cloudSkills) {
-          void saveAiWriterSkillsToCloud(skillsRef.current);
-          return;
-        }
-        const { merged, shouldPushBack } = mergeSkillLibrariesInitial(
-          skillsRef.current,
-          cloudSkills
-        );
-        setSkills(merged);
-        saveGlobalSkillLibrary(merged);
-        if (shouldPushBack) {
-          void saveAiWriterSkillsToCloud(merged);
-        }
-        return;
-      }
-
-      if (cloudSkills) {
-        setSkills(cloudSkills);
-        saveGlobalSkillLibrary(cloudSkills);
       }
     }, updateSyncState);
 
@@ -1226,11 +1193,8 @@ export function AiWriterStudioView({
 
     return () => {
       unsubSettings();
-      unsubSkills();
       unsubSessions();
-      if (skillSyncTimerRef.current !== null) {
-        window.clearTimeout(skillSyncTimerRef.current);
-      }
+
     };
   }, [isStaffMode]);
 
@@ -1370,10 +1334,7 @@ export function AiWriterStudioView({
           : effectiveWriter.researchProfile.model.replace(/^perplexity\//, '')
       } → ${activeProfile.model.replace(/^perplexity\//, '')}`
     : activeProfile.model;
-  const enabledSkillsCount = useMemo(
-    () => skills.filter((s) => s.enabled).length,
-    [skills]
-  );
+
 
   /**
    * When Hybrid mode is active, runs Step 1 (Perplexity web search) once per session topic
@@ -1580,29 +1541,6 @@ export function AiWriterStudioView({
         );
       }
     });
-  };
-
-  const handleUpdateSkills = (next: SkillDocument[]) => {
-    setSkills(next);
-    saveGlobalSkillLibrary(next);
-    if (skillSyncTimerRef.current !== null) {
-      window.clearTimeout(skillSyncTimerRef.current);
-    }
-    skillSyncTimerRef.current = window.setTimeout(() => {
-      skillSyncTimerRef.current = null;
-      void saveAiWriterSkillsToCloud(next).then((res) => {
-        if (res.ok) {
-          setCloudSyncState((prev) =>
-            prev === 'permission_denied' ? prev : 'synced'
-          );
-        } else if (res.permissionDenied) {
-          setCloudSyncState('permission_denied');
-        } else {
-          setCloudSyncState('error');
-          setCloudSyncError('Không thể lưu thư viện Skill lên Cloud Firestore.');
-        }
-      });
-    }, 600);
   };
 
   const handleLoadFromOrder = (orderCode: string) => {
@@ -2367,7 +2305,7 @@ export function AiWriterStudioView({
         const tOut = Date.now();
         const freshOutline = await generateOutlineWithAi(
           afterSourceSnap,
-          skillsRef.current,
+          skills,
           activeProfile,
           effectiveWriter.enableWebSearch,
           signal
@@ -3205,7 +3143,7 @@ export function AiWriterStudioView({
         secObj.content,
         'surgical_edit',
         customPrompt,
-        skillsRef.current,
+        skills,
         activeProfile,
         effectiveWriter.enableWebSearch,
         signal
@@ -4628,6 +4566,7 @@ export function AiWriterStudioView({
   return (
     <div className="surface-enter space-y-3">
       {/* Unified Multi-Paper Studio Header & Action Bar */}
+      <p className="px-3 py-2 text-xs text-slate-600" role="status">{sources[activeSessionId] || "Trợ lý tự chọn kiến thức cho từng mục khi viết"}</p>
       <WriterWorkspaceTabs
         sessions={sessions}
         activeSession={activeSession}
@@ -4635,7 +4574,6 @@ export function AiWriterStudioView({
         concurrencyLimit={concurrencyLimit}
         exportingAll={exportingAllDocx}
         cloudSyncState={cloudSyncState}
-        enabledSkillsCount={enabledSkillsCount}
         secondBrainCount={secondBrainIndex.noteCount}
         activeModelName={activeModelDisplayName}
         hasApiKey={hasEffectiveApiKey}
@@ -4655,7 +4593,6 @@ export function AiWriterStudioView({
         onConcurrencyChange={setConcurrencyLimit}
         onExportAllDocx={() => void handleExportAllDraftedDocx()}
         onLoadFromOrder={handleLoadFromOrder}
-        onOpenSkills={() => setShowSkillModal(true)}
         onOpenSecondBrain={() => {
           setSecondBrainModalTab('sync');
           setShowSecondBrainModal(true);
@@ -5469,13 +5406,7 @@ export function AiWriterStudioView({
         onToast={onToast}
       />
 
-      <WriterSkillLibraryModal
-        isOpen={showSkillModal}
-        skills={skills}
-        onUpdateSkills={handleUpdateSkills}
-        onClose={() => setShowSkillModal(false)}
-        onToast={onToast}
-      />
+
 
       <WriterSecondBrainModal
         isOpen={showSecondBrainModal}
