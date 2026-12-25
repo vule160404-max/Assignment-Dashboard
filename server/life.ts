@@ -219,7 +219,7 @@ export function personal(db: Memory, msg: any, update: number) {
   if (!forward && !text.match(/^(ok|đồng ý|xác nhận)$/i)) delete b.confirm;
   if (!raw) return "Hãy gửi văn bản hoặc thêm chú thích.";
   if (/^\/start|^\/help/.test(text))
-    return "Chuyển tiếp hoặc nói nhớ giúp anh. /tim từ khóa • /xem mã • /sua mã nội dung • /quen mã • /undo mã • /gan mã mã • /ngay • /tuan • /viec • /xong mã • /lich • /cho • /doi mã ngày • /muctieu • /sotay";
+    return "Chuyển tiếp hoặc nói nhớ giúp anh. /tim từ khóa • /xem mã • /sua mã nội dung • /quen mã • /undo mã • /gan mã mã • /ngay • /tuan • /viec • /xong mã • /lich • /cho • /doi mã ngày • /muctieu • /sotay • /reset xóa cuộc trò chuyện";
   if (!forward) {
     const open = all
       .filter((x) => x.task && !x.done)

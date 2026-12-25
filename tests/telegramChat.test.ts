@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { empty } from "../server/assistant.js";
+import { telegramLife } from "../server/lifeAnswer.js";
+test("conversation without notes, follow-up, reset, outage and data boundaries", async (t) => {
+  const db = empty();
+  let i = 0;
+  const ask = (text: string) => telegramLife(db, { text }, ++i);
+  const calls: string[] = [];
+  process.env.PERPLEXITY_API_KEY = "fake";
+  delete process.env.ASSISTANT_CHAT_URL;
+  delete process.env.LIFE_AI_ENABLED;
+  t.mock.method(globalThis, "fetch", async (_url: string, opts: any) => {
+    calls.push(opts.body);
+    return Response.json({ output_text: "Nên chọn A" });
+  });
+  await ask("Nhớ giúp anh mật mã ZX839");
+  assert.equal(calls.length, 0);
+  assert.equal(await ask("Anh nên ưu tiên A hay B?"), "Nên chọn A");
+  assert.doesNotMatch(calls[0], /ZX839/);
+  await ask("Vì sao?");
+  assert.match(calls[1], /Nên chọn A/);
+  assert.equal(Object.keys(db.life!.items).length, 1);
+  await ask("/reset");
+  await ask("Chào em");
+  assert.doesNotMatch(calls[2], /ưu tiên/);
+  await ask("/lich");
+  assert.equal(calls.length, 3);
+  process.env.PERPLEXITY_API_KEY = "";
+  assert.match(await ask("Chào em"), /chưa kết nối|tạm thời/i);
+});

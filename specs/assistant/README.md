@@ -18,7 +18,7 @@ Mở `/admin/assistant` với tài khoản chủ. Đường dẫn `/admin/dispat
 
 ## Quản lý cá nhân trên Telegram
 
-Các lệnh quản trị kho cũ ở trên chỉ dành cho web. Trong chat riêng, chuyển tiếp tin hoặc gửi `Nhớ giúp anh ...`. `/tim từ khóa` tra cả ghi chú cá nhân và kho đã kết nối ở chế độ chỉ đọc. Không chia sẻ sang công cụ viết. `LIFE_AI_ENABLED` mặc định tắt. Bật sẽ cho phép gửi câu hỏi và tối đa bốn ghi chú cá nhân liên quan tới dịch vụ AI.
+Các lệnh quản trị kho cũ ở trên chỉ dành cho web. Trong chat riêng, chuyển tiếp tin hoặc gửi `Nhớ giúp anh ...`. `/tim từ khóa` tra cả ghi chú cá nhân và kho đã kết nối ở chế độ chỉ đọc. Không chia sẻ sang công cụ viết. `LIFE_AI_ENABLED` để trống cho phép đối thoại qua API khi không có kết quả tra cứu, `false` tắt AI, `true` cho phép gửi thêm tối đa 1100 ký tự kết quả liên quan. Lệnh và tin chuyển tiếp xử lý riêng. Ngữ cảnh 5 lượt trong kho riêng hết hiệu lực sau 30 phút không trò chuyện và dọn ở tin tiếp theo. Dùng /reset để xóa ngay.
 
 - `/viec gọi lại Minh ngày mai`, `/lich` xem bảy ngày, `/doi mã 12/03/2027`, `/xong mã`.
 - `Anh đang chờ Minh gửi hợp đồng` rồi hỏi `Anh đang chờ ai?` hoặc `/cho`.

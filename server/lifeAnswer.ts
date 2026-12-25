@@ -2,39 +2,49 @@ import { think } from "./assistantTasks.js";
 import { life, personal } from "./life.js";
 import type { Memory } from "./assistant.js";
 export async function telegramLife(db: Memory, msg: any, id: number) {
-  const text = String(msg.text || "").trim();
-  const inbox = life(db);
+  const text = String(msg.text || "").trim(),
+    b = life(db);
+  if (db.chat && db.chat.until <= Date.now()) delete db.chat;
+  if (!msg.forward_origin && !msg.forward_date && text === "/reset") {
+    delete db.chat;
+    delete b.confirm;
+    return "Đã xóa ngữ cảnh trò chuyện. Ghi chú vẫn còn.";
+  }
   const result = personal(db, msg, id);
+  if (b.seen.includes(id)) {
+    delete db.chat;
+    return result;
+  }
   if (
-    process.env.LIFE_AI_ENABLED !== "true" ||
     !text ||
     text.startsWith("/") ||
     msg.forward_origin ||
     msg.forward_date ||
-    inbox.seen.includes(id) ||
-    !result.includes(" · v") ||
-    !/\?|^(anh đã lưu|lần trước|tìm |tra cứu)/iu.test(text)
+    process.env.LIFE_AI_ENABLED === "false" ||
+    result.startsWith("Tôi có thể tìm ghi chú")
   )
     return result;
-  const notes = Object.values(inbox.items)
-    .filter((x) => result.includes(x.id + " · "))
-    .slice(0, 4);
-  if (!notes.length) return result;
+  const missing = result.startsWith("Chưa tìm thấy");
+  if (!missing && process.env.LIFE_AI_ENABLED !== "true") return result;
+  const history = db.chat?.turns || [];
   const reply = await think(
-    text,
-    notes.map((x) => ({
-      id: x.id,
-      title: x.source + " " + x.date,
-      text: x.text,
-      path: "",
-    })),
+    JSON.stringify({ history, current: text }),
+    missing
+      ? []
+      : [{ id: "local", title: "Kết quả tra cứu", text: result, path: "" }],
     true,
   );
-  if (!reply) return result;
-  return (
-    "AI tổng hợp từ ghi chú cá nhân\n" +
-    reply.slice(0, 1200) +
-    "\n\nCăn cứ\n" +
-    result
-  );
+  if (!reply)
+    return missing
+      ? "Em tạm thời chưa kết nối được AI. Anh vẫn có thể dùng /tim hoặc /lich."
+      : result;
+  db.chat = {
+    until: Date.now() + 1800000,
+    turns: [
+      ...history,
+      { user: text.slice(0, 900), assistant: reply.slice(0, 1100) },
+    ].slice(-5),
+  };
+  b.seen = [id, ...b.seen].slice(0, 1024);
+  return missing ? reply : reply.slice(0, 1600) + "\n\nCăn cứ\n" + result;
 }
