@@ -874,92 +874,95 @@ export function ClientPortalView({
   return (
     <div className="min-h-screen bg-[#F5F8FE] text-[#0A162E] flex flex-col">
       {isWorkspaceSession && currentUser ? (
-        <header className="sticky top-0 z-40 px-3 sm:px-6 pt-2.5 pb-1.5 bg-[#F5F8FE]/85 backdrop-blur-md">
-          <div className="max-w-6xl mx-auto rounded-2xl border border-[#0B2559]/10 bg-white/95 backdrop-blur-md px-3.5 sm:px-5 h-14 flex items-center justify-between gap-3 shadow-[0_8px_28px_-14px_rgba(11,37,89,0.16)]">
-            <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-40 border-b border-[#E3ECFA] bg-white/95 backdrop-blur-xl shadow-[0_8px_24px_-16px_rgba(11,37,89,0.14)]">
+          <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex lg:grid lg:grid-cols-[auto_1fr_auto] xl:grid-cols-[1fr_auto_1fr] items-center justify-between gap-3">
+            <div className="flex items-center justify-self-start shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   handleResetLookup();
                   setHomeTab('lookup');
                 }}
-                className="text-left focus:outline-none cursor-pointer"
+                className="am-focus-ring btn-press inline-flex min-h-[44px] items-center rounded-lg text-left cursor-pointer"
               >
-                <BrandLogo size="sm" />
+                <BrandLogo size="xs" theme="light" />
               </button>
             </div>
 
-            <nav
-              ref={wsListRef}
-              aria-label="Thanh làm việc AssignMart"
-              className="hidden md:flex relative items-center gap-1 rounded-xl bg-[#F7FAFF] p-1 ring-1 ring-[#E5ECF9]"
-            >
-              <span
-                aria-hidden="true"
-                className="am-tab-slider pointer-events-none absolute bottom-1 top-1 left-0 rounded-lg bg-white shadow-[0_2px_8px_rgba(11,37,89,0.09)] ring-1 ring-[#1D4ED8]/15"
-                style={{
-                  width: `${wsSlider.width}px`,
-                  transform: `translate3d(${wsSlider.left}px, 0, 0)`,
-                  opacity: wsSlider.visible ? 1 : 0,
-                  transition: wsSlider.animate ? undefined : 'none',
-                }}
-              />
-              {(
-                [
-                  { key: 'lookup', label: 'Đơn hàng của tôi' },
-                  { key: 'order', label: 'Đặt đơn mới' },
-                  { key: 'checker', label: 'Check AI & Turnitin' },
-                  { key: 'formatter', label: 'Chuẩn hóa Word' },
-                ] as const
-              ).map((item) => {
-                const isActive = activeWorkspaceTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    ref={(el) => {
-                      wsLinkRefs.current[item.key] = el;
-                    }}
-                    type="button"
-                    onClick={() => {
-                      if (item.key !== 'lookup') handleResetLookup();
-                      setHomeTab(item.key);
-                    }}
-                    className={`relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-colors duration-150 cursor-pointer ${
-                      isActive
-                        ? 'text-[#1D4ED8]'
-                        : 'text-[#36415C] hover:text-[#0B2559]'
-                    }`}
-                  >
-                    {item.key === 'checker' && (
-                      <FileCheck2
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          isActive ? 'text-[#1D4ED8]' : 'text-[#2447E5]'
-                        }`}
-                      />
-                    )}
-                    {item.key === 'formatter' && (
-                      <Sparkles
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          isActive ? 'text-[#1D4ED8]' : 'text-emerald-600'
-                        }`}
-                      />
-                    )}
-                    <span>{item.label}</span>
-                    {item.key === 'formatter' && (
-                      <span className="px-1.5 py-0.5 text-[9.5px] font-bold uppercase rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80 leading-none">
-                        Free
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
+            <div className="hidden lg:flex justify-center min-w-0">
+              <nav
+                ref={wsListRef}
+                aria-label="Thanh làm việc AssignMart"
+                className="relative inline-flex items-center gap-0.5 rounded-full bg-[#F3F7FE] p-1 ring-1 ring-[#E3ECFA]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="am-tab-slider pointer-events-none absolute bottom-1 top-1 left-0 rounded-full bg-white shadow-[0_2px_8px_rgba(11,37,89,0.09)] ring-1 ring-[#12489B]/14"
+                  style={{
+                    width: `${wsSlider.width}px`,
+                    transform: `translate3d(${wsSlider.left}px, 0, 0)`,
+                    opacity: wsSlider.visible ? 1 : 0,
+                    transition: wsSlider.animate ? undefined : 'none',
+                  }}
+                />
+                {(
+                  [
+                    { key: 'lookup', label: 'Đơn hàng của tôi' },
+                    { key: 'order', label: 'Đặt đơn mới' },
+                    { key: 'checker', label: 'Check AI & Turnitin' },
+                    { key: 'formatter', label: 'Chuẩn hóa Word' },
+                  ] as const
+                ).map((item) => {
+                  const isActive = activeWorkspaceTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      ref={(el) => {
+                        wsLinkRefs.current[item.key] = el;
+                      }}
+                      type="button"
+                      onClick={() => {
+                        if (item.key !== 'lookup') handleResetLookup();
+                        setHomeTab(item.key);
+                      }}
+                      className={`am-focus-ring relative z-10 inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-colors duration-150 cursor-pointer ${
+                        isActive
+                          ? 'text-[#0B2559]'
+                          : 'text-[#475874] hover:text-[#0B2559]'
+                      }`}
+                    >
+                      {item.key === 'checker' && (
+                        <FileCheck2
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? 'text-[#12489B]' : 'text-[#475874]'
+                          }`}
+                        />
+                      )}
+                      {item.key === 'formatter' && (
+                        <Sparkles
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? 'text-emerald-600' : 'text-emerald-600/80'
+                          }`}
+                        />
+                      )}
+                      <span>{item.label}</span>
+                      {item.key === 'formatter' && (
+                        <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none text-emerald-700 ring-1 ring-emerald-200/80">
+                          Free
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center justify-end gap-2 shrink-0">
               <AccountDropdownPill
                 user={currentUser}
                 profile={userProfile}
                 walletBalance={workspaceWalletBalance}
+                showWalletInTrigger={true}
                 canAccessAdminWorkspace={canAccessAdminWorkspace}
                 onOpenProfile={() => onOpenAccountSettings?.()}
                 onOpenWallet={() => onOpenWalletSettings?.()}
@@ -970,8 +973,12 @@ export function ClientPortalView({
             </div>
           </div>
 
-          {/* Mobile workspace tab bar */}
-          <div className="md:hidden max-w-6xl mx-auto mt-2 rounded-xl border border-[#DCE5FA] bg-white p-1 flex items-center gap-1 overflow-x-auto shadow-2xs">
+          {/* Compact tablet & mobile workspace tab strip */}
+          <div className="lg:hidden border-t border-[#EDF3FC] bg-[#FAFBFD]/95">
+            <nav
+              aria-label="Chuyển mục làm việc"
+              className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto"
+            >
               {(
                 [
                   { key: 'lookup', label: 'Đơn hàng của tôi' },
@@ -980,25 +987,26 @@ export function ClientPortalView({
                   { key: 'formatter', label: 'Format Word Free' },
                 ] as const
               ).map((item) => {
-              const isActive = activeWorkspaceTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    if (item.key !== 'lookup') handleResetLookup();
-                    setHomeTab(item.key);
-                  }}
-                  className={`shrink-0 flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    isActive
-                      ? 'bg-[#1D4ED8] text-white shadow-2xs'
-                      : 'text-[#36415C] hover:bg-[#F3F7FE]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+                const isActive = activeWorkspaceTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      if (item.key !== 'lookup') handleResetLookup();
+                      setHomeTab(item.key);
+                    }}
+                    className={`am-focus-ring shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0B2559] text-white shadow-xs'
+                        : 'border border-[#DCE6F7] bg-white text-[#33425E] hover:bg-[#F3F7FE]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
         </header>
       ) : (
@@ -1052,7 +1060,10 @@ export function ClientPortalView({
           }}
           onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
           onOpenAccountSettings={onOpenAccountSettings}
+          onOpenWalletSettings={onOpenWalletSettings}
+          onOpenSavedOrders={onOpenSavedOrders}
           onSelectAdmin={onSwitchToAdmin}
+          onToast={onToast}
         />
       )}
 

@@ -1,4 +1,5 @@
-import type { User } from 'firebase/auth';
+import { signOut, type User } from 'firebase/auth';
+import { Briefcase, FileCheck2, LayoutGrid, LogOut, Settings, Sparkles } from 'lucide-react';
 import type { UserProfile } from '../../types/domain';
 import {
   FormEvent,
@@ -9,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { auth } from '../../lib/firebase';
 import { normalizeOrderCode } from '../../lib/utils';
 import {
   ArrowUpRightHairlineSvg,
@@ -16,6 +18,7 @@ import {
   MenuBarsHairlineSvg,
   PasscodeKeySvg,
 } from './AcademicIcons';
+import { AccountDropdownPill } from './AccountDropdownPill';
 import { BrandLogo } from './BrandLogo';
 
 export type PublicNavKey = 'home' | 'lookup' | 'order' | 'checker' | 'formatter' | 'samples';
@@ -36,7 +39,10 @@ interface PublicTopNavProps {
   onOpenClientPortal?: () => void;
   onOpenAuth?: () => void;
   onOpenAccountSettings?: () => void;
+  onOpenWalletSettings?: () => void;
+  onOpenSavedOrders?: () => void;
   onSelectAdmin: () => void;
+  onToast?: (msg: string) => void;
 }
 
 const RECENT_CODES_STORAGE_KEY = 'assigntrack_client_recent_codes_v1';
@@ -206,11 +212,15 @@ export function PublicTopNav({
   onOpenClientPortal,
   onOpenAuth,
   onOpenAccountSettings,
+  onOpenWalletSettings,
+  onOpenSavedOrders,
   onSelectAdmin,
+  onToast,
 }: PublicTopNavProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [drawerLoggingOut, setDrawerLoggingOut] = useState(false);
   const [passcodeDraft, setPasscodeDraft] = useState('');
   const [recentCodes, setRecentCodes] = useState<string[]>([]);
   const [scrolled, setScrolled] = useState(false);
@@ -238,12 +248,12 @@ export function PublicTopNav({
 
   const isHome = activeNav === 'home';
 
-  // Simplified 5-item nav fits cleanly from 1280px (xl) whether signed in or out.
-  const desktopNavVisibility = 'hidden xl:inline-flex';
-  const hideOnDesktop = 'xl:hidden';
-  const compactHomeVisibility = 'hidden sm:inline-flex xl:hidden!';
-  const headerMaxWidth = 'max-w-[1380px]';
-  const drawerCloseDesktopMinWidth = 1280;
+  // Balanced 3-zone desktop header works cleanly from 1024px (lg) upward whether signed in or out.
+  const desktopNavVisibility = 'hidden lg:flex';
+  const hideOnDesktop = 'lg:hidden';
+  const compactHomeVisibility = 'hidden sm:inline-flex lg:hidden!';
+  const headerMaxWidth = 'max-w-[1320px]';
+  const drawerCloseDesktopMinWidth = 1024;
 
   useEffect(() => {
     activeSectionIdRef.current = activeSectionId;
@@ -268,7 +278,7 @@ export function PublicTopNav({
 
   // Close the quick-lookup popover when the desktop trigger disappears.
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1280px)');
+    const mq = window.matchMedia('(min-width: 1024px)');
     const handleChange = () => {
       if (!mq.matches) setPopoverOpen(false);
     };
@@ -535,41 +545,76 @@ export function PublicTopNav({
       active ? 'bg-[#EBF2FE] text-[#0B2559]' : 'text-[#33425E] active:bg-[#F4F8FE]'
     }`;
 
+  const signedInDisplayName =
+    userProfile?.displayName ||
+    currentUser?.displayName ||
+    currentUser?.email?.split('@')[0] ||
+    'Tài khoản';
+
+  const signedInRoleLabel =
+    userProfile?.role === 'owner'
+      ? 'Chủ hệ thống'
+      : userProfile?.role === 'admin'
+        ? 'Quản trị viên'
+        : userProfile?.role === 'staff'
+          ? 'CTV nội bộ'
+          : 'Khách hàng';
+
+  const signedInInitials = (() => {
+    const parts = signedInDisplayName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'AM';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
+  })();
+
+  const handleDrawerLogout = async () => {
+    setDrawerLoggingOut(true);
+    try {
+      await signOut(auth);
+      setMobileMenuOpen(false);
+      onToast?.('Đã đăng xuất tài khoản.');
+    } finally {
+      setDrawerLoggingOut(false);
+    }
+  };
+
   return (
     <div
       ref={navWrapRef}
       className={`sticky top-0 z-50 border-b border-[#E3ECFA] bg-white/95 backdrop-blur-xl transition-shadow duration-200 motion-reduce:transition-none ${
-        scrolled ? 'shadow-[0_10px_30px_rgba(11,37,89,0.07)]' : ''
+        scrolled ? 'shadow-[0_10px_28px_rgba(11,37,89,0.07)]' : ''
       }`}
     >
       <div className={`relative mx-auto ${headerMaxWidth}`}>
         <header
           ref={headerRef}
-          className="flex h-16 items-center gap-2 px-4 sm:px-6 lg:h-[72px] lg:px-8"
+          className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:grid lg:h-[68px] lg:grid-cols-[auto_1fr_auto] xl:grid-cols-[1fr_auto_1fr] lg:px-8"
         >
-          <a
-            href="/"
-            onClick={handleHomeClick}
-            title="Về Trang chủ AssignMart"
-            aria-label="AssignMart Trang chủ"
-            className="btn-press am-focus-ring inline-flex min-h-[44px] shrink-0 items-center rounded-lg pr-1"
-          >
-            <BrandLogo size="xs" theme="light" />
-          </a>
-
-          {!isHome && (
+          <div className="flex shrink-0 items-center justify-self-start gap-2">
             <a
               href="/"
               onClick={handleHomeClick}
-              className={`am-focus-ring ${compactHomeVisibility} min-h-[44px] shrink-0 whitespace-nowrap items-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] px-3 text-[12px] font-semibold text-[#12489B]`}
+              title="Về Trang chủ AssignMart"
+              aria-label="AssignMart Trang chủ"
+              className="btn-press am-focus-ring inline-flex min-h-[44px] shrink-0 items-center rounded-lg pr-1"
             >
-              Trang chủ
+              <BrandLogo size="xs" theme="light" />
             </a>
-          )}
+
+            {!isHome && (
+              <a
+                href="/"
+                onClick={handleHomeClick}
+                className={`am-focus-ring ${compactHomeVisibility} h-9 shrink-0 whitespace-nowrap items-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] px-3 text-[12px] font-semibold text-[#12489B]`}
+              >
+                Trang chủ
+              </a>
+            )}
+          </div>
 
           <nav
             aria-label="Điều hướng chính"
-            className={`${desktopNavVisibility} ml-3 items-center gap-1`}
+            className={`${desktopNavVisibility} min-w-0 items-center justify-center gap-0.5 xl:gap-1`}
           >
             {DESKTOP_NAV_ITEMS.map((item) => {
               if (item.children && item.children.length > 0) {
@@ -615,7 +660,7 @@ export function PublicTopNav({
                       <div
                         id={toolsMenuId}
                         role="menu"
-                        className="popover-enter absolute left-0 top-full z-50 w-[290px] pt-1.5"
+                        className="popover-enter absolute left-1/2 top-full z-50 w-[308px] -translate-x-1/2 pt-1.5"
                       >
                         <div className="rounded-2xl border border-[#DCE6F7] bg-white p-1.5 shadow-[0_18px_40px_rgba(11,37,89,0.12)]">
                           {item.children.map((sub) => {
@@ -626,22 +671,37 @@ export function PublicTopNav({
                                 role="menuitem"
                                 href={sub.href}
                                 onClick={(event) => handleRouteClick(event, sub.route)}
-                                className={`am-focus-ring flex flex-col gap-0.5 rounded-xl px-3 py-2.5 transition-colors ${
+                                className={`am-focus-ring flex items-start gap-2.5 rounded-xl px-3 py-2.5 transition-colors ${
                                   subActive
                                     ? 'bg-[#EBF2FE] text-[#0B2559]'
                                     : 'text-[#0A162E] hover:bg-[#F4F8FE]'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[13px] font-semibold">{sub.label}</span>
-                                  {sub.badge && (
-                                    <span className="rounded-full bg-[#E6F7F2] px-2 py-0.5 text-[10px] font-bold text-[#0F766E]">
-                                      {sub.badge}
-                                    </span>
+                                <span
+                                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                                    sub.route === 'formatter'
+                                      ? 'bg-emerald-50 text-emerald-600'
+                                      : 'bg-[#EEF4FF] text-[#12489B]'
+                                  }`}
+                                >
+                                  {sub.route === 'formatter' ? (
+                                    <Sparkles className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <FileCheck2 className="h-3.5 w-3.5" />
                                   )}
-                                </div>
-                                <span className="text-[11.5px] font-normal text-[#586882]">
-                                  {sub.description}
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center justify-between gap-2">
+                                    <span className="text-[13px] font-semibold">{sub.label}</span>
+                                    {sub.badge && (
+                                      <span className="rounded-full bg-[#E6F7F2] px-2 py-0.5 text-[10px] font-bold text-[#0F766E]">
+                                        {sub.badge}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="mt-0.5 block text-[11.5px] font-normal leading-snug text-[#586882]">
+                                    {sub.description}
+                                  </span>
                                 </span>
                               </a>
                             );
@@ -674,7 +734,7 @@ export function PublicTopNav({
             })}
           </nav>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center justify-self-end gap-1.5 sm:gap-2 lg:ml-0">
             <button
               ref={lookupTriggerRef}
               type="button"
@@ -687,15 +747,22 @@ export function PublicTopNav({
               aria-haspopup="dialog"
               aria-controls={lookupPopoverId}
               title="Tra cứu đơn hàng"
-              className={`am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold whitespace-nowrap transition-colors ${
+              aria-label="Tra cứu đơn hàng"
+              className={`am-focus-ring btn-press hidden lg:inline-flex h-9 items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                currentUser ? 'w-9 2xl:w-auto 2xl:px-3' : 'w-9 xl:w-auto xl:px-3'
+              } ${
                 popoverOpen || activeNav === 'lookup'
                   ? 'bg-[#EBF2FE] text-[#12489B]'
                   : 'text-[#475874] hover:bg-[#F2F6FD] hover:text-[#0B2559]'
               }`}
             >
               <PasscodeKeySvg className="h-3.5 w-3.5 shrink-0" />
-              <span>Tra cứu</span>
+              <span className={currentUser ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
+                Tra cứu
+              </span>
             </button>
+
+            <span aria-hidden="true" className="hidden lg:block h-5 w-px bg-[#E3ECFA]" />
 
             {currentUser ? (
               <>
@@ -706,9 +773,10 @@ export function PublicTopNav({
                       closeOverlays();
                       onSelectAdmin();
                     }}
-                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3.5 text-[13px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
+                    className="am-focus-ring btn-press hidden lg:inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#EEF4FF] px-3 text-[13px] font-semibold text-[#12489B] transition-colors hover:bg-[#E0ECFF] hover:text-[#0B2559] cursor-pointer"
                   >
-                    Khu làm việc
+                    <Briefcase className="h-3.5 w-3.5 shrink-0" />
+                    <span>Khu làm việc</span>
                   </button>
                 ) : onOpenClientPortal ? (
                   <button
@@ -717,66 +785,104 @@ export function PublicTopNav({
                       closeOverlays();
                       onOpenClientPortal();
                     }}
-                    className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#BBD0EE] bg-[#EBF2FE] px-3.5 text-[13px] font-bold text-[#0B2559] transition-colors hover:bg-[#DCE8FC]"
+                    className="am-focus-ring btn-press hidden lg:inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#EEF4FF] px-3 text-[13px] font-semibold text-[#12489B] transition-colors hover:bg-[#E0ECFF] hover:text-[#0B2559] cursor-pointer"
                   >
-                    Cổng KH
+                    <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+                    <span>Cổng KH</span>
                   </button>
                 ) : null}
+
                 <button
                   type="button"
                   onClick={() => {
                     closeOverlays();
-                    onOpenAccountSettings?.();
+                    onOpenOrder();
                   }}
-                  className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] max-w-[180px] items-center gap-1.5 rounded-full border border-[#D3E0F4] bg-white px-3.5 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
+                  className="am-focus-ring btn-press inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0B2559] px-3.5 text-[13px] font-semibold text-white whitespace-nowrap shadow-[0_2px_8px_rgba(11,37,89,0.18)] transition-[background-color,transform,box-shadow] duration-150 hover:-translate-y-px hover:bg-[#12489B] hover:shadow-[0_4px_12px_rgba(11,37,89,0.24)] active:translate-y-0 cursor-pointer sm:px-4"
                 >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
-                  <span className="truncate">
-                    {userProfile?.displayName ||
-                      currentUser.displayName ||
-                      currentUser.email?.split('@')[0] ||
-                      'Tài khoản'}
-                  </span>
+                  <span>Đặt bài</span>
+                  <ArrowUpRightHairlineSvg className="h-3 w-3 shrink-0" />
                 </button>
+
+                <div className="hidden lg:block">
+                  <AccountDropdownPill
+                    user={currentUser}
+                    profile={userProfile ?? null}
+                    showWalletInTrigger={false}
+                    compactAtLg={true}
+                    canAccessAdminWorkspace={canAccessAdminWorkspace}
+                    onOpenProfile={() => {
+                      closeOverlays();
+                      onOpenAccountSettings?.();
+                    }}
+                    onOpenWallet={() => {
+                      closeOverlays();
+                      (onOpenWalletSettings ?? onOpenAccountSettings)?.();
+                    }}
+                    onOpenSavedOrders={() => {
+                      closeOverlays();
+                      (onOpenSavedOrders ?? onOpenAccountSettings)?.();
+                    }}
+                    onOpenClientPortal={
+                      onOpenClientPortal
+                        ? () => {
+                            closeOverlays();
+                            onOpenClientPortal();
+                          }
+                        : undefined
+                    }
+                    onSwitchToAdmin={
+                      canAccessAdminWorkspace
+                        ? () => {
+                            closeOverlays();
+                            onSelectAdmin();
+                          }
+                        : undefined
+                    }
+                    onToast={onToast}
+                  />
+                </div>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  closeOverlays();
-                  if (onOpenAuth) onOpenAuth();
-                  else onSelectAdmin();
-                }}
-                className="am-focus-ring btn-press hidden xl:inline-flex min-h-[44px] items-center rounded-full border border-[#D3E0F4] bg-white px-4 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF]"
-              >
-                Đăng nhập
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOverlays();
+                    if (onOpenAuth) onOpenAuth();
+                    else onSelectAdmin();
+                  }}
+                  className="am-focus-ring btn-press hidden lg:inline-flex h-9 items-center rounded-full border border-[#D3E0F4] bg-white px-3.5 text-[13px] font-semibold text-[#0A162E] whitespace-nowrap transition-colors hover:border-[#12489B] hover:bg-[#F8FAFF] cursor-pointer"
+                >
+                  Đăng nhập
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOverlays();
+                    onOpenOrder();
+                  }}
+                  className="am-focus-ring btn-press inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0B2559] px-3.5 text-[13px] font-semibold text-white whitespace-nowrap shadow-[0_2px_8px_rgba(11,37,89,0.18)] transition-[background-color,transform,box-shadow] duration-150 hover:-translate-y-px hover:bg-[#12489B] hover:shadow-[0_4px_12px_rgba(11,37,89,0.24)] active:translate-y-0 cursor-pointer sm:px-4"
+                >
+                  <span>Đặt bài</span>
+                  <ArrowUpRightHairlineSvg className="h-3 w-3 shrink-0" />
+                </button>
+              </>
             )}
 
             <button
               type="button"
               onClick={() => {
                 setPopoverOpen(false);
-                setMobileMenuOpen(false);
-                onOpenOrder();
-              }}
-              className="pill-cta-primary am-focus-ring inline-flex min-h-[44px] items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap cursor-pointer sm:px-4"
-            >
-              <span>Đặt bài</span>
-              <ArrowUpRightHairlineSvg className="h-3 w-3 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPopoverOpen(false);
+                setToolsMenuOpen(false);
                 setMobileMenuOpen((value) => !value);
               }}
               aria-expanded={mobileMenuOpen}
               aria-controls={drawerId}
               aria-haspopup="dialog"
               aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
-              className={`am-focus-ring btn-press ${hideOnDesktop} inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#DCE6F7] bg-[#F2F6FD] text-[#0A162E] transition-colors hover:bg-[#EBF2FE]`}
+              className={`am-focus-ring btn-press ${hideOnDesktop} inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE6F7] bg-[#F4F8FE] text-[#0A162E] transition-colors hover:bg-[#EBF2FE]`}
             >
               {mobileMenuOpen ? (
                 <CloseXHairlineSvg className="h-4 w-4" />
@@ -901,6 +1007,86 @@ export function PublicTopNav({
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
+                {currentUser && (
+                  <div className="mb-4 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFF] p-3.5">
+                    <div className="flex items-center gap-3">
+                      <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0B2559] text-xs font-bold text-white">
+                        {signedInInitials}
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#10B981] ring-2 ring-[#F8FAFF]"
+                        />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[14px] font-bold text-[#0A162E]">
+                            {signedInDisplayName}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-[#E6EFFD] px-2 py-0.5 text-[10px] font-bold text-[#12489B]">
+                            {signedInRoleLabel}
+                          </span>
+                        </div>
+                        {currentUser.email && (
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-[#586882]">
+                            {currentUser.email}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2">
+                      {canAccessAdminWorkspace ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onSelectAdmin();
+                          }}
+                          className="am-focus-ring btn-press flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B2559] px-3 text-[13px] font-semibold text-white hover:bg-[#12489B]"
+                        >
+                          <Briefcase className="h-4 w-4 shrink-0" />
+                          <span>Mở Khu làm việc nội bộ</span>
+                        </button>
+                      ) : onOpenClientPortal ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onOpenClientPortal();
+                          }}
+                          className="am-focus-ring btn-press flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B2559] px-3 text-[13px] font-semibold text-white hover:bg-[#12489B]"
+                        >
+                          <LayoutGrid className="h-4 w-4 shrink-0" />
+                          <span>Mở Cổng Khách hàng</span>
+                        </button>
+                      ) : null}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onOpenAccountSettings?.();
+                          }}
+                          className="am-focus-ring btn-press flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#D3E0F4] bg-white px-3 text-[12.5px] font-semibold text-[#0A162E]"
+                        >
+                          <Settings className="h-3.5 w-3.5 text-[#586882]" />
+                          <span>Tài khoản</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={drawerLoggingOut}
+                          onClick={() => void handleDrawerLogout()}
+                          className="am-focus-ring btn-press flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 text-[12.5px] font-semibold text-rose-700 disabled:opacity-50"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>{drawerLoggingOut ? 'Đang thoát...' : 'Đăng xuất'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <nav aria-label="Menu điều hướng" className="space-y-1">
                   {DRAWER_PRIMARY_ITEMS.map((item) => {
                     const active = item.home
@@ -965,50 +1151,8 @@ export function PublicTopNav({
                   </form>
                 </div>
 
-                <div className="mt-4 space-y-2 border-t border-[#E8F0FB] pt-4">
-                  {currentUser ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          onOpenAccountSettings?.();
-                        }}
-                        className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center gap-2 truncate rounded-xl border border-[#D3E0F4] bg-white px-3 text-[14px] font-semibold text-[#0A162E]"
-                      >
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
-                        <span className="truncate">
-                          {userProfile?.displayName ||
-                            currentUser.displayName ||
-                            currentUser.email?.split('@')[0] ||
-                            'Tài khoản'}
-                        </span>
-                      </button>
-                      {canAccessAdminWorkspace ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileMenuOpen(false);
-                            onSelectAdmin();
-                          }}
-                          className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#0B2559] px-3 text-[14px] font-semibold text-white"
-                        >
-                          Khu làm việc
-                        </button>
-                      ) : onOpenClientPortal ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileMenuOpen(false);
-                            onOpenClientPortal();
-                          }}
-                          className="am-focus-ring btn-press flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#0B2559] px-3 text-[14px] font-semibold text-white"
-                        >
-                          Cổng Khách hàng
-                        </button>
-                      ) : null}
-                    </>
-                  ) : (
+                {!currentUser && (
+                  <div className="mt-4 border-t border-[#E8F0FB] pt-4">
                     <button
                       type="button"
                       onClick={() => {
@@ -1020,8 +1164,8 @@ export function PublicTopNav({
                     >
                       Đăng nhập / Đăng ký
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               <div className="shrink-0 border-t border-[#E8F0FB] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">

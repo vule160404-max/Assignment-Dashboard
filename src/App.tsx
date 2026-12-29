@@ -399,8 +399,11 @@ export default function App() {
       onSelectClient={(options) => handleSwitchToClient(options?.code, options)}
       onOpenAuth={openAuthModal}
       onOpenAccountSettings={() => openAccountSettings('profile')}
+      onOpenWalletSettings={() => openAccountSettings('wallet')}
+      onOpenSavedOrders={() => openAccountSettings('orders')}
       onOpenClientPortal={() => handleSwitchToClient(undefined, { tab: 'lookup' })}
       onSelectAdmin={handleSwitchToAdmin}
+      onToast={showToast}
     />
   );
 

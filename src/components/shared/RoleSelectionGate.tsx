@@ -51,7 +51,10 @@ interface RoleSelectionGateProps {
   onOpenClientPortal?: () => void;
   onOpenAuth?: (notice?: string) => void;
   onOpenAccountSettings?: () => void;
+  onOpenWalletSettings?: () => void;
+  onOpenSavedOrders?: () => void;
   onSelectAdmin: () => void;
+  onToast?: (msg: string) => void;
 }
 
 type FaqTopicKey = 'all' | 'security' | 'workflow' | 'academic';
@@ -471,7 +474,10 @@ export function RoleSelectionGate({
   onOpenClientPortal,
   onOpenAuth,
   onOpenAccountSettings,
+  onOpenWalletSettings,
+  onOpenSavedOrders,
   onSelectAdmin,
+  onToast,
 }: RoleSelectionGateProps) {
   const [activePage, setActivePage] = useState<'home' | 'samples'>(() => {
     if (typeof window !== 'undefined') {
@@ -577,7 +583,10 @@ export function RoleSelectionGate({
         onOpenClientPortal={onOpenClientPortal}
         onOpenAuth={onOpenAuth ? () => onOpenAuth() : undefined}
         onOpenAccountSettings={onOpenAccountSettings}
+        onOpenWalletSettings={onOpenWalletSettings}
+        onOpenSavedOrders={onOpenSavedOrders}
         onSelectAdmin={onSelectAdmin}
+        onToast={onToast}
       />
 
       <main className="flex-1">
