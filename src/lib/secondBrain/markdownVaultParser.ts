@@ -57,7 +57,10 @@ export function isIgnoredVaultPath(relativePath: string): boolean {
     const lower = seg.toLowerCase();
     if (
       seg.startsWith('.') ||
-      lower === '08_personal' || lower.startsWith('life-') || lower === '_templates' ||
+      seg.startsWith('_') ||
+      lower === '07_assignmart_office' ||
+      lower === '08_personal' ||
+      lower.startsWith('life-') ||
       lower === 'node_modules'
     ) {
       return true;

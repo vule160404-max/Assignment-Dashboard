@@ -38,6 +38,7 @@ import {
   writeStarterFilesToConnectedDirectory,
 } from '../../../lib/secondBrain/vaultConnector';
 import { buildStarterObsidianVaultZipBlob } from '../../../lib/secondBrain/starterVault';
+import { auditAndSanitizeDistilledNote } from '../../../lib/secondBrain/knowledgeSanitizer';
 import { resolveSessionSecondBrainMatches } from '../../../lib/aiWriterClient';
 import type { WriterSession } from './types';
 
@@ -112,6 +113,11 @@ export function WriterSecondBrainModal({
   const [distilledPath, setDistilledPath] = useState('');
   const [distilledMarkdown, setDistilledMarkdown] = useState('');
   const [autoPushAfterSave, setAutoPushAfterSave] = useState(true);
+
+  const distillPurityReport = useMemo(() => {
+    if (!distilledMarkdown.trim()) return null;
+    return auditAndSanitizeDistilledNote(distilledMarkdown);
+  }, [distilledMarkdown]);
 
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
@@ -409,12 +415,17 @@ export function WriterSecondBrainModal({
       onToast('Vui lòng tạo hoặc nhập đường dẫn và nội dung Markdown trước khi lưu.');
       return;
     }
+    const check = auditAndSanitizeDistilledNote(distilledMarkdown);
+    if (!check.ok) {
+      onToast(`Chưa thể lưu vì còn dữ liệu bài làm cụ thể hoặc thiếu YAML: ${check.errors[0]}`);
+      return;
+    }
     setBusyAction('save_distill');
     try {
       const { savedToDisk, updatedSnapshot } =
         await writeMarkdownNoteToConnectedDirectory(
           distilledPath.trim(),
-          distilledMarkdown
+          check.sanitizedMarkdown
         );
       onIndexUpdated(updatedSnapshot);
       if (autoPushAfterSave) {
@@ -963,12 +974,10 @@ export function WriterSecondBrainModal({
             <div className="space-y-4">
               <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
                 <div className="text-[13px] font-bold text-[#0B2559]">
-                  Đúc kết tinh hoa từ bài đang mở lưu ngược về Obsidian Vault
+                  Đúc kết Kỹ năng & Phương pháp làm bài (Không lưu dữ liệu ca cụ thể)
                 </div>
                 <p className="text-[12px] text-zinc-600">
-                  AI sẽ lọc bỏ toàn bộ tên sinh viên, mã số và đoạn văn nguyên bản — chỉ trích
-                  xuất khung lập luận, ma trận thang đo, bảng kế hoạch mẫu và nguồn học thuật
-                  xác thực thành file <code>.md</code> chuẩn YAML + <code>[[wikilinks]]</code>.
+                  AI chỉ trích xuất <strong>kỹ năng phân tích, cách lập luận, ngưỡng kiểm định, bẫy chấm điểm &amp; khung bảng mẫu</strong> — lọc sạch tên sinh viên, mã đơn, tên công ty giả định, số liệu bài cụ thể và nguồn blog thiếu năm xuất bản.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -1032,6 +1041,40 @@ export function WriterSecondBrainModal({
                     className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 text-[12px] font-mono leading-relaxed focus:outline-none focus:border-[#12489B]"
                   />
                 </div>
+                {distillPurityReport && (
+                  <div
+                    className={`rounded-xl border p-3 text-[11.5px] space-y-1 ${
+                      distillPurityReport.ok
+                        ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                        : 'border-rose-200 bg-rose-50/80 text-rose-800'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                      <span>
+                        {distillPurityReport.ok
+                          ? 'Đạt chuẩn Tri thức thuần túy (chỉ chứa kỹ năng & cách làm bài, không lộ dữ liệu ca cụ thể).'
+                          : `Phát hiện ${distillPurityReport.errors.length} điểm cần lọc trước khi lưu:`}
+                      </span>
+                      {distillPurityReport.sanitizedMarkdown !== distilledMarkdown.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setDistilledMarkdown(distillPurityReport.sanitizedMarkdown)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-semibold"
+                        >
+                          Khử mã đơn / ký hiệu nội bộ
+                        </button>
+                      )}
+                    </div>
+                    {distillPurityReport.errors.map((err) => (
+                      <div key={err}>• {err}</div>
+                    ))}
+                    {distillPurityReport.warnings.map((warn) => (
+                      <div key={warn} className="text-amber-800">
+                        ! {warn}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <label className="inline-flex items-center gap-2 text-[12px] text-zinc-700 cursor-pointer">
                     <input
@@ -1047,7 +1090,8 @@ export function WriterSecondBrainModal({
                     disabled={
                       busyAction !== null ||
                       !distilledPath.trim() ||
-                      !distilledMarkdown.trim()
+                      !distilledMarkdown.trim() ||
+                      (distillPurityReport !== null && !distillPurityReport.ok)
                     }
                     onClick={() => void handleSaveDistilledNote()}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"

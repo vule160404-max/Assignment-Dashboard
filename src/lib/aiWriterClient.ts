@@ -26,6 +26,7 @@ import {
 } from './surgicalRevision';
 import { retrieveSecondBrainContext } from './secondBrain/retrievalEngine';
 import { loadCachedSecondBrainIndex } from './secondBrain/vaultConnector';
+import { auditAndSanitizeDistilledNote } from './secondBrain/knowledgeSanitizer';
 import type {
   SecondBrainIndexSnapshot,
   SecondBrainRetrievalResult,
@@ -9800,7 +9801,13 @@ export async function distillSessionToObsidianNoteWithAi(
   profile: AiProviderProfile,
   targetCategory: 'exemplar' | 'framework' | 'method' | 'playbook' = 'exemplar',
   signal?: AbortSignal
-): Promise<{ suggestedVaultPath: string; markdownContent: string; title: string }> {
+): Promise<{
+  suggestedVaultPath: string;
+  markdownContent: string;
+  title: string;
+  purityErrors?: string[];
+  purityWarnings?: string[];
+}> {
   const folderByCategory: Record<typeof targetCategory, string> = {
     exemplar: '06_Distilled_Exemplars',
     framework: '02_Theories_Frameworks',
@@ -9816,25 +9823,26 @@ export async function distillSessionToObsidianNoteWithAi(
     .join('\n\n')
     .slice(0, 12_000);
 
-  const systemPrompt = `You are an Academic Knowledge Architect distilling a completed paper into a clean, reusable atomic Obsidian Markdown note for an academic Second Brain vault.
-STRICT PRIVACY & REUSABILITY RULES:
-1. NEVER copy verbatim student paragraphs, student names, student IDs, instructor names, or fictional company filler.
-2. Extract ONLY reusable academic assets: theoretical framework structure, variable/scale matrices, research method thresholds, argumentation blueprint, Markdown table templates, and verified scholarly citations (Author, Year, Title, Journal/Publisher).
-3. Output ONLY raw Markdown starting with valid YAML frontmatter (--- ... ---). Do NOT wrap the whole output in triple backticks.
-4. Required YAML keys: id, title, aliases, category (${targetCategory}), doc_types, languages, subjects, keywords, universities, citation_keys, priority (7), status (active).
-5. Include relevant Obsidian [[wikilinks]] to related frameworks/methods and organize body with clear ## H2 headings.`;
+  const systemPrompt = `You are an Academic Knowledge Architect distilling a completed assignment into a PURE, REUSABLE ACADEMIC SKILL / METHODOLOGY Markdown note ("kỹ năng & cách làm bài") for an Obsidian Second Brain vault.
 
-  const userPrompt = `Distill the following academic work into a reusable Obsidian note (${targetCategory}):
+CRITICAL KNOWLEDGE-ONLY PURITY RULES (ZERO CASE DATA LEAKAGE):
+1. STORE ONLY HOW-TO SKILLS, NOT ASSIGNMENT DATA: Extract ONLY transferable writing skills, step-by-step analytical procedures, model-selection/chaining rules, statistical thresholds, rubric traps vs. High Distinction moves, reusable Markdown table skeletons (with placeholder variables, NOT real/fictional case numbers), and verified academic references.
+2. STRIP 100% OF CASE-SPECIFIC RESIDUE: NEVER keep student names, student IDs, lecturer names, order codes (AM-xxxx), course codes tied to one prompt, company/organization names from the case study, concrete survey numbers/sample sizes/percentages from that paper (e.g., "N = 150", "14.5%"), prompt-specific word-count hacks, internal JSON/app tokens, or verbatim paragraphs from the student's draft.
+3. ZERO WEAK SOURCES: NEVER include undated web blogs ("n.d."), assignment briefs, or lecture slides. Only put real peer-reviewed/textbook citations (Author + 4-digit Year + Title + Journal/Publisher) in citation_keys.
+4. GENERALIZE THE TITLE & FILENAME ID: Title and id must name the reusable academic skill/framework/method (e.g., "Kỹ năng Phân tích Rủi ro Chuỗi Cung ứng bằng Kraljic & SCOR"), NEVER the specific company, date, or assignment topic.
+5. Output ONLY raw Markdown starting with valid YAML frontmatter (--- ... ---). Do NOT wrap in triple backticks. Required YAML keys: id, title, aliases, tags, category (${targetCategory}), doc_types, languages, subjects, keywords (bilingual VN + EN), universities, citation_keys, priority (8), status (active). Organize body with 2-4 focused ## H2 headings and relevant Obsidian [[wikilinks]].`;
+
+  const userPrompt = `Distill ONLY the transferable academic skills, methodology, and structural blueprints from the work below into a reusable Obsidian note (${targetCategory}) — strip ALL specific case companies, numbers, and assignment facts:
 - Subject: ${session.subject || 'General Academic'}
-- Topic: ${session.topic || session.title}
+- Topic Context (generalize into a domain skill, do NOT copy case specifics): ${session.topic || session.title}
 - Document Type: ${session.documentType || 'essay'}
 - Language: ${session.writingLanguage}
 - Citation Style: ${session.citationStyle}
 
-=== PAPER OUTLINE & KEY EXCERPTS ===
-${outlineSummary || '(No drafted sections yet; distill from topic and instructions below.)'}
+=== PAPER OUTLINE & KEY EXCERPTS (EXTRACT HOW-TO SKILLS & STRUCTURE ONLY) ===
+${outlineSummary || '(No drafted sections yet; distill transferable skills from subject, rubric, and instructions below.)'}
 
-=== INSTRUCTIONS / RUBRIC ===
+=== INSTRUCTIONS / RUBRIC (EXTRACT GRADING TRAPS & METHODOLOGY ONLY) ===
 ${(session.instructions || '').slice(0, 2000)}
 ${(session.rubricNotes || '').slice(0, 1000)}`;
 
@@ -9848,20 +9856,16 @@ ${(session.rubricNotes || '').slice(0, 1000)}`;
     signal,
   });
 
-  const markdownContent = rawOutput
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\r?\n/i, '')
-    .replace(/\r?\n```\s*$/i, '')
-    .trim();
+  const purity = auditAndSanitizeDistilledNote(rawOutput);
+  const markdownContent = purity.sanitizedMarkdown;
 
   const titleMatch = markdownContent.match(/^title:\s*(.+)$/m);
   const h1Match = markdownContent.match(/^#\s+(.+)$/m);
   const title = (
     titleMatch?.[1]?.replace(/^["']|["']$/g, '').trim() ||
     h1Match?.[1]?.trim() ||
-    session.topic ||
-    session.title ||
-    'Distilled Academic Note'
+    session.subject ||
+    'Distilled Academic Skill'
   );
 
   const suggestedVaultPath = `${folderByCategory[targetCategory]}/${slugifyDistilledFileName(title)}.md`;
@@ -9870,5 +9874,7 @@ ${(session.rubricNotes || '').slice(0, 1000)}`;
     suggestedVaultPath,
     markdownContent,
     title,
+    purityErrors: purity.errors,
+    purityWarnings: purity.warnings,
   };
 }
