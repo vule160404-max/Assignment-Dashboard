@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Cpu,
   Download,
   Eye,
   FolderUp,
+  Layers,
   Maximize2,
   Minimize2,
   Pause,
@@ -24,6 +26,7 @@ import { ChunkDiffDrawer } from './humanizer/ChunkDiffDrawer';
 import { DocumentWorkspaceTabs } from './humanizer/DocumentWorkspaceTabs';
 import { GlitchReviewPanel } from './humanizer/GlitchReviewPanel';
 import { HixConnectionHeader } from './humanizer/HixConnectionHeader';
+import { LocalNeuralHumanizerPanel } from './humanizer/LocalNeuralHumanizerPanel';
 import { WordPaperCanvas } from './humanizer/WordPaperCanvas';
 import { WordUploadToolbar } from './humanizer/WordUploadToolbar';
 import { computeSessionChunks, isSessionRunning } from './humanizer/types';
@@ -45,6 +48,8 @@ interface WordHumanizerViewProps {
   onToast: (msg: string) => void;
 }
 
+const HUMANIZER_ENGINE_KEY = 'assigntrack_humanizer_engine_v1';
+
 export function WordHumanizerView({
   orders,
   initialOrderCode = '',
@@ -53,9 +58,30 @@ export function WordHumanizerView({
   onAttachDocxToOrder,
   onToast,
 }: WordHumanizerViewProps) {
+  const [engine, setEngine] = useState<'neural' | 'hix'>(() => {
+    try {
+      return localStorage.getItem(HUMANIZER_ENGINE_KEY) === 'hix' ? 'hix' : 'neural';
+    } catch {
+      return 'neural';
+    }
+  });
+  const [neuralPendingFile, setNeuralPendingFile] = useState<{
+    id: number;
+    orderCode: string;
+    file: File;
+  } | null>(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [cleanPresentationMode, setCleanPresentationMode] = useState(false);
   const emptyDropInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSwitchEngine = (next: 'neural' | 'hix') => {
+    setEngine(next);
+    try {
+      localStorage.setItem(HUMANIZER_ENGINE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const {
     bridgeStatus,
@@ -136,6 +162,10 @@ export function WordHumanizerView({
     if (!pendingAutoHumanizeJob) return;
     const job = pendingAutoHumanizeJob;
     onConsumePendingAutoHumanizeJob?.();
+    if (engine === 'neural') {
+      setNeuralPendingFile({ id: job.id, orderCode: job.orderCode, file: job.file });
+      return;
+    }
     void (async () => {
       const created = await handleUploadFiles([job.file]);
       const target = created[0];
@@ -144,6 +174,7 @@ export function WordHumanizerView({
       }
     })();
   }, [
+    engine,
     pendingAutoHumanizeJob,
     onConsumePendingAutoHumanizeJob,
     handleUploadFiles,
@@ -202,6 +233,53 @@ export function WordHumanizerView({
   return (
     <div className="space-y-4">
       {!cleanPresentationMode && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-zinc-200 rounded-xl px-4 py-2.5">
+          <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => handleSwitchEngine('neural')}
+              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                engine === 'neural'
+                  ? 'bg-[#0B2559] text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Neural GPU (Oracle v3 + AuthorMist)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchEngine('hix')}
+              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                engine === 'hix'
+                  ? 'bg-[#12489B] text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>HIX Bypass (Extension)</span>
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            {engine === 'neural'
+              ? 'Chay qua Local RTX 3060 ($0) hoac Cloud Modal L4 24/7'
+              : 'Chay song song tren trinh duyet qua Chrome Extension'}
+          </p>
+        </div>
+      )}
+
+      {engine === 'neural' ? (
+        <LocalNeuralHumanizerPanel
+          orders={orders}
+          initialOrderCode={initialOrderCode}
+          pendingFile={neuralPendingFile}
+          onConsumePendingFile={() => setNeuralPendingFile(null)}
+          onAttachDocxToOrder={onAttachDocxToOrder}
+          onToast={onToast}
+        />
+      ) : (
+        <>
+          {!cleanPresentationMode && (
         <HixConnectionHeader
           bridgeStatus={bridgeStatus}
           busyTabIds={busyTabIds}
@@ -740,6 +818,8 @@ export function WordHumanizerView({
             />
           )}
         </section>
+      )}
+        </>
       )}
     </div>
   );

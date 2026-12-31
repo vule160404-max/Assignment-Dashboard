@@ -1122,7 +1122,7 @@ export function AdminPortalView({
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
     { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Prompt khảo sát', icon: BarChart3, group: 'AI & Công cụ' },
-    { key: 'humanizer', label: 'Humanize Word (HIX)', icon: FileText, group: 'AI & Công cụ' },
+    { key: 'humanizer', label: 'Humanize Word', icon: FileText, group: 'AI & Công cụ' },
     { key: 'checker', label: 'Check AI & Turnitin', icon: FileCheck2, group: 'AI & Công cụ' },
     { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true, group: 'Quản trị' },
     { key: 'revenue', label: 'Doanh thu & Công CTV', icon: TrendingUp, adminOnly: true, group: 'Quản trị' },
