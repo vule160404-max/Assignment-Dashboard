@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { empty } from "../server/assistant.js";
+import { snapshot } from "../server/revenue.js";
+import { telegramLife } from "../server/lifeAnswer.js";
+test("Từ công nợ sang lịch, xem lại hôm qua qua giao thừa", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-31T17:02:00Z"));
+  process.env.LIFE_AI_ENABLED = "false";
+  const db = empty();
+  db.sales = snapshot([]);
+  let id = 0;
+  const ask = (text: string) => telegramLife(db, { text }, ++id);
+  await ask("Nhắc anh gọi Minh ngày 31/12/2026");
+  assert.match(await ask("công nợ hôm nay"), /Còn thu/);
+  assert.match(await ask("hôm nay anh có việc gì?"), /01\/01\/2027/);
+  assert.match(await ask("còn ngày mai?"), /02\/01\/2027/);
+  const result = await ask("còn hôm qua?");
+  assert.match(result, /31\/12\/2026.*Minh/s);
+  assert.doesNotMatch(result, /Còn thu|Web/);
+  assert.match(await ask("Hôm qua anh có việc gì?"), /31\/12\/2026.*Minh/s);
+  assert.match(await ask("công nợ hôm qua"), /Còn thu/);
+});

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { rooms, campaign } from "./state";
 import { Sales, money } from "./Sales";
 import type { ClientRecord, OrderRecord } from "../../../types/domain";
+import { formatOfficeDeadline, hasValidDeadline } from "../../../lib/utils";
 import "./office.css";
 export default function Office({
   children,
@@ -38,7 +39,12 @@ export default function Office({
   const valid = orders.filter((o) => o.orderStatus !== "cancelled"),
     due = valid
       .filter((o) => o.orderStatus === "active")
-      .sort((a, b) => a.deadlineAt - b.deadlineAt);
+      .sort((a, b) => {
+        const aValid = hasValidDeadline(a.deadlineAt);
+        const bValid = hasValidDeadline(b.deadlineAt);
+        if (aValid !== bValid) return aValid ? -1 : 1;
+        return aValid && bValid ? a.deadlineAt - b.deadlineAt : 0;
+      });
   const panel = (
     <section className="am-office">
       <nav>
@@ -176,7 +182,7 @@ export default function Office({
             {due.slice(0, 4).map((o) => (
               <p key={o.id}>
                 {o.subject} ·{" "}
-                {new Date(o.deadlineAt).toLocaleDateString("vi-VN")}
+                {formatOfficeDeadline(o.deadlineAt)}
               </p>
             ))}
             <button onClick={() => go("calendar")}>Mở lịch</button>

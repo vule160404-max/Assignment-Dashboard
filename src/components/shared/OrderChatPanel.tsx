@@ -7,12 +7,18 @@ interface OrderChatPanelProps {
   orderCode: string;
   senderRole: 'admin' | 'client';
   senderName: string;
+  privateAccess?: boolean;
+  canSend?: boolean;
+  onSignIn?: () => void;
 }
 
 export function OrderChatPanel({
   orderCode,
   senderRole,
   senderName,
+  privateAccess = true,
+  canSend = senderRole === 'admin',
+  onSignIn,
 }: OrderChatPanelProps) {
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -22,7 +28,10 @@ export function OrderChatPanel({
   const prevMsgCountRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!orderCode) return;
+    if (!orderCode || !privateAccess) {
+      setMessages([]);
+      return;
+    }
     prevMsgCountRef.current = 0;
     const unsub = subscribeOrderMessages(
       orderCode,
@@ -30,7 +39,7 @@ export function OrderChatPanel({
       (list) => setMessages(list)
     );
     return () => unsub();
-  }, [orderCode, senderRole]);
+  }, [orderCode, senderRole, privateAccess]);
 
   useEffect(() => {
     const box = scrollBoxRef.current;
@@ -50,7 +59,7 @@ export function OrderChatPanel({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = draft.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !privateAccess || !canSend) return;
     setSending(true);
     setError('');
     try {
@@ -76,17 +85,17 @@ export function OrderChatPanel({
   };
 
   return (
-    <section className="bg-white border border-zinc-200 rounded-xl flex flex-col overflow-hidden">
+    <section aria-labelledby="order-chat-heading" className="bg-white border border-zinc-200 rounded-xl flex flex-col overflow-hidden">
       <div className="px-4 py-3 border-b border-zinc-200/80 bg-zinc-50/70 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <MessageSquare className="w-4 h-4 text-[#12489B] shrink-0" />
-          <h3 className="text-sm font-semibold text-slate-900 truncate">
+          <h3 id="order-chat-heading" className="text-sm font-semibold text-slate-900 truncate">
             Trao đổi trực tiếp theo đơn
           </h3>
         </div>
-        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 whitespace-nowrap shrink-0 font-mono tabular-nums">
-          <Clock className="w-3 h-3" />
-          48h
+        <span className="inline-flex max-w-36 items-center gap-1 text-right text-[11px] leading-tight text-zinc-600 shrink-0">
+          <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Hiển thị tin nhắn trong 48 giờ
         </span>
       </div>
 
@@ -94,9 +103,13 @@ export function OrderChatPanel({
         ref={scrollBoxRef}
         className="p-4 space-y-3 max-h-72 min-h-[120px] overflow-y-auto bg-[#FAFAFA]"
       >
-        {messages.length === 0 ? (
+        {!privateAccess ? (
+          <div className="py-5 px-4 text-center text-xs text-zinc-600 max-w-sm mx-auto leading-relaxed">
+            Chat theo đơn chỉ hiển thị sau khi Admin cấp quyền cho tài khoản này.
+          </div>
+        ) : messages.length === 0 ? (
           <div className="py-5 px-4 text-center text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
-            Chưa có tin nhắn nào trong 48 giờ qua. Nhắn tin ngay để trao đổi trực tiếp, tránh trôi tin trên Zalo.
+            Chưa có tin nhắn nào trong 48 giờ qua.
           </div>
         ) : (
           messages.map((m) => {
@@ -141,27 +154,39 @@ export function OrderChatPanel({
         </div>
       )}
 
-      <form
-        onSubmit={handleSend}
-        className="p-3 border-t border-zinc-200/80 bg-white flex items-center gap-2"
-      >
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          maxLength={FIELD_LIMITS.messageBodyMax}
-          placeholder="Nhập tin nhắn (lưu 48h)..."
-          className="flex-1 min-w-0 px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B] transition-colors"
-        />
-        <button
-          type="submit"
-          disabled={!draft.trim() || sending}
-          className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap shrink-0"
+      {privateAccess && !canSend && (
+        <div className="border-t border-zinc-200 px-4 py-3 text-sm">
+          {onSignIn ? (
+            <button type="button" onClick={onSignIn} className="font-medium text-[#12489B] hover:underline">
+              Đăng nhập để gửi tin nhắn
+            </button>
+          ) : <p className="text-zinc-600">Đăng nhập để gửi tin nhắn</p>}
+        </div>
+      )}
+      {privateAccess && canSend && (
+        <form
+          onSubmit={handleSend}
+          className="p-3 border-t border-zinc-200/80 bg-white flex items-center gap-2"
         >
-          <Send className="w-3.5 h-3.5" />
-          Gửi
-        </button>
-      </form>
+          <input
+            type="text"
+            aria-label="Tin nhắn"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            maxLength={FIELD_LIMITS.messageBodyMax}
+            placeholder="Nhập tin nhắn…"
+            className="flex-1 min-w-0 px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B] transition-colors"
+          />
+          <button
+            type="submit"
+            disabled={!draft.trim() || sending}
+            className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Gửi
+          </button>
+        </form>
+      )}
     </section>
   );
 }

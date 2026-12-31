@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Clock, FileText, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { OrderPrefillData } from '../../lib/sampleSeo';
@@ -23,6 +23,10 @@ export function QuickOrderModal({
 }: QuickOrderModalProps) {
   const [isFormDirty, setIsFormDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const continueButtonRef = useRef<HTMLButtonElement>(null);
 
   const requestClose = useCallback(() => {
     if (isFormDirty) {
@@ -33,6 +37,28 @@ export function QuickOrderModal({
   }, [isFormDirty, onClose]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement;
+    closeButtonRef.current?.focus();
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!confirmDiscardOpen) return;
+    const previouslyFocused = document.activeElement;
+    continueButtonRef.current?.focus();
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && dialogRef.current?.contains(previouslyFocused)) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [confirmDiscardOpen]);
+
+  useEffect(() => {
     if (!isOpen) {
       setIsFormDirty(false);
       setConfirmDiscardOpen(false);
@@ -40,6 +66,24 @@ export function QuickOrderModal({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && !e.defaultPrevented) {
+        const scope = confirmDiscardOpen ? confirmRef.current : dialogRef.current;
+        if (!scope) return;
+        const controls = Array.from(scope.querySelectorAll<HTMLElement>(
+          'button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]',
+        )).filter((el) =>
+          el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0 &&
+          getComputedStyle(el).visibility === 'visible',
+        );
+        const first = controls[0];
+        const last = controls.at(-1);
+        const active = document.activeElement;
+        if (!first || !scope.contains(active) || (e.shiftKey ? active === first : active === last)) {
+          e.preventDefault();
+          ((e.shiftKey ? last : first) ?? scope).focus();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         if (confirmDiscardOpen) {
           setConfirmDiscardOpen(false);
@@ -64,6 +108,8 @@ export function QuickOrderModal({
 
   return createPortal(
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="Phiếu đăng ký đặt bài nhanh"
@@ -111,6 +157,7 @@ export function QuickOrderModal({
           </div>
 
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={requestClose}
             aria-label="Đóng cửa sổ đặt bài"
@@ -146,6 +193,8 @@ export function QuickOrderModal({
 
         {confirmDiscardOpen && (
           <div
+            ref={confirmRef}
+            tabIndex={-1}
             role="alertdialog"
             aria-modal="true"
             aria-label="Xác nhận đóng biểu mẫu"
@@ -167,6 +216,7 @@ export function QuickOrderModal({
               </div>
               <div className="flex items-center justify-end gap-2">
                 <button
+                  ref={continueButtonRef}
                   type="button"
                   onClick={() => setConfirmDiscardOpen(false)}
                   className="btn-press px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-xs font-semibold text-slate-800 transition-colors"

@@ -102,6 +102,10 @@ export default function App() {
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [accountSettingsTab, setAccountSettingsTab] = useState<AccountSettingsTab>('profile');
   const [bankSettings, setBankSettings] = useState<BankSettings>(DEFAULT_BANK_SETTINGS);
+
+  useEffect(() => {
+    if (mode === 'admin') document.title = 'Điều hành | AssignMart';
+  }, [mode]);
   const quickOrderReturnUrlRef = useRef<string>('/');
   const pendingWalletDeepLinkRef = useRef<boolean>(
     typeof window !== 'undefined' &&

@@ -5,17 +5,45 @@ export interface XmlElement {
   children: XmlNode[];
 }
 export interface XmlText { kind: 'text'; text: string; }
-export type XmlNode = XmlElement | XmlText;
+export interface XmlComment { kind: 'comment'; text: string; }
+export interface XmlProcessingInstruction { kind: 'pi'; target: string; data: string; }
+export type XmlMisc = XmlComment | XmlProcessingInstruction;
+export type XmlNode = XmlElement | XmlText | XmlMisc;
+export interface XmlDocument {
+  prolog?: string;
+  root: XmlElement;
+  beforeRoot?: XmlMisc[];
+  afterRoot?: XmlMisc[];
+  preserveSpaceAttributes?: boolean;
+}
 
 const ILLEGAL_XML_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const XML_NAME_RE = /^[:_\p{L}][:_\p{L}\p{N}\p{M}.\-\u00B7]*$/u;
+
+function assertXmlCharacters(value: string): void {
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    if (!(code === 9 || code === 10 || code === 13 || (code >= 32 && code <= 0xD7FF)
+      || (code >= 0xE000 && code <= 0xFFFD) || (code >= 0x10000 && code <= 0x10FFFF))) {
+      throw new Error('XML contains an invalid character.');
+    }
+  }
+}
+
+function assertXmlName(name: string): void {
+  if (!XML_NAME_RE.test(name)) throw new Error(`Invalid XML name: ${name}`);
+}
 
 export function escXml(s: string): string {
-  return s.replace(ILLEGAL_XML_RE, '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  assertXmlCharacters(s);
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
 export function unescXml(s: string): string {
-  return s.replace(ILLEGAL_XML_RE, '').replace(
+  assertXmlCharacters(s);
+  if (/&(?!(?:#x[0-9a-fA-F]+|#\d+|quot|apos|lt|gt|amp);)/.test(s)) throw new Error('Invalid XML entity.');
+  const decoded = s.replace(
     /&(?:#x([0-9a-fA-F]+)|#(\d+)|(quot|apos|lt|gt|amp));/g,
     (_, hex, dec, named) => {
       if (hex) return String.fromCodePoint(parseInt(hex, 16));
@@ -30,6 +58,8 @@ export function unescXml(s: string): string {
       }
     }
   );
+  assertXmlCharacters(decoded);
+  return decoded;
 }
 
 export function el(tag: string, attrs: Record<string, string> = {}, children: XmlNode[] = []): XmlElement {
@@ -40,87 +70,134 @@ export function txt(text: string): XmlText {
   return { kind: 'text', text };
 }
 
-export function parseXml(xml: string): { prolog: string; root: XmlElement } {
-  const src = xml.replace(/^\uFEFF/, '');
+export function comment(text: string): XmlComment {
+  return { kind: 'comment', text: text.replace(/\r\n?/g, '\n') };
+}
+
+export function parseXml(xml: string): XmlDocument & { prolog: string } {
+  const src = xml.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  assertXmlCharacters(src);
   let pos = 0, prolog = '';
-  const piM = src.match(/^\s*(<\?xml[\s\S]*?\?>)/);
+  const piM = src.match(/^(<\?xml\s+version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>)/);
   if (piM) { prolog = piM[1]; pos = piM[0].length; }
 
   const stack: XmlElement[] = [];
   let root: XmlElement | null = null;
-  const attrRe = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  const beforeRoot: XmlMisc[] = [], afterRoot: XmlMisc[] = [];
+  const appendMisc = (node: XmlMisc) => {
+    if (stack.length) stack[stack.length - 1].children.push(node);
+    else (root ? afterRoot : beforeRoot).push(node);
+  };
+  const attrRe = /\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
 
   while (pos < src.length) {
-    const lt = src.indexOf('<', pos);
-    if (lt === -1) break;
-    if (lt > pos && stack.length > 0) stack[stack.length - 1].children.push(txt(unescXml(src.slice(pos, lt))));
+    const nextLt = src.indexOf('<', pos);
+    const lt = nextLt === -1 ? src.length : nextLt;
+    const text = src.slice(pos, lt);
+    if (text.includes(']]>')) throw new Error('Invalid XML text: ]]> outside CDATA.');
+    if (stack.length > 0 && text) stack[stack.length - 1].children.push(txt(unescXml(text)));
+    else if (/\S/.test(text)) throw new Error('XML text outside the root element.');
+    if (nextLt === -1) break;
     if (src.startsWith('<!--', lt)) {
-      const end = src.indexOf('-->', lt + 4); pos = end === -1 ? src.length : end + 3; continue;
+      const end = src.indexOf('-->', lt + 4);
+      if (end === -1) throw new Error('XML không hoàn chỉnh: comment chưa đóng.');
+      const value = src.slice(lt + 4, end);
+      if (value.includes('--') || value.endsWith('-')) throw new Error('Invalid XML comment.');
+      appendMisc(comment(value));
+      pos = end + 3; continue;
     }
     if (src.startsWith('<![CDATA[', lt)) {
       const end = src.indexOf(']]>', lt + 9);
-      const cdata = end === -1 ? src.slice(lt + 9) : src.slice(lt + 9, end);
-      if (stack.length > 0) stack[stack.length - 1].children.push(txt(cdata.replace(ILLEGAL_XML_RE, '')));
-      pos = end === -1 ? src.length : end + 3; continue;
+      if (end === -1 || !stack.length) throw new Error('Invalid or unclosed XML CDATA.');
+      stack[stack.length - 1].children.push(txt(src.slice(lt + 9, end)));
+      pos = end + 3; continue;
     }
-    if (src.startsWith('<?', lt) || src.startsWith('<!', lt)) {
-      const end = src.indexOf('>', lt + 2); pos = end === -1 ? src.length : end + 1; continue;
+    if (src.startsWith('<?', lt)) {
+      const end = src.indexOf('?>', lt + 2);
+      if (end === -1) throw new Error('Unclosed XML processing instruction.');
+      const instruction = src.slice(lt + 2, end);
+      const split = instruction.search(/\s/);
+      const target = split === -1 ? instruction : instruction.slice(0, split);
+      assertXmlName(target);
+      if (target.toLowerCase() === 'xml') throw new Error('Invalid XML declaration position or syntax.');
+      appendMisc({ kind: 'pi', target, data: split === -1 ? '' : instruction.slice(split) });
+      pos = end + 2; continue;
     }
+    if (src.startsWith('<!', lt)) throw new Error('Unsupported XML declaration.');
     let gt = lt + 1, q = '';
     while (gt < src.length && (q || src[gt] !== '>')) {
       if (!q && (src[gt] === '"' || src[gt] === "'")) q = src[gt];
       else if (q === src[gt]) q = '';
       gt++;
     }
-    if (gt >= src.length) break;
-    const rawTag = src.slice(lt + 1, gt).trim();
+    if (gt >= src.length) throw new Error('XML không hoàn chỉnh.');
+    const rawTag = src.slice(lt + 1, gt);
     pos = gt + 1;
     if (rawTag.startsWith('/')) {
-      const closeName = rawTag.slice(1).trim();
-      let matchIdx = -1;
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i].tag === closeName) { matchIdx = i; break; }
-      }
-      if (matchIdx >= 0) {
-        const closed = stack[matchIdx];
-        stack.length = matchIdx;
-        if (stack.length === 0) root = closed;
-      }
+      const closeName = rawTag.slice(1).trimEnd();
+      assertXmlName(closeName);
+      if (stack.pop()?.tag !== closeName) throw new Error('XML không hợp lệ. Thẻ đóng không khớp với nội dung tài liệu.');
       continue;
     }
     const selfClosing = rawTag.endsWith('/');
-    const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+    const body = selfClosing ? rawTag.slice(0, -1) : rawTag;
     const sp = body.search(/\s/);
     const tag = sp === -1 ? body : body.slice(0, sp);
+    assertXmlName(tag);
     const attrs: Record<string, string> = {};
     if (sp !== -1) {
-      attrRe.lastIndex = 0;
-      const attrStr = body.slice(sp + 1);
-      for (let m: RegExpExecArray | null; (m = attrRe.exec(attrStr)); ) attrs[m[1]] = unescXml(m[2] ?? m[3] ?? '');
+      let cursor = sp;
+      while (cursor < body.length && body.slice(cursor).trim()) {
+        attrRe.lastIndex = cursor;
+        const match = attrRe.exec(body);
+        if (!match) throw new Error('Invalid XML attribute syntax.');
+        const name = match[1];
+        assertXmlName(name);
+        if (Object.hasOwn(attrs, name)) throw new Error('Duplicate XML attribute.');
+        const value = match[2] ?? match[3] ?? '';
+        if (value.includes('<')) throw new Error('Invalid XML attribute value.');
+        Object.defineProperty(attrs, name, { value: unescXml(value.replace(/[\t\n]/g, ' ')), enumerable: true, configurable: true, writable: true });
+        cursor = attrRe.lastIndex;
+      }
     }
+    if (root && !stack.length) throw new Error('XML có nhiều phần tử gốc.');
     const node = el(tag, attrs, []);
     if (stack.length > 0) stack[stack.length - 1].children.push(node); else root = node;
     if (!selfClosing) stack.push(node);
   }
+  if (stack.length) throw new Error('XML thiếu thẻ đóng. Hãy kiểm tra lại tệp DOCX.');
   if (!root) throw new Error('Invalid XML: missing root element');
-  return { prolog, root };
+  return { prolog, root, beforeRoot, afterRoot };
 }
 
-function serializeNode(node: XmlNode): string {
-  if (node.kind === 'text') return escXml(node.text);
+function serializeNode(node: XmlNode, keepSpace: boolean): string {
+  if (node.kind === 'text') return escXml(node.text).replace(/\r/g, '&#13;');
+  if (node.kind === 'comment') {
+    assertXmlCharacters(node.text);
+    if (node.text.includes('--') || node.text.endsWith('-')) throw new Error('Invalid XML comment.');
+    return `<!--${node.text}-->`;
+  }
+  if (node.kind === 'pi') {
+    assertXmlName(node.target);
+    assertXmlCharacters(node.data);
+    if (node.target.toLowerCase() === 'xml' || node.data.includes('?>') || (node.data && !/^\s/.test(node.data))) throw new Error('Invalid XML processing instruction.');
+    return `<?${node.target}${node.data}?>`;
+  }
+  assertXmlName(node.tag);
   const attrs = { ...node.attrs };
-  if (node.tag === 'w:t') {
+  if (!keepSpace && node.tag === 'w:t') {
     const content = node.children.map((c) => (c.kind === 'text' ? c.text : '')).join('');
     if (/^\s|\s$/.test(content)) attrs['xml:space'] = 'preserve';
   }
-  const attrStr = Object.entries(attrs).map(([k, v]) => ` ${k}="${escXml(v)}"`).join('');
+  const attrStr = Object.entries(attrs).map(([k, v]) => { assertXmlName(k); return ` ${k}="${escXml(v).replace(/[\r\n\t]/g, ch => `&#${ch.charCodeAt(0)};`)}"`; }).join('');
   if (node.children.length === 0) return `<${node.tag}${attrStr}/>`;
-  return `<${node.tag}${attrStr}>${node.children.map(serializeNode).join('')}</${node.tag}>`;
+  return `<${node.tag}${attrStr}>${node.children.map(child => serializeNode(child, keepSpace)).join('')}</${node.tag}>`;
 }
 
-export function serializeXml(doc: { prolog?: string; root: XmlElement }): string {
+export function serializeXml(doc: XmlDocument): string {
   const prolog = doc.prolog ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  return `${prolog}\n${serializeNode(doc.root)}`;
+  const keepSpace = !!doc.preserveSpaceAttributes;
+  return `${prolog}\n${(doc.beforeRoot ?? []).map(node => serializeNode(node, keepSpace)).join('')}${serializeNode(doc.root, keepSpace)}${(doc.afterRoot ?? []).map(node => serializeNode(node, keepSpace)).join('')}`;
 }
 
 export function findChild(parent: XmlElement, tag: string): XmlElement | undefined {
@@ -139,7 +216,7 @@ const SKIP_TEXT_TAGS = new Set(['w:instrText', 'w:delText', 'mc:Fallback']);
 export function getParagraphPlainText(p: XmlElement): string {
   let acc = '';
   const walk = (n: XmlNode) => {
-    if (n.kind === 'text' || SKIP_TEXT_TAGS.has(n.tag)) return;
+    if (n.kind !== 'el' || SKIP_TEXT_TAGS.has(n.tag)) return;
     if (n.tag === 'w:t') { for (const ch of n.children) if (ch.kind === 'text') acc += ch.text; return; }
     if (n.tag === 'w:tab' || n.tag === 'w:br') { acc += ' '; return; }
     for (const ch of n.children) walk(ch);

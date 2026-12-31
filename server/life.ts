@@ -15,6 +15,7 @@ export type Entry = {
   ack?: number;
 };
 export type Life = {
+  agenda?: { ids: string[]; until: number };
   items: Record<string, Entry>;
   deleted: string[];
   seen: number[];
@@ -36,12 +37,27 @@ export function due(s: string, ms = Date.now()) {
   const d = day(ms),
     m = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/);
   if (m) {
-    const iso = `${m[3] || d.slice(0, 4)}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-    return !isNaN(Date.parse(iso)) &&
+    const md = m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+    const future =
+      /hẹn|nhắc|dời|lùi|hạn|^\/viec/i.test(s) && !/đã mua|năm nay/i.test(s);
+    const year =
+      m[3] || String(Number(d.slice(0, 4)) + Number(future && md < d.slice(5)));
+    const iso = year + "-" + md;
+    return Number.isFinite(Date.parse(iso)) &&
       new Date(iso).toISOString().startsWith(iso)
       ? iso
       : undefined;
   }
+  const after = (n: number) => day(ms + n * 86400000);
+  const delta = s.match(/sau (\d{1,3}) ngày/i);
+  if (delta) return after(Number(delta[1]));
+  const q = s
+    .toLowerCase()
+    .replace(
+      /thứ\s*([2-7])(?!\d)/g,
+      (_, n) =>
+        "thứ " + ["hai", "ba", "tư", "năm", "sáu", "bảy"][Number(n) - 2],
+    );
   const i = [
     "chủ nhật",
     "thứ hai",
@@ -50,11 +66,22 @@ export function due(s: string, ms = Date.now()) {
     "thứ năm",
     "thứ sáu",
     "thứ bảy",
-  ].findIndex((x) => s.toLowerCase().includes(x));
-  if (i >= 0)
-    return day(ms + ((7 + i - new Date(d).getUTCDay()) % 7) * 86400000);
-  if (/ngày mai|mai /i.test(s)) return day(ms + 86400000);
-  if (/hôm nay/i.test(s)) return d;
+  ].findIndex((x) => q.includes(x));
+  if (i >= 0) {
+    const weekday = new Date(d).getUTCDay();
+    return after(
+      q.includes("tuần sau")
+        ? 7 + ((i + 6) % 7) - ((weekday + 6) % 7)
+        : (7 + i - weekday) % 7,
+    );
+  }
+  if (/ngày kia|ngày mốt/i.test(s)) return after(2);
+  if (/(?:hôm|sáng|trưa|chiều|tối|đêm) nay/i.test(s)) return d;
+  if (
+    /(?:ngày|sáng|chiều|tối|trưa) mai|^mai(?:\s|$)/i.test(s) ||
+    /(?:^|\s)mai(?:\s|$)/.test(s)
+  )
+    return after(1);
 }
 const rules = [
   /cho |anh |chị |người /i,
@@ -92,10 +119,21 @@ export function add(
   text: string,
   source: string,
   task = false,
-  id = randomUUID().slice(0, 12),
+  id?: string,
 ) {
-  const prior = Object.values(b.items).find((n) => n.text === text);
-  if (prior) return prior;
+  if (id !== undefined) {
+    const existing = b.items[id];
+    if (existing) {
+      if (existing.text !== text) revise(existing, text);
+      existing.source = source;
+      existing.task ||= task;
+      return existing;
+    }
+  } else {
+    const prior = Object.values(b.items).find((n) => n.text === text);
+    if (prior) return prior;
+    id = randomUUID().slice(0, 12);
+  }
   return (b.items[id] = revise(
     {
       id,
@@ -196,7 +234,9 @@ function find(b: Life, q: string, linking = false) {
         words(n.text + " " + n.tags.join(" ")).includes(t),
       ).length,
     }))
-    .filter((x) => x.score && (linking || x.score >= Math.ceil(terms.length / 2)))
+    .filter(
+      (x) => x.score && (linking || x.score >= Math.ceil(terms.length / 2)),
+    )
     .sort((a, c) => c.score - a.score)
     .map((x) => x.n);
 }
@@ -216,6 +256,40 @@ export function personal(db: Memory, msg: any, update: number) {
   };
   const show = (x: Entry) =>
     `${line(x)}\n${x.source} · ${x.date} · v${x.v} · ${x.ack === x.v ? "Đã đồng bộ" : "Chờ Obsidian"}\n${x.links.join(" ")}`;
+  if (
+    !forward &&
+    /^(?:nhắc|hẹn|dời|lùi|đổi hạn|\/doi|\/viec)/i.test(text) &&
+    /\b\d{1,2}\/\d{1,2}/.test(text) &&
+    !due(text)
+  ) {
+    delete b.confirm;
+    return done("Ngày này không hợp lệ. Anh gửi lại ngày/tháng/năm nhé.");
+  }
+  if (
+    !forward &&
+    b.confirm &&
+    /^(thôi|thôi bỏ đi|hủy|không|bỏ qua)$/iu.test(text)
+  ) {
+    delete b.confirm;
+    return done("Đã hủy. Ghi chú vẫn còn.");
+  }
+  if (
+    !forward &&
+    /^(?:dời|đổi hạn|lùi|xong việc này|hoàn thành việc này)/iu.test(text) &&
+    /việc này|hạn này/i.test(text)
+  ) {
+    if (!n?.task || n.done) return "Anh chọn việc cần sửa trong /viec nhé.";
+    if (/^(xong|hoàn thành)/i.test(text))
+      return personal(db, { text: "/xong " + n.id }, update);
+    const when = due(text);
+    if (!when) return "Anh muốn dời sang ngày nào?";
+    personal(
+      db,
+      { text: "/doi " + n.id + " " + when.split("-").reverse().join("/") },
+      update,
+    );
+    return "Đã dời sang " + when.split("-").reverse().join("/") + ".";
+  }
   if (!forward && !text.match(/^(ok|đồng ý|xác nhận)$/i)) delete b.confirm;
   if (!raw) return "Hãy gửi văn bản hoặc thêm chú thích.";
   if (/^\/start|^\/help/.test(text))
@@ -226,6 +300,79 @@ export function personal(db: Memory, msg: any, update: number) {
       .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
     const list = (title: string, arr: Entry[]) =>
       title + "\n" + (arr.slice(0, 15).map(line).join("\n") || "Chưa có mục.");
+    const period = text
+      .toLowerCase()
+      .replace(/[?.!]+$/, "")
+      .trim();
+    const more = /^(xem tiếp|tiếp|còn lại|còn gì nữa|xem thêm)$/.test(period);
+    const agenda = (title: string, rows: Entry[]) => {
+      const pending = rows.slice(3);
+      if (pending.length)
+        b.agenda = {
+          ids: pending.map((x) => x.id),
+          until: Date.now() + 300000,
+        };
+      else delete b.agenda;
+      if (rows.length === 1) b.last = rows[0].id;
+      else delete b.last;
+      if (!rows.length) return title + " · Chưa có việc.";
+      const visible = rows.slice(0, 3).map((x) => {
+        const label = x.text.replace(/\s+/g, " ").replace(/^nhắc anh /i, "");
+        return (
+          (x.due ? x.due.split("-").reverse().join("/") + " · " : "") +
+          (label.length > 60 ? label.slice(0, 59) + "…" : label)
+        );
+      });
+      return [
+        title + " · " + rows.length + " việc",
+        ...visible,
+        ...(pending.length
+          ? ["Còn " + pending.length + " việc. Nhắn “xem tiếp”."]
+          : []),
+      ].join("\n");
+    };
+    if (more && b.agenda && b.agenda.until > Date.now())
+      return agenda(
+        "Còn lại",
+        open.filter((x) => b.agenda!.ids.includes(x.id)),
+      );
+    delete b.agenda;
+    const weekly =
+      /^(?:còn |lịch )?tuần (sau|này|tới)(?: (?:anh |tôi )?(?:có|cần|làm|thì|thế).*)?$/.exec(
+        period,
+      );
+    const singleDay =
+      /^(?:còn |thế )?(ngày mai|mai|ngày kia|hôm nay|hôm qua)(?: thì sao| thế nào)?$/.exec(
+        period,
+      );
+    if (weekly || singleDay) {
+      const now = Date.now(),
+        monday = now - ((new Date(day(now)).getUTCDay() + 6) % 7) * 86400000;
+      const start = weekly
+        ? day(monday + (weekly[1] === "này" ? 0 : 7) * 86400000)
+        : singleDay![1] === "hôm qua"
+          ? day(now - 86400000)
+          : due(singleDay![1], now)!;
+      const end = day(Date.parse(start) + (weekly ? 7 : 1) * 86400000);
+      const rows = open.filter((x) => x.due && x.due >= start && x.due < end);
+      return agenda(weekly ? "Tuần từ " + start : start, rows);
+    }
+    if (
+      /^(?:lịch |anh |tôi )?(?:ngày mai|mai|hôm nay|hôm qua) (?:anh |tôi )?(?:có|cần|làm|thế)/iu.test(
+        text,
+      ) ||
+      /^(?:anh |tôi )?có hẹn với ai/i.test(text)
+    ) {
+      const date = /hôm qua/iu.test(text)
+        ? day(Date.now() - 86400000)
+        : due(text) || day();
+      const rows = open.filter(
+        (x) => x.due === date && (!/hẹn/.test(text) || /hẹn/.test(x.text)),
+      );
+      if (rows.length === 1) b.last = rows[0].id;
+      else delete b.last;
+      return agenda(date, rows);
+    }
     if (text === "/lich" || /^(lịch tuần|7 ngày tới|tuần tới có)/iu.test(text))
       return list(
         "7 ngày tới",
@@ -319,7 +466,7 @@ export function personal(db: Memory, msg: any, update: number) {
       return done("Xóa " + line(n) + "? OK để xác nhận.");
     }
     if (cmd === "/doi" && n.task) {
-      const when = due(rest.join(" "));
+      const when = due("dời " + rest.join(" "));
       if (!when) return "Dùng /doi mã ngày/tháng/năm";
       revise(
         n,
@@ -352,7 +499,7 @@ export function personal(db: Memory, msg: any, update: number) {
   if (!forward && /^(\/chia|cho phép dùng)/iu.test(raw))
     return done("Ghi chú chỉ dùng riêng.");
   const question =
-    /\?|(?:không|chưa|là gì|với ai|khi nào|ở đâu|thế nào)$|^(anh đã lưu|tìm |tra cứu|lần trước)/iu.test(
+    /\?|(?:^|\s)(?:không|ko|k|chưa|gì|ai|bao nhiêu|khi nào|ở đâu|thế nào)[.!]*$|^(anh đã lưu|tìm |tra cứu|lần trước)/iu.test(
       raw,
     );
   const save =

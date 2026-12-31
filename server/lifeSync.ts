@@ -3,6 +3,7 @@ import type { Memory } from "./assistant.js";
 import type { Express } from "express";
 import { telegramConfig } from "./assistantTelegram.js";
 import { readMemory, saveMemory } from "./assistantStore.js";
+import { createHash } from "node:crypto";
 export function exchange(
   db: Memory,
   changes: { id: string; v: number; text: string }[],
@@ -13,6 +14,8 @@ export function exchange(
       !/^[a-z0-9-]{6,50}$/.test(id) ||
       typeof text !== "string" ||
       !text.trim() ||
+      !Number.isSafeInteger(v) ||
+      v < 0 ||
       text.length > 24000
     )
       throw Error();
@@ -23,7 +26,16 @@ export function exchange(
     else if (v < n.v && n.old[n.v - v - 1] === text) continue;
     else if (v === n.v) revise(n, text);
     else {
-      const x = add(b, text, "Xung đột " + id);
+      const rawConflictId = `${id}-conflict-${v}`;
+      const suffix = `-c-${createHash("sha256").update(`${id}:${v}`).digest("hex").slice(0, 10)}-${v}`;
+      let conflictId = rawConflictId.length <= 50
+        ? rawConflictId
+        : id.slice(0, 50 - suffix.length) + suffix;
+      if (b.items[conflictId] && b.items[conflictId].text !== text) {
+        const uniqueSuffix = `-h-${createHash("sha256").update(`${id}:${v}:${text}`).digest("hex").slice(0, 16)}`;
+        conflictId = conflictId.slice(0, 50 - uniqueSuffix.length) + uniqueSuffix;
+      }
+      const x = add(b, text, "Xung đột " + id, false, conflictId);
       if (!x.links.includes(id)) x.links.push(id);
     }
   }

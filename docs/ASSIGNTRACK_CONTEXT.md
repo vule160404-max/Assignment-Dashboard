@@ -2,7 +2,7 @@
 
 > **Mục đích:** Tài liệu tham chiếu chuẩn xác duy nhất (Single Source of Truth) đóng gói toàn bộ quy trình nghiệp vụ, quyết định thiết kế, bảng màu thương hiệu, cấu trúc hạ tầng và các bẫy kỹ thuật của **AssignTrack**. Mọi phiên làm việc mới (kể cả workflow Spec Kit hoặc Elephant-Goldfish Model) phải đọc và tuân thủ tài liệu này trước khi sửa mã nguồn.
 >
-> **Cập nhật lần cuối:** 2026-11-20 (bắt buộc đăng nhập Khách hàng + màn hình "Bạn muốn làm gì?" `ClientIntentHubView.tsx`).
+> **Cập nhật lần cuối:** 2026-12-30 (đồng bộ với rules portal, chat và revision hiện hành).
 
 ---
 
@@ -17,9 +17,10 @@
   - Mọi thao tác Admin/Staff đều yêu cầu Firebase Auth đã xác thực email (`email_verified === true`).
 
 ### 1.2. Cổng Khách hàng (`ClientPortalView.tsx` + `ClientIntentHubView.tsx` + `ClientLandingSections.tsx`)
-- **Cổng đăng nhập bắt buộc (Mandatory Client Auth Gate):**
-  - Khách hàng **BẮT BUỘC đăng nhập / đăng ký tài khoản** trước khi truy cập BẤT KỲ tính năng nào (kể cả tra cứu tiến độ đơn hàng, link `?code=`, tab Check Đạo văn & AI, hay nhắn tin/yêu cầu sửa bài).
-  - Giao diện chặn tải trước toàn bộ tab và không subscribe Firestore khi `!user`; ở tầng backend `firestore.rules`, mọi quyền `get`/`list`/`create` trên `trackingPortals/{orderCode}` cùng subcollections `messages` và `revisions` đều yêu cầu `isSignedIn()` (không ép `isVerifiedEmail()` để tài khoản khách vừa đăng ký dùng được ngay).
+- **Tra cứu bằng mã đơn và xác thực khi ghi:**
+  - Tra cứu portal theo **mã đơn chính xác** vẫn là đường tương thích hiện hành: trackingPortals/{orderCode} cho phép get khi mã hợp lệ, còn list luôn bị khóa. Không được coi mã đơn là quyền sở hữu tài khoản.
+  - Đăng nhập là bắt buộc trước khi gửi chat hoặc yêu cầu revision. Các thao tác ghi mới trên messages và revisions phải có Firebase Auth cùng private receipt ghép nguyên tử; UID chỉ nằm trong receipt riêng tư, không đưa vào payload công khai.
+  - Không dựa vào savedOrderCodes để cấp quyền sở hữu. Nếu bổ sung liên kết clientUid sau này, phải backfill và kiểm thử OR rule trước khi siết đường mã đơn tương thích.
   - Sau khi đăng nhập xong, khách mặc định vào trang **`"Bạn muốn làm gì?"`** (`homeTab = 'hub'` — trừ trường hợp mở sẵn link `?code=` thì mở thẳng đơn đó).
 - **Trang lựa chọn `"Bạn muốn làm gì?"` (`ClientIntentHubView.tsx` — Mặc định sau khi đăng nhập):**
   - Hiển thị lời chào theo tên khách + tiêu đề **"Bạn muốn làm gì?"** + 3 thẻ dịch vụ chính:
@@ -35,7 +36,7 @@
   - **Hàng 1:** Ô nhập mã đơn + nút **Xem tiến độ** (trái) đặt ngang hàng với `<ClientValuePropCard />` (phải).
   - **Hàng 2 & 3:** `<ClientLandingSections />` hiển thị dải 4 chỉ số + 3 thẻ dịch vụ (`299K`, `Free`, `Báo giá theo số trang`).
 - **Chi tiết đơn hàng (khi tra cứu mã hợp lệ):**
-  - Đọc từ collection `trackingPortals/{orderCode}` (`allow get: if isSignedIn() && isValidOrderCode(orderCode)`, `allow list: if false` trong `firestore.rules`, không chứa PII).
+  - Đọc từ collection trackingPortals/{orderCode} (allow get: if isValidOrderCode(orderCode), allow list: if false trong firestore.rules, không chứa PII). Gửi dữ liệu mới vẫn yêu cầu đăng nhập và receipt tương ứng.
   - Khóa tải các tệp gắn cờ `isPaymentLocked` cho tới khi `paymentStatus === 'fully_paid'`; trình xem PDF chỉ mở trang `1..2` (mờ trang `3+`), riêng báo cáo `turnitin` mở đến `turnitinScorePage + 2`.
   - Hỗ trợ QR thanh toán (`PaymentQrCard.tsx`), chat 48 giờ tự hủy (`OrderChatPanel.tsx`), và gửi yêu cầu sửa bài (`revisions`).
 
@@ -91,6 +92,8 @@
 - **Firebase Project ID:** `gen-lang-client-0888688386`.
 - **Target Firestore Database (KHÓA CỨNG):** **`ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377`** (chế độ Enterprise / Native).
 - **Cảnh báo hạ tầng:** Cùng Google Project có database khác (`ai-studio-nordicsound-...`). **KHÔNG BAO GIỜ** deploy hoặc ghi dữ liệu sang database khác ngoài `ai-studio-39ecaf2f-943a-4559-8128-4524e07fb377` đã khai báo trong `firebase.json` và `firebase-applet-config.json`.
+- **Server Firestore REST (migration slice 1):** `server/firestoreDocumentTransport.ts` dùng chung cho xác minh bản ghi thông báo khách và đọc payment snapshot. Mặc định biến `FIRESTORE_SERVER_AUTH` chưa đặt (hoặc `legacy`) giữ GET không bearer để tương thích deployment hiện tại. Chỉ đặt `FIRESTORE_SERVER_AUTH=adc` sau khi hạ tầng sẵn sàng: `google-auth-library` lấy Application Default Credentials phía server với scope `https://www.googleapis.com/auth/datastore`, gắn bearer cho mỗi GET. ADC lỗi, token rỗng, timeout hoặc HTTP từ chối đều không chuyển sang GET anonymous; mode không hợp lệ cũng đóng lỗi. Timeout 5 giây bao gồm chờ token; chỉ gửi đến `https://firestore.googleapis.com`, không đi theo redirect; giữ nguyên project/database đang cấu hình và encode từng segment.
+- **Điều kiện ADC/PaaS:** Bật Firestore API, cấp quyền IAM đọc tài liệu tối thiểu cho service identity trên đúng project/database (ví dụ custom role chỉ quyền cần thiết; `roles/datastore.viewer` nếu phạm vi rộng hơn được chấp thuận). ADC dùng IAM, không dựa vào quyền đọc public trong Firebase Rules. Google-hosted runtime có thể dùng attached service account; PaaS ngoài Google (gồm Vercel) cần cấu hình workload identity federation được GoogleAuth hỗ trợ và nguồn ADC tương ứng. Nếu tổ chức dùng credential file, chỉ mount ngoài repo và trỏ `GOOGLE_APPLICATION_CREDENTIALS` tới file bí mật phía server; không nhúng key/token vào `VITE_*`, bundle, log hoặc source. Chỉ đặt flag sau khi xác minh IAM/ADC và kiểm thử staging được cấp phép. Chưa triển khai, chưa thay biến môi trường/credentials/rules ở increment này; rollback cấu hình là bỏ flag hoặc đặt `legacy`, vì vậy chưa được siết Rules dựa riêng vào thay đổi này. Các Firestore REST call khác chưa thuộc slice này.
 - **Các Collection trong Firestore:**
   - `orders/{orderId}`, `clients/{clientId}`, `users/{uid}`, `teamInvites/{inviteCode}`, `admins/{uid}`
   - `trackingPortals/{orderCode}` + subcollections `messages/{msgId}` (hết hạn sau 48h) & `revisions/{reqId}`

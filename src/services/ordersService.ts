@@ -4,18 +4,25 @@ import {
   deleteDoc,
   doc,
   DocumentReference,
+  type Firestore,
   getDoc,
   getDocs,
+  getDocsFromServer,
+  limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { sanitizeOrderForTracking } from '../lib/utils';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { hasValidDeadline, sanitizeOrderForTracking } from '../lib/utils';
+import { sortRevisionsNewestFirst } from '../lib/revisionTimeline';
+import { createChatWindow } from '../lib/orderChatWindow';
 import {
   AttachmentItem,
   BankSettings,
@@ -36,6 +43,7 @@ import {
   syncServerFileLock,
   triggerClientTelegramNotification,
   triggerNewOrderInquiryTelegramNotification,
+  type OrderPaymentMetaSyncResult,
 } from './apiClient';
 
 async function commitDeletesInChunks(refs: DocumentReference[]): Promise<void> {
@@ -47,39 +55,70 @@ async function commitDeletesInChunks(refs: DocumentReference[]): Promise<void> {
   }
 }
 
+type OrderFeedOptions = { uid: string; isAdmin: boolean };
+
+export function buildOrderFeedQuery(firestore: Firestore, options: OrderFeedOptions) {
+  const orders = collection(firestore, 'orders');
+  // Firestore excludes documents missing an orderBy field. Sort legacy orders after reading.
+  return options.isAdmin
+    ? orders
+    : query(orders, where('assignedStaffUid', '==', options.uid));
+}
+
+export function sortOrderFeed<T extends { deadlineAt?: unknown }>(orders: readonly T[]): T[] {
+  return [...orders].sort(({ deadlineAt: a }, { deadlineAt: b }) => {
+    if (hasValidDeadline(a)) return hasValidDeadline(b) ? a - b : -1;
+    return hasValidDeadline(b) ? 1 : 0;
+  });
+}
+
 export function subscribeOrders(
-  options: { uid: string; isAdmin: boolean },
+  options: OrderFeedOptions,
   onData: (orders: OrderRecord[]) => void
 ): () => void {
-  const q = options.isAdmin
-    ? query(collection(db, 'orders'), orderBy('deadlineAt', 'asc'))
-    : query(collection(db, 'orders'), where('assignedStaffUid', '==', options.uid));
-
   return onSnapshot(
-    q,
+    buildOrderFeedQuery(db, options),
     (snap) => {
       const list: OrderRecord[] = snap.docs
         .map((d) => ({
           id: d.id,
           ...(d.data() as Omit<OrderRecord, 'id'>),
-        }))
-        .sort((a, b) => a.deadlineAt - b.deadlineAt);
-      onData(list);
+        }));
+      onData(sortOrderFeed(list));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
   );
 }
 
-export async function checkOrderCodeAvailable(orderCode: string): Promise<boolean> {
-  try {
-    const [orderSnap, portalSnap] = await Promise.all([
-      getDocs(query(collection(db, 'orders'), where('orderCode', '==', orderCode))),
-      getDoc(doc(db, 'trackingPortals', orderCode)),
-    ]);
-    return orderSnap.empty && !portalSnap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'orders');
+class DuplicateOrderCodeError extends Error {
+  constructor(orderCode: string) {
+    super(`Mã đơn hàng #${orderCode} đã tồn tại. Vui lòng chọn mã khác.`);
   }
+}
+
+export async function createOrderAndPortal(
+  firestore: Firestore,
+  id: string,
+  payload: Omit<OrderRecord, 'id'>,
+  portalPayload: TrackingPortalRecord,
+): Promise<void> {
+  const code = payload.orderCode;
+  // Legacy orders may exist without a tracking document.
+  const legacyOrders = await getDocsFromServer(query(
+    collection(firestore, 'orders'), where('orderCode', '==', code), limit(1),
+  ));
+  if (!legacyOrders.empty) throw new DuplicateOrderCodeError(code);
+
+  const orderRef = doc(firestore, 'orders', id);
+  const portalRef = doc(firestore, 'trackingPortals', code);
+  await runTransaction(firestore, async (transaction) => {
+    const portalSnap = await transaction.get(portalRef);
+    if (portalSnap.exists()) {
+      throw new DuplicateOrderCodeError(code);
+    }
+    transaction.set(orderRef, payload);
+    transaction.set(portalRef, portalPayload);
+  });
 }
 
 export async function saveOrder(
@@ -88,18 +127,11 @@ export async function saveOrder(
   existingId?: string,
   existingCreatedAt?: string,
   editorRole: 'owner' | 'admin' | 'staff' = 'admin'
-): Promise<string> {
+): Promise<{ id: string; paymentSync: OrderPaymentMetaSyncResult }> {
   const normalizedCode = orderInput.orderCode
     .trim()
     .toUpperCase()
     .slice(0, FIELD_LIMITS.orderCodeMax);
-
-  if (!existingId) {
-    const available = await checkOrderCodeAvailable(normalizedCode);
-    if (!available) {
-      throw new Error(`Mã đơn hàng #${normalizedCode} đã tồn tại. Vui lòng chọn mã khác.`);
-    }
-  }
 
   const now = new Date().toISOString();
   const id = existingId || `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -182,7 +214,13 @@ function stripUndefinedDeep<T>(value: T): T {
       }
     }
 
-    await Promise.all([
+    const paymentSyncPromise = syncOrderPaymentMetaToServer({
+      orderCode: normalizedCode,
+      isFullyPaid: false,
+      protectedLinks,
+    });
+    const [paymentSyncResult] = await Promise.all([
+      paymentSyncPromise,
       ...trimmedAttachments.map((att) =>
         syncServerFileLock(att.fileIdOrUrl, {
           isLocked: att.sourceType === 'upload' && att.isPaymentLocked && !isFullyPaid,
@@ -192,13 +230,14 @@ function stripUndefinedDeep<T>(value: T): T {
           orderCode: normalizedCode,
         })
       ),
-      syncOrderPaymentMetaToServer({
-        orderCode: normalizedCode,
-        isFullyPaid: false,
-        protectedLinks,
-      }),
     ]);
-    return id;
+    if (!paymentSyncResult.ok) {
+      console.error('[AssignMart] Không đồng bộ được metadata thanh toán sau khi lưu đơn.', {
+        orderCode: normalizedCode,
+        ...paymentSyncResult,
+      });
+    }
+    return { id, paymentSync: paymentSyncResult };
   }
 
   const payload: Omit<OrderRecord, 'id'> = {
@@ -238,11 +277,16 @@ function stripUndefinedDeep<T>(value: T): T {
     const fullRecord: OrderRecord = { id, ...payload };
     const portalPayload = sanitizeOrderForTracking(fullRecord, bankSettings);
 
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload));
-    batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload));
-    await batch.commit();
+    if (existingId) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'orders', id), stripUndefinedDeep(payload));
+      batch.set(doc(db, 'trackingPortals', payload.orderCode), stripUndefinedDeep(portalPayload));
+      await batch.commit();
+    } else {
+      await createOrderAndPortal(db, id, stripUndefinedDeep(payload), stripUndefinedDeep(portalPayload));
+    }
   } catch (error) {
+    if (error instanceof DuplicateOrderCodeError) throw error;
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, `orders/${id}`);
   }
 
@@ -253,7 +297,16 @@ function stripUndefinedDeep<T>(value: T): T {
     }
   }
 
-  await Promise.all([
+  const paymentSyncPromise = syncOrderPaymentMetaToServer({
+    orderCode: normalizedCode,
+    isFullyPaid,
+    orderStatus: payload.orderStatus,
+    paidAmount: payload.paidAmount,
+    totalAmount: payload.totalAmount,
+    protectedLinks,
+  });
+  const [paymentSyncResult] = await Promise.all([
+    paymentSyncPromise,
     ...trimmedAttachments.map((att) =>
       syncServerFileLock(att.fileIdOrUrl, {
         isLocked: att.sourceType === 'upload' && att.isPaymentLocked && !isFullyPaid,
@@ -263,16 +316,14 @@ function stripUndefinedDeep<T>(value: T): T {
         orderCode: normalizedCode,
       })
     ),
-    syncOrderPaymentMetaToServer({
-      orderCode: normalizedCode,
-      isFullyPaid,
-      orderStatus: payload.orderStatus,
-      paidAmount: payload.paidAmount,
-      totalAmount: payload.totalAmount,
-      protectedLinks,
-    }),
   ]);
-  return id;
+  if (!paymentSyncResult.ok) {
+    console.error('[AssignMart] Không đồng bộ được metadata thanh toán sau khi lưu đơn.', {
+      orderCode: normalizedCode,
+      ...paymentSyncResult,
+    });
+  }
+  return { id, paymentSync: paymentSyncResult };
 }
 
 export async function updateOrderStaffPayout(params: {
@@ -363,7 +414,8 @@ export function subscribeOrderMessages(
     orderBy('createdAtMs', 'asc')
   );
 
-  return onSnapshot(
+  const chatWindow = createChatWindow(onData);
+  const unsubscribe = onSnapshot(
     q,
     (snap) => {
       const nowMs = Date.now();
@@ -376,12 +428,34 @@ export function subscribeOrderMessages(
           deleteDoc(doc(db, 'trackingPortals', orderCode, 'messages', d.id)).catch(() => undefined);
         }
       }
-      onData(active);
+      chatWindow.replace(active);
     },
     (error) => {
       console.warn(`[Firestore] subscribeOrderMessages(${colPath}) error:`, error);
     }
   );
+  return () => {
+    unsubscribe();
+    chatWindow.stop();
+  };
+}
+
+async function commitPortalSubmission(
+  orderCode: string,
+  collectionName: 'messages' | 'revisions',
+  id: string,
+  payload: Omit<OrderMessage, 'id'> | Omit<RevisionRequest, 'id'>,
+) {
+  const user = auth.currentUser;
+  if (!user?.email) throw new Error('Vui lòng đăng nhập để gửi.');
+  const receiptCollection = collectionName === 'messages' ? 'messageWrites' : 'revisionWrites';
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'trackingPortals', orderCode, collectionName, id), payload);
+  batch.set(doc(db, 'portalWriteReceipts', orderCode, receiptCollection, id), {
+    actorUid: user.uid,
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
 }
 
 export async function sendOrderMessage(params: {
@@ -406,7 +480,7 @@ export async function sendOrderMessage(params: {
   };
 
   try {
-    await setDoc(doc(db, 'trackingPortals', params.orderCode, 'messages', msgId), payload);
+    await commitPortalSubmission(params.orderCode, 'messages', msgId, payload);
     if (params.senderRole === 'client') {
       triggerClientTelegramNotification({
         orderCode: params.orderCode,
@@ -419,26 +493,28 @@ export async function sendOrderMessage(params: {
   }
 }
 
+export function buildOrderRevisionsQuery(firestore: Firestore, orderCode: string) {
+  return query(
+    collection(firestore, 'trackingPortals', orderCode, 'revisions'),
+    where('orderCode', '==', orderCode)
+  );
+}
+
 export function subscribeOrderRevisions(
   orderCode: string,
   onData: (revisions: RevisionRequest[]) => void
 ): () => void {
   const colPath = `trackingPortals/${orderCode}/revisions`;
-  const q = query(
-    collection(db, 'trackingPortals', orderCode, 'revisions'),
-    where('orderCode', '==', orderCode),
-    orderBy('createdAt', 'desc')
-  );
+  const q = buildOrderRevisionsQuery(db, orderCode);
 
   return onSnapshot(
     q,
     (snap) => {
-      onData(
-        snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<RevisionRequest, 'id'>),
-        }))
-      );
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RevisionRequest, 'id'>),
+      }));
+      onData(sortRevisionsNewestFirst(list));
     },
     (error) => {
       console.warn(`[Firestore] subscribeOrderMessages(${colPath}) error:`, error);
@@ -453,13 +529,12 @@ export function subscribeAllRevisionsAdmin(
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs
-        .map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<RevisionRequest, 'id'>),
-        }))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      onData(list);
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RevisionRequest, 'id'>),
+      }));
+      const sorted = sortRevisionsNewestFirst(list);
+      onData(sorted);
     },
     (error) => {
       console.warn(`[Firestore] subscribeAllRevisionsAdmin error:`, error);
@@ -485,7 +560,7 @@ export async function createRevisionRequest(
   };
 
   try {
-    await setDoc(doc(db, 'trackingPortals', orderCode, 'revisions', reqId), payload);
+    await commitPortalSubmission(orderCode, 'revisions', reqId, payload);
     triggerClientTelegramNotification({
       orderCode,
       eventType: 'revision',

@@ -24,7 +24,29 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export type UrgencyLevel = 'on_track' | 'due_soon' | 'urgent' | 'overdue' | 'completed';
+export type UrgencyLevel = 'on_track' | 'due_soon' | 'urgent' | 'overdue' | 'completed' | 'missing';
+
+export function hasValidDeadline(timestamp: unknown): timestamp is number {
+  return typeof timestamp === 'number' && timestamp > 0 && Number.isFinite(new Date(timestamp).getTime());
+}
+
+export function formatOfficeDeadline(timestamp: unknown): string {
+  if (!hasValidDeadline(timestamp)) return 'Chưa có hạn giao';
+  return new Intl.DateTimeFormat('vi-VN').format(new Date(timestamp));
+}
+
+export function formatDateText(value: unknown, fallback = 'Chưa có ngày'): string {
+  if (typeof value !== 'string' && typeof value !== 'number') return fallback;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return fallback;
+  return new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
 
 export interface DeadlineBadgeInfo {
   level: UrgencyLevel;
@@ -55,6 +77,16 @@ export function evaluateDeadline(
       countdownText: 'Đã hủy',
       colorClass: 'text-slate-500',
       surfaceClass: 'bg-slate-100 text-slate-600 border-slate-200',
+    };
+  }
+
+  if (!hasValidDeadline(deadlineAt)) {
+    return {
+      level: 'missing',
+      label: 'Chưa có hạn giao',
+      countdownText: 'Cần cập nhật',
+      colorClass: 'text-amber-800',
+      surfaceClass: 'bg-amber-50 text-amber-800 border-amber-200',
     };
   }
 
@@ -114,6 +146,9 @@ export function evaluateDeadline(
 }
 
 export function formatDateTime(ms: number): string {
+  if (!Number.isFinite(ms) || !Number.isFinite(new Date(ms).getTime())) {
+    return 'Chưa có ngày hợp lệ';
+  }
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',
@@ -124,6 +159,9 @@ export function formatDateTime(ms: number): string {
 }
 
 export function formatDateShort(ms: number): string {
+  if (!Number.isFinite(ms) || !Number.isFinite(new Date(ms).getTime())) {
+    return 'Chưa có ngày';
+  }
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',

@@ -111,9 +111,45 @@ test("Telegram stays private and retired endpoint returns 410", async (t) => {
     },
     update_id: 15,
   };
-  for (let i = 0; i < 2; i++)
-    assert.match((await (await post(body, "brain")).json()).text, /Đã lưu/);
+  assert.match((await (await post(body, "brain")).json()).text, /Đã lưu/);
+  assert.equal(await (await post(body, "brain")).text(), "OK");
+  assert.equal(Object.keys(db.life!.items).length, 1);
   assert.equal(Object.keys(db.notes).length, 0);
+  const { snapshot } = await import("../server/revenue.js");
+  const sales = snapshot(
+    [
+      {
+        clientDisplayName: "Mai",
+        orderCode: "DH1",
+        totalAmount: 1200000,
+        paidAmount: 200000,
+      },
+    ],
+    Date.now(),
+    [{ status: "new", customerName: "An" }],
+  );
+  assert.equal(
+    (await post({ action: "sales", sales }, "assistant", "staff")).status,
+    403,
+  );
+  assert.equal((await post({ action: "sales", sales })).status, 200);
+  const query = async (text: string, update_id: number) =>
+    (
+      await (
+        await post({ message: { ...body.message, text }, update_id }, "brain")
+      ).json()
+    ).text;
+  assert.match(
+    await query("hiện tại tôi thấy có 1 đơn hàng đang chờ họ tên gì", 16),
+    /An/,
+  );
+  assert.match(
+    await query("có đơn nào chưa thanh toán không", 17),
+    /Mai.*1.000.000/,
+  );
+  assert.equal(Object.keys(db.life!.items).length, 1);
+  sales.balances[0].due = 11;
+  assert.equal((await post({ action: "sales", sales })).status, 400);
   const a = await post({ action: "writer", text: "Private TEU" });
   assert.equal(a.status, 410);
   assert.doesNotMatch(await a.text(), /Private TEU/);

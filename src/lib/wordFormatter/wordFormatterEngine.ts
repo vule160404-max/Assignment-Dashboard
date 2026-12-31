@@ -1,3 +1,5 @@
+import {repair} from './layoutRepair';
+import { inspectTables } from './tableFit';
 import JSZip from 'jszip';
 import { countWords } from '../wordHumanizer';
 import { WordFormatterConfig, WordAuditReport, FormattedWordOutput, DetectedOutlineItem, createDefaultFormatterConfig } from './typesAndPresets';
@@ -533,7 +535,7 @@ function buildHdrFtrXml(kind: 'hdr' | 'ftr', m: Metrics, align: 'center' | 'righ
 
 export async function analyzeRawWordDocument(input: File | string, virtualName?: string): Promise<WordAuditReport> {
   const m = computeMetrics(createDefaultFormatterConfig()), { fileName, bodyEl } = await loadNormalizedZip(input, virtualName);
-  const top = bodyEl.children.filter(isEl), coverEnd = detectCoverEnd(top), rest = top.slice(coverEnd), allP = findAll(bodyEl, 'w:p'), allTbl = rest.filter((b) => b.tag === 'w:tbl');
+  const top = bodyEl.children.filter(isEl), coverEnd = detectCoverEnd(top), rest = top.slice(coverEnd), allP = findAll(bodyEl, 'w:p'), allTbl = findAll(bodyEl, 'w:tbl');
   const hasCh = rest.some((b) => b.tag === 'w:p' && CHAPTER_H1_RE.test(getParagraphPlainText(b).trim()));
   let inRefs = false, inStaleToc = false, seenBody = false, frontMatterHeadings = 0, headingsH1 = 0, headingsH2 = 0, headingsH3 = 0, uncaptionedTables = 0, uncaptionedFigures = 0, latexInlineConverted = 0, mdTables = 0, mdRun = 0, referencesCount = 0;
   const outlinePreview: DetectedOutlineItem[] = [];
@@ -574,13 +576,15 @@ export async function analyzeRawWordDocument(input: File | string, virtualName?:
       preWsFixes++;
     }
   }
+  const tableAudit = inspectTables(bodyEl);
   return {
     fileName, wordCount: countWords(allP.map((p) => getParagraphPlainText(p)).join(' ')), paragraphCount: allP.length, hasDetectedCover: coverEnd > 0,
     detectedUniversityId: detected.university?.id,
     detectedUniversityName: detected.university?.name ?? (detected.category === 'nd30' ? 'Nghị định 30/2020/NĐ-CP' : detected.category === 'exam' ? 'Đề thi & Đề cương' : undefined),
     detectedCategory: detected.category,
     frontMatterHeadings, headingsH1, headingsH2, headingsH3, tablesCount: allTbl.length + mdTables, uncaptionedTables,
-    overflowingTables: allTbl.filter((t) => Number(findChild(findChild(t, 'w:tblPr') ?? el('x'), 'w:tblW')?.attrs['w:w'] || 0) > m.contentWidthTwips).length,
+    overflowingTables: tableAudit.changed,
+    tablesNeedingReview: tableAudit.review, tableReviewDetails: tableAudit.details,
     figuresCount: allP.filter(isMediaPara).length, uncaptionedFigures, equationsCount: allP.filter((p) => findAll(p, 'm:oMath').length > 0 || findAll(p, 'w:object').length > 0).length,
     latexInlineConverted, referencesCount,
     liveCitationFieldsDetected: allP.filter((p) => hasLiveFieldCode(p)).length, whitespaceFixes: preWsFixes, emptyParagraphsRemoved: preEmptyCount, sectionBreaksCreated: findAll(bodyEl, 'w:sectPr').length, outlinePreview,
@@ -595,25 +599,25 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const bodyHadLandscape =
     config.preserveLandscape &&
     Boolean(bodyDirectSectPr && findChild(bodyDirectSectPr, 'w:pgSz')?.attrs['w:orient'] === 'landscape');
-  // Preserve every original part, including section relationships and live fields.
-  // Only update page margins when the request rules out textual changes.
-  if (config.preserveDocumentContent && input instanceof File && /\.docx$/i.test(input.name)) {
-    for (const section of findAll(bodyEl, 'w:sectPr')) {
-      const margins = findChild(section, 'w:pgMar');
-      if (!margins) continue;
-      for (const side of ['top', 'left', 'bottom', 'right'] as const) {
-        margins.attrs[`w:${side}`] = String(Math.round(config.marginsCm[side] * 1440 / 2.54));
-      }
-    }
-    zip.file('word/document.xml', serializeXml({ prolog, root: docEl }));
+  if ((config.layoutOnlyMode || config.preserveDocumentContent) && input instanceof File && /\.docx$/i.test(input.name)) {
+    onProgress?.(30,'Đang đối chiếu từng đoạn và từng phần với mẫu');
+    const styleXml = await zip.file('word/styles.xml')?.async('string');
+    const styles = styleXml ? parseXml(styleXml).root : undefined;
+    const layout = repair(bodyEl, config, styles);
+    const tableAudit = inspectTables(bodyEl);
+    const xml = serializeXml({prolog,root:docEl,preserveSpaceAttributes:true});
+    onProgress?.(80,'Kiểm tra lại nội dung và định dạng sau sửa');
+    const checked = findChild(parseXml(xml).root,'w:body');
+    if (!checked || findAll(checked,'w:p').map(p=>getParagraphPlainText(p)).join(' ') !== allRawText || Object.keys(repair(checked,config,styles).changes).length) throw new Error('Không thể xác nhận bản sửa. Vui lòng kiểm tra tài liệu gốc.');
+    zip.file('word/document.xml',xml);
     const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
     const outName = `${fileName.replace(/\.docx$/i, '')}_formatted.docx`;
     const docxFile = new File([bytes as BlobPart], outName, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     onProgress?.(100, 'Done');
     return { docxFile, risContent: '', bibContent: '', report: {
       fileName: outName, wordCount: countWords(allRawText), paragraphCount: findAll(bodyEl, 'w:p').length,
-      hasDetectedCover: false, frontMatterHeadings: 0, headingsH1: 0, headingsH2: 0, headingsH3: 0,
-      tablesCount: findAll(bodyEl, 'w:tbl').length, uncaptionedTables: 0, overflowingTables: 0,
+      layout, hasDetectedCover: layout.cover, frontMatterHeadings: 0, headingsH1: 0, headingsH2: 0, headingsH3: 0,
+      tablesCount: findAll(bodyEl, 'w:tbl').length, uncaptionedTables: 0, overflowingTables: 0, tablesNeedingReview: tableAudit.review, tableReviewDetails: tableAudit.details,
       figuresCount: findAll(bodyEl, 'w:drawing').length, uncaptionedFigures: 0, equationsCount: findAll(bodyEl, 'm:oMath').length,
       latexInlineConverted: 0, referencesCount: 0, liveCitationFieldsDetected: 0, whitespaceFixes: 0,
       emptyParagraphsRemoved: 0, sectionBreaksCreated: 0, outlinePreview: [],
@@ -758,12 +762,13 @@ export async function formatWordDocument(input: File | string, config: WordForma
   const docxFile = new File([bytes as BlobPart], outName, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
   onProgress?.(100, 'Done');
   const outlinePreview = p3.outline.map((o) => o.item);
+  const tableAudit = inspectTables(bodyEl);
   return {
     docxFile, risContent: p5.risContent, bibContent: p5.bibContent,
     report: {
       fileName: outName, wordCount: countWords(allRawText), paragraphCount: findAll(bodyEl, 'w:p').length, hasDetectedCover: p3.hasDetectedCover,
       frontMatterHeadings: outlinePreview.filter((o) => o.zone === 'front').length, headingsH1: outlinePreview.filter((o) => o.level === 1).length, headingsH2: outlinePreview.filter((o) => o.level === 2).length, headingsH3: outlinePreview.filter((o) => o.level === 3).length,
-      tablesCount: p4Front.tablesCount + p4Main.tablesCount, uncaptionedTables: p4Front.uncaptionedTables + p4Main.uncaptionedTables, overflowingTables: p4Front.overflowFixed + p4Main.overflowFixed,
+      tablesCount: p4Front.tablesCount + p4Main.tablesCount, uncaptionedTables: p4Front.uncaptionedTables + p4Main.uncaptionedTables, overflowingTables: p4Front.overflowFixed + p4Main.overflowFixed, tablesNeedingReview: tableAudit.review, tableReviewDetails: tableAudit.details,
       figuresCount: p4Front.figuresCount + p4Main.figuresCount, uncaptionedFigures: p4Front.uncaptionedFigures + p4Main.uncaptionedFigures,
       equationsCount: p2.equationsCount, latexInlineConverted: p2.latexInlineConverted, referencesCount: p5.parsedRefs.length, liveCitationFieldsDetected: p5.liveCitationFieldsDetected,
       whitespaceFixes: p1.whitespaceFixes, emptyParagraphsRemoved: p1.emptyParagraphsRemoved, sectionBreaksCreated, outlinePreview,

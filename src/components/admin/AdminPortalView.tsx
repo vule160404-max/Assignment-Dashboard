@@ -30,6 +30,8 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
+import { getDeadlineAlert } from '../../lib/deadlineAlert';
+import { sortRevisionsNewestFirst } from '../../lib/revisionTimeline';
 import {
   AdminTabKey,
   buildAdminTabPath,
@@ -67,9 +69,9 @@ import {
   evaluateDeadline,
   formatDateTime,
   formatVnd,
-  getStageMeta,
   parseOrderServiceAndNotes,
 } from '../../lib/utils';
+import { isUrgentActiveOrder } from '../../lib/deadlineAlert';
 import {
   AttachmentCategory,
   AttachmentItem,
@@ -93,6 +95,7 @@ import { CalendarView } from './CalendarView';
 import type { DataLabAiWriterPayload } from './DataLabView';
 import { OrderInquiriesInbox } from './OrderInquiriesInbox';
 import { OrderWorkspaceModal } from './OrderWorkspaceModal';
+import { AdminOrderProgress } from './order/AdminOrderProgress';
 import { TeamManagementView } from './TeamManagementView';
 import type { PendingAutoHumanizeJob } from './WordHumanizerView';
 
@@ -206,6 +209,15 @@ interface AdminPortalViewProps {
   onToast: (msg: string) => void;
 }
 
+export function shouldCollapseAdminSidebar(
+  savedValue: string | null,
+  viewportWidth: number | undefined
+): boolean {
+  if (savedValue === '1') return true;
+  if (savedValue === '0') return false;
+  return typeof viewportWidth === 'number' && viewportWidth < 1100;
+}
+
 export function AdminPortalView({
   user,
   emailVerified,
@@ -226,9 +238,12 @@ export function AdminPortalView({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('assigntrack_admin_sidebar_collapsed_v1') === '1';
+      return shouldCollapseAdminSidebar(
+        localStorage.getItem('assigntrack_admin_sidebar_collapsed_v1'),
+        typeof window === 'undefined' ? undefined : window.innerWidth
+      );
     } catch {
-      return false;
+      return typeof window !== 'undefined' && window.innerWidth < 1100;
     }
   });
 
@@ -391,13 +406,35 @@ export function AdminPortalView({
     }
 
     setDataLoading(true);
+    let salesOrders: OrderRecord[] | undefined;
+    let salesInquiries: OrderInquiry[] | undefined;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const publishSales = (retry = false) => {
+      if (effectiveRole !== 'owner' || stopped || !salesOrders) return;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const { snapshot } = await import('../../lib/salesSnapshot');
+          const { getAdminAuthHeaders } = await import('../../services/apiClient');
+          const headers = await getAdminAuthHeaders();
+          if (stopped || !salesOrders) return;
+          const response = await fetch('/api/assistant/assistant', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'sales', sales: snapshot(salesOrders, Date.now(), salesInquiries) }),
+          });
+          if (!response.ok && response.status !== 409) throw Error();
+        } catch {
+          if (!retry) publishSales(true);
+          else console.warn('Chưa đồng bộ đơn hàng cho trợ lý.');
+        }
+      }, retry ? 2000 : 300);
+    };
     const unsubOrders = subscribeOrders({ uid: user.uid, isAdmin }, (list) => {
       setOrders(list);
-      if(isAdmin) void import('../../lib/salesSnapshot').then(async ({snapshot})=>{
-        const {getAdminAuthHeaders}=await import('../../services/apiClient');
-        const response=await fetch('/api/assistant/assistant',{method:'POST',headers:{...await getAdminAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({action:'sales',sales:snapshot(list)})});
-        if(!response.ok)throw Error();
-      }).catch(()=>console.warn('Chưa đồng bộ tổng doanh thu cho trợ lý.'));
+      salesOrders = list;
+      publishSales();
       setDataLoading(false);
     });
 
@@ -426,11 +463,17 @@ export function AdminPortalView({
       }
     });
     const unsubRevs = subscribeAllRevisionsAdmin((list) => setRevisions(list));
-    const unsubInquiries = subscribeOrderInquiriesAdmin((list) => setInquiries(list));
+    const unsubInquiries = subscribeOrderInquiriesAdmin((list) => {
+      setInquiries(list);
+      salesInquiries = list;
+      publishSales();
+    });
     const unsubUsers = subscribeAllUsersAdmin((list) => setTeamUsers(list));
     const unsubInvites = subscribeTeamInvitesAdmin((list) => setTeamInvites(list));
 
     return () => {
+      stopped = true;
+      clearTimeout(timer);
       unsubOrders();
       unsubClients();
       unsubBank();
@@ -440,7 +483,7 @@ export function AdminPortalView({
       unsubUsers();
       unsubInvites();
     };
-  }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin]);
+  }, [authReady, profileLoading, user, emailVerified, isTeamMember, isAdmin, effectiveRole]);
 
   // Staff revision subscriptions across assigned orders (collectionGroup is admin-only)
   const assignedOrderCodesKey = useMemo(
@@ -476,8 +519,7 @@ export function AdminPortalView({
       for (const list of byOrder.values()) {
         merged.push(...list);
       }
-      merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      setRevisions(merged);
+      setRevisions(sortRevisionsNewestFirst(merged));
     };
 
     const unsubs = codes.map((code) =>
@@ -544,7 +586,7 @@ export function AdminPortalView({
         const awaitingFinal = ord.stage === 'awaiting_final_payment';
 
         try {
-          await saveOrder(
+          const { paymentSync } = await saveOrder(
             {
               ...ord,
               paymentStatus: 'fully_paid',
@@ -566,7 +608,9 @@ export function AdminPortalView({
             'admin'
           );
           onToastRef.current(
-            `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+            paymentSync.ok
+              ? `Pay Personal đã tự động xác nhận thanh toán & mở khóa đơn #${ord.orderCode}!`
+              : `Đã lưu thanh toán đơn #${ord.orderCode}. Chưa xác nhận đồng bộ; hãy kiểm tra lại đơn.`
           );
         } catch {
           // Non-fatal: retry next interval
@@ -614,25 +658,9 @@ export function AdminPortalView({
 
     const alertsToSend: { key: string; line: string }[] = [];
     for (const o of orders) {
-      if (o.orderStatus !== 'active') continue;
-      const diffMs = o.deadlineAt - now;
-      let tier: 'overdue' | 'under_6h' | 'under_24h' | null = null;
-      let tierLabel = '';
-      if (diffMs <= 0) {
-        if (o.stage === 'delivered_revision' && o.progressPercent === 100) {
-          continue;
-        }
-        tier = 'overdue';
-        tierLabel = 'QUÁ HẠN';
-      } else if (diffMs <= 6 * 60 * 60 * 1000) {
-        tier = 'under_6h';
-        tierLabel = 'Còn dưới 6 giờ';
-      } else if (diffMs <= 24 * 60 * 60 * 1000) {
-        tier = 'under_24h';
-        tierLabel = 'Sắp hạn (<24h)';
-      }
-
-      if (!tier) continue;
+      const alert = getDeadlineAlert(o, now);
+      if (!alert) continue;
+      const { tier, label: tierLabel } = alert;
       const dedupeKey = `${o.orderCode}:${tier}`;
       if (sentMap[dedupeKey]) continue;
 
@@ -989,10 +1017,7 @@ export function AdminPortalView({
   const metrics = useMemo(() => {
     const activeOrders = orders.filter((o) => o.orderStatus === 'active');
     const completedCount = orders.filter((o) => o.orderStatus === 'completed').length;
-    const urgentCount = activeOrders.filter((o) => {
-      const info = evaluateDeadline(o.deadlineAt, nowMs, o.orderStatus);
-      return info.level === 'urgent' || info.level === 'overdue';
-    }).length;
+    const urgentCount = activeOrders.filter((o) => isUrgentActiveOrder(o, nowMs)).length;
     const unpaidBalanceCount = orders.filter(
       (o) => o.orderStatus !== 'cancelled' && o.paymentStatus !== 'fully_paid'
     ).length;
@@ -1529,7 +1554,7 @@ export function AdminPortalView({
                     <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
                       <div>
                         <p className="text-xs font-medium text-slate-500">Công nợ cần thu</p>
-                        <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1.5">
+                        <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1.5 whitespace-nowrap">
                           {formatVnd(metrics.receivable)}
                         </p>
                       </div>
@@ -1626,6 +1651,7 @@ export function AdminPortalView({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Tìm mã đơn, môn học, chủ đề, người làm..."
+                    aria-label="Tìm kiếm đơn hàng"
                     className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                   />
                 </div>
@@ -1734,7 +1760,6 @@ export function AdminPortalView({
                       </thead>
                       <tbody className="divide-y divide-zinc-100">
                         {filteredOrders.map((ord) => {
-                          const stageMeta = getStageMeta(ord.stage);
                           const { serviceMeta } = parseOrderServiceAndNotes(ord);
                           const rem = Math.max(0, ord.totalAmount - ord.paidAmount);
                           const isCopied = copiedOrderCode === ord.orderCode;
@@ -1818,22 +1843,7 @@ export function AdminPortalView({
                               </td>
 
                               <td className="py-3 px-4 min-w-[160px]">
-                                <div className="flex items-center justify-between text-xs mb-1.5">
-                                  <span className="text-zinc-700 truncate">
-                                    {stageMeta.step}. {stageMeta.shortLabel}
-                                  </span>
-                                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                                    {ord.progressPercent}%
-                                  </span>
-                                </div>
-                                <div className="h-1.5 bg-zinc-100 rounded-full overflow-hidden">
-                                  <div
-                                    className="progress-fill h-full w-full bg-[#12489B]"
-                                    style={{
-                                      transform: `scaleX(${Math.max(0, Math.min(100, ord.progressPercent)) / 100})`,
-                                    }}
-                                  />
-                                </div>
+                                <AdminOrderProgress order={ord} />
                               </td>
 
                               {isAdmin && (

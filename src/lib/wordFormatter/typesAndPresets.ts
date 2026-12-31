@@ -42,10 +42,12 @@ export interface WordFormatterConfig {
 export interface DetectedOutlineItem { level: 1 | 2 | 3; text: string; zone: 'front' | 'body'; estPage: number; }
 
 export interface WordAuditReport {
+  layout?: ReturnType<typeof import('./layoutRepair').repair>;
   fileName: string; wordCount: number; paragraphCount: number; hasDetectedCover: boolean;
   detectedUniversityId?: string; detectedUniversityName?: string; detectedCategory?: 'academic' | 'nd30' | 'exam';
   frontMatterHeadings: number; headingsH1: number; headingsH2: number; headingsH3: number;
-  tablesCount: number; uncaptionedTables: number; overflowingTables: number;
+  tablesCount: number; uncaptionedTables: number; overflowingTables: number; tablesNeedingReview: number;
+  tableReviewDetails?: import('./tableFit').TableReviewDetail[];
   figuresCount: number; uncaptionedFigures: number; equationsCount: number;
   latexInlineConverted: number; referencesCount: number; liveCitationFieldsDetected: number;
   whitespaceFixes: number; emptyParagraphsRemoved: number; sectionBreaksCreated: number;
@@ -60,7 +62,7 @@ const baseFlags = {
   coverMode: 'keep_or_auto' as const, includeToc: true, includeListOfTables: true, includeListOfFigures: true,
   maxHeadingDepth: 4 as const, pageBreakMajorChapters: true, autoFitTablesAndRepeatHeader: true,
   autoCaptionTablesAndFigures: true, normalizeMathAndEquations: true, cleanWhitespaceAndOrphans: true,
-  preserveLandscape: true, layoutOnlyMode: false, citationTool: 'none' as const,
+  preserveLandscape: true, preserveDocumentContent: true, layoutOnlyMode: false, citationTool: 'none' as const,
   headingSizesPt: { h1: 14, h2: 14, h3: 13, caption: 12 },
 };
 

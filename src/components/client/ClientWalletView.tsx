@@ -10,7 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { BankSettings } from '../../types/domain';
-import { buildVietQrUrl, copyTextToClipboard, formatVnd } from '../../lib/utils';
+import { buildVietQrUrl, copyTextToClipboard, formatDateText, formatVnd } from '../../lib/utils';
 import {
   fetchMyWallet,
   TURNITIN_CHECK_PRICE_VND,
@@ -357,7 +357,7 @@ export function ClientWalletView({
                         {tx.description}
                       </p>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        {new Date(tx.createdAt).toLocaleString('vi-VN')}
+                        {formatDateText(tx.createdAt)}
                       </p>
                     </div>
                   </div>

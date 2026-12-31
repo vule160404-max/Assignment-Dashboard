@@ -1,4 +1,5 @@
 import { FIELD_LIMITS, RevisionRequest } from '../../../types/domain';
+import { formatRevisionTimestamp } from '../../../lib/revisionTimeline';
 import { OrderChatPanel } from '../../shared/OrderChatPanel';
 
 const REVISION_STATUS_META: Record<
@@ -63,7 +64,7 @@ export function OrderRevisionsTab({
               >
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span className="font-mono tabular-nums">
-                    {new Date(rev.createdAt).toLocaleString('vi-VN')}
+                    {formatRevisionTimestamp(rev.createdAt)}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
@@ -78,7 +79,7 @@ export function OrderRevisionsTab({
                 <input
                   type="text"
                   maxLength={FIELD_LIMITS.revisionReplyMax}
-                  value={revReplies[rev.id] || ''}
+                  value={revReplies[rev.id] ?? rev.adminReply ?? ''}
                   onChange={(e) => onChangeReply(rev.id, e.target.value)}
                   placeholder="Phản hồi cho khách (VD: Đã up Final v2)..."
                   className="w-full px-2.5 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"

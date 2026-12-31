@@ -5,7 +5,7 @@ import type {
   WriterSession,
 } from '../../components/admin/writer/types';
 import type { PaperAuditIssue } from '../aiWriterClient';
-import type { WordFormatterConfig } from '../wordFormatter/typesAndPresets';
+import type { WordFormatterConfig, WordAuditReport } from '../wordFormatter/typesAndPresets';
 import type { DispatchAgentRole, RoleTokenUsage } from './types';
 
 export interface LocalAiPlagiarismScanResult {
@@ -76,12 +76,12 @@ export interface DispatchApi {
   formatRawDocx(
     file: { name: string; base64: string },
     config: WordFormatterConfig
-  ): Promise<BuiltFile & { auditNotes: string[]; risContent?: string; bibContent?: string }>;
+  ): Promise<BuiltFile & { auditNotes: string[]; risContent?: string; bibContent?: string; report?: WordAuditReport }>;
   formatPlainTextToDocx(
     text: string,
     fileName: string,
     config: WordFormatterConfig
-  ): Promise<BuiltFile & { auditNotes: string[] }>;
+  ): Promise<BuiltFile & { auditNotes: string[]; report?: WordAuditReport }>;
   distillNote(
     session: WriterSession
   ): Promise<{ title: string; suggestedVaultPath: string; markdownContent: string }>;

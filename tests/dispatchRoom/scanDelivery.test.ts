@@ -7,6 +7,9 @@ import { createMissionFromInput } from '../../src/lib/dispatchRoom/orchestrator'
 import { sanitizeMissionForPersistence } from '../../src/lib/dispatchRoom/missionStore';
 import { runWordFormatterWorker } from '../../src/lib/dispatchRoom/specialistWorkers';
 import type { DispatchApi } from '../../src/lib/dispatchRoom/dispatchApi';
+import { createLiveDispatchApi } from '../../src/lib/dispatchRoom/liveDispatchApi';
+import { loadAiChatbotSettings } from '../../src/lib/aiWriterClient';
+import { createDefaultFormatterConfig } from '../../src/lib/wordFormatter/typesAndPresets';
 
 function scan() {
   const m = createMissionFromInput({prompt:'humanize bài này'});
@@ -63,4 +66,32 @@ test('explicit preservation keeps reference text and footer intact in the DOCX p
     return {fileName:file.name,mimeType:attachment.mimeType,dataUrl:'',sizeBytes:result.docxFile.size,auditNotes:[]};
   }} satisfies Partial<DispatchApi>;
   await runWordFormatterWorker(m.workOrder,m.blackboard,api as unknown as DispatchApi);
+});
+
+test('Dispatch Room format API returns a report for the delivered file', async (t) => {
+  if (typeof FileReader === 'undefined') {
+    class LocalFileReader {
+      result: string | null = null;
+      onload?: () => void;
+      onerror?: () => void;
+      readAsDataURL(file: File) {
+        void file.arrayBuffer().then((bytes) => {
+          this.result = `data:${file.type};base64,${Buffer.from(bytes).toString('base64')}`;
+          this.onload?.();
+        }, () => this.onerror?.());
+      }
+    }
+    Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: LocalFileReader });
+    t.after(() => { Reflect.deleteProperty(globalThis, 'FileReader'); });
+  }
+  const api = createLiveDispatchApi(loadAiChatbotSettings(), []);
+  const result = await api.formatPlainTextToDocx(
+    'Introduction\n\nBody paragraph.',
+    'api-report.docx',
+    { ...createDefaultFormatterConfig('vn_moet'), includeToc: false },
+  );
+  assert.ok(result.report);
+  assert.equal(result.fileName, 'api-report.docx');
+  assert.equal(result.report?.fileName, result.fileName);
+  assert.equal(typeof result.report?.tablesNeedingReview, 'number');
 });

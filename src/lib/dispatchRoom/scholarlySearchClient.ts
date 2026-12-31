@@ -15,6 +15,25 @@ export interface VerifiedScholarlyPaper {
   sourceEngine: 'crossref' | 'openalex';
 }
 
+const SCHOLARLY_REQUEST_TIMEOUT_MS = 10_000;
+
+async function withSearchTimeout<T>(
+  parentSignal: AbortSignal | undefined,
+  task: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(parentSignal?.reason);
+  if (parentSignal?.aborted) abortFromParent();
+  else parentSignal?.addEventListener('abort', abortFromParent, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('Scholarly request timed out.')), SCHOLARLY_REQUEST_TIMEOUT_MS);
+  try {
+    return await task(controller.signal);
+  } finally {
+    clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', abortFromParent);
+  }
+}
+
 function reconstructOpenAlexAbstract(
   invertedIndex?: Record<string, number[]> | null
 ): string {
@@ -272,8 +291,8 @@ export async function searchFreeScholarlySources(params: {
 
   const tasks: Array<Promise<VerifiedScholarlyPaper[]>> = [];
   for (const q of cleanQueries) {
-    tasks.push(queryOpenAlex(q, 8, params.signal).catch(() => []));
-    tasks.push(queryCrossref(q, 8, params.signal).catch(() => []));
+    tasks.push(withSearchTimeout(params.signal, (signal) => queryOpenAlex(q, 8, signal)).catch(() => []));
+    tasks.push(withSearchTimeout(params.signal, (signal) => queryCrossref(q, 8, signal)).catch(() => []));
   }
 
   const batches = await Promise.all(tasks);

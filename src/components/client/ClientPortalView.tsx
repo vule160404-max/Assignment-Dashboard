@@ -35,6 +35,7 @@ import {
   computePaymentStatus,
   formatBytes,
   formatDateTime,
+  formatDateText,
   formatVnd,
   getSafeExternalUrl,
   getStageMeta,
@@ -47,6 +48,7 @@ import {
   parseAppRoute,
 } from '../../lib/routes';
 import { syncDocumentSeoMeta } from '../../lib/sampleSeo';
+import { formatRevisionTimestamp } from '../../lib/revisionTimeline';
 import {
   AttachmentItem,
   FIELD_LIMITS,
@@ -60,7 +62,8 @@ import { AccountDropdownPill } from '../shared/AccountDropdownPill';
 import { BrandLogo } from '../shared/BrandLogo';
 import { OrderChatPanel } from '../shared/OrderChatPanel';
 import { PdfPreviewModal } from '../shared/PdfPreviewModal';
-import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
+import { DeferredPolicyModal } from '../shared/DeferredPolicyModal';
+import type { PolicyTabKey } from '../shared/PolicyModal';
 import { PublicTopNav } from '../shared/PublicTopNav';
 import { ClientIntegrityCheckerView } from './ClientIntegrityCheckerView';
 import { ClientOrderFormView } from './ClientOrderFormView';
@@ -540,9 +543,10 @@ export function ClientPortalView({
     onToast('Đã đăng xuất và xóa mã đơn khỏi trình duyệt trên thiết bị này.');
   };
 
+  const canWritePortal = Boolean(currentUser?.email);
   const handleSubmitRevision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!portal || !revisionMsg.trim() || submittingRev) return;
+    if (!portal || !canWritePortal || revisionMsg.trim().length < 3 || submittingRev) return;
     setSubmittingRev(true);
     try {
       await createRevisionRequest(portal.orderCode, revisionMsg.trim());
@@ -1331,7 +1335,7 @@ export function ClientPortalView({
                   <span>Đăng xuất mã đơn trên máy này</span>
                 </button>
                 <span className="text-xs text-zinc-500 font-mono tabular-nums">
-                  Cập nhật: {new Date(portal.updatedAt).toLocaleString('vi-VN')}
+                  Cập nhật: {formatDateText(portal.updatedAt)}
                 </span>
               </div>
             </div>
@@ -1747,15 +1751,19 @@ export function ClientPortalView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowRevisionForm((v) => !v)}
+                      disabled={!canWritePortal && !onOpenAuth}
+                      onClick={() => {
+                        if (canWritePortal) setShowRevisionForm((v) => !v);
+                        else onOpenAuth?.('Đăng nhập để gửi yêu cầu chỉnh sửa.');
+                      }}
                       className="btn-press self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#0F172A] text-white rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      Yêu cầu sửa
+                      {canWritePortal ? 'Yêu cầu sửa' : 'Đăng nhập để yêu cầu sửa'}
                     </button>
                   </div>
 
-                  {showRevisionForm && (
+                  {showRevisionForm && canWritePortal && (
                     <form
                       onSubmit={handleSubmitRevision}
                       className="surface-enter p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3"
@@ -1808,7 +1816,7 @@ export function ClientPortalView({
                           >
                             <div className="flex items-center justify-between gap-2 text-xs">
                               <span className="font-mono text-zinc-500 tabular-nums">
-                                {new Date(rev.createdAt).toLocaleString('vi-VN')}
+                                {formatRevisionTimestamp(rev.createdAt)}
                               </span>
                               <span
                                 className={`px-2 py-0.5 font-medium rounded-md border ${revColorMap[rev.status]}`}
@@ -1833,6 +1841,8 @@ export function ClientPortalView({
                   orderCode={portal.orderCode}
                   senderRole="client"
                   senderName={displayName}
+                  canSend={canWritePortal}
+                  onSignIn={onOpenAuth ? () => onOpenAuth('Đăng nhập để gửi tin nhắn.') : undefined}
                 />
               </div>
 
@@ -1988,7 +1998,7 @@ export function ClientPortalView({
         </div>
       </footer>
 
-      <PolicyModal
+      <DeferredPolicyModal
         initialTab={activePolicyTab}
         onClose={() => setActivePolicyTab(null)}
       />

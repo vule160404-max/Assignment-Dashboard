@@ -344,6 +344,10 @@ export async function fetchOrderPayPersonalStatus(
   }
 }
 
+export type OrderPaymentMetaSyncResult =
+  | { ok: true }
+  | { ok: false; error: string; status?: number };
+
 export async function syncOrderPaymentMetaToServer(params: {
   orderCode: string;
   isFullyPaid: boolean;
@@ -351,11 +355,13 @@ export async function syncOrderPaymentMetaToServer(params: {
   paidAmount?: number;
   totalAmount?: number;
   protectedLinks: Record<string, string>;
-}): Promise<void> {
-  if (!params.orderCode) return;
+}): Promise<OrderPaymentMetaSyncResult> {
+  if (!params.orderCode.trim()) {
+    return { ok: false, error: 'Thiếu mã đơn hàng để đồng bộ thanh toán.' };
+  }
   try {
     const headers = await getAdminAuthHeaders();
-    await fetch('/api/payments/sync-order-meta', {
+    const res = await fetch('/api/payments/sync-order-meta', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -363,8 +369,28 @@ export async function syncOrderPaymentMetaToServer(params: {
       },
       body: JSON.stringify(params),
     });
-  } catch {
-    // Non-fatal background sync
+    const body: unknown = await res.json().catch(() => null);
+    const response = body && typeof body === 'object'
+      ? body as { ok?: unknown; error?: unknown }
+      : null;
+    if (!res.ok || response?.ok !== true) {
+      return {
+        ok: false,
+        status: res.status,
+        error: typeof response?.error === 'string' && response.error.trim()
+          ? response.error
+          : `Không thể đồng bộ thông tin thanh toán lên máy chủ (HTTP ${res.status}).`,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    // The order may already be committed. Report sync failure without rejecting its save.
+    return {
+      ok: false,
+      error: error instanceof Error
+        ? error.message
+        : 'Không thể đồng bộ thông tin thanh toán lên máy chủ.',
+    };
   }
 }
 
@@ -565,15 +591,10 @@ export function triggerClientTelegramNotification(params: {
 }): void {
   void (async () => {
     const token = await auth.currentUser?.getIdToken().catch(() => '');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
+    if (!token) return;
     await fetch('/api/notifications/telegram/client-event', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(params),
     });
   })().catch(() => undefined);

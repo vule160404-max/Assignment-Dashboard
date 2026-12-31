@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Copy, QrCode, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
-import { buildVietQrUrl, copyTextToClipboard, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
+import { buildVietQrUrl, copyTextToClipboard, formatDateText, formatVnd, resolveVietQrBankBin } from '../../lib/utils';
 import { PaymentStatus, TrackingPortalRecord } from '../../types/domain';
 
 interface PaymentQrCardProps {
@@ -218,7 +218,7 @@ export function PaymentQrCard({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-zinc-500">Thời gian xác nhận</span>
                 <span className="font-mono text-slate-700 tabular-nums">
-                  {new Date(confirmedAt).toLocaleString('vi-VN')}
+                  {formatDateText(confirmedAt)}
                 </span>
               </div>
             )}

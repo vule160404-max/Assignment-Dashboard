@@ -1,6 +1,6 @@
 import type { User } from 'firebase/auth';
 import type { UserProfile } from '../../types/domain';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   SITE_ORIGIN,
   parseSampleRouteFromLocation,
@@ -27,11 +27,14 @@ import {
 } from './AcademicIcons';
 import { BrandLogo } from './BrandLogo';
 import { CrystalToteLockHero } from './CrystalToteLockHero';
+import { DeferredPolicyModal } from './DeferredPolicyModal';
 import { HeroWorkspacePreview } from './HeroWorkspacePreview';
-import { PolicyModal, PolicyTabKey } from './PolicyModal';
+import type { PolicyTabKey } from './PolicyModal';
 import { PublicTopNav } from './PublicTopNav';
 import { RevealOnScroll } from './RevealOnScroll';
-import { SampleLibraryView } from './SampleLibraryView';
+const SampleLibraryView = lazy(() =>
+  import('./SampleLibraryView').then(({ SampleLibraryView }) => ({ default: SampleLibraryView }))
+);
 
 export interface ClientPortalLaunchOptions {
   code?: string;
@@ -582,12 +585,18 @@ export function RoleSelectionGate({
 
       <main className="flex-1">
         {activePage === 'samples' ? (
-          <SampleLibraryView
-            isAdmin={isAdmin}
-            resetToCatalogNonce={sampleResetNonce}
-            onOrderNow={handleOrderWithPrefill}
-            onBackHome={openHomePage}
-          />
+          <Suspense fallback={
+            <p role="status" className="px-6 py-20 text-center text-sm text-slate-600">
+              Đang mở thư viện bài mẫu…
+            </p>
+          }>
+            <SampleLibraryView
+              isAdmin={isAdmin}
+              resetToCatalogNonce={sampleResetNonce}
+              onOrderNow={handleOrderWithPrefill}
+              onBackHome={openHomePage}
+            />
+          </Suspense>
         ) : (
           <>
             {/* 1. BRILLIANT AIRY HERO + 5-CARD FEATURE FAN + SYNCHRONIZED SPOTLIGHT (12c Approved Spec) */}
@@ -1657,7 +1666,7 @@ export function RoleSelectionGate({
         </div>
       </footer>
 
-      <PolicyModal
+      <DeferredPolicyModal
         initialTab={activePolicyTab}
         onClose={() => setActivePolicyTab(null)}
       />

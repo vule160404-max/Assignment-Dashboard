@@ -1,4 +1,5 @@
 import {registerAssistant} from './assistantRoutes.js';
+import { readFirestoreDocument, type FirestoreDocumentReader } from './firestoreDocumentTransport.js';
 import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -1167,9 +1168,10 @@ function timingSafeEqualUtf8(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-async function fetchPortalPaymentSnapshot(
+export async function fetchPortalPaymentSnapshot(
   orderCode: string,
-  knownExactCode?: string
+  knownExactCode?: string,
+  readDocument: FirestoreDocumentReader = readFirestoreDocument
 ): Promise<PortalPaymentSnapshot> {
   const { projectId, databaseId } = getFirebaseConfig();
   const candidates = reconstructPortalCodeCandidates(orderCode, knownExactCode);
@@ -1187,12 +1189,9 @@ async function fetchPortalPaymentSnapshot(
   }
   for (const candidate of candidates) {
     try {
-      const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-        projectId
-      )}/databases/${encodeURIComponent(
-        databaseId
-      )}/documents/trackingPortals/${encodeURIComponent(candidate)}`;
-      const resp = await fetch(docUrl, { signal: AbortSignal.timeout(5000) });
+      const resp = await readDocument({
+        projectId, databaseId, documentPath: ['trackingPortals', candidate],
+      });
       if (!resp.ok) continue;
       const json = (await resp.json()) as {
         fields?: Record<
@@ -2104,6 +2103,14 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/notifications/telegram/client-event', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const tokenCheck = await verifyFirebaseIdToken(idToken);
+    if (!tokenCheck.ok) {
+      res.status(401).json({ ok: false, error: tokenCheck.error });
+      return;
+    }
+
     const rl = checkIpRateLimit(
       'tg-client-event',
       getClientIp(req),
@@ -2178,6 +2185,8 @@ export function createApiApp(): express.Express {
       orderCode,
       eventType,
       recordId,
+      actorUid: tokenCheck.uid,
+      idToken,
     });
     if (!verified.ok) {
       if (verified.skipped) {

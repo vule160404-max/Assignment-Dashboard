@@ -19,7 +19,8 @@ import {
   createOrderInquiry,
   uploadPublicInquiryFile,
 } from '../../services/firestoreService';
-import { PolicyModal, PolicyTabKey } from '../shared/PolicyModal';
+import { DeferredPolicyModal } from '../shared/DeferredPolicyModal';
+import type { PolicyTabKey } from '../shared/PolicyModal';
 import {
   AttachmentItem,
   CITATION_STYLES,
@@ -549,10 +550,11 @@ export function ClientOrderFormView({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="customer-name" className="block text-xs font-bold text-slate-700">
               Họ tên / Nickname <span className="text-rose-500">*</span>
             </label>
             <input
+              id="customer-name"
               type="text"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
@@ -564,10 +566,11 @@ export function ClientOrderFormView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="contact-info" className="block text-xs font-bold text-slate-700">
               Số Zalo / Link Facebook <span className="text-rose-500">*</span>
             </label>
             <input
+              id="contact-info"
               type="text"
               value={contactInfo}
               onChange={(e) => setContactInfo(e.target.value)}
@@ -581,10 +584,11 @@ export function ClientOrderFormView({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="service-type" className="block text-xs font-bold text-slate-700">
               Loại dịch vụ <span className="text-rose-500">*</span>
             </label>
             <select
+              id="service-type"
               value={serviceType}
               onChange={(e) => setServiceType(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-zinc-200 bg-zinc-50/40 focus:bg-white focus:outline-none focus:border-[#12489B] font-medium text-slate-800"
@@ -598,10 +602,11 @@ export function ClientOrderFormView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="subject" className="block text-xs font-bold text-slate-700">
               Môn học / Chuyên ngành <span className="text-rose-500">*</span>
             </label>
             <input
+              id="subject"
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
@@ -614,10 +619,11 @@ export function ClientOrderFormView({
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-slate-700">
+          <label htmlFor="topic" className="block text-xs font-bold text-slate-700">
             Đề tài / Yêu cầu chính <span className="text-rose-500">*</span>
           </label>
           <input
+            id="topic"
             type="text"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
@@ -630,10 +636,11 @@ export function ClientOrderFormView({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="word-count" className="block text-xs font-bold text-slate-700">
               Số từ dự kiến
             </label>
             <input
+              id="word-count"
               type="number"
               min={0}
               max={500000}
@@ -646,10 +653,11 @@ export function ClientOrderFormView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="citation-style" className="block text-xs font-bold text-slate-700">
               Chuẩn trích dẫn
             </label>
             <select
+              id="citation-style"
               value={citationStyle}
               onChange={(e) => setCitationStyle(e.target.value as CitationStyle)}
               className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-zinc-200 bg-zinc-50/40 focus:bg-white focus:outline-none focus:border-[#12489B] font-medium text-slate-800"
@@ -663,12 +671,13 @@ export function ClientOrderFormView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="deadline" className="block text-xs font-bold text-slate-700">
               Hạn nộp (Deadline) <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <Calendar className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                id="deadline"
                 type="datetime-local"
                 min={minDeadlineInput}
                 value={deadlineInput}
@@ -681,10 +690,11 @@ export function ClientOrderFormView({
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-slate-700">
+          <label htmlFor="notes" className="block text-xs font-bold text-slate-700">
             Ghi chú thêm / Link đề bài (Google Drive, Rubric, yêu cầu điểm mục tiêu...)
           </label>
           <textarea
+            id="notes"
             rows={3}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
@@ -697,7 +707,7 @@ export function ClientOrderFormView({
         {/* File Upload Dropzone (Cloudflare R2) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <label className="block text-xs font-bold text-slate-700">
+            <label htmlFor="attachments" className="block text-xs font-bold text-slate-700">
               Tải lên file đề bài / Rubric (Tùy chọn)
             </label>
             <span className="text-[11px] text-slate-500">
@@ -706,6 +716,7 @@ export function ClientOrderFormView({
           </div>
 
           <input
+            id="attachments"
             ref={fileInputRef}
             type="file"
             multiple
@@ -833,7 +844,7 @@ export function ClientOrderFormView({
         </div>
       </form>
 
-      <PolicyModal initialTab={policyTab} onClose={() => setPolicyTab(null)} />
+      <DeferredPolicyModal initialTab={policyTab} onClose={() => setPolicyTab(null)} />
     </div>
   );
 }

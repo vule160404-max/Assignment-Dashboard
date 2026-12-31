@@ -2,8 +2,17 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { SecondBrainIndexSnapshot } from "../src/lib/secondBrain/types.js";
 export type Card = { id: string; title: string; text: string; path: string };
 export type Memory = {
- sales?: ReturnType<typeof import('./revenue.js').snapshot>;
- lastSales?: {period:keyof NonNullable<Memory['sales']>['periods'];until:number};
+  calculation?: import("./dailyCalculation.js").CalculationContext;
+  telegramUpdates?: number[];
+  telegramUpdateKeys?: string[];
+  sales?: ReturnType<typeof import("./revenue.js").snapshot>;
+  lastSales?: {
+    metric?: "rate" | "paid" | "profit" | "debt" | "cost" | "summary";
+    choices?: { at: number; codes: string[] };
+    detail?: "pending" | "balances" | "zero";
+    period: keyof NonNullable<Memory["sales"]>["periods"];
+    until: number;
+  };
   chat?: { until: number; turns: { user: string; assistant: string }[] };
   life?: import("./life.js").Life;
   notes: Record<string, Card>;

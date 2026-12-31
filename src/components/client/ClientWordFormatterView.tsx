@@ -30,9 +30,14 @@ const ELEMENT_TOGGLES = [
   ['cleanWhitespaceAndOrphans', 'Dọn khoảng trắng thừa + chống tiêu đề mồ côi'],
   ['pageBreakMajorChapters', 'Ngắt trang trước mỗi Chương lớn'],
   ['preserveLandscape', 'Giữ nguyên trang nằm ngang (bảng rộng)'],
-  ['layoutOnlyMode', 'Chỉ chỉnh bố cục & font (giữ nguyên cấu trúc)'],
-] as const;
 
+] as const;
+const TABLE_REVIEW_LABELS: Record<string, string> = {
+  container: 'bảng nằm trong vùng chứa', floating: 'bảng nổi có vị trí riêng',
+  page: 'không xác định được khổ trang', definition: 'thiếu cấu trúc bảng',
+  indent: 'thụt bảng không quy đổi được', width: 'chiều rộng cột không an toàn',
+  rows: 'cấu trúc hàng hoặc ô không an toàn',
+};
 function downloadBlob(blob: Blob | string, filename: string, mime?: string) {
   const b = typeof blob === 'string' ? new Blob([blob], { type: mime ?? 'text/plain;charset=utf-8' }) : blob;
   const url = URL.createObjectURL(b);
@@ -99,6 +104,10 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanSeqRef = useRef(0);
 
+  const [safeMode,setSafeMode]=useState(true);
+  const docx=inputMode==='file' && !!pickedFile?.name.match(/\.docx$/i);
+  const safe=docx && safeMode;
+  useEffect(()=>setResult(null),[config,safeMode,inputMode,pickedFile,rawText]);
   const patchConfig = (patch: Partial<WordFormatterConfig>) =>
     setConfig((prev) => ({ ...prev, ...patch, presetId: patch.presetId ?? 'custom' }));
 
@@ -187,8 +196,8 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
     if (!payload) return onToast('Hãy tải file Word hoặc dán bản nháp trước khi chuẩn hóa.');
     setFormatting(true); setProgress({ pct: 8, label: 'Đang khởi tạo bộ xử lý...' });
     try {
-      const out = await formatWordDocument(payload, config, (pct, stepLabel) => setProgress({ pct, label: stepLabel }));
-      setResult(out); setAudit(out.report); onToast('Đã chuẩn hóa xong file Word!');
+      const out = await formatWordDocument(payload, {...config,layoutOnlyMode:safe,preserveDocumentContent:safe}, (pct, stepLabel) => setProgress({ pct, label: stepLabel }));
+      setResult(out); onToast('Đã chuẩn hóa xong file Word!');
     } catch (err) { onToast(err instanceof Error ? err.message : 'Lỗi khi chuẩn hóa file Word.'); }
     finally { setFormatting(false); }
   };
@@ -302,7 +311,11 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                 ))}
               </div>
             </SettingCard>
-
+            {docx && <div className="rounded-lg bg-blue-50 p-3 text-xs space-y-2">
+              <ToggleRow label="Sửa định dạng và giữ cấu trúc DOCX" checked={safeMode} onChange={setSafeMode}/>
+              {safe ? <><p>Giữ mục lục, ngắt trang, đầu và chân trang. Bảng dùng giãn dòng đơn, giữ căn ô.</p><ToggleRow label="Giữ trang ngang" checked={config.preserveLandscape} onChange={v=>patchConfig({preserveLandscape:v})}/></> : <p>Dựng lại tài liệu có thể thay đổi nội dung, mục lục, phân trang và trích dẫn.</p>}
+            </div>}
+            {!safe && <>
             <SettingCard icon={<Layers className="w-3.5 h-3.5" />} title="2. Phân vùng Trang & Mục lục" open={openCard === 'sections'} onToggle={() => setOpenCard((c) => (c === 'sections' ? null : 'sections'))}>
               <ToggleRow label="Tách Section Break (Bìa không số · Phần đầu i,ii · Chương 1 từ trang 1)" checked={config.enableSectionBreaks} onChange={(v) => patchConfig({ enableSectionBreaks: v })} />
               <div className="grid grid-cols-3 gap-2">
@@ -341,6 +354,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
               <SelectField label="Công cụ trích dẫn" value={config.citationTool} onChange={(v) => patchConfig({ citationTool: v as CitationToolMode })}
                 options={[['none', 'Giữ văn bản chuẩn'], ['zotero_mendeley', 'Nhúng trường Zotero / Mendeley'], ['word_endnote_xml', 'Nhúng nguồn Word / EndNote XML']]} />
             </SettingCard>
+            </>}
           </div>
         </div>
 
@@ -409,7 +423,8 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                     {([
                       ['Số từ:', audit.wordCount.toLocaleString('vi-VN'), null],
                       ['Tiêu đề H1/H2/H3:', `${audit.headingsH1}/${audit.headingsH2}/${audit.headingsH3}`, null],
-                      ['Bảng / tràn lề:', `${audit.tablesCount} / ${audit.overflowingTables}`, null],
+                      ['Bảng / tràn / cần xem:', `${audit.tablesCount} / ${audit.overflowingTables} / ${audit.tablesNeedingReview}`, null],
+                      ['Chi tiết bảng cần xem:', audit.tableReviewDetails?.map((d) => `#${d.tableNumber} (section ${d.sectionIndex + 1}) ${TABLE_REVIEW_LABELS[d.reason] ?? d.reason}`).join('; ') || 'Không có', null],
                       ['Hình:', audit.figuresCount, <Image key="i" className="w-3 h-3 text-[#12489B]" />],
                       ['Công thức / TLTK:', `${audit.equationsCount} / ${audit.referencesCount}`, <Sigma key="s" className="w-3 h-3 text-[#12489B]" />],
                       ['Lỗi thừa / trống:', audit.whitespaceFixes + audit.emptyParagraphsRemoved, null],
@@ -447,7 +462,16 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
           {result && (
             <div className="rounded-2xl border border-[#A7DFC2] bg-white p-4 sm:p-5 shadow-[0_8px_28px_rgba(13,138,82,0.08)] space-y-4">
               <div className="flex items-center gap-2 text-[#0D8A52] font-semibold text-sm"><CheckCircle2 className="w-5 h-5 shrink-0" /><span>Hoàn tất chuẩn hóa: {result.docxFile.name}</span></div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+              {result.report.layout ? <div className="text-xs space-y-2">
+                <p>Đã kiểm tra lại {result.report.layout.checked} đoạn. Giữ riêng {result.report.layout.protectedCount} đoạn đặc biệt cần xem thủ công.</p>
+                {result.report.layout.images.review>0 && <p>Kiểm tra vị trí và kích thước của {result.report.layout.images.review} đối tượng đồ họa có bố cục riêng.</p>}
+                {result.report.layout.tables.review>0 && <p>Cần kiểm tra {result.report.layout.tables.review} bảng có cấu trúc hoặc vị trí đặc biệt.</p>}
+                {result.report.tableReviewDetails?.length ? <details><summary>Xem bảng cần kiểm tra</summary><ul className="list-disc pl-5">{result.report.tableReviewDetails.map((d) => <li key={`${d.tableNumber}-${d.reason}`}>Bảng {d.tableNumber}, section {d.sectionIndex + 1}: {TABLE_REVIEW_LABELS[d.reason] ?? d.reason}{d.excerpt ? ` — “${d.excerpt}”` : ''}</li>)}</ul></details> : null}
+                <p>Nếu có mục lục tự động, hãy cập nhật số trang trong Word sau khi mở tệp.</p>
+                <p>{Object.entries(result.report.layout.changes).map(([k,n])=>`${k} (${n})`).join(' · ') || 'Không cần chỉnh thêm theo bộ quy tắc đã chọn.'}</p>
+                <details><summary>Xem tối đa 30 thay đổi đầu tiên</summary><div className="max-h-64 overflow-auto space-y-1">{result.report.layout.examples.slice(0,30).map(t=><div key={t}>{t}</div>)}</div></details>
+                {result.report.layout.examples.length>0 && <button type="button" className="text-blue-700 underline" onClick={()=>downloadBlob(new Blob(['\uFEFF',result.report.layout?.examples.join('\r\n')??''],{type:'text/plain;charset=utf-8'}),'chi-tiet-can-chinh.txt')}>Tải chi tiết theo đoạn và phần ({result.report.layout.examples.length} dòng)</button>}
+              </div> :               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
                 {([
                   ['Section Break tạo mới', result.report.sectionBreaksCreated],
                   ['Heading gắn bookmark', result.report.headingsH1 + result.report.headingsH2 + result.report.headingsH3],
@@ -458,7 +482,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                 ] as const).map(([label, val]) => (
                   <div key={label} className="rounded-lg bg-[#F5F8FE] border border-[#D5E2F6] px-2.5 py-2"><div className="text-[#586882]">{label}</div><div className="text-sm font-bold text-[#0B2559]">{val}</div></div>
                 ))}
-              </div>
+              </div>}
 
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => downloadBlob(result.docxFile, result.docxFile.name)}
@@ -478,7 +502,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                   </>
                 )}
               </div>
-
+              {!result.report.layout &&
               <div className="rounded-xl border border-[#D5E2F6] bg-[#F5F8FE] p-3.5 space-y-2.5 text-xs">
                 <div className="font-semibold text-[#0B2559]">Xem trước cấu trúc 3 phân vùng Section Break</div>
                 {config.coverMode !== 'none' && (
@@ -500,7 +524,7 @@ export function ClientWordFormatterView({ onOpenChecker, onToast }: ClientWordFo
                     </div>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#EBF2FE] border border-[#C8D8F0] p-3">
                 <p className="text-[11.5px] text-[#1E3A6D] leading-relaxed">

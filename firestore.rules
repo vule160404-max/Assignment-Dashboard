@@ -21,6 +21,23 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    // Actor attribution stays private; both documents must be new in one commit.
+    function isValidPortalWriteReceipt(data) {
+      return data.keys().hasOnly(['actorUid', 'createdAt'])
+        && data.actorUid == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function hasNewPortalWriteReceipt(orderCode, writeKind, recordId) {
+      let receiptPath = /databases/$(database)/documents/portalWriteReceipts/$(orderCode)/$(writeKind)/$(recordId);
+      return !exists(receiptPath)
+        && isValidPortalWriteReceipt(getAfter(receiptPath).data);
+    }
+
+    function isNewPortalChild(childPath) {
+      return !exists(childPath) && existsAfter(childPath);
+    }
+
     function isVerifiedEmail() {
       return isSignedIn()
         && 'email_verified' in request.auth.token
@@ -708,11 +725,15 @@ service cloud.firestore {
 
       // 48-hour ephemeral chat messages scoped under trackingPortals/{orderCode}
       match /messages/{msgId} {
-        allow get: if (isAdmin() || isAssignedToPortal(orderCode) || isValidOrderCode(orderCode)) && isValidId(msgId);
+        allow get: if (isAdmin() || isAssignedToPortal(orderCode) || isValidOrderCode(orderCode))
+          && isValidId(msgId)
+          && resource.data.orderCode == orderCode;
         allow list: if isAdmin() || (isValidOrderCode(orderCode) && resource.data.orderCode == orderCode);
-        allow create: if isValidId(msgId)
+        allow create: if isSignedIn()
+          && isValidId(msgId)
           && isValidOrderCode(orderCode)
           && isValidOrderMessage(incoming(), orderCode)
+          && hasNewPortalWriteReceipt(orderCode, 'messageWrites', msgId)
           && exists(/databases/$(database)/documents/trackingPortals/$(orderCode))
           && (
             ((isAdmin() || isAssignedToPortal(orderCode)) && incoming().senderRole == 'admin')
@@ -724,11 +745,15 @@ service cloud.firestore {
 
       // Revision requests scoped under trackingPortals/{orderCode}
       match /revisions/{reqId} {
-        allow get: if (isAdmin() || isAssignedToPortal(orderCode) || isValidOrderCode(orderCode)) && isValidId(reqId);
+        allow get: if (isAdmin() || isAssignedToPortal(orderCode) || isValidOrderCode(orderCode))
+          && isValidId(reqId)
+          && resource.data.orderCode == orderCode;
         allow list: if isAdmin() || (isValidOrderCode(orderCode) && resource.data.orderCode == orderCode);
-        allow create: if isValidId(reqId)
+        allow create: if isSignedIn()
+          && isValidId(reqId)
           && isValidOrderCode(orderCode)
           && isValidRevisionRequest(incoming(), orderCode)
+          && hasNewPortalWriteReceipt(orderCode, 'revisionWrites', reqId)
           && incoming().status == 'open'
           && (!('adminReply' in incoming()) || incoming().adminReply == '')
           && exists(/databases/$(database)/documents/trackingPortals/$(orderCode));
@@ -739,6 +764,28 @@ service cloud.firestore {
           && incoming().orderCode == existing().orderCode
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
         allow delete: if isAdmin() && isValidId(reqId);
+      }
+    }
+
+    // Private, immutable actor receipts paired with new public portal children.
+    match /portalWriteReceipts/{orderCode} {
+      match /{writeKind}/{recordId} {
+        allow get: if isSignedIn()
+          && isValidOrderCode(orderCode)
+          && isValidId(recordId)
+          && writeKind in ['messageWrites', 'revisionWrites']
+          && resource.data.actorUid == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidOrderCode(orderCode)
+          && isValidId(recordId)
+          && isValidPortalWriteReceipt(incoming())
+          && (
+            (writeKind == 'messageWrites'
+              && isNewPortalChild(/databases/$(database)/documents/trackingPortals/$(orderCode)/messages/$(recordId)))
+            || (writeKind == 'revisionWrites'
+              && isNewPortalChild(/databases/$(database)/documents/trackingPortals/$(orderCode)/revisions/$(recordId)))
+          );
+        allow list, update, delete: if false;
       }
     }
 

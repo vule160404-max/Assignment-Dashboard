@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import { ZaloTemplateType, formatVnd } from '../../../lib/utils';
+import { ZaloTemplateType, formatDateText, formatVnd } from '../../../lib/utils';
 import { StaffPayoutStatus } from '../../../types/domain';
 
 interface OrderFinanceSidebarProps {
@@ -199,7 +199,7 @@ export function OrderFinanceSidebar({
             <span>
               Đã thanh toán tiền công cho CTV
               {staffPayoutStatus === 'paid' && staffPayoutPaidAt
-                ? ` (${new Date(staffPayoutPaidAt).toLocaleDateString('vi-VN')})`
+                ? ` (${formatDateText(staffPayoutPaidAt)})`
                 : ''}
             </span>
           </label>

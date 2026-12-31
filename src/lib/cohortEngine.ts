@@ -316,6 +316,25 @@ function normalizeAuthorEntry(a: {
   return { family: rawFamily };
 }
 
+function crossrefRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function crossrefText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function crossrefFirst(value: unknown): unknown {
+  return Array.isArray(value) ? value[0] : undefined;
+}
+
+function crossrefYear(value: unknown): number | undefined {
+  const year = crossrefFirst(crossrefFirst(crossrefRecord(value)?.['date-parts']));
+  return typeof year === 'number' && Number.isInteger(year) ? year : undefined;
+}
+
 function formatInitials(given?: string): string {
   if (!given) return '';
   return given
@@ -459,35 +478,28 @@ async function queryCrossrefSlice(
       }
     );
     if (!res.ok) return [];
-    const data = (await res.json()) as {
-      message?: {
-        items?: Array<{
-          DOI?: string;
-          title?: string[];
-          author?: Array<{ family?: string; given?: string; name?: string }>;
-          issued?: { 'date-parts'?: number[][] };
-          published?: { 'date-parts'?: number[][] };
-          'container-title'?: string[];
-          volume?: string;
-          issue?: string;
-          page?: string;
-          publisher?: string;
-        }>;
-      };
-    };
+    const data = crossrefRecord(await res.json());
+    const items = crossrefRecord(data?.message)?.items;
+    if (!Array.isArray(items)) return [];
 
     const parsed: CohortPoolSourceItem[] = [];
-    for (const it of data?.message?.items || []) {
-      const authors = (it.author || [])
-        .map(normalizeAuthorEntry)
-        .filter((a) => Boolean(a.family));
-      const title = cleanXmlEntities(it.title?.[0]);
-      const containerTitle = cleanXmlEntities(it['container-title']?.[0]);
-      const year =
-        it.issued?.['date-parts']?.[0]?.[0] ||
-        it.published?.['date-parts']?.[0]?.[0] ||
-        0;
-      const doi = (it.DOI || '').trim();
+    for (const item of items) {
+      const it = crossrefRecord(item);
+      if (!it || !Array.isArray(it.author)) continue;
+      const authors = it.author.flatMap((value) => {
+        const author = crossrefRecord(value);
+        if (!author) return [];
+        const normalized = normalizeAuthorEntry({
+          family: crossrefText(author.family),
+          given: crossrefText(author.given),
+          name: crossrefText(author.name),
+        });
+        return normalized.family ? [normalized] : [];
+      });
+      const title = cleanXmlEntities(crossrefText(crossrefFirst(it.title)));
+      const containerTitle = cleanXmlEntities(crossrefText(crossrefFirst(it['container-title'])));
+      const year = crossrefYear(it.issued) ?? crossrefYear(it.published);
+      const doi = crossrefText(it.DOI)?.trim();
       if (
         authors.length === 0 ||
         !title ||
@@ -505,10 +517,10 @@ async function queryCrossrefSlice(
         authors,
         year,
         containerTitle,
-        volume: it.volume,
-        issue: it.issue,
-        page: it.page,
-        publisher: it.publisher,
+        volume: crossrefText(it.volume),
+        issue: crossrefText(it.issue),
+        page: crossrefText(it.page),
+        publisher: crossrefText(it.publisher),
       });
     }
     return parsed;

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import { readFirestoreDocument, type FirestoreDocumentReader } from './firestoreDocumentTransport.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1142,12 +1143,14 @@ export async function saveNotificationPrefsUnified(
   if (lastErr) throw lastErr;
 }
 
-// --- Shared Firestore Client-Event Verification (public GET without auth) ---
+// --- Shared Firestore Client-Event Verification ---
 export async function verifyFirestoreClientEventRecord(params: {
   orderCode: string;
   eventType: 'revision' | 'message';
   recordId: string;
-}): Promise<
+  actorUid: string;
+  idToken: string;
+}, readDocument: FirestoreDocumentReader = readFirestoreDocument): Promise<
   | { ok: true; senderName: string; summary: string }
   | { ok: false; status: number; skipped?: boolean; error: string }
 > {
@@ -1156,18 +1159,36 @@ export async function verifyFirestoreClientEventRecord(params: {
     return { ok: false, status: 503, error: 'Chưa cấu hình Firestore project.' };
   }
 
+  if (!params.actorUid?.trim() || !params.idToken?.trim()) {
+    return { ok: false, status: 401, error: 'Thiếu xác thực người gửi.' };
+  }
   const subCol = params.eventType === 'revision' ? 'revisions' : 'messages';
-  const recordUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    projectId
-  )}/databases/${encodeURIComponent(
-    databaseId
-  )}/documents/trackingPortals/${encodeURIComponent(
-    params.orderCode
-  )}/${subCol}/${encodeURIComponent(params.recordId)}`;
-
   try {
-    const recordResp = await fetch(recordUrl, {
-      signal: AbortSignal.timeout(5000),
+    // This exact get is evaluated under the verified caller's Firestore rules.
+    // A denied/missing receipt must never be retried with server credentials.
+    const receiptResp = await readDocument({
+      projectId, databaseId,
+      documentPath: ['portalWriteReceipts', params.orderCode,
+        params.eventType === 'revision' ? 'revisionWrites' : 'messageWrites', params.recordId],
+      firebaseIdToken: params.idToken,
+    });
+    if (!receiptResp.ok) {
+      return { ok: false, status: 403, error: 'Không thể xác thực người gửi sự kiện.' };
+    }
+    const receipt = await receiptResp.json() as {
+      createTime?: string;
+      fields?: { actorUid?: { stringValue?: string }; createdAt?: { timestampValue?: string } };
+    };
+    if (receipt.fields?.actorUid?.stringValue !== params.actorUid) {
+      return { ok: false, status: 403, error: 'Người gửi sự kiện không khớp.' };
+    }
+    const receiptMs = Date.parse(receipt.createTime ?? receipt.fields?.createdAt?.timestampValue ?? '');
+    if (!Number.isFinite(receiptMs) || receiptMs <= 0 || Math.abs(Date.now() - receiptMs) > 10 * 60 * 1000) {
+      return { ok: false, status: 400, error: 'Sự kiện đã quá thời hạn thông báo (10 phút).' };
+    }
+    const recordResp = await readDocument({
+      projectId, databaseId,
+      documentPath: ['trackingPortals', params.orderCode, subCol, params.recordId],
     });
     if (!recordResp.ok) {
       return {

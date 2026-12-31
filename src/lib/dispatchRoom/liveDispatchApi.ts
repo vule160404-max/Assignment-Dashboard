@@ -41,13 +41,46 @@ import {
 
 export const ROLE_ROUTING_STORAGE_KEY = 'assigntrack_dispatch_role_routing_v1';
 
+const AI_PROVIDER_TYPES: ReadonlySet<AiProviderType> = new Set([
+  'perplexity',
+  'gemini',
+  'openai',
+  'anthropic',
+  'custom_openai',
+]);
+
+function isRoleModelAssignment(value: unknown): value is { provider: AiProviderType; model: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as { provider?: unknown; model?: unknown };
+  return (
+    typeof candidate.provider === 'string' &&
+    AI_PROVIDER_TYPES.has(candidate.provider as AiProviderType) &&
+    typeof candidate.model === 'string' &&
+    candidate.model.trim().length > 0
+  );
+}
+
+function sanitizeRoleModelRouting(value: unknown): RoleModelRoutingMap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const clean: RoleModelRoutingMap = {};
+  for (const role of Object.keys(OFFICE_ROSTER) as DispatchAgentRole[]) {
+    const candidate = (value as Record<string, unknown>)[role];
+    if (!isRoleModelAssignment(candidate)) continue;
+    clean[role] = {
+      provider: candidate.provider,
+      model: candidate.model.trim(),
+    };
+  }
+  return clean;
+}
+
 export function loadRoleModelRouting(): RoleModelRoutingMap {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(ROLE_ROUTING_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as RoleModelRoutingMap) : {};
+    return sanitizeRoleModelRouting(parsed);
   } catch {
     return {};
   }
@@ -56,7 +89,7 @@ export function loadRoleModelRouting(): RoleModelRoutingMap {
 export function saveRoleModelRouting(routing: RoleModelRoutingMap): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(ROLE_ROUTING_STORAGE_KEY, JSON.stringify(routing));
+    window.localStorage.setItem(ROLE_ROUTING_STORAGE_KEY, JSON.stringify(sanitizeRoleModelRouting(routing)));
   } catch {
     // ignore quota
   }
@@ -101,12 +134,12 @@ export function resolveProfileForRole(
   serverKeysConfigured?: Partial<Record<AiProviderType, boolean>>
 ): AiProviderProfile {
   const custom = roleRouting?.[role];
-  if (custom && custom.provider && settings.profiles[custom.provider]) {
+  if (isRoleModelAssignment(custom) && settings.profiles[custom.provider]) {
     const hasServerKey = Boolean(serverKeysConfigured?.[custom.provider]);
     const hasLocalKey = Boolean(settings.profiles[custom.provider].apiKey?.trim());
     const canUseProvider = !serverKeysConfigured || hasServerKey || hasLocalKey;
     const base = settings.profiles[custom.provider];
-    const resolvedModel = custom.model?.trim() || base.model;
+    const resolvedModel = custom.model.trim();
     if (!canUseProvider) {
       const seatLabel = OFFICE_ROSTER[role]?.shortTitle || role;
       throw new Error(
@@ -786,6 +819,7 @@ export function createLiveDispatchApi(
         ],
         risContent: out.risContent,
         bibContent: out.bibContent,
+        report: out.report,
       };
     },
 
@@ -804,6 +838,7 @@ export function createLiveDispatchApi(
         auditNotes: [
           `Xuất Word chuẩn hóa ${r.wordCount.toLocaleString('vi-VN')} từ (${r.headingsH1} H1 · ${r.sectionBreaksCreated} phân vùng)`,
         ],
+        report: { ...out.report, fileName },
       };
     },
 

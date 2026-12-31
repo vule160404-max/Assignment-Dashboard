@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 interface DocPlacement {
   opacity: string;
@@ -40,8 +40,6 @@ const REWARD_TARGETS = [
 ] as const;
 
 const REDUCED_MOTION_OPEN_P = 0.74;
-const LIVE_ORDERS_MIN = 38;
-const LIVE_ORDERS_MAX = 54;
 
 function lerp(a: number, b: number, u: number): number {
   return a + (b - a) * u;
@@ -341,8 +339,6 @@ function FiveStarsInlineSvg() {
 }
 
 export function CrystalToteLockHero() {
-  const [activeOrders, setActiveOrders] = useState<number>(47);
-
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<SVGPathElement | null>(null);
   const rimRef = useRef<SVGPathElement | null>(null);
@@ -364,19 +360,6 @@ export function CrystalToteLockHero() {
   const rw5Ref = useRef<HTMLDivElement | null>(null);
 
   const initialFrame = computeCase1Frame(REDUCED_MOTION_OPEN_P, 0, 1);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setActiveOrders((prev) => {
-        const delta = Math.random() < 0.5 ? -1 : 1;
-        const next = prev + delta;
-        if (next < LIVE_ORDERS_MIN) return LIVE_ORDERS_MIN + 1;
-        if (next > LIVE_ORDERS_MAX) return LIVE_ORDERS_MAX - 1;
-        return next;
-      });
-    }, 9000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -507,7 +490,7 @@ export function CrystalToteLockHero() {
           </span>
           <span className="v4-quiet-pill-text">
             THẠC SĨ CHUYÊN NGÀNH ·{' '}
-            <strong>{activeOrders} BÀI ĐANG HƯỚNG DẪN</strong> - CHỈ TỪ{' '}
+            CHỈ TỪ{' '}
             <strong>200K</strong>
           </span>
           <span className="v4-quiet-ic" aria-hidden="true">

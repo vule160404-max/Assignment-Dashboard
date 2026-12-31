@@ -8,6 +8,7 @@ import {
   saveNotificationPrefsUnified,
   sendJson,
   verifyFirestoreClientEventRecord,
+  verifyFirebaseIdToken,
   verifyTeamBearerToken,
 } from '../../../server/serverAuthAndStorage.js';
 
@@ -343,6 +344,14 @@ export default async function handler(
 
   // 5. POST /api/notifications/telegram/client-event
   if (action === 'client-event') {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const tokenCheck = await verifyFirebaseIdToken(idToken);
+    if (!tokenCheck.ok) {
+      sendJson(res, 401, { ok: false, error: tokenCheck.error });
+      return;
+    }
+
     const rl = checkIpRateLimit(
       'tg-client-event',
       getClientIp(req),
@@ -414,6 +423,8 @@ export default async function handler(
       orderCode,
       eventType,
       recordId,
+      actorUid: tokenCheck.uid,
+      idToken,
     });
     if (!verified.ok) {
       if (verified.skipped) {

@@ -425,6 +425,24 @@
         "updatedAt"
       ]
     },
+    "PortalWriteReceipt": {
+      "title": "PortalWriteReceipt",
+      "description": "Private immutable actor receipt created atomically with a new message or revision. Exact get is restricted to actorUid; lists, updates and deletes are denied.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in writer; must equal request.auth.uid."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore serverTimestamp; must equal request.time."
+        }
+      },
+      "required": ["actorUid", "createdAt"]
+    },
     "OrderMessage": {
       "title": "OrderMessage",
       "description": "48-hour ephemeral chat message tied to a specific orderCode.",
@@ -600,6 +618,14 @@
     "/trackingPortals/{orderCode}/revisions/{reqId}": {
       "schema": { "$ref": "#/entities/RevisionRequest" },
       "description": "Client revision requests created against valid trackingPortals and managed by Admin/assigned Staff."
+    },
+    "/portalWriteReceipts/{orderCode}/messageWrites/{recordId}": {
+      "schema": { "$ref": "#/entities/PortalWriteReceipt" },
+      "description": "Owner-get-only actor receipt required in the same atomic batch as the newly created trackingPortals/{orderCode}/messages/{recordId}."
+    },
+    "/portalWriteReceipts/{orderCode}/revisionWrites/{recordId}": {
+      "schema": { "$ref": "#/entities/PortalWriteReceipt" },
+      "description": "Owner-get-only actor receipt required in the same atomic batch as the newly created trackingPortals/{orderCode}/revisions/{recordId}."
     },
     "/settings/notifications": {
       "schema": { "$ref": "#/entities/NotificationSettings" },

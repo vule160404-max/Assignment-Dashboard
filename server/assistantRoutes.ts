@@ -33,6 +33,10 @@ export function registerAssistant(
   };
   const source = async (db: Memory) =>
     db.vault || (await shared()) || loadBuiltInStarterSecondBrainIndex();
+  type WebhookResult =
+    | { status: 200; body?: unknown }
+    | { status: 503 };
+  const webhookInFlight = new Map<string, Promise<WebhookResult>>();
   app.post(api, auth, owner, async (req, res) => {
     try {
       if (req.body?.action === "writer") return res.sendStatus(410);
@@ -112,18 +116,56 @@ export function registerAssistant(
     )
       return res.sendStatus(200);
     if (!Number.isSafeInteger(req.body.update_id)) return res.sendStatus(400);
+    const update = req.body.update_id as number;
+    // Key only the message fields that affect the assistant response. Telegram
+    // may add/reorder transport metadata while retrying the same update.
+    const requestKey = JSON.stringify([
+      update,
+      String(msg?.text ?? "").trim(),
+      String(msg?.caption ?? "").trim(),
+      msg?.forward_origin?.chat?.title ?? null,
+      msg?.forward_date ?? null,
+      String(msg?.reply_to_message?.text ?? ""),
+      String(msg?.reply_to_message?.caption ?? ""),
+    ]);
+    const existing = webhookInFlight.get(requestKey);
+    if (existing) {
+      const result = await existing;
+      if (result.status === 503) return res.sendStatus(503);
+      return result.body === undefined ? res.sendStatus(200) : res.status(200).json(result.body);
+    }
+    const work: Promise<WebhookResult> = (async () => {
     try {
       const { db, version } = await store.readMemory();
-      const out = { reply: await telegramLife(db, msg, req.body.update_id) };
+      const recent = db.telegramUpdateKeys ?? [];
+      // Keep receipts written by the pre-payload-key schema from replaying
+      // after an upgrade. New receipts use the richer requestKey below.
+      if (recent.includes(requestKey) || (db.telegramUpdates ?? []).includes(update))
+        return { status: 200 };
+      const out = { reply: await telegramLife(db, msg, update) };
+      // Commit the receipt and state together so a failed write remains retryable.
+      db.telegramUpdateKeys = [requestKey, ...recent].slice(0, 1024);
       await store.saveMemory(db, version);
-      return res.json({
-        method: "sendMessage",
-        chat_id: uid,
-        text: out.reply.slice(0, 4000),
-        link_preview_options: { is_disabled: true },
-      });
+      return {
+        status: 200,
+        body: {
+          method: "sendMessage",
+          chat_id: uid,
+          text: out.reply.slice(0, 4000),
+          link_preview_options: { is_disabled: true },
+        },
+      };
     } catch {
-      return res.sendStatus(503);
+      return { status: 503 };
+    }
+    })();
+    webhookInFlight.set(requestKey, work);
+    try {
+      const result = await work;
+      if (result.status === 503) return res.sendStatus(503);
+      return result.body === undefined ? res.sendStatus(200) : res.status(200).json(result.body);
+    } finally {
+      if (webhookInFlight.get(requestKey) === work) webhookInFlight.delete(requestKey);
     }
   });
 }

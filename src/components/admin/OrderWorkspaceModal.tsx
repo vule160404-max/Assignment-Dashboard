@@ -58,6 +58,7 @@ import { PdfPreviewModal } from '../shared/PdfPreviewModal';
 import { OrderAttachmentsTab } from './order/OrderAttachmentsTab';
 import { OrderFinanceSidebar } from './order/OrderFinanceSidebar';
 import { OrderRevisionsTab } from './order/OrderRevisionsTab';
+import { getOrderWorkspaceCloseDecision, hasUnsentRevisionReplies } from './orderWorkspaceClose';
 
 interface OrderWorkspaceModalProps {
   isOpen: boolean;
@@ -161,6 +162,8 @@ export function OrderWorkspaceModal({
   const [saving, setSaving] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [discardRequest, setDiscardRequest] = useState<{ afterClose?: () => void } | null>(null);
+  const [closing, setClosing] = useState(false);
   const [pendingDeleteUrls, setPendingDeleteUrls] = useState<string[]>([]);
   const [unsavedUploadedUrls, setUnsavedUploadedUrls] = useState<string[]>([]);
   const [previewAtt, setPreviewAtt] = useState<AttachmentItem | null>(null);
@@ -168,6 +171,10 @@ export function OrderWorkspaceModal({
   const initialInquiryUrlsRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<number | null>(null);
   const zaloCopyTimerRef = useRef<number | null>(null);
+  const dirtyRef = useRef(false);
+  const closingRef = useRef(false);
+  const continueEditingRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -185,6 +192,7 @@ export function OrderWorkspaceModal({
       initializedSessionRef.current = '';
       initialInquiryUrlsRef.current = new Set();
       setConfirmDelete(false);
+      setDiscardRequest(null);
       setConfirmUnsentRevSave(false);
       setPendingDeleteUrls([]);
       setUnsavedUploadedUrls([]);
@@ -201,6 +209,9 @@ export function OrderWorkspaceModal({
       return;
     }
     initializedSessionRef.current = sessionKey;
+    dirtyRef.current = false;
+    setDiscardRequest(null);
+    setRevReplies({});
     initialInquiryUrlsRef.current = new Set(
       (!editingOrder && prefillInquiry?.attachments
         ? prefillInquiry.attachments.map((a) => a.fileIdOrUrl)
@@ -384,13 +395,6 @@ export function OrderWorkspaceModal({
     }
     const unsub = subscribeOrderRevisions(editingOrder.orderCode, (list) => {
       setRevisions(list);
-      setRevReplies((prev) => {
-        const next: Record<string, string> = {};
-        list.forEach((r) => {
-          next[r.id] = prev[r.id] !== undefined ? prev[r.id] : r.adminReply || '';
-        });
-        return next;
-      });
     });
     return () => unsub();
   }, [isOpen, editingOrder]);
@@ -401,30 +405,74 @@ export function OrderWorkspaceModal({
     }
   }, [attCategory]);
 
-  const handleCloseModal = useCallback(async () => {
-    if (saving) return;
+  const closeBusy = saving || uploadingFile || updatingRevId !== null || closing;
+  const unsentRevisionReply = hasUnsentRevisionReplies(revisions, revReplies);
+  const forceCloseModal = useCallback(async (afterClose?: () => void) => {
+    if (closeBusy || closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
     if (unsavedUploadedUrls.length > 0) {
       await Promise.allSettled(unsavedUploadedUrls.map((u) => deleteServerFile(u)));
       setUnsavedUploadedUrls([]);
     }
+    dirtyRef.current = false;
+    setDiscardRequest(null);
     onClose();
-  }, [onClose, saving, unsavedUploadedUrls]);
+    closingRef.current = false;
+    setClosing(false);
+    afterClose?.();
+  }, [closeBusy, onClose, unsavedUploadedUrls]);
+
+  const requestClose = useCallback((afterClose?: () => void) => {
+    const decision = getOrderWorkspaceCloseDecision({
+      dirty: dirtyRef.current || unsentRevisionReply || Boolean(externalUrl.trim() || externalName.trim()),
+      busy: closeBusy || closingRef.current,
+      previewOpen: Boolean(previewAtt),
+    });
+    if (decision === 'confirm') {
+      restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setDiscardRequest({ afterClose });
+    } else if (decision === 'close') {
+      void forceCloseModal(afterClose);
+    }
+  }, [closeBusy, externalName, externalUrl, forceCloseModal, previewAtt, unsentRevisionReply]);
+
+  const cancelDiscard = useCallback(() => {
+    if (closingRef.current) return;
+    setDiscardRequest(null);
+  }, []);
+
+  useEffect(() => {
+    if (discardRequest) {
+      continueEditingRef.current?.focus();
+    } else if (isOpen) {
+      restoreFocusRef.current?.focus();
+      restoreFocusRef.current = null;
+    } else {
+      restoreFocusRef.current = null;
+    }
+  }, [discardRequest, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !previewAtt && !saving) {
-        void handleCloseModal();
+      if (e.key === 'Escape' && !previewAtt) {
+        if (discardRequest) cancelDiscard();
+        else requestClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, previewAtt, saving, handleCloseModal]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cancelDiscard, discardRequest, isOpen, previewAtt, requestClose]);
 
   if (!isOpen) return null;
 
@@ -432,6 +480,7 @@ export function OrderWorkspaceModal({
   const openRevisionsCount = revisions.filter((r) => r.status !== 'resolved').length;
 
   const handleStageSelect = (newStage: OrderStage) => {
+    dirtyRef.current = true;
     setStage(newStage);
     const meta = ORDER_STAGES.find((s) => s.key === newStage);
     if (meta && progressPercent < meta.defaultPercent) {
@@ -440,6 +489,7 @@ export function OrderWorkspaceModal({
   };
 
   const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (closeBusy || closingRef.current) return;
     const file = e.target.files?.[0];
     if (!file) return;
     if (attachments.length >= FIELD_LIMITS.attachmentsMax) {
@@ -525,6 +575,7 @@ export function OrderWorkspaceModal({
         setAttachments((prev) => [...prev, item]);
       }
       setUnsavedUploadedUrls((prev) => [...prev, uploaded.url]);
+      dirtyRef.current = true;
       onToast('Đã tải tệp lên thành công.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Tải tệp thất bại.');
@@ -572,6 +623,7 @@ export function OrderWorkspaceModal({
       uploadedAt: new Date().toISOString(),
     };
     setAttachments((prev) => [...prev, item]);
+    dirtyRef.current = true;
     setExternalUrl('');
     setExternalName('');
     onToast('Đã thêm liên kết tài liệu.');
@@ -583,6 +635,7 @@ export function OrderWorkspaceModal({
       return;
     }
     setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+    dirtyRef.current = true;
     if (
       att.sourceType === 'upload' &&
       att.fileIdOrUrl.startsWith('/api/files/') &&
@@ -593,6 +646,7 @@ export function OrderWorkspaceModal({
   };
 
   const handleToggleLock = (attId: string) => {
+    dirtyRef.current = true;
     setAttachments((prev) =>
       prev.map((a) => {
         if (a.id !== attId) return a;
@@ -610,6 +664,7 @@ export function OrderWorkspaceModal({
   };
 
   const handleChangeDefaultPreviewPages = (pages: number) => {
+    dirtyRef.current = true;
     const clamped = Math.min(20, Math.max(1, Math.round(pages) || 1));
     setAttPreviewPages(clamped);
     setAttachments((prev) =>
@@ -628,6 +683,7 @@ export function OrderWorkspaceModal({
   };
 
   const handleChangeAttachmentPreviewPages = (attId: string, pages: number) => {
+    dirtyRef.current = true;
     const clamped = Math.min(20, Math.max(1, Math.round(pages) || 1));
     setAttachments((prev) =>
       prev.map((a) => (a.id === attId ? { ...a, previewMaxPages: clamped } : a))
@@ -641,6 +697,7 @@ export function OrderWorkspaceModal({
       return;
     }
     const fallbackPages = Math.min(20, Math.max(1, attPreviewPages || 2));
+    dirtyRef.current = true;
     setAttachments((prev) =>
       prev.map((a) => {
         if (a.id !== attId) return a;
@@ -655,6 +712,7 @@ export function OrderWorkspaceModal({
 
   const handleSave = async (e?: React.FormEvent, bypassUnsentRevWarning = false) => {
     e?.preventDefault();
+    if (closeBusy || closingRef.current) return;
     const normCode = normalizeOrderCode(orderCode).slice(0, 32);
     if (!normCode || normCode.length < 4) {
       setActiveTab('details');
@@ -676,13 +734,7 @@ export function OrderWorkspaceModal({
       subject.trim() || activeServiceMeta.defaultSubject
     ).slice(0, FIELD_LIMITS.subjectMax);
 
-    const hasUnsentRevisionReply = revisions.some((rev) => {
-      if (rev.status === 'resolved') return false;
-      const draftReply = (revReplies[rev.id] || '').trim();
-      const savedReply = (rev.adminReply || '').trim();
-      return draftReply.length > 0 && draftReply !== savedReply;
-    });
-    if (hasUnsentRevisionReply && !bypassUnsentRevWarning) {
+    if (unsentRevisionReply && !bypassUnsentRevWarning) {
       setConfirmUnsentRevSave(true);
       return;
     }
@@ -738,7 +790,7 @@ export function OrderWorkspaceModal({
         return;
       }
 
-      await saveOrder(
+      const { paymentSync } = await saveOrder(
         {
           orderCode: normCode,
           subject: resolvedSubject,
@@ -788,9 +840,9 @@ export function OrderWorkspaceModal({
       }
 
       onToast(
-        editingOrder
-          ? `Đã cập nhật đơn #${normCode}`
-          : `Đã tạo đơn mới #${normCode}`
+        paymentSync.ok
+          ? (editingOrder ? `Đã cập nhật đơn #${normCode}` : `Đã tạo đơn mới #${normCode}`)
+          : `Đã lưu đơn #${normCode}. Chưa đồng bộ thanh toán; hãy mở lại đơn này để lưu lại.`
       );
       onClose();
     } catch (err) {
@@ -801,7 +853,7 @@ export function OrderWorkspaceModal({
   };
 
   const handleDeleteOrder = async () => {
-    if (!editingOrder) return;
+    if (!editingOrder || closeBusy || closingRef.current) return;
     setSaving(true);
     try {
       await deleteOrder(editingOrder);
@@ -881,16 +933,24 @@ export function OrderWorkspaceModal({
   };
 
   const handleUpdateRev = async (rev: RevisionRequest, status: RevisionRequest['status']) => {
+    if (closeBusy || closingRef.current) return;
+    const submittedDraft = revReplies[rev.id];
     setUpdatingRevId(rev.id);
     try {
-      const trimmedReply = (revReplies[rev.id] || '').slice(0, FIELD_LIMITS.revisionReplyMax);
+      const trimmedReply = (submittedDraft ?? rev.adminReply ?? '').trim().slice(0, FIELD_LIMITS.revisionReplyMax);
       await updateRevisionStatus({
         orderCode: rev.orderCode,
         revisionId: rev.id,
         status,
         adminReply: trimmedReply,
       });
-      setRevReplies((prev) => ({ ...prev, [rev.id]: trimmedReply }));
+      setRevisions((prev) => prev.map((r) => r.id === rev.id ? { ...r, status, adminReply: trimmedReply } : r));
+      setRevReplies((prev) => {
+        if (submittedDraft === undefined || prev[rev.id] !== submittedDraft) return prev;
+        const next = { ...prev };
+        delete next[rev.id];
+        return next;
+      });
       onToast('Đã cập nhật trạng thái yêu cầu sửa.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Cập nhật thất bại.');
@@ -911,17 +971,17 @@ export function OrderWorkspaceModal({
     <div
       role="dialog"
       aria-modal="true"
-      onClick={() => void handleCloseModal()}
+      aria-labelledby="order-workspace-heading"
       className="modal-backdrop fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
     >
       <div
         className="modal-panel bg-white border border-zinc-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
-        onClick={(e) => e.stopPropagation()}
+        inert={Boolean(discardRequest)}
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-zinc-200/80 bg-zinc-50/80 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 id="order-workspace-heading" className="text-base font-bold text-slate-900">
               {editingOrder ? `Đơn #${editingOrder.orderCode}` : 'Tạo đơn hàng mới'}
             </h2>
             {editingOrder && (
@@ -940,9 +1000,9 @@ export function OrderWorkspaceModal({
                 type="button"
                 onClick={() => {
                   const code = editingOrder.orderCode;
-                  void handleCloseModal();
-                  onOpenAiWriter(code);
+                  requestClose(() => onOpenAiWriter(code));
                 }}
+                disabled={closeBusy}
                 className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg whitespace-nowrap shadow-2xs"
               >
                 <Wand2 className="w-3.5 h-3.5" />
@@ -954,9 +1014,9 @@ export function OrderWorkspaceModal({
                 type="button"
                 onClick={() => {
                   const code = editingOrder.orderCode;
-                  void handleCloseModal();
-                  onOpenWordHumanizer(code);
+                  requestClose(() => onOpenWordHumanizer(code));
                 }}
+                disabled={closeBusy}
                 className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 border border-blue-200 hover:bg-blue-100 text-[#12489B] rounded-lg whitespace-nowrap"
               >
                 <FileText className="w-3.5 h-3.5" />
@@ -984,7 +1044,8 @@ export function OrderWorkspaceModal({
             )}
             <button
               type="button"
-              onClick={handleCloseModal}
+              onClick={() => requestClose()}
+              disabled={closeBusy}
               aria-label="Đóng"
               className="btn-press p-1.5 text-zinc-500 hover:text-slate-900 hover:bg-zinc-200/70 rounded-lg"
             >
@@ -1034,7 +1095,14 @@ export function OrderWorkspaceModal({
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {activeTab !== 'chat_revisions' && (
-            <form id="order-workspace-form" onSubmit={handleSave} className="space-y-6">
+            <form
+              id="order-workspace-form"
+              onSubmit={handleSave}
+              onChange={() => {
+                dirtyRef.current = true;
+              }}
+              className="space-y-6"
+            >
               {activeTab === 'details' && (
             <div className="space-y-4">
               {isStaffMode && (
@@ -1065,6 +1133,7 @@ export function OrderWorkspaceModal({
                           type="button"
                           disabled={isStaffMode}
                           onClick={() => {
+                            dirtyRef.current = true;
                             setServiceType(opt.key);
                             if (!editingOrder) {
                               if (!opt.requiresWordCount && wordCount === 2000) {
@@ -1430,6 +1499,7 @@ export function OrderWorkspaceModal({
                           type="button"
                           disabled={isStaffMode}
                           onClick={() => {
+                            dirtyRef.current = true;
                             setOrderStatus(opt.id);
                             if (opt.id === 'completed') {
                               setProgressPercent(100);
@@ -1495,7 +1565,10 @@ export function OrderWorkspaceModal({
                       max={100}
                       step={5}
                       value={progressPercent}
-                      onChange={(e) => setProgressPercent(Number(e.target.value))}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setProgressPercent(Number(e.target.value));
+                      }}
                       className="w-full accent-[#12489B]"
                     />
                   </div>
@@ -1511,10 +1584,20 @@ export function OrderWorkspaceModal({
                     staffPayoutStatus={staffPayoutStatus}
                     staffPayoutPaidAt={staffPayoutPaidAt}
                     copiedZaloTpl={copiedZaloTpl}
-                    onChangeTotalAmount={setTotalAmount}
-                    onChangeDepositAmount={setDepositAmount}
-                    onChangePaidAmount={setPaidAmount}
+                    onChangeTotalAmount={(value) => {
+                      dirtyRef.current = true;
+                      setTotalAmount(value);
+                    }}
+                    onChangeDepositAmount={(value) => {
+                      dirtyRef.current = true;
+                      setDepositAmount(value);
+                    }}
+                    onChangePaidAmount={(value) => {
+                      dirtyRef.current = true;
+                      setPaidAmount(value);
+                    }}
                     onMarkFullyPaid={() => {
+                      dirtyRef.current = true;
                       setPaidAmount(totalAmount);
                       setAttachments((prev) =>
                         prev.map((a) => ({ ...a, isPaymentLocked: false }))
@@ -1528,8 +1611,12 @@ export function OrderWorkspaceModal({
                     onConfirmDepositStageCheck={() => {
                       if (stage === 'quoted') handleStageSelect('research');
                     }}
-                    onChangeStaffPayoutAmount={setStaffPayoutAmount}
+                    onChangeStaffPayoutAmount={(value) => {
+                      dirtyRef.current = true;
+                      setStaffPayoutAmount(value);
+                    }}
                     onChangeStaffPayoutStatus={(status, paidAt) => {
+                      dirtyRef.current = true;
                       setStaffPayoutStatus(status);
                       setStaffPayoutPaidAt(paidAt);
                     }}
@@ -1579,12 +1666,12 @@ export function OrderWorkspaceModal({
               revisions={revisions}
               revReplies={revReplies}
               updatingRevId={updatingRevId}
-              onChangeReply={(revId, value) =>
+              onChangeReply={(revId, value) => {
                 setRevReplies((prev) => ({
                   ...prev,
                   [revId]: value,
-                }))
-              }
+                }));
+              }}
               onUpdateRevision={(rev, status) => void handleUpdateRev(rev, status)}
             />
           )}
@@ -1636,7 +1723,7 @@ export function OrderWorkspaceModal({
                   <button
                     type="button"
                     onClick={handleDeleteOrder}
-                    disabled={saving}
+                    disabled={closeBusy}
                     className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#DC2626] text-white hover:bg-red-700 rounded-lg"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1660,7 +1747,8 @@ export function OrderWorkspaceModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={handleCloseModal}
+              onClick={() => requestClose()}
+              disabled={closeBusy}
               className="btn-press px-4 py-2 text-sm font-medium text-zinc-600 hover:text-slate-900"
             >
               Đóng
@@ -1669,7 +1757,7 @@ export function OrderWorkspaceModal({
               type={activeTab === 'chat_revisions' ? 'button' : 'submit'}
               form={activeTab === 'chat_revisions' ? undefined : 'order-workspace-form'}
               onClick={activeTab === 'chat_revisions' ? () => void handleSave() : undefined}
-              disabled={saving}
+              disabled={closeBusy}
               className="btn-press px-5 py-2 text-sm font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45"
             >
               {submitLabel}
@@ -1677,6 +1765,54 @@ export function OrderWorkspaceModal({
           </div>
         </div>
       </div>
+
+      {discardRequest && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="order-discard-heading"
+          aria-describedby="order-discard-description"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4"
+          onKeyDown={(e) => {
+            if (e.key !== 'Tab') return;
+            const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+            if (buttons.length === 0) return;
+            if ((e.shiftKey && document.activeElement === buttons[0]) ||
+                (!e.shiftKey && document.activeElement === buttons[buttons.length - 1])) {
+              e.preventDefault();
+              (e.shiftKey ? buttons[buttons.length - 1] : buttons[0]).focus();
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-zinc-200 bg-white p-5 shadow-2xl">
+            <h2 id="order-discard-heading" className="text-base font-bold text-slate-900">
+              Bỏ thay đổi chưa lưu?
+            </h2>
+            <p id="order-discard-description" className="mt-2 text-sm leading-6 text-zinc-600">
+              Nội dung anh vừa nhập sẽ bị xóa nếu đóng workspace lúc này.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                ref={continueEditingRef}
+                onClick={cancelDiscard}
+                disabled={closing}
+                className="btn-press rounded-lg px-3.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100"
+              >
+                Tiếp tục chỉnh sửa
+              </button>
+              <button
+                type="button"
+                onClick={() => void forceCloseModal(discardRequest.afterClose)}
+                disabled={closeBusy}
+                className="btn-press rounded-lg bg-[#B42318] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#912018]"
+              >
+                Bỏ thay đổi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <PdfPreviewModal
         attachment={previewAtt}

@@ -9,6 +9,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { formatVnd, parseOrderServiceAndNotes } from '../../lib/utils';
+import { summarizeRevenue } from '../../lib/revenueSummary';
+import { revenueOrderTimestamp, vietnamMonthKey, vietnamMonthStart, vietnamRecentMonths } from '../../lib/revenuePeriods';
 import { updateOrderStaffPayout } from '../../services/firestoreService';
 import {
   ORDER_SERVICE_OPTIONS,
@@ -64,12 +66,11 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     const startMs =
       range === '7d'
         ? now.getTime() - 7 * 24 * 60 * 60 * 1000
-        : new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+        : vietnamMonthStart(now.getTime());
 
     return validOrders.filter((o) => {
-      const created = Date.parse(o.createdAt || '');
-      const refMs = Number.isFinite(created) ? created : o.deadlineAt;
-      return refMs >= startMs;
+      const refMs = revenueOrderTimestamp(o);
+      return refMs !== null && refMs >= startMs;
     });
   }, [validOrders, range]);
 
@@ -126,71 +127,9 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     );
   }, [periodOrders, serviceFilter]);
 
-  const summary = useMemo(() => {
-    let totalGross = 0;
-    let totalCollected = 0;
-    let totalRemaining = 0;
-    let unpaidBalanceOrders = 0;
-    let totalStaffPayout = 0;
-    let staffPaid = 0;
-    let staffUnpaid = 0;
-    let unpaidPayoutOrders = 0;
-    let completedCount = 0;
-    let activeCount = 0;
-
-    for (const o of scopedOrders) {
-      const total = Math.max(0, o.totalAmount || 0);
-      const paid = Math.max(0, o.paidAmount || 0);
-      const remaining = Math.max(0, total - paid);
-      const staff = Math.max(0, o.staffPayoutAmount || 0);
-
-      totalGross += total;
-      totalCollected += paid;
-      totalRemaining += remaining;
-      if (remaining > 0) unpaidBalanceOrders += 1;
-
-      totalStaffPayout += staff;
-      if (staff > 0) {
-        if (o.staffPayoutStatus === 'paid') {
-          staffPaid += staff;
-        } else {
-          staffUnpaid += staff;
-          unpaidPayoutOrders += 1;
-        }
-      }
-
-      if (o.orderStatus === 'completed') {
-        completedCount += 1;
-      } else {
-        activeCount += 1;
-      }
-    }
-
-    const netProfit = totalCollected - totalStaffPayout;
-    const marginPercent =
-      totalCollected > 0 ? Math.round((netProfit / totalCollected) * 100) : 0;
-    const collectionPercent =
-      totalGross > 0 ? Math.min(100, Math.round((totalCollected / totalGross) * 100)) : 0;
-
-    return {
-      totalGross,
-      totalCollected,
-      totalRemaining,
-      unpaidBalanceOrders,
-      totalStaffPayout,
-      staffPaid,
-      staffUnpaid,
-      unpaidPayoutOrders,
-      completedCount,
-      activeCount,
-      netProfit,
-      marginPercent,
-      collectionPercent,
-    };
-  }, [scopedOrders]);
+  const summary = useMemo(() => summarizeRevenue(scopedOrders), [scopedOrders]);
 
   const monthlySeries = useMemo(() => {
-    const now = new Date();
     const buckets: Array<{
       key: string;
       label: string;
@@ -199,12 +138,10 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       net: number;
     }> = [];
 
-    for (let i = 5; i >= 0; i -= 1) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    for (const { key, label } of vietnamRecentMonths(Date.now(), 6)) {
       buckets.push({
         key,
-        label: `T${d.getMonth() + 1}`,
+        label,
         collected: 0,
         staffPayout: 0,
         net: 0,
@@ -212,6 +149,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     }
 
     const byKey = new Map(buckets.map((b) => [b.key, b]));
+    let undatedCount = 0;
     for (const o of validOrders) {
       if (
         serviceFilter !== 'all' &&
@@ -219,9 +157,12 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       ) {
         continue;
       }
-      const ms = Date.parse(o.createdAt || '') || o.deadlineAt;
-      const d = new Date(ms);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const ms = revenueOrderTimestamp(o);
+      if (ms === null) {
+        undatedCount += 1;
+        continue;
+      }
+      const key = vietnamMonthKey(ms);
       const bucket = byKey.get(key);
       if (!bucket) continue;
       bucket.collected += Math.max(0, o.paidAmount || 0);
@@ -233,7 +174,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     }
 
     const maxVal = Math.max(1, ...buckets.map((b) => Math.max(b.collected, b.staffPayout)));
-    return { buckets, maxVal };
+    return { buckets, maxVal, undatedCount };
   }, [validOrders, serviceFilter]);
 
   const staffBreakdown = useMemo(() => {
@@ -250,8 +191,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
     for (const o of scopedOrders) {
       const payout = Math.max(0, o.staffPayoutAmount || 0);
-      const hasStaff = Boolean(o.assignedStaffUid || o.assignedStaffName);
-      if (!hasStaff && payout === 0) continue;
+      if (payout <= 0) continue;
 
       const key = o.assignedStaffUid || o.assignedStaffName || 'unassigned';
       const label = o.assignedStaffName || 'CTV chưa đặt tên';
@@ -279,7 +219,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
     const q = staffSearch.trim().toLowerCase();
     return scopedOrders
       .filter((o) => {
-        if ((o.staffPayoutAmount || 0) <= 0 && !o.assignedStaffName) return false;
+        if ((o.staffPayoutAmount || 0) <= 0) return false;
         if (payoutFilter === 'unpaid' && o.staffPayoutStatus === 'paid') return false;
         if (!q) return true;
         return (
@@ -297,7 +237,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
   }, [scopedOrders, payoutFilter, staffSearch]);
 
   const handleToggleStaffPayout = async (order: OrderRecord) => {
-    if (savingOrderId) return;
+    if (savingOrderId || (order.staffPayoutAmount || 0) <= 0) return;
     const nextStatus: StaffPayoutStatus =
       order.staffPayoutStatus === 'paid' ? 'unpaid' : 'paid';
     setSavingOrderId(order.id);
@@ -318,12 +258,6 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       setSavingOrderId('');
     }
   };
-
-  const payoutSharePercent =
-    summary.totalCollected > 0
-      ? Math.min(100, Math.round((summary.totalStaffPayout / summary.totalCollected) * 100))
-      : 0;
-  const profitSharePercent = Math.max(0, 100 - payoutSharePercent);
 
   return (
     <div className="space-y-5">
@@ -384,7 +318,9 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
               {formatVnd(summary.totalCollected)}
             </p>
             <p className="text-[11px] text-zinc-500 mt-1.5">
-              Đạt <strong className="text-slate-700">{summary.collectionPercent}%</strong> tổng giá trị
+              {summary.totalGross > 0 ? (
+                <>Đã thu <strong className="text-slate-700">{summary.collectionPercent}%</strong> giá trị phải thu</>
+              ) : 'Chưa có giá trị phải thu'}
             </p>
           </div>
           <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#12489B] flex items-center justify-center shrink-0">
@@ -429,17 +365,14 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
         <div className="bg-gradient-to-br from-[#0B2559] to-[#12489B] text-white rounded-2xl p-4 flex items-start justify-between gap-3 shadow-sm">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <p className="text-xs font-medium text-sky-200">Lãi ròng thực nhận</p>
-              <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold text-white">
-                {summary.marginPercent}%
-              </span>
+              <p className="text-xs font-medium text-sky-200">Tiền còn lại sau chi CTV</p>
             </div>
             <p className="text-2xl font-bold font-mono tabular-nums mt-1 truncate">
               {summary.netProfit < 0 ? '-' : ''}
               {formatVnd(Math.abs(summary.netProfit))}
             </p>
             <p className="text-[11px] text-sky-200/90 mt-1.5">
-              Tiền đã thu trừ tổng công CTV
+              Tiền đã thu trừ công CTV đã trả
             </p>
           </div>
           <div className="w-9 h-9 rounded-xl bg-white/15 text-sky-200 flex items-center justify-center shrink-0">
@@ -457,8 +390,13 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                 Biểu đồ 6 tháng gần nhất
               </h2>
               <p className="text-[11px] text-zinc-500">
-                So sánh tiền đã thu, công CTV và lãi ròng hàng tháng
+                Tiền đã thu và công CTV phát sinh theo tháng tạo đơn (dùng hạn giao nếu thiếu ngày tạo hợp lệ)
               </p>
+              {monthlySeries.undatedCount > 0 && (
+                <p className="text-xs text-slate-600">
+                  {monthlySeries.undatedCount} đơn không có ngày hợp lệ: vẫn tính trong “Tất cả”, nhưng không đưa vào biểu đồ.
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-3 text-[11px] font-medium text-zinc-600">
               <span className="inline-flex items-center gap-1.5">
@@ -467,7 +405,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-rose-400" />
-                Công CTV
+                Công CTV phát sinh
               </span>
             </div>
           </div>
@@ -486,7 +424,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                 <div
                   key={b.key}
                   className="flex flex-col items-center gap-1.5 h-full justify-end group"
-                  title={`${b.label}: Thu ${formatVnd(b.collected)} · CTV ${formatVnd(b.staffPayout)} · Lãi ${formatVnd(b.net)}`}
+                  title={`${b.label}: Đã thu ${formatVnd(b.collected)} · Công CTV phát sinh ${formatVnd(b.staffPayout)} · Chênh lệch ${formatVnd(b.net)}`}
                 >
                   <div className="text-[10px] font-mono font-semibold text-slate-700 tabular-nums">
                     {b.collected > 0 ? formatCompactMillions(b.collected) : '—'}
@@ -514,35 +452,38 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
               <h2 className="text-sm font-semibold text-slate-900">
                 Cơ cấu dòng tiền
               </h2>
-              <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                Giữ lại {profitSharePercent}%
-              </span>
+              {summary.cashShares && (
+                <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  Giữ lại {summary.cashShares.retained}%
+                </span>
+              )}
             </div>
 
-            <div className="h-3 w-full rounded-full bg-zinc-100 overflow-hidden flex">
+            {summary.cashShares ? (
               <div
-                className="bg-[#16A34A] transition-all"
-                style={{ width: `${profitSharePercent}%` }}
-                title={`Lãi ròng ${profitSharePercent}%`}
-              />
-              <div
-                className="bg-rose-400 transition-all"
-                style={{ width: `${payoutSharePercent}%` }}
-                title={`Công CTV ${payoutSharePercent}%`}
-              />
-            </div>
+                className="h-3 w-full rounded-full bg-rose-400 overflow-hidden"
+                role="img"
+                aria-label={`Giữ lại ${summary.cashShares.retained}%, công CTV đã trả ${summary.cashShares.paid}%`}
+              >
+                <div className="h-full bg-[#16A34A] transition-all" style={{ width: `${summary.cashShares.retained}%` }} />
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500">
+                {summary.netProfit < 0 ? 'Tiền chi CTV vượt số tiền đã thu.' : 'Chưa có khoản thu để tính tỷ lệ.'}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 px-3 py-2">
-                <span className="text-[11px] text-emerald-800 block">Lãi ròng</span>
-                <span className="font-mono font-bold text-[#16A34A] tabular-nums">
+                <span className="text-[11px] text-emerald-800 block">Tiền còn lại</span>
+                <span className={`font-mono font-bold tabular-nums ${summary.netProfit < 0 ? 'text-rose-700' : 'text-[#16A34A]'}`}>
                   {formatVnd(summary.netProfit)}
                 </span>
               </div>
               <div className="rounded-xl bg-rose-50/70 border border-rose-100 px-3 py-2">
-                <span className="text-[11px] text-rose-800 block">Tổng công CTV</span>
+                <span className="text-[11px] text-rose-800 block">Công CTV đã trả</span>
                 <span className="font-mono font-bold text-rose-600 tabular-nums">
-                  {formatVnd(summary.totalStaffPayout)}
+                  {formatVnd(summary.staffPaid)}
                 </span>
               </div>
             </div>
@@ -631,7 +572,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                       {formatVnd(svc.collected)}
                     </span>
                     <span className="text-[11px] font-mono font-semibold text-[#16A34A] tabular-nums">
-                      Lãi {formatCompactMillions(svc.net)}
+                      Sau công CTV phát sinh {formatCompactMillions(svc.net)}
                     </span>
                   </div>
                   <div className="space-y-1">
@@ -738,7 +679,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                     <th className="py-2.5 px-4">CTV phụ trách</th>
                     <th className="py-2.5 px-4 text-right">Đã thu khách</th>
                     <th className="py-2.5 px-4 text-right">Công CTV</th>
-                    <th className="py-2.5 px-4 text-right">Lãi ròng</th>
+                    <th className="py-2.5 px-4 text-right">Thu trừ công CTV</th>
                     <th className="py-2.5 px-5 text-right">Thanh toán CTV</th>
                   </tr>
                 </thead>

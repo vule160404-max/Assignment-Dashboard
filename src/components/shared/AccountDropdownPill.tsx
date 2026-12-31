@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { signOut, User } from 'firebase/auth';
 import {
   Bookmark,
@@ -50,6 +50,38 @@ export function AccountDropdownPill({
   const [open, setOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const initialItem = useRef<'first' | 'last'>('first');
+  const items = () => Array.from(
+    menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled') ?? [],
+  );
+
+  useLayoutEffect(() => {
+    if (open) items().at(initialItem.current === 'first' ? 0 : -1)?.focus();
+  }, [open]);
+
+  const closeAndFocusTrigger = () => {
+    triggerRef.current?.focus();
+    setOpen(false);
+  };
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndFocusTrigger();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = items();
+    const current = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+      event.key === 'ArrowDown' ? (current + 1) % buttons.length :
+      (current < 0 ? buttons.length - 1 : (current + buttons.length - 1) % buttons.length);
+    buttons[next]?.focus();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -58,14 +90,9 @@ export function AccountDropdownPill({
         setOpen(false);
       }
     };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     document.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onEsc);
     return () => {
       document.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onEsc);
     };
   }, [open]);
 
@@ -90,10 +117,22 @@ export function AccountDropdownPill({
   return (
     <div ref={wrapRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         aria-expanded={open}
         aria-haspopup="menu"
-        onClick={() => setOpen((prev) => !prev)}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => {
+          initialItem.current = 'first';
+          setOpen((prev) => !prev);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          initialItem.current = event.key === 'ArrowDown' ? 'first' : 'last';
+          if (open) items().at(initialItem.current === 'first' ? 0 : -1)?.focus();
+          else setOpen(true);
+        }}
         className="btn-press inline-flex h-9 shrink-0 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-full border border-[#12489B]/20 bg-[#F3F7FE] px-3 text-xs font-bold text-[#0B2559] transition-[background-color,border-color,box-shadow] duration-150 hover:border-[#12489B]/45 hover:bg-[#E8F1FE]"
       >
         <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#12489B]" />
@@ -120,7 +159,6 @@ export function AccountDropdownPill({
 
       {open && (
         <div
-          role="menu"
           className="am-popover-enter absolute right-0 top-full z-50 mt-2.5 w-[268px] origin-top-right overflow-hidden rounded-2xl border border-[#0B1528]/14 bg-white text-[#0B1528] shadow-[0_18px_42px_-12px_rgba(11,37,89,0.2)]"
         >
           <div className="border-b border-slate-100 bg-[#FAFBFD] px-4 py-3">
@@ -143,12 +181,23 @@ export function AccountDropdownPill({
             )}
           </div>
 
-          <div className="p-1.5 space-y-0.5">
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label="Tùy chọn tài khoản"
+            onKeyDown={onMenuKey}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+            }}
+            className="p-1.5 space-y-0.5 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-[-2px] [&_button:focus-visible]:outline-[#12489B]"
+          >
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={() => {
-                setOpen(false);
+                closeAndFocusTrigger();
                 onOpenProfile();
               }}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#06162D] transition-colors hover:bg-[#F3F7FE] hover:text-[#1D4ED8]"
@@ -160,8 +209,9 @@ export function AccountDropdownPill({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={() => {
-                setOpen(false);
+                closeAndFocusTrigger();
                 onOpenWallet();
               }}
               className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#06162D] transition-colors hover:bg-[#F3F7FE] hover:text-[#1D4ED8]"
@@ -180,8 +230,9 @@ export function AccountDropdownPill({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={() => {
-                setOpen(false);
+                closeAndFocusTrigger();
                 onOpenSavedOrders();
               }}
               className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#06162D] transition-colors hover:bg-[#F3F7FE] hover:text-[#1D4ED8]"
@@ -201,8 +252,9 @@ export function AccountDropdownPill({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
-                  setOpen(false);
+                  closeAndFocusTrigger();
                   onSwitchToAdmin();
                 }}
                 className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#0B2559] transition-colors hover:bg-[#F3F7FE] hover:text-[#1D4ED8]"
@@ -217,6 +269,7 @@ export function AccountDropdownPill({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               disabled={loggingOut}
               onClick={() => void handleLogout()}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50"

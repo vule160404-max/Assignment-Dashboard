@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import * as pdfjsLib from 'pdfjs-dist';
+import { loadPdfJs } from './loadPdfJs';
 import {
   DocumentFormatConfig,
   SectionHeadingLevel,
@@ -49,19 +49,9 @@ export interface ExtractedPdfDocument {
   textContent: string;
 }
 
-function ensurePdfWorker() {
-  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.mjs',
-      import.meta.url
-    ).toString();
-  }
-}
-
 /** Read page text and count embedded image draws without sending any image bytes to a model. */
 export async function extractPdfDocument(file: File): Promise<ExtractedPdfDocument> {
-  ensurePdfWorker();
-  const buffer = await file.arrayBuffer();
+  const [buffer, pdfjsLib] = await Promise.all([file.arrayBuffer(), loadPdfJs()]);
   const loadingTask = pdfjsLib.getDocument({ data: buffer });
   const pdf = await loadingTask.promise;
   try {
