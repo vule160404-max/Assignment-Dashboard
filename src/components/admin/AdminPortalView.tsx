@@ -88,6 +88,7 @@ import {
 import { DeadlineBadge } from '../shared/DeadlineBadge';
 import { BrandLogo } from '../shared/BrandLogo';
 import { AdminAuthGate } from './AdminAuthGate';
+import { MetricTile, WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { BankSettingsView } from './BankSettingsView';
 import { CalendarView } from './CalendarView';
 import type { DataLabAiWriterPayload } from './DataLabView';
@@ -1140,15 +1141,15 @@ export function AdminPortalView({
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F8FE] text-[#0A162E] flex">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Collapsible Sidebar (248px expanded / 68px icon rail) */}
       <aside
-        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-[#DCE5FA] shadow-[4px_0_24px_-16px_rgba(11,37,89,0.08)] transition-[width] duration-200 ease-out z-30 ${
+        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200 transition-[width] duration-200 ease-out motion-reduce:transition-none z-30 ${
           sidebarCollapsed ? 'md:w-[68px]' : 'md:w-[248px]'
         }`}
       >
         <div
-          className={`h-14 border-b border-[#E8EFFC] flex items-center ${
+          className={`h-14 border-b border-slate-200 flex items-center ${
             sidebarCollapsed
               ? 'justify-center px-2'
               : 'justify-between gap-2 px-4'
@@ -1168,7 +1169,7 @@ export function AdminPortalView({
                 ? 'Mở rộng thanh điều hướng'
                 : 'Thu gọn thanh điều hướng'
             }
-            className="btn-press p-1.5 rounded-lg text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] shrink-0"
+            className="btn-press p-1.5 rounded-lg text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EBF2FE] shrink-0"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -1199,13 +1200,15 @@ export function AdminPortalView({
                   type="button"
                   onClick={() => setActiveTab(item.key)}
                   title={sidebarCollapsed ? item.label : undefined}
-                  className={`btn-press relative w-full flex items-center text-[13px] font-semibold rounded-xl whitespace-nowrap transition-colors ${
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={`btn-press relative w-full min-h-10 flex items-center text-[13px] font-semibold rounded-lg whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B] focus-visible:ring-offset-2 ${
                     sidebarCollapsed
                       ? 'justify-center p-2.5'
                       : 'justify-between gap-2 px-3 py-2'
                   } ${
                     active
-                      ? 'bg-[#EEF4FF] text-[#1D4ED8] shadow-[inset_3px_0_0_0_#1D4ED8]'
+                      ? 'bg-[#EBF2FE] text-[#0B2559] shadow-[inset_3px_0_0_0_#12489B]'
                       : 'text-[#36415C] hover:bg-[#F5F8FE] hover:text-[#0B2559]'
                   }`}
                 >
@@ -1214,7 +1217,7 @@ export function AdminPortalView({
                       sidebarCollapsed ? 'justify-center' : 'gap-2.5'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#1D4ED8]' : 'text-slate-400'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#12489B]' : 'text-slate-400'}`} />
                     {!sidebarCollapsed && (
                       <span className="truncate">{item.label}</span>
                     )}
@@ -1245,7 +1248,7 @@ export function AdminPortalView({
                 onClick={() => onSwitchToClientPortal()}
                 title="Xem cổng Khách hàng"
                 aria-label="Xem cổng Khách hàng"
-                className="btn-press p-2 text-slate-600 bg-[#F5F8FE] hover:bg-[#EEF4FF] hover:text-[#1D4ED8] rounded-lg"
+                className="btn-press p-2 text-slate-600 bg-[#F5F8FE] hover:bg-[#EBF2FE] hover:text-[#1D4ED8] rounded-lg"
               >
                 <ExternalLink className="w-4 h-4" />
               </button>
@@ -1255,7 +1258,7 @@ export function AdminPortalView({
                   onClick={onOpenAccountSettings}
                   title="Cài đặt tài khoản cá nhân"
                   aria-label="Cài đặt tài khoản cá nhân"
-                  className="btn-press p-2 text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EEF4FF] rounded-lg"
+                  className="btn-press p-2 text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EBF2FE] rounded-lg"
                 >
                   <Settings className="w-4 h-4" />
                 </button>
@@ -1334,6 +1337,10 @@ export function AdminPortalView({
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
+            id="admin-mobile-navigation"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Điều hướng quản trị"
             className="drawer-panel w-72 max-w-[85vw] h-full bg-white border-r border-zinc-200 p-4 flex flex-col justify-between shadow-xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1349,7 +1356,7 @@ export function AdminPortalView({
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav className="flex-1 overflow-y-auto space-y-1 pr-1">
+              <nav aria-label="Điều hướng quản trị" className="flex-1 overflow-y-auto space-y-1 pr-1">
                 {navItems.map((item, idx) => {
                   const Icon = item.icon;
                   const active = activeTab === item.key;
@@ -1374,7 +1381,7 @@ export function AdminPortalView({
                         }}
                         className={`btn-press w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg ${
                           active
-                            ? 'bg-[#EEF4FF] text-[#1D4ED8] font-semibold'
+                            ? 'bg-[#EBF2FE] text-[#0B2559] font-semibold'
                             : 'text-zinc-600 hover:bg-zinc-50'
                         }`}
                       >
@@ -1435,18 +1442,20 @@ export function AdminPortalView({
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out ${
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out motion-reduce:transition-none ${
           sidebarCollapsed ? 'md:pl-[68px]' : 'md:pl-[248px]'
         }`}
       >
         {/* Translucent Contextual Top Header */}
-        <header className="bg-white/90 backdrop-blur-md border-b border-[#DCE5FA] px-5 h-14 flex items-center justify-between gap-4 sticky top-0 z-20">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               className="btn-press md:hidden p-1.5 text-slate-600 hover:bg-[#F3F7FE] rounded-lg"
               aria-label="Mở menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="admin-mobile-navigation"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -1464,7 +1473,7 @@ export function AdminPortalView({
             <button
               type="button"
               onClick={openNewOrder}
-              className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-[#0B2559] text-white rounded-xl hover:bg-[#1D4ED8] shadow-[0_4px_12px_rgba(11,37,89,0.18)] whitespace-nowrap shrink-0"
+              className="btn-press inline-flex min-h-9 items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B] focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Tạo đơn mới
@@ -1486,85 +1495,21 @@ export function AdminPortalView({
         >
           {activeTab === 'orders' && (
             <>
-              {/* Elevated Operational KPI Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-slate-500">Đơn đang thực hiện</p>
-                    <p className="text-2xl font-bold font-mono tabular-nums text-[#0A162E] mt-1.5">
-                      {metrics.activeCount}
-                    </p>
-                  </div>
-                  <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-                    <LayoutList className="w-4 h-4" />
-                  </span>
-                </div>
-
-                <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-slate-500">Sắp hạn (&lt;24h) / Quá hạn</p>
-                    <p className="text-2xl font-bold font-mono tabular-nums text-[#DC2626] mt-1.5">
-                      {metrics.urgentCount}
-                    </p>
-                  </div>
-                  <span className="w-9 h-9 rounded-xl bg-rose-50 text-[#DC2626] flex items-center justify-center shrink-0">
-                    <AlertCircle className="w-4 h-4" />
-                  </span>
-                </div>
-
-                {isAdmin ? (
-                  <>
-                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Yêu cầu sửa chưa xong</p>
-                        <p className="text-2xl font-bold font-mono tabular-nums text-[#1D4ED8] mt-1.5">
-                          {metrics.openRevisionsCount}
-                        </p>
-                      </div>
-                      <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-                        <MessageSquare className="w-4 h-4" />
-                      </span>
-                    </div>
-
-                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Công nợ cần thu</p>
-                        <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1.5">
-                          {formatVnd(metrics.receivable)}
-                        </p>
-                      </div>
-                      <span className="w-9 h-9 rounded-xl bg-amber-50 text-[#D97706] flex items-center justify-center shrink-0">
-                        <CreditCard className="w-4 h-4" />
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Đơn đã hoàn thành</p>
-                        <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1.5">
-                          {metrics.completedCount}
-                        </p>
-                      </div>
-                      <span className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center shrink-0">
-                        <Check className="w-4 h-4" />
-                      </span>
-                    </div>
-
-                    <div className="am-card-hover bg-white border border-[#E5ECF9] rounded-2xl p-4 shadow-[0_6px_20px_-14px_rgba(11,37,89,0.12)] flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">Tổng đơn được phân công</p>
-                        <p className="text-2xl font-bold font-mono tabular-nums text-[#1D4ED8] mt-1.5">
-                          {orders.length}
-                        </p>
-                      </div>
-                      <span className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-                        <ClipboardCheck className="w-4 h-4" />
-                      </span>
-                    </div>
-                  </>
-                )}
+              <WorkspaceHeader
+                eyebrow="Vận hành"
+                title={isStaff ? 'Đơn hàng được giao' : 'Tổng quan đơn hàng'}
+                description={isStaff ? 'Theo dõi tiến độ, deadline và yêu cầu sửa của các đơn bạn phụ trách.' : 'Nắm tiến độ công việc, xử lý yêu cầu sửa và theo dõi công nợ trong cùng một nơi.'}
+              />
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <MetricTile label="Đơn đang thực hiện" value={metrics.activeCount} icon={LayoutList} tone="blue" />
+                <MetricTile label="Deadline cần chú ý" value={metrics.urgentCount} icon={Calendar} tone="danger" />
+                {isAdmin ? <>
+                  <MetricTile label="Yêu cầu sửa chưa xong" value={metrics.openRevisionsCount} icon={MessageSquare} tone="blue" />
+                  <MetricTile label="Công nợ cần thu" value={formatVnd(metrics.receivable)} icon={CreditCard} tone="warning" />
+                </> : <>
+                  <MetricTile label="Đơn đã hoàn thành" value={metrics.completedCount} icon={Check} tone="success" />
+                  <MetricTile label="Tổng đơn được phân công" value={orders.length} icon={ClipboardCheck} tone="blue" />
+                </>}
               </div>
 
               {/* Incoming Client Order Inquiries Inbox (Admin Only) */}

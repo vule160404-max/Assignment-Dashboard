@@ -1255,7 +1255,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
             <button
               type="button"
               onClick={() => void handleCopyExternalPrompt()}
-              className="btn-press inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-purple-50 hover:bg-purple-100 text-[#673AB7] border border-purple-200"
+              className="btn-press inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#673AB7] border border-blue-200"
             >
               {copiedExternalPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
               <span>{copiedExternalPrompt ? 'Đã copy Prompt!' : 'Copy Prompt chuẩn'}</span>
@@ -1390,8 +1390,8 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 onClick={() => setShowBulkPaste((v) => !v)}
                 className={`btn-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                   showBulkPaste
-                    ? 'bg-purple-600 text-white border-purple-600'
-                    : 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
                 }`}
               >
                 <ClipboardPaste className="w-3 h-3" />
@@ -1404,9 +1404,9 @@ ${JSON.stringify(questionSpec, null, 2)}`;
           </div>
 
           {showBulkPaste && (
-            <div className="p-3 rounded-xl border border-purple-200 bg-purple-50/40 space-y-2.5">
+            <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[11px] font-bold text-purple-900">
+                <div className="text-[11px] font-bold text-blue-900">
                   Dán hàng loạt câu hỏi &amp; đáp án (Word / Docs / ChatGPT)
                 </div>
                 <button
@@ -1419,17 +1419,17 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                 </button>
               </div>
               <p className="text-[10.5px] text-zinc-600 leading-relaxed">
-                Dán nguyên văn bộ câu hỏi dạng <code className="bg-white px-1 rounded border border-purple-100">Câu 1. ...</code> kèm các dòng đáp án bên dưới (tự nhận diện Trắc nghiệm, Hộp kiểm, Lưới trắc nghiệm, Đoạn văn, Hàng/Cột).
+                Dán nguyên văn bộ câu hỏi dạng <code className="bg-white px-1 rounded border border-blue-100">Câu 1. ...</code> kèm các dòng đáp án bên dưới (tự nhận diện Trắc nghiệm, Hộp kiểm, Lưới trắc nghiệm, Đoạn văn, Hàng/Cột).
               </p>
               <textarea
                 value={bulkPasteText}
                 onChange={(e) => setBulkPasteText(e.target.value)}
                 rows={7}
                 placeholder={'Ví dụ:\nCâu 1. Giới tính của bạn? (Trắc nghiệm - 1 lựa chọn)\nNam\nNữ\nKhác\n\nCâu 2. Yếu tố bạn quan tâm? (Hộp kiểm - Chọn tối đa 3)\n- Giá cả\n- Chất lượng\n- Vị trí'}
-                className="w-full px-2.5 py-2 text-[11px] bg-white border border-purple-200 rounded-lg focus:outline-none focus:border-purple-400 font-mono leading-relaxed"
+                className="w-full px-2.5 py-2 text-[11px] bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-blue-400 font-mono leading-relaxed"
               />
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-semibold text-purple-800">
+                <span className="text-[11px] font-semibold text-blue-800">
                   {bulkPasteText.trim()
                     ? bulkParsedQuestions.length > 0
                       ? `Đã nhận diện ${bulkParsedQuestions.length} câu hỏi`
@@ -1449,7 +1449,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                     type="button"
                     disabled={bulkParsedQuestions.length === 0}
                     onClick={() => handleApplyBulkPaste('replace')}
-                    className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-40"
+                    className="btn-press px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40"
                   >
                     Thay thế toàn bộ
                   </button>
@@ -1465,7 +1465,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                   key={q.id}
                   className={`rounded-xl border text-xs transition-colors ${
                     isEditing
-                      ? 'border-purple-300 bg-purple-50/30 p-3 space-y-2'
+                      ? 'border-blue-300 bg-blue-50/30 p-3 space-y-2'
                       : 'border-zinc-200 bg-zinc-50/50 p-2.5'
                   }`}
                 >
@@ -1515,7 +1515,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                         type="button"
                         onClick={() => openInlineEditor(q)}
                         className={`p-1 rounded ${
-                          isEditing ? 'bg-purple-100' : 'text-zinc-500 hover:text-slate-900'
+                          isEditing ? 'bg-blue-100' : 'text-zinc-500 hover:text-slate-900'
                         }`}
                         style={isEditing ? { color: activeTheme.primary } : undefined}
                         title="Sửa câu hỏi"
@@ -1542,7 +1542,7 @@ ${JSON.stringify(questionSpec, null, 2)}`;
                   </div>
 
                   {isEditing && (
-                    <div className="pt-2 border-t border-purple-200/70 space-y-2">
+                    <div className="pt-2 border-t border-blue-200/70 space-y-2">
                       <input
                         type="text"
                         value={q.title}

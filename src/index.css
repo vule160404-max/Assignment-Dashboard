@@ -10,8 +10,10 @@
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-fast: 140ms;
+  --duration-surface: 220ms;
 
   /* Oxford Sapphire Hybrid Tokens */
   --surface-paper: #ffffff;
@@ -51,9 +53,11 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
-  [role="button"]:focus-visible {
-    outline: 2px solid #12489b;
-    outline-offset: 2px;
+  [role="button"]:focus-visible,
+  summary:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid var(--accent-royal);
+    outline-offset: 3px;
   }
 
   h1, h2 {
@@ -79,16 +83,44 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Tactile button feedback . no transition: all */
-.btn-press {
+/* Brief, consistent feedback without animating layout properties. */
+.btn-press,
+.workspace-actions :where(button, a[role="button"], a[href]) {
   touch-action: manipulation;
   transition-property: transform, background-color, border-color, color, opacity, box-shadow;
-  transition-duration: 160ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
 }
 
-.btn-press:active:not(:disabled) {
-  transform: scale(0.97);
+.btn-press:active:not(:disabled):not([aria-disabled="true"]),
+.workspace-actions :where(button, a[role="button"], a[href]):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.985);
+  transition-duration: 90ms;
+}
+
+.workspace-surface {
+  box-shadow: 0 1px 2px rgba(11, 37, 89, 0.025);
+  transition-property: border-color, background-color, box-shadow;
+  transition-duration: var(--duration-surface);
+  transition-timing-function: var(--ease-out);
+}
+
+.workspace-surface:focus-within {
+  border-color: #b6ccec;
+  box-shadow: 0 2px 8px rgba(11, 37, 89, 0.045);
+}
+
+.workspace-badge {
+  transition-property: color, background-color;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-in-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .workspace-metric:hover {
+    border-color: #b6ccec;
+    box-shadow: 0 3px 12px rgba(11, 37, 89, 0.045);
+  }
 }
 
 /* Oxford Sapphire 3D Tactile Primary CTA & Selected Pill (Brilliant.org spring physics) */
@@ -471,7 +503,7 @@
   transform: scale(0.985);
 }
 
-/* Modal backdrop & centered panel (@starting-style entry, never scale(0)) */
+/* Modal backdrop & centered panel (@starting-style entry, without collapsed scaling) */
 .modal-backdrop {
   opacity: 1;
   transition: opacity 220ms var(--ease-out);
@@ -567,7 +599,7 @@
   animation: iconMorphIn 180ms var(--ease-out) both;
 }
 
-/* Emil Kowalski popover / collapsible bar entrance (origin-aware, never scale(0)) */
+/* Emil Kowalski popover / collapsible bar entrance (origin-aware, without collapsed scaling) */
 .popover-enter {
   opacity: 1;
   transform: scale(1) translateY(0);
@@ -1784,5 +1816,24 @@
 @media (prefers-reduced-motion: reduce) {
   .dispatch-tab-enter {
     animation: none;
+  }
+}
+
+/* Respect system motion preferences across shared admin surfaces. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: -1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  .btn-press:active:not(:disabled):not([aria-disabled="true"]),
+  .workspace-actions :where(button, a[role="button"], a[href]):active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
   }
 }

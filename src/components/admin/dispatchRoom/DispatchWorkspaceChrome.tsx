@@ -79,7 +79,7 @@ const BUCKET_ACCENT: Record<
 const AGENT_STATUS_DOT: Record<DispatchAgentStatus, string> = {
   idle: 'bg-slate-300',
   queued: 'bg-sky-400',
-  walking: 'bg-violet-500',
+  walking: 'bg-blue-500',
   running: 'bg-blue-600 animate-pulse motion-reduce:animate-none',
   waiting_user: 'bg-amber-500',
   completed: 'bg-emerald-500',
@@ -90,7 +90,7 @@ const AGENT_STATUS_DOT: Record<DispatchAgentStatus, string> = {
 const AGENT_STATUS_PILL: Record<DispatchAgentStatus, string> = {
   idle: 'bg-slate-100 text-slate-600 border-slate-200',
   queued: 'bg-sky-50 text-sky-700 border-sky-200',
-  walking: 'bg-violet-50 text-violet-700 border-violet-200',
+  walking: 'bg-blue-50 text-blue-700 border-blue-200',
   running: 'bg-blue-50 text-blue-700 border-blue-200',
   waiting_user: 'bg-amber-50 text-amber-800 border-amber-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -236,9 +236,9 @@ export function DispatchHeroHeader({
             <button
               type="button"
               onClick={onOpenVault}
-              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-violet-300/25 bg-violet-400/15 px-3 py-1.5 text-[11px] font-bold text-violet-50 backdrop-blur-sm transition-colors hover:bg-violet-400/25"
+              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-300/25 bg-blue-400/15 px-3 py-1.5 text-[11px] font-bold text-blue-50 backdrop-blur-sm transition-colors hover:bg-blue-400/25"
             >
-              <Brain className="h-3.5 w-3.5 text-violet-200" />
+              <Brain className="h-3.5 w-3.5 text-blue-200" />
               <span>Obsidian ({vaultNoteCount} ghi chú)</span>
             </button>
 
@@ -422,7 +422,7 @@ export function MissionPipelineRail({
                   data-active-tab={isCurrent ? 'true' : 'false'}
                   title={`${step.label} — ${step.detail}`}
                   onClick={() => onOpenTab(step.targetTab)}
-                  className={`group flex h-full w-full flex-col gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/50 ${
+                  className={`group flex h-full w-full flex-col gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/50 ${
                     STEP_STATE_CARD[step.state]
                   } ${isCurrent ? 'ring-2 ring-[#12489B]/25 ring-offset-1' : ''}`}
                 >
@@ -654,7 +654,7 @@ export function MissionHistoryRail({
                   return (
                     <div
                       key={mission.id}
-                      className={`group relative rounded-xl border p-2.5 transition-all ${
+                      className={`group relative rounded-xl border p-2.5 transition-colors duration-150 ${
                         active
                           ? 'border-[#12489B] bg-[#EEF4FF] shadow-[inset_3px_0_0_#12489B]'
                           : 'border-[#E2EAF7] bg-white hover:border-[#B6CCEC] hover:bg-[#F8FBFF]'
@@ -780,7 +780,7 @@ export function AgentRosterStrip({
               aria-pressed={selected}
               onClick={() => onSelectRole(role)}
               title={`${seat.displayName} · ${seat.shortTitle} — ${agentStatusLabel(agent.status)}`}
-              className={`flex min-w-0 items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left transition-all ${
+              className={`flex min-w-0 items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left transition-colors duration-150 ${
                 selected
                   ? 'border-[#12489B] bg-[#EEF4FF] shadow-[inset_0_0_0_1px_rgba(18,72,155,0.25)]'
                   : 'border-[#E2EAF7] bg-white hover:border-[#B6CCEC] hover:bg-[#F8FBFF]'
@@ -1037,7 +1037,7 @@ export function WorkspaceTabBar({
             aria-label={count === null ? tab.label : `${tab.label}: ${count}`}
             title={tab.label}
             onClick={() => onSelectTab(tab.id)}
-            className={`inline-flex min-w-fit flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[11.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/40 ${
+            className={`inline-flex min-w-fit flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[11.5px] font-bold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/40 ${
               active
                 ? 'bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white shadow-[0_6px_16px_-10px_rgba(11,37,89,0.9)]'
                 : 'text-slate-600 hover:bg-[#F1F6FD] hover:text-[#0B2559]'

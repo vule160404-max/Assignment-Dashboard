@@ -62,7 +62,8 @@ export function WordUploadToolbar({
   };
 
   return (
-    <section className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 space-y-4">
+    <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <div><h3 className="text-sm font-semibold text-slate-900">Tài liệu & cấu hình xử lý</h3><p className="mt-1 text-xs leading-5 text-slate-500">Thêm tài liệu Word hoặc dán văn bản, sau đó chọn chế độ phù hợp cho bài đang mở.</p></div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <input
@@ -82,7 +83,7 @@ export function WordUploadToolbar({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
+            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>
@@ -93,7 +94,7 @@ export function WordUploadToolbar({
           <button
             type="button"
             onClick={() => setShowPasteCreator((v) => !v)}
-            className="btn-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-lg whitespace-nowrap"
+            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg whitespace-nowrap"
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Dán bài làm trực tiếp</span>
@@ -116,7 +117,7 @@ export function WordUploadToolbar({
                     multiTabEnabled: false,
                   })
                 }
-                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors disabled:opacity-60 ${
                   !activeSession.multiTabEnabled
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-zinc-600 hover:text-slate-900'
@@ -133,7 +134,7 @@ export function WordUploadToolbar({
                     preferredTabId: undefined,
                   })
                 }
-                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors disabled:opacity-60 ${
                   activeSession.multiTabEnabled
                     ? 'bg-[#12489B] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-slate-900'
@@ -155,7 +156,7 @@ export function WordUploadToolbar({
                   }
                   disabled={isRunning}
                   aria-label="Số tab HIX chạy song song tối đa cho bài này"
-                  className="px-2.5 py-1.5 bg-indigo-50/70 border border-indigo-200 rounded-lg text-xs text-indigo-900 font-semibold"
+                  className="px-2.5 py-1.5 bg-blue-50/70 border border-blue-200 rounded-lg text-xs text-[#0B2559] font-semibold"
                 >
                   <option value="0">
                     Chia đều tất cả tab rảnh ({hixTabs.length} tab)
@@ -171,7 +172,7 @@ export function WordUploadToolbar({
                     type="button"
                     disabled={isRunning}
                     onClick={() => onOpenMultipleHixTabs(2)}
-                    className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg whitespace-nowrap"
+                    className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg whitespace-nowrap"
                   >
                     <Layers className="w-3 h-3" />
                     <span>+ Mở thêm 2 tab HIX</span>
@@ -316,7 +317,7 @@ export function WordUploadToolbar({
           onSubmit={(e) => void handlePasteSubmit(e)}
           className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3"
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-xs font-semibold text-slate-900">
               Tạo nhanh tài liệu Word từ văn bản tiếng Anh
             </span>
@@ -325,10 +326,11 @@ export function WordUploadToolbar({
               value={pasteDocTitle}
               onChange={(e) => setPasteDocTitle(e.target.value)}
               placeholder="ten-bai-lam.docx"
-              className="px-2.5 py-1 text-xs font-mono bg-white border border-zinc-200 rounded-lg w-52"
+              aria-label="Tên tài liệu Word mới" className="min-h-9 w-full sm:w-52 px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-lg"
             />
           </div>
           <textarea
+            aria-label="Nội dung tài liệu Word mới"
             rows={5}
             value={pasteDocBody}
             onChange={(e) => setPasteDocBody(e.target.value)}
@@ -339,13 +341,13 @@ export function WordUploadToolbar({
             <button
               type="button"
               onClick={() => setShowPasteCreator(false)}
-              className="btn-press px-3 py-1.5 text-xs font-medium text-zinc-600"
+              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-3 py-1.5 text-xs font-medium text-zinc-600"
             >
               Hủy
             </button>
             <button
               type="submit"
-              className="btn-press px-3.5 py-1.5 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559]"
+              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-3.5 py-1.5 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559]"
             >
               Thêm vào màn trình chiếu Word
             </button>

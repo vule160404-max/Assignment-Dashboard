@@ -342,7 +342,7 @@ export function WriterWordRibbon({
 
       {/* ───── Collapsible AI Refine Bar ───── */}
       {showAiBar && (
-        <div className="popover-enter px-3 py-2 bg-gradient-to-r from-blue-50/60 to-indigo-50/40 border-t border-blue-100 flex flex-wrap items-center gap-1.5">
+        <div className="popover-enter px-3 py-2 bg-gradient-to-r from-blue-50/60 to-blue-50/40 border-t border-blue-100 flex flex-wrap items-center gap-1.5">
           {[
             { action: 'rewrite_academic' as AiRefineAction, label: 'Học thuật hóa', style: 'text-[#12489B] border-blue-200 bg-white hover:bg-blue-50' },
             { action: 'expand_depth' as AiRefineAction, label: '+ Mở rộng', style: 'text-[#12489B] border-blue-200 bg-white hover:bg-blue-50' },

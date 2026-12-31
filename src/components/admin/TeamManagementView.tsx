@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -285,23 +286,24 @@ export function TeamManagementView({
     'w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <WorkspaceHeader title="Đội ngũ & quyền truy cập" description="Quản lý cộng tác viên, lời mời và tài khoản trong hệ thống." />
       {/* Summary Strip */}
-      <div className="bg-white border border-zinc-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200/80">
+      <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200/80">
         <div className="p-4 sm:px-5">
-          <p className="text-xs text-zinc-500">Nhân sự & Quản lý đang hoạt động</p>
+          <p className="text-xs text-slate-500">Nhân sự & Quản lý đang hoạt động</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {activeTeamCount}
           </p>
         </div>
         <div className="p-4 sm:px-5">
-          <p className="text-xs text-zinc-500">Lời mời đang chờ kích hoạt</p>
+          <p className="text-xs text-slate-500">Lời mời đang chờ kích hoạt</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
             {pendingInvites.length}
           </p>
         </div>
         <div className="p-4 sm:px-5">
-          <p className="text-xs text-zinc-500">Tài khoản Khách hàng đã đăng ký</p>
+          <p className="text-xs text-slate-500">Tài khoản Khách hàng đã đăng ký</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1">
             {clientAccounts.length}
           </p>
@@ -309,14 +311,14 @@ export function TeamManagementView({
       </div>
 
       {/* Create Invite Card */}
-      <section className="bg-white border border-zinc-200 rounded-xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <UserPlus className="w-4 h-4 text-[#12489B]" />
               Mời người làm cùng / Nhân sự mới
             </h2>
-            <p className="text-xs text-zinc-500 mt-1 max-w-[65ch]">
+            <p className="text-xs text-slate-500 mt-1 max-w-[65ch]">
               Tạo mã mời gắn với đúng email của cộng tác viên. Người được mời chỉ cần vào tab
               {' '}<span className="font-semibold text-slate-700">Đăng ký Nhân sự</span>{' '}
               và nhập mã này để vào làm việc ngay.
@@ -398,7 +400,7 @@ export function TeamManagementView({
           </div>
 
           <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-slate-500">
               Chỉ khi nhân sự nhập đúng <span className="font-semibold text-slate-700">Email được mời</span> và <span className="font-semibold text-slate-700">Mã mời (TEAM-XXXXXX)</span> thì việc đăng ký mới thành công.
             </p>
             <button
@@ -418,7 +420,7 @@ export function TeamManagementView({
               <p className="text-xs font-semibold text-[#12489B]">
                 Mã mời nhân sự mới đã sẵn sàng — Gửi mã này cho cộng tác viên:
               </p>
-              <p className="font-mono text-base font-bold text-slate-900">
+              <p className="font-mono tabular-nums text-base font-bold text-slate-900">
                 {latestCreatedCode}
               </p>
             </div>
@@ -444,8 +446,8 @@ export function TeamManagementView({
       </section>
 
       {/* Active Team Table */}
-      <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-200/80 flex items-center justify-between gap-2">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[#12489B]" />
             Đội ngũ Quản trị & Nhân sự ({teamMembers.length})
@@ -454,13 +456,13 @@ export function TeamManagementView({
 
         <div className="overflow-x-auto">
           {teamMembers.length === 0 ? (
-            <p className="p-8 text-center text-xs text-zinc-500">
+            <p className="p-8 text-center text-xs text-slate-500">
               Chưa có thành viên nội bộ nào. Tạo mã mời phía trên để thêm cộng tác viên.
             </p>
           ) : (
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600 whitespace-nowrap">
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 whitespace-nowrap">
                 <th className="py-3 px-4">Thành viên</th>
                 <th className="py-3 px-4">Số điện thoại</th>
                 <th className="py-3 px-4">Chuyên môn</th>
@@ -484,23 +486,23 @@ export function TeamManagementView({
                       <p className="font-medium text-slate-900">
                         {member.displayName}
                         {isSelf && (
-                          <span className="ml-1.5 text-[11px] font-mono text-zinc-400">
+                          <span className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
                             (Bạn)
                           </span>
                         )}
                       </p>
-                      <p className="text-xs font-mono text-zinc-500">{member.email}</p>
+                      <p className="text-xs font-mono tabular-nums text-slate-500">{member.email}</p>
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-xs tabular-nums text-zinc-600">
+                    <td className="py-3 px-4 font-mono tabular-nums text-xs tabular-nums text-slate-600">
                       {member.phoneNumber || '—'}
                     </td>
 
-                    <td className="py-3 px-4 text-xs text-zinc-600">
+                    <td className="py-3 px-4 text-xs text-slate-600">
                       {member.specialty || '—'}
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-800">
+                    <td className="py-3 px-4 font-mono tabular-nums text-xs tabular-nums text-slate-800">
                       {activeAssigned} đơn
                     </td>
 
@@ -520,7 +522,7 @@ export function TeamManagementView({
                           onChange={(e) =>
                             requestRoleChange(member, e.target.value as UserRole)
                           }
-                          className="text-xs font-medium px-2.5 py-1 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
+                          className="text-xs font-medium px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
                         >
                           {isCurrentUserOwner && (
                             <option value="owner">Chủ hệ thống</option>
@@ -601,15 +603,15 @@ export function TeamManagementView({
       </section>
 
       {/* Invites History */}
-      <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-200/80">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80">
           <h3 className="text-sm font-bold text-slate-900">
             Danh sách Mã mời đã phát hành ({invites.length})
           </h3>
         </div>
 
         {invites.length === 0 ? (
-          <p className="p-8 text-center text-xs text-zinc-500">
+          <p className="p-8 text-center text-xs text-slate-500">
             Chưa có lời mời nhân sự nào được tạo.
           </p>
         ) : (
@@ -617,7 +619,7 @@ export function TeamManagementView({
             {invites.map((inv) => {
               const isCopied = copiedCode === inv.inviteCode;
               let statusBadge = (
-                <span className="px-2 py-0.5 text-xs font-medium rounded-md border bg-zinc-100 text-zinc-500 border-zinc-200">
+                <span className="px-2 py-0.5 text-xs font-medium rounded-md border bg-slate-100 text-slate-500 border-slate-200">
                   Đã thu hồi
                 </span>
               );
@@ -642,7 +644,7 @@ export function TeamManagementView({
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold text-[#12489B]">
+                      <span className="font-mono tabular-nums text-xs font-bold text-[#12489B]">
                         #{inv.inviteCode}
                       </span>
                       <span className="text-sm font-medium text-slate-900">
@@ -650,7 +652,7 @@ export function TeamManagementView({
                       </span>
                       {statusBadge}
                     </div>
-                    <p className="text-xs text-zinc-500 font-mono">
+                    <p className="text-xs text-slate-500 font-mono tabular-nums">
                       {inv.email}
                       {inv.phoneNumber ? ` · ${inv.phoneNumber}` : ''}
                       {` · Vai trò: ${inv.role === 'admin' ? 'Admin' : 'Nhân sự'}`}
@@ -664,7 +666,7 @@ export function TeamManagementView({
                         <button
                           type="button"
                           onClick={() => handleCopyInvite(inv.inviteCode)}
-                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg"
+                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg"
                         >
                           {isCopied ? (
                             <>
@@ -699,12 +701,12 @@ export function TeamManagementView({
 
       {/* Registered Clients Promotion List (optional utility if someone registered as client first) */}
       {clientAccounts.length > 0 && (
-        <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-zinc-200/80">
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200/80">
             <h3 className="text-sm font-bold text-slate-900">
               Tài khoản Khách hàng đã đăng ký ({clientAccounts.length})
             </h3>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               Nếu nhân sự đã lỡ đăng ký ở cổng Khách hàng trước đó, bạn có thể nâng cấp trực tiếp thành Nhân sự tại đây.
             </p>
           </div>
@@ -716,7 +718,7 @@ export function TeamManagementView({
               >
                 <div>
                   <p className="text-sm font-medium text-slate-900">{cli.displayName}</p>
-                  <p className="text-xs font-mono text-zinc-500">{cli.email}</p>
+                  <p className="text-xs font-mono tabular-nums text-slate-500">{cli.email}</p>
                 </div>
                 <button
                   type="button"
@@ -753,20 +755,20 @@ export function TeamManagementView({
                 <h3 className="text-base font-bold text-slate-900">
                   Xác nhận thay đổi phân quyền
                 </h3>
-                <p className="text-xs text-zinc-600 leading-relaxed">
+                <p className="text-xs text-slate-600 leading-relaxed">
                   Bạn có chắc muốn đổi vai trò của{' '}
                   <strong className="text-slate-900">{member.displayName}</strong> (
-                  <span className="font-mono">{member.email}</span>) từ{' '}
+                  <span className="font-mono tabular-nums">{member.email}</span>) từ{' '}
                   <strong>{ROLE_LABELS[member.role]}</strong> sang{' '}
                   <strong className="text-[#12489B]">{ROLE_LABELS[nextRole]}</strong>?
                 </p>
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   disabled={isUpdating}
                   onClick={() => setPendingRoleChange(null)}
-                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
                 >
                   Hủy
                 </button>
@@ -818,34 +820,34 @@ export function TeamManagementView({
                   <h3 className="text-base font-bold text-slate-900">
                     Cảnh báo: Xóa tài khoản nhân sự
                   </h3>
-                  <p className="text-xs text-zinc-500 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Hành động này không thể hoàn tác. Tài khoản sẽ mất quyền truy cập ngay lập tức.
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-1.5 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Họ tên:</span>
+                  <span className="text-slate-500">Họ tên:</span>
                   <span className="font-bold text-slate-900">
                     {memberToDelete.displayName || 'Chưa đặt tên'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Email:</span>
-                  <span className="font-mono text-slate-800">
+                  <span className="text-slate-500">Email:</span>
+                  <span className="font-mono tabular-nums text-slate-800">
                     {memberToDelete.email}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Vai trò:</span>
+                  <span className="text-slate-500">Vai trò:</span>
                   <span className="font-semibold text-slate-800">
                     {ROLE_LABELS[memberToDelete.role]}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Đơn hàng từng giao:</span>
-                  <span className="font-mono font-bold text-slate-800">
+                  <span className="text-slate-500">Đơn hàng từng giao:</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-800">
                     {assignedOrdersCount} đơn ({activeOrdersCount} đang chạy)
                   </span>
                 </div>
@@ -858,12 +860,12 @@ export function TeamManagementView({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   disabled={isDeleting}
                   onClick={() => setMemberToDelete(null)}
-                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
                 >
                   Hủy bỏ
                 </button>

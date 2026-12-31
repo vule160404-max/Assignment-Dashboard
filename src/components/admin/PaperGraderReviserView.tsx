@@ -1451,7 +1451,7 @@ ${origSnippet}`;
           <div>
             <h2 className="text-base font-bold text-[#0B2559] flex items-center gap-2">
               <ClipboardCheck className="w-5 h-5 text-[#12489B]" />
-              <span>Hội đồng Chấm điểm, Soi lỗi Từng câu chữ &amp; Sửa bài Cục bộ (AI)</span>
+              <span>Chấm điểm và sửa bài</span>
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">
               Cơ chế vá cục bộ (Surgical Patch): chỉ thay đúng từ/câu được chọn, giữ nguyên 100% các đoạn còn lại và bảo toàn định dạng Word gốc (.docx).
@@ -1718,7 +1718,7 @@ ${origSnippet}`;
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left/Center: Document Canvas or Comparison View */}
-        <div className="lg:col-span-7 xl:col-span-8 bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="lg:col-span-8 bg-white border border-[#DCE5FA] rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 bg-zinc-50/80 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <button
@@ -2169,7 +2169,7 @@ ${origSnippet}`;
         </div>
 
         {/* Right Sidebar: 3-Tier Panel Score Card & Surgical Issues List */}
-        <div className="lg:col-span-5 xl:col-span-4 space-y-3">
+        <div className="lg:col-span-4 space-y-3">
           {report && (() => {
             const reportMode = (report as GradeReport & { auditMode?: AuditMode }).auditMode ?? auditMode;
             return (

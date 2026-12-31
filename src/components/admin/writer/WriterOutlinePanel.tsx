@@ -184,7 +184,7 @@ export function WriterOutlinePanel({
             <div
               key={sec.id}
               onClick={() => onSelectSection(sec.id)}
-              className={`rounded-xl border p-3 cursor-pointer transition-all ${
+              className={`rounded-xl border p-3 cursor-pointer transition-colors duration-150 ${
                 isSelected
                   ? 'border-[#12489B]/50 bg-blue-50/35 ring-1 ring-blue-500/15 shadow-2xs'
                   : 'border-zinc-200/90 bg-white hover:border-zinc-300'

@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, Check, Copy, QrCode, RefreshCw, Send, ShieldCheck, Unlock, Wallet } from 'lucide-react';
 import {
@@ -698,19 +699,12 @@ function setupTrigger() {
       : '';
 
   return (
-    <div className="max-w-3xl space-y-5">
-      <div>
-        <h2 className="text-lg font-bold text-slate-900">
-          Cài đặt Thanh toán Tự động (VietQR · Pay Personal · Telegram)
-        </h2>
-        <p className="text-xs text-zinc-500 mt-0.5">
-          Thiết lập 1 lần duy nhất: VietQR tự động nhúng số tiền &amp; mã đơn, Pay Personal / Google Apps Script tự xác nhận hoàn thành và mở khóa tải bài.
-        </p>
-      </div>
+    <div className="min-w-0 space-y-4">
+      <WorkspaceHeader title="Thanh toán & tích hợp" description="Tài khoản nhận tiền, xác nhận thanh toán và thông báo vận hành." />
 
-      <form onSubmit={handleSaveAll} className="space-y-5">
+      <form onSubmit={handleSaveAll} className="grid min-w-0 gap-4 lg:grid-cols-2 [&>div]:min-w-0 [&>div]:col-span-full [&>div:first-child]:lg:col-span-1 [&>div:nth-child(2)]:lg:col-span-1">
         {/* 1. Tài khoản ngân hàng & VietQR tự động */}
-        <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
             <div className="flex items-center gap-2">
               <QrCode className="w-4 h-4 text-[#12489B]" />
@@ -754,7 +748,7 @@ function setupTrigger() {
                 value={uploadedQrUrl}
                 onChange={(e) => setUploadedQrUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+                className="w-full px-3 py-2 text-sm bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
               />
             </div>
           )}
@@ -779,7 +773,7 @@ function setupTrigger() {
                   setVietqrBankBin(hit.bin);
                 }
               }}
-              className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              className="w-full px-3 py-2 text-sm bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             >
               <option value="">-- Chọn từ danh sách 42 ngân hàng NAPAS --</option>
               {NAPAS_BANKS.map((b) => (
@@ -805,7 +799,7 @@ function setupTrigger() {
                 }
               }}
               placeholder="VD: MBBank / Vietcombank / ACB"
-              className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              className="w-full px-3 py-2 text-sm bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
           </div>
           <div>
@@ -817,7 +811,7 @@ function setupTrigger() {
               value={vietqrBankBin}
               onChange={(e) => setVietqrBankBin(e.target.value)}
               placeholder="VD: MB, VCB, TCB, ACB hoặc 970422"
-              className="w-full px-3 py-2 text-sm font-mono bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              className="w-full px-3 py-2 text-sm font-mono bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
           </div>
           <div>
@@ -829,7 +823,7 @@ function setupTrigger() {
               value={accountNumber}
               onChange={(e) => setAccountNumber(e.target.value)}
               placeholder="VD: 1029384756"
-              className="w-full px-3 py-2 text-sm font-mono bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              className="w-full px-3 py-2 text-sm font-mono bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
           </div>
           <div>
@@ -841,7 +835,7 @@ function setupTrigger() {
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
               placeholder="VD: NGUYEN VAN A"
-              className="w-full px-3 py-2 text-sm uppercase bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B]"
+              className="w-full px-3 py-2 text-sm uppercase bg-zinc-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
           </div>
         </div>
@@ -851,7 +845,7 @@ function setupTrigger() {
             <img
               src={previewVietQr}
               alt="VietQR Preview"
-              className="w-24 h-24 object-contain rounded-lg border border-zinc-200 bg-white p-1 shrink-0"
+              className="w-24 h-24 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0"
             />
             <p className="text-xs text-zinc-600 leading-relaxed">
               Mã VietQR sẽ tự động nhúng đúng <strong>số tiền cần trả</strong> và{' '}
@@ -891,7 +885,7 @@ function setupTrigger() {
                 type="text"
                 readOnly
                 value={webhookUrl}
-                className="flex-1 px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg text-slate-800"
+                className="flex-1 px-3 py-2 font-mono bg-zinc-50 border border-slate-200 rounded-lg text-slate-800"
               />
               <button
                 type="button"
@@ -936,7 +930,7 @@ function setupTrigger() {
                       ? 'Đã ẩn để bảo mật — nhập mới nếu muốn đổi...'
                       : 'Bấm Tạo mã...'
                   }
-                  className="flex-1 px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+                  className="flex-1 px-3 py-2 font-mono bg-zinc-50 border border-slate-200 rounded-lg"
                 />
                 <button
                   type="button"
@@ -961,7 +955,7 @@ function setupTrigger() {
                 value={ppPrefixes}
                 onChange={(e) => setPpPrefixes(e.target.value)}
                 placeholder="ASG, AS, DH, ORD"
-                className="w-full px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+                className="w-full px-3 py-2 font-mono bg-zinc-50 border border-slate-200 rounded-lg"
               />
             </div>
           </div>
@@ -1053,7 +1047,7 @@ function setupTrigger() {
       </form>
 
       {/* 2.2 Live Webhook Test & Diagnostics (Outside Settings Form) */}
-      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-3.5 text-xs">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
           <span className="text-sm font-semibold text-slate-900">
             Kiểm tra &amp; Nhật ký Tín hiệu Webhook ({webhookEvents.length})
@@ -1064,7 +1058,7 @@ function setupTrigger() {
               value={ppTestOrderCode}
               onChange={(e) => setPpTestOrderCode(e.target.value)}
               placeholder="Mã đơn test..."
-              className="px-2.5 py-1.5 font-mono bg-zinc-50 border border-zinc-200 rounded-lg w-36"
+              className="px-2.5 py-1.5 font-mono bg-zinc-50 border border-slate-200 rounded-lg w-36"
             />
             <button
               type="button"
@@ -1107,11 +1101,11 @@ function setupTrigger() {
           </div>
         </div>
         {webhookEvents.length === 0 ? (
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-[11px] text-slate-500">
             Chưa có tín hiệu nào được ghi nhận. Hãy bấm &ldquo;Copy Code Google Apps Script (Tự nhúng Key)&rdquo; rồi dán cập nhật lên script.google.com và chạy hàm <code className="font-mono">resetRecentProcessedEmails()</code>.
           </p>
         ) : (
-          <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 text-[11px]">
+          <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 rounded-lg border border-slate-200 bg-zinc-50/60 px-3 text-[11px]">
             {webhookEvents.slice(0, 12).map((ev) => (
               <div key={ev.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -1156,14 +1150,14 @@ function setupTrigger() {
             Mở khóa Đơn hàng Khẩn cấp (1 chạm)
           </h3>
         </div>
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-slate-500">
           Dùng khi khách chuyển khoản ghi sai/thiếu mã đơn hoặc cần mở khóa tải bài ngay lập tức trên Cổng Tra Cứu (đồng bộ cả sổ cái Server, Cloudflare R2 và Firestore).
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
           <select
             value={unlockOrderCode}
             onChange={(e) => setUnlockOrderCode(e.target.value)}
-            className="px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 font-mono bg-zinc-50 border border-slate-200 rounded-lg"
           >
             <option value="">-- Chọn đơn chưa thanh toán đủ --</option>
             {orders
@@ -1182,14 +1176,14 @@ function setupTrigger() {
             value={unlockOrderCode}
             onChange={(e) => setUnlockOrderCode(e.target.value.toUpperCase())}
             placeholder="Hoặc nhập mã đơn (VD: ASG-2026-...)"
-            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-slate-200 rounded-lg"
           />
           <input
             type="text"
             value={unlockNote}
             onChange={(e) => setUnlockNote(e.target.value)}
             placeholder="Ghi chú xác nhận..."
-            className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 bg-zinc-50 border border-slate-200 rounded-lg"
           />
         </div>
         <div className="flex justify-end">
@@ -1261,14 +1255,14 @@ function setupTrigger() {
       </div>
 
       {/* 2.5 Admin Wallet Credit */}
-      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-3.5">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
         <div className="flex items-center gap-2">
           <Wallet className="w-4 h-4 text-[#12489B]" />
           <h3 className="text-sm font-semibold text-slate-900">
             Cộng / Điều chỉnh Số dư Ví Khách hàng
           </h3>
         </div>
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-slate-500">
           Dùng khi khách chuyển khoản sai nội dung <code className="font-mono">NAPxxxxxx</code> hoặc cần cộng bù lượt Check AI Turnitin.
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
@@ -1277,7 +1271,7 @@ function setupTrigger() {
             value={creditTarget}
             onChange={(e) => setCreditTarget(e.target.value)}
             placeholder="Mã nạp ví khách (VD: NAP123456)..."
-            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 font-mono uppercase bg-zinc-50 border border-slate-200 rounded-lg"
           />
           <input
             type="number"
@@ -1286,14 +1280,14 @@ function setupTrigger() {
             value={creditAmount}
             onChange={(e) => setCreditAmount(e.target.value)}
             placeholder="Số tiền (VNĐ)"
-            className="px-3 py-2 font-mono bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 font-mono bg-zinc-50 border border-slate-200 rounded-lg"
           />
           <input
             type="text"
             value={creditNote}
             onChange={(e) => setCreditNote(e.target.value)}
             placeholder="Ghi chú giao dịch..."
-            className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg"
+            className="px-3 py-2 bg-zinc-50 border border-slate-200 rounded-lg"
           />
         </div>
         <div className="flex justify-end">
@@ -1331,7 +1325,7 @@ function setupTrigger() {
       </div>
 
       {/* 3. Telegram Bot Alerts */}
-      <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-3.5">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-[#12489B]" />

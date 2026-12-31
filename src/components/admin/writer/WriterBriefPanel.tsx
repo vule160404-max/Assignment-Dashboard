@@ -285,7 +285,7 @@ export function WriterBriefPanel({
                 key={p.id}
                 type="button"
                 onClick={() => applyDocPreset(p.id)}
-                className={`btn-press px-2 py-1.5 rounded-lg text-[11px] font-semibold border text-center truncate transition-all ${
+                className={`btn-press px-2 py-1.5 rounded-lg text-[11px] font-semibold border text-center truncate transition-colors duration-150 ${
                   selected
                     ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
                     : 'bg-white text-zinc-600 border-zinc-200 hover:border-[#12489B]/40 hover:bg-blue-50/30'

@@ -1398,15 +1398,15 @@ export function DispatchRoomView({
                       return (
                         <details
                           open
-                          className="space-y-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 text-xs"
+                          className="space-y-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 text-xs"
                         >
                           <summary className="cursor-pointer font-bold text-[#0B2559]">
                             Dữ liệu thứ cấp: nguồn, từ điển biến (
                             {secondary.dictionary.length}), quyết định loại mẫu
                             ({secondary.exclusions.length}) &amp; tái lập
                           </summary>
-                          <div className="rounded-xl border border-indigo-100 bg-white/80 px-3 py-2">
-                            <span className="text-[10px] font-bold tracking-[0.1em] text-indigo-500 uppercase">
+                          <div className="rounded-xl border border-blue-100 bg-white/80 px-3 py-2">
+                            <span className="text-[10px] font-bold tracking-[0.1em] text-blue-500 uppercase">
                               Nguồn dữ liệu
                             </span>
                             <p className="mt-0.5 text-slate-800">
@@ -1415,17 +1415,17 @@ export function DispatchRoomView({
                             </p>
                           </div>
                           <div className="space-y-1.5">
-                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-blue-600 uppercase">
                               Từ điển biến ({secondary.dictionary.length})
                             </div>
                             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                               {secondary.dictionary.map((variable) => (
                                 <div
                                   key={variable.name}
-                                  className="rounded-xl border border-indigo-100 bg-white/85 px-2.5 py-2"
+                                  className="rounded-xl border border-blue-100 bg-white/85 px-2.5 py-2"
                                 >
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <code className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-indigo-800">
+                                    <code className="rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-blue-800">
                                       {variable.name}
                                     </code>
                                     <span className="text-[11px] font-bold text-slate-800">
@@ -1443,7 +1443,7 @@ export function DispatchRoomView({
                             </div>
                           </div>
                           <div className="space-y-1.5">
-                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-blue-600 uppercase">
                               Quyết định loại mẫu (
                               {secondary.exclusions.length})
                             </div>
@@ -1451,7 +1451,7 @@ export function DispatchRoomView({
                               {secondary.exclusions.map((decision) => (
                                 <li
                                   key={decision.id}
-                                  className="rounded-xl border border-indigo-100 bg-white/85 px-2.5 py-2"
+                                  className="rounded-xl border border-blue-100 bg-white/85 px-2.5 py-2"
                                 >
                                   <div className="font-bold text-slate-800">
                                     {decision.id}: {decision.rule}
@@ -1465,13 +1465,13 @@ export function DispatchRoomView({
                               ))}
                             </ul>
                           </div>
-                          <div className="space-y-1 rounded-xl border border-indigo-100 bg-white/85 px-3 py-2">
-                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-indigo-600 uppercase">
+                          <div className="space-y-1 rounded-xl border border-blue-100 bg-white/85 px-3 py-2">
+                            <div className="text-[10.5px] font-bold tracking-[0.1em] text-blue-600 uppercase">
                               Tái lập
                             </div>
                             <p>
                               <strong>Tái lập:</strong> mã{' '}
-                              <code className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10.5px] text-indigo-800">
+                              <code className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10.5px] text-blue-800">
                                 {secondary.fingerprint}
                               </code>{' '}
                               ·{' '}
@@ -1479,7 +1479,7 @@ export function DispatchRoomView({
                                 ? `khớp ${secondary.reproduction.checkedValues} giá trị trong sai số làm tròn`
                                 : 'chưa khớp'}
                             </p>
-                            <pre className="dispatch-scroll max-h-72 overflow-auto rounded-xl border border-indigo-100 bg-white p-2.5 font-mono text-[11px] whitespace-pre-wrap text-slate-700">
+                            <pre className="dispatch-scroll max-h-72 overflow-auto rounded-xl border border-blue-100 bg-white p-2.5 font-mono text-[11px] whitespace-pre-wrap text-slate-700">
                               {secondary.markdownTablesBlock}
                             </pre>
                           </div>

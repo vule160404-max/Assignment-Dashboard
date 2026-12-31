@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useMemo, useState } from 'react';
 import {
   Check,
@@ -328,25 +329,17 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
   return (
     <div className="space-y-5">
       {/* Compact Header & Period Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            Doanh thu & Công CTV
-          </h1>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            {scopedOrders.length} đơn hợp lệ · Tổng giá trị ký{' '}
-            <span className="font-mono font-semibold text-slate-700 tabular-nums">
+      <WorkspaceHeader title="Doanh thu & công cộng tác viên"
+        description={<>{scopedOrders.length} đơn hợp lệ · Tổng giá trị ký{' '}
+            <span className="font-mono tabular-nums font-semibold text-slate-700 tabular-nums">
               {formatVnd(summary.totalGross)}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+            </span></>}
+        actions={<><div className="flex flex-wrap items-center gap-2">
           <select
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value as 'all' | OrderServiceKey)}
             aria-label="Lọc theo dịch vụ"
-            className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+            className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
           >
             <option value="all">Tất cả dịch vụ</option>
             {ORDER_SERVICE_OPTIONS.map((opt) => (
@@ -356,34 +349,34 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
             ))}
           </select>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl border border-zinc-200/80">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
             {RANGE_OPTIONS.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setRange(key)}
-                className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors duration-150 ${
                   range === key
                     ? 'bg-white text-[#12489B] shadow-xs'
-                    : 'text-zinc-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        </div></>}
+      />
 
       {/* 4 Clean KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-zinc-500">Tiền đã thu</p>
+            <p className="text-xs font-medium text-slate-500">Tiền đã thu</p>
             <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1 truncate">
               {formatVnd(summary.totalCollected)}
             </p>
-            <p className="text-[11px] text-zinc-500 mt-1.5">
+            <p className="text-[11px] text-slate-500 mt-1.5">
               Đạt <strong className="text-slate-700">{summary.collectionPercent}%</strong> tổng giá trị
             </p>
           </div>
@@ -392,13 +385,13 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           </div>
         </div>
 
-        <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-zinc-500">Khách còn thiếu</p>
+            <p className="text-xs font-medium text-slate-500">Khách còn thiếu</p>
             <p className="text-2xl font-bold font-mono tabular-nums text-[#D97706] mt-1 truncate">
               {formatVnd(summary.totalRemaining)}
             </p>
-            <p className="text-[11px] text-zinc-500 mt-1.5">
+            <p className="text-[11px] text-slate-500 mt-1.5">
               <strong className="text-slate-700">{summary.unpaidBalanceOrders}</strong> đơn chờ tất toán
             </p>
           </div>
@@ -407,15 +400,15 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
           </div>
         </div>
 
-        <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-zinc-500">Công CTV cần trả</p>
+            <p className="text-xs font-medium text-slate-500">Công CTV cần trả</p>
             <p className="text-2xl font-bold font-mono tabular-nums text-rose-600 mt-1 truncate">
               {formatVnd(summary.staffUnpaid)}
             </p>
-            <p className="text-[11px] text-zinc-500 mt-1.5">
+            <p className="text-[11px] text-slate-500 mt-1.5">
               Đã trả{' '}
-              <span className="font-mono font-medium text-slate-700">
+              <span className="font-mono tabular-nums font-medium text-slate-700">
                 {formatCompactMillions(summary.staffPaid)}
               </span>{' '}
               / {formatCompactMillions(summary.totalStaffPayout)}
@@ -450,17 +443,17 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
       {/* Mid Row: Monthly Chart + Concise Cashflow Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 bg-white border border-zinc-200/90 rounded-2xl p-5 space-y-4">
+        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
                 Biểu đồ 6 tháng gần nhất
               </h2>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-slate-500">
                 So sánh tiền đã thu, công CTV và lãi ròng hàng tháng
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] font-medium text-zinc-600">
+            <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-[#12489B]" />
                 Đã thu
@@ -488,45 +481,45 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                   className="flex flex-col items-center gap-1.5 h-full justify-end group"
                   title={`${b.label}: Thu ${formatVnd(b.collected)} · CTV ${formatVnd(b.staffPayout)} · Lãi ${formatVnd(b.net)}`}
                 >
-                  <div className="text-[10px] font-mono font-semibold text-slate-700 tabular-nums">
+                  <div className="text-[10px] font-mono tabular-nums font-semibold text-slate-700 tabular-nums">
                     {b.collected > 0 ? formatCompactMillions(b.collected) : '—'}
                   </div>
-                  <div className="w-full flex items-end justify-center gap-1 h-24 bg-zinc-50/70 rounded-lg px-1.5 py-1 border border-zinc-100">
+                  <div className="w-full flex items-end justify-center gap-1 h-24 bg-slate-50/70 rounded-lg px-1.5 py-1 border border-slate-100">
                     <div
-                      className="w-3 bg-[#12489B] rounded-t transition-all group-hover:bg-[#0B2559]"
+                      className="w-3 bg-[#12489B] rounded-t transition-colors duration-150 group-hover:bg-[#0B2559]"
                       style={{ height: `${collectedH}%` }}
                     />
                     <div
-                      className="w-3 bg-rose-400 rounded-t transition-all"
+                      className="w-3 bg-rose-400 rounded-t transition-colors duration-150"
                       style={{ height: `${staffH}%` }}
                     />
                   </div>
-                  <span className="text-[11px] font-semibold text-zinc-600">{b.label}</span>
+                  <span className="text-[11px] font-semibold text-slate-600">{b.label}</span>
                 </div>
               );
             })}
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-zinc-200/90 rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">
                 Cơ cấu dòng tiền
               </h2>
-              <span className="text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+              <span className="text-[11px] font-mono tabular-nums font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                 Giữ lại {profitSharePercent}%
               </span>
             </div>
 
-            <div className="h-3 w-full rounded-full bg-zinc-100 overflow-hidden flex">
+            <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden flex">
               <div
-                className="bg-[#16A34A] transition-all"
+                className="bg-[#16A34A] transition-colors duration-150"
                 style={{ width: `${profitSharePercent}%` }}
                 title={`Lãi ròng ${profitSharePercent}%`}
               />
               <div
-                className="bg-rose-400 transition-all"
+                className="bg-rose-400 transition-colors duration-150"
                 style={{ width: `${payoutSharePercent}%` }}
                 title={`Công CTV ${payoutSharePercent}%`}
               />
@@ -535,37 +528,37 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 px-3 py-2">
                 <span className="text-[11px] text-emerald-800 block">Lãi ròng</span>
-                <span className="font-mono font-bold text-[#16A34A] tabular-nums">
+                <span className="font-mono tabular-nums font-bold text-[#16A34A] tabular-nums">
                   {formatVnd(summary.netProfit)}
                 </span>
               </div>
               <div className="rounded-xl bg-rose-50/70 border border-rose-100 px-3 py-2">
                 <span className="text-[11px] text-rose-800 block">Tổng công CTV</span>
-                <span className="font-mono font-bold text-rose-600 tabular-nums">
+                <span className="font-mono tabular-nums font-bold text-rose-600 tabular-nums">
                   {formatVnd(summary.totalStaffPayout)}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-zinc-100 text-center">
-            <div className="rounded-xl bg-zinc-50 border border-zinc-100 py-2 px-1">
-              <p className="text-lg font-bold font-mono text-[#12489B] tabular-nums">
+          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-center">
+            <div className="rounded-xl bg-slate-50 border border-slate-100 py-2 px-1">
+              <p className="text-lg font-bold font-mono tabular-nums text-[#12489B] tabular-nums">
                 {summary.activeCount}
               </p>
-              <p className="text-[11px] text-zinc-500">Đang làm</p>
+              <p className="text-[11px] text-slate-500">Đang làm</p>
             </div>
-            <div className="rounded-xl bg-zinc-50 border border-zinc-100 py-2 px-1">
-              <p className="text-lg font-bold font-mono text-[#16A34A] tabular-nums">
+            <div className="rounded-xl bg-slate-50 border border-slate-100 py-2 px-1">
+              <p className="text-lg font-bold font-mono tabular-nums text-[#16A34A] tabular-nums">
                 {summary.completedCount}
               </p>
-              <p className="text-[11px] text-zinc-500">Hoàn thành</p>
+              <p className="text-[11px] text-slate-500">Hoàn thành</p>
             </div>
-            <div className="rounded-xl bg-zinc-50 border border-zinc-100 py-2 px-1">
-              <p className="text-lg font-bold font-mono text-rose-600 tabular-nums">
+            <div className="rounded-xl bg-slate-50 border border-slate-100 py-2 px-1">
+              <p className="text-lg font-bold font-mono tabular-nums text-rose-600 tabular-nums">
                 {summary.unpaidPayoutOrders}
               </p>
-              <p className="text-[11px] text-zinc-500">Chờ trả CTV</p>
+              <p className="text-[11px] text-slate-500">Chờ trả CTV</p>
             </div>
           </div>
         </div>
@@ -573,13 +566,13 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
       {/* Revenue Breakdown by Service Type */}
       {serviceBreakdown.items.length > 0 && (
-        <div className="bg-white border border-zinc-200/90 rounded-2xl p-5 space-y-3.5">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
                 Thống kê doanh thu theo dịch vụ
               </h2>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-slate-500">
                 Bấm vào một dịch vụ để lọc nhanh các chỉ số và công CTV tương ứng
               </p>
             </div>
@@ -610,10 +603,10 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                   onClick={() =>
                     setServiceFilter((prev) => (prev === svc.key ? 'all' : svc.key))
                   }
-                  className={`text-left rounded-xl border p-3.5 space-y-2 transition-all ${
+                  className={`text-left rounded-xl border p-3.5 space-y-2 transition-colors duration-150 ${
                     isSelected
                       ? 'border-[#12489B] bg-blue-50/40 ring-1 ring-[#12489B]/20'
-                      : 'border-zinc-200 bg-zinc-50/50 hover:bg-white hover:border-zinc-300'
+                      : 'border-slate-200 bg-slate-50/50 hover:bg-white hover:border-zinc-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -622,7 +615,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                     >
                       {svc.label}
                     </span>
-                    <span className="text-[11px] font-mono font-semibold text-zinc-500">
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-500">
                       {svc.ordersCount} đơn
                     </span>
                   </div>
@@ -630,20 +623,20 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                     <span className="text-base font-bold font-mono tabular-nums text-slate-900">
                       {formatVnd(svc.collected)}
                     </span>
-                    <span className="text-[11px] font-mono font-semibold text-[#16A34A] tabular-nums">
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-[#16A34A] tabular-nums">
                       Lãi {formatCompactMillions(svc.net)}
                     </span>
                   </div>
                   <div className="space-y-1">
                     <div className="h-1.5 w-full rounded-full bg-zinc-200/70 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-[#12489B] transition-all"
+                        className="h-full rounded-full bg-[#12489B] transition-colors duration-150"
                         style={{ width: `${sharePct}%` }}
                       />
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                    <div className="flex items-center justify-between text-[10px] text-slate-500">
                       <span>Tỷ trọng doanh thu</span>
-                      <span className="font-mono font-semibold text-slate-700">{sharePct}%</span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-700">{sharePct}%</span>
                     </div>
                   </div>
                 </button>
@@ -654,16 +647,16 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
       )}
 
       {/* Unified Tabbed CTV Settlement Module */}
-      <div className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-lg">
+      <div className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
               type="button"
               onClick={() => setSettlementTab('orders')}
               className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 settlementTab === 'orders'
                   ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-zinc-600 hover:text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Quyết toán theo đơn ({payoutOrders.length})
@@ -674,7 +667,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
               className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 settlementTab === 'by_staff'
                   ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-zinc-600 hover:text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Tổng hợp CTV ({staffBreakdown.length})
@@ -683,14 +676,14 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
           {settlementTab === 'orders' && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-200/70">
+              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg border border-slate-200/70">
                 <button
                   type="button"
                   onClick={() => setPayoutFilter('all')}
                   className={`px-2.5 py-1 text-[11px] font-medium rounded-md ${
                     payoutFilter === 'all'
                       ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-zinc-600 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Tất cả
@@ -701,7 +694,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                   className={`px-2.5 py-1 text-[11px] font-medium rounded-md ${
                     payoutFilter === 'unpaid'
                       ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-zinc-600 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Chờ trả ({summary.unpaidPayoutOrders})
@@ -715,7 +708,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                   value={staffSearch}
                   onChange={(e) => setStaffSearch(e.target.value)}
                   placeholder="Tìm mã đơn, CTV..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
             </div>
@@ -724,7 +717,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
 
         {settlementTab === 'orders' ? (
           payoutOrders.length === 0 ? (
-            <div className="py-12 px-4 text-center text-xs text-zinc-500">
+            <div className="py-12 px-4 text-center text-xs text-slate-500">
               {payoutFilter === 'unpaid'
                 ? 'Tất cả khoản công CTV trong kỳ này đã được thanh toán.'
                 : 'Chưa có đơn hàng nào có công CTV trong kỳ đã chọn.'}
@@ -733,7 +726,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-zinc-50/70 border-b border-zinc-200 text-xs font-semibold text-zinc-600">
+                  <tr className="bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-600">
                     <th className="py-2.5 px-5">Đơn hàng</th>
                     <th className="py-2.5 px-4">CTV phụ trách</th>
                     <th className="py-2.5 px-4 text-right">Đã thu khách</th>
@@ -750,10 +743,10 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                     const isPaid = ord.staffPayoutStatus === 'paid';
                     const { serviceMeta } = parseOrderServiceAndNotes(ord);
                     return (
-                      <tr key={ord.id} className="hover:bg-zinc-50/80 transition-colors">
+                      <tr key={ord.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-5">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold text-[#12489B]">
+                            <span className="font-mono tabular-nums text-xs font-semibold text-[#12489B]">
                               #{ord.orderCode}
                             </span>
                             <span
@@ -762,7 +755,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                               {serviceMeta.shortLabel}
                             </span>
                           </div>
-                          <div className="text-xs text-zinc-600 truncate max-w-[230px]">
+                          <div className="text-xs text-slate-600 truncate max-w-[230px]">
                             {ord.topic}
                           </div>
                         </td>
@@ -771,14 +764,14 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                             <span className="text-zinc-400">Chưa gán CTV</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-800">
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-xs tabular-nums text-slate-800">
                           {formatVnd(paidByClient)}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums text-rose-600">
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-xs font-semibold tabular-nums text-rose-600">
                           {formatVnd(staffAmt)}
                         </td>
                         <td
-                          className={`py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums ${
+                          className={`py-3 px-4 text-right font-mono tabular-nums text-xs font-semibold tabular-nums ${
                             net >= 0 ? 'text-[#16A34A]' : 'text-rose-600'
                           }`}
                         >
@@ -814,7 +807,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
             </div>
           )
         ) : staffBreakdown.length === 0 ? (
-          <div className="py-12 px-4 text-center text-xs text-zinc-500">
+          <div className="py-12 px-4 text-center text-xs text-slate-500">
             Chưa có đơn hàng nào được gán CTV hoặc có tiền công trong kỳ đã chọn.
           </div>
         ) : (
@@ -822,7 +815,7 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
             {staffBreakdown.map((item) => (
               <div
                 key={item.name}
-                className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-4 space-y-2.5"
+                className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -833,27 +826,27 @@ export function RevenueDashboardView({ orders, onToast }: RevenueDashboardViewPr
                       {item.name}
                     </span>
                   </div>
-                  <span className="text-[11px] font-mono font-semibold text-zinc-500 shrink-0">
+                  <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-500 shrink-0">
                     {item.ordersCount} đơn
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-zinc-200/70 text-[11px]">
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 text-[11px]">
                   <div>
-                    <span className="text-zinc-500 block">Tổng công</span>
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    <span className="text-slate-500 block">Tổng công</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 tabular-nums">
                       {formatVnd(item.totalPayout)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500 block">Đã trả</span>
-                    <span className="font-mono font-semibold text-[#16A34A] tabular-nums">
+                    <span className="text-slate-500 block">Đã trả</span>
+                    <span className="font-mono tabular-nums font-semibold text-[#16A34A] tabular-nums">
                       {formatVnd(item.paid)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500 block">Còn nợ</span>
-                    <span className="font-mono font-semibold text-rose-600 tabular-nums">
+                    <span className="text-slate-500 block">Còn nợ</span>
+                    <span className="font-mono tabular-nums font-semibold text-rose-600 tabular-nums">
                       {formatVnd(item.unpaid)}
                     </span>
                   </div>

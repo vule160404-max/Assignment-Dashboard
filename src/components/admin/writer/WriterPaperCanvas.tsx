@@ -1424,7 +1424,7 @@ export function WriterPaperCanvas({
                 key={sec.id}
                 data-writer-section-id={sec.id}
                 onClick={() => onSelectSection(sec.id)}
-                className={`rounded-lg transition-[box-shadow,background-color,border-color] duration-300 ${sectionHighlightClass}`}
+                className={`rounded-lg transition-colors duration-150 motion-reduce:transition-none ${sectionHighlightClass}`}
               >
                 {/* Live Audit Highlight Status Pill (Red Warning / Fixing / Green Fixed) */}
                 {auditVisual && (

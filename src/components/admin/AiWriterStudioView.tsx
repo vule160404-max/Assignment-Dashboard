@@ -4564,7 +4564,7 @@ export function AiWriterStudioView({
     activeSession.outline.some((sec) => sec.status === 'generating');
 
   return (
-    <div className="surface-enter space-y-3">
+    <div className="space-y-3">
       {/* Unified Multi-Paper Studio Header & Action Bar */}
       <p className="px-3 py-2 text-xs text-slate-600" role="status">{sources[activeSessionId] || "Trợ lý tự chọn kiến thức cho từng mục khi viết"}</p>
       <WriterWorkspaceTabs
@@ -4688,7 +4688,7 @@ export function AiWriterStudioView({
 
       {/* Full-Width 2-Column Setup Workspace (when expanded via ⤢ Toàn cảnh) */}
       {!focusPaperMode && fullSetupView && (
-        <div className="bg-white border border-blue-200/90 rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-white border border-blue-200/90 rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-amber-300" />
@@ -4911,7 +4911,7 @@ export function AiWriterStudioView({
               pinScrollLeftPanel
                 ? 'lg:sticky lg:z-20 lg:flex lg:flex-col'
                 : 'h-auto'
-            } bg-white border border-zinc-200/90 rounded-2xl shadow-sm overflow-hidden transition-[top,width] duration-150`}
+            } bg-white border border-zinc-200/90 rounded-xl overflow-hidden `}
           >
             {/* Segmented Tab Switcher (Brief vs Outline + Width & Height Expand Controls) */}
             <div className="shrink-0 p-1.5 bg-zinc-100/80 border-b border-zinc-200/80 flex flex-wrap items-center gap-1">
@@ -4998,7 +4998,7 @@ export function AiWriterStudioView({
                 <div className="m-3 mb-0 rounded-xl bg-[#0B2559] text-white p-3 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
-                      <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
+                      <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse motion-reduce:animate-none" />
                       <span>CHẾ ĐỘ HOÀN TOÀN TỰ ĐỘNG</span>
                     </span>
                     <span className="text-[10px] font-mono text-sky-200/80">

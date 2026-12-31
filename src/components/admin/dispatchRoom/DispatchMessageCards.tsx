@@ -308,7 +308,7 @@ export function WorkOrderApprovalCard({
               </span>
             )}
             {workOrder.blueprint.briefConstraints.requireQuestionnaireAppendix && (
-              <span className="px-2 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-800 font-bold text-[10px]">
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 font-bold text-[10px]">
                 ✓ Tự gắn Phụ lục A: Bảng hỏi khảo sát
               </span>
             )}
@@ -370,7 +370,7 @@ export function WorkOrderApprovalCard({
         </div>
         <div className="rounded-lg bg-white border border-zinc-200/80 px-2.5 py-1.5">
           <div className="text-zinc-500">Obsidian Vault</div>
-          <div className="font-bold text-purple-700">
+          <div className="font-bold text-blue-700">
             {readiness.knowledgeCoverage.matchedNotesCount} ghi chú chuyên ngành
             <div className="text-xs font-normal">{readiness.knowledgeCoverage.officeSummary}</div>
           </div>
@@ -421,16 +421,16 @@ export function OutlineCheckpointCard({
 }) {
   const sections = mission.blackboard.outlineSections || [];
   return (
-    <div className="mt-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3">
-      <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
-        <BookOpen className="w-4 h-4 text-indigo-700" />
+    <div className="mt-2.5 rounded-2xl border border-blue-200 bg-blue-50/60 p-4 space-y-3">
+      <div className="flex items-center gap-2 text-xs font-bold text-blue-950">
+        <BookOpen className="w-4 h-4 text-blue-700" />
         <span>Điểm duyệt Dàn ý ({sections.length} mục)</span>
       </div>
       <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
         {sections.map((sec) => (
           <div
             key={sec.id}
-            className="rounded-lg bg-white border border-indigo-100 px-3 py-2 text-xs flex items-center justify-between gap-2"
+            className="rounded-lg bg-white border border-blue-100 px-3 py-2 text-xs flex items-center justify-between gap-2"
           >
             <div className="min-w-0">
               <div className="font-bold text-slate-900 truncate">{sec.title}</div>
@@ -440,7 +440,7 @@ export function OutlineCheckpointCard({
                 </div>
               )}
             </div>
-            <span className="shrink-0 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono text-[10.5px] font-bold">
+            <span className="shrink-0 px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-mono text-[10.5px] font-bold">
               {sec.targetWords}w
             </span>
           </div>
@@ -451,7 +451,7 @@ export function OutlineCheckpointCard({
           type="button"
           disabled={running}
           onClick={onResumeAfterOutline}
-          className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-bold"
+          className="btn-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold"
         >
           <Sparkles className="w-3.5 h-3.5" />
           <span>Duyệt dàn ý &amp; Giao Chấp bút triển khai</span>

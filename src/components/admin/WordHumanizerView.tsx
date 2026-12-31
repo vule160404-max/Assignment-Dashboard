@@ -21,6 +21,7 @@ import {
   analyzeParagraphChunkPlan,
   countWords,
 } from '../../lib/wordHumanizer';
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { OrderRecord } from '../../types/domain';
 import { ChunkDiffDrawer } from './humanizer/ChunkDiffDrawer';
 import { DocumentWorkspaceTabs } from './humanizer/DocumentWorkspaceTabs';
@@ -233,12 +234,15 @@ export function WordHumanizerView({
   return (
     <div className="space-y-4">
       {!cleanPresentationMode && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-zinc-200 rounded-xl px-4 py-2.5">
-          <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5">
+        <WorkspaceHeader eyebrow="AI & Công cụ" title="Biên tập tài liệu Word" description="Tải tài liệu, chọn engine xử lý và đối chiếu từng câu trong một không gian làm việc." />
+      )}
+      {!cleanPresentationMode && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
+          <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => handleSwitchEngine('neural')}
-              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 engine === 'neural'
                   ? 'bg-[#0B2559] text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -250,7 +254,7 @@ export function WordHumanizerView({
             <button
               type="button"
               onClick={() => handleSwitchEngine('hix')}
-              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 engine === 'hix'
                   ? 'bg-[#12489B] text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -334,7 +338,7 @@ export function WordHumanizerView({
             const files = Array.from(e.dataTransfer.files || []);
             if (files.length > 0) void handleUploadFiles(files);
           }}
-          className="bg-white border border-dashed border-zinc-300 rounded-xl py-14 px-6 text-center space-y-4"
+          className="bg-white border border-dashed border-slate-300 rounded-xl py-16 px-6 text-center space-y-4"
         >
           <input
             ref={emptyDropInputRef}
@@ -355,13 +359,13 @@ export function WordHumanizerView({
             </p>
             <p className="text-xs text-zinc-500 max-w-lg mx-auto leading-relaxed">
               Có thể nạp nhiều bài Word cùng lúc. Mỗi bài sẽ tự động gắn với 1 tab{' '}
-              <span className="font-mono text-slate-700">hixbypass.com</span> riêng để chạy song song không xung đột.
+              <span className="font-mono tabular-nums text-slate-700">hixbypass.com</span> riêng để chạy song song không xung đột.
             </p>
           </div>
           <button
             type="button"
             onClick={() => emptyDropInputRef.current?.click()}
-            className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559]"
+            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559]"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Chọn file .docx từ máy (hỗ trợ chọn nhiều file)</span>
@@ -376,7 +380,7 @@ export function WordHumanizerView({
                 <button
                   type="button"
                   onClick={handleClearAllCheckpoints}
-                  className="btn-press inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 rounded-md"
+                  className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 rounded-md"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Xóa tất cả</span>
@@ -401,7 +405,7 @@ export function WordHumanizerView({
                           <button
                             type="button"
                             onClick={() => void handleRestorePastedCheckpoint(cp)}
-                            className="btn-press px-2.5 py-1 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-md whitespace-nowrap"
+                            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-2.5 py-1 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-md whitespace-nowrap"
                           >
                             Khôi phục ngay
                           </button>
@@ -409,7 +413,7 @@ export function WordHumanizerView({
                           <button
                             type="button"
                             onClick={() => emptyDropInputRef.current?.click()}
-                            className="btn-press px-2.5 py-1 text-xs font-medium bg-zinc-200/70 text-slate-800 hover:bg-zinc-200 rounded-md whitespace-nowrap"
+                            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-2.5 py-1 text-xs font-medium bg-zinc-200/70 text-slate-800 hover:bg-zinc-200 rounded-md whitespace-nowrap"
                           >
                             Chọn lại file để chạy tiếp
                           </button>
@@ -421,7 +425,7 @@ export function WordHumanizerView({
                           }
                           title={`Xóa bản lưu tạm "${cp.fileName}"`}
                           aria-label={`Xóa bản lưu tạm ${cp.fileName}`}
-                          className="btn-press p-1.5 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded-md"
+                          className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 p-1.5 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded-md"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -445,7 +449,7 @@ export function WordHumanizerView({
                   <button
                     type="button"
                     onClick={() => handlePauseSession(activeSession.sessionId)}
-                    className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#DC2626] text-white rounded-lg hover:bg-red-700 whitespace-nowrap"
+                    className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#DC2626] text-white rounded-lg hover:bg-red-700 whitespace-nowrap"
                   >
                     <Pause className="w-3.5 h-3.5" />
                     <span>Tạm dừng bài này</span>
@@ -460,7 +464,7 @@ export function WordHumanizerView({
                         (activeSession.playbackStatus === 'completed' &&
                           completedCount === chunks.length)
                       }
-                      className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap"
+                      className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>
@@ -471,7 +475,7 @@ export function WordHumanizerView({
                       <button
                         type="button"
                         onClick={() => handleStopAndReset(activeSession.sessionId)}
-                        className="btn-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-zinc-100 text-slate-800 hover:bg-zinc-200 rounded-lg whitespace-nowrap"
+                        className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-zinc-100 text-slate-800 hover:bg-zinc-200 rounded-lg whitespace-nowrap"
                       >
                         <Square className="w-3.5 h-3.5" />
                         <span>Dừng hẳn</span>
@@ -484,7 +488,7 @@ export function WordHumanizerView({
                   <button
                     type="button"
                     onClick={() => setCleanPresentationMode(false)}
-                    className="btn-press inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium bg-zinc-100 text-slate-700 hover:bg-zinc-200 rounded-lg whitespace-nowrap"
+                    className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium bg-zinc-100 text-slate-700 hover:bg-zinc-200 rounded-lg whitespace-nowrap"
                   >
                     <Minimize2 className="w-3.5 h-3.5" />
                     <span>Thoát trình chiếu gọn</span>
@@ -528,7 +532,7 @@ export function WordHumanizerView({
                 <button
                   type="button"
                   onClick={() => setCleanPresentationMode((v) => !v)}
-                  className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                  className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
                     cleanPresentationMode
                       ? 'bg-[#0F172A] text-white'
                       : 'bg-zinc-100 hover:bg-zinc-200/80 text-slate-800'
@@ -555,7 +559,7 @@ export function WordHumanizerView({
                       showOverwriteTint: !s.showOverwriteTint,
                     }))
                   }
-                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-lg whitespace-nowrap"
+                  className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-lg whitespace-nowrap"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>
@@ -574,7 +578,7 @@ export function WordHumanizerView({
                         completedCount === chunks.length)
                     }
                     onClick={() => handleStartOrResume(activeSession.sessionId)}
-                    className="btn-press inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap"
+                    className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 whitespace-nowrap"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>
@@ -591,7 +595,7 @@ export function WordHumanizerView({
                       type="button"
                       disabled={exportingDocx}
                       onClick={() => void handleDownloadDocx(activeSession.sessionId)}
-                      className="btn-press inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#16A34A] text-white rounded-lg hover:bg-emerald-700 disabled:opacity-45 whitespace-nowrap"
+                      className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#16A34A] text-white rounded-lg hover:bg-emerald-700 disabled:opacity-45 whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>{exportingDocx ? 'Đang xuất...' : 'Tải Word (.docx)'}</span>
@@ -602,7 +606,7 @@ export function WordHumanizerView({
                         type="button"
                         disabled={attachingOrder}
                         onClick={() => void handleAttachToOrder(activeSession.sessionId)}
-                        className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-lg disabled:opacity-45 whitespace-nowrap"
+                        className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-lg disabled:opacity-45 whitespace-nowrap"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>
@@ -616,7 +620,7 @@ export function WordHumanizerView({
                     <button
                       type="button"
                       onClick={() => handleStopAndReset(activeSession.sessionId)}
-                      className="btn-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:text-slate-900"
+                      className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:text-slate-900"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Làm lại</span>
@@ -650,7 +654,7 @@ export function WordHumanizerView({
                   <button
                     type="button"
                     onClick={() => handleStopAndReset(activeSession.sessionId)}
-                    className="btn-press px-2.5 py-1 text-xs font-semibold bg-white border border-blue-200 rounded-md hover:bg-blue-100"
+                    className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-2.5 py-1 text-xs font-semibold bg-white border border-blue-200 rounded-md hover:bg-blue-100"
                   >
                     Xóa bản lưu & chạy lại
                   </button>
@@ -686,7 +690,7 @@ export function WordHumanizerView({
                         : 'Đã chọn lại toàn bộ các đoạn đủ điều kiện.'
                     );
                   }}
-                  className="btn-press px-2.5 py-1 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-md whitespace-nowrap"
+                  className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 px-2.5 py-1 text-xs font-medium bg-zinc-100 hover:bg-zinc-200/80 text-slate-800 rounded-md whitespace-nowrap"
                 >
                   {activeSession.refSectionIdx >= 0
                     ? 'Chỉ chọn phần thân bài'

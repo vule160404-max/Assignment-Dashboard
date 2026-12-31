@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, Trash2, User, X } from 'lucide-react';
 import {
@@ -206,23 +207,17 @@ export function ClientsCrmView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Hồ sơ Khách hàng (CRM)</h2>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Lưu thông tin Zalo, trường học và phân loại để kiểm soát chính sách cọc.
-          </p>
-        </div>
-
-        <button
+      <WorkspaceHeader title="Khách hàng"
+        description={<>Hồ sơ liên hệ, phân hạng và công nợ trong cùng một không gian.</>}
+        actions={<><button
           type="button"
           onClick={openNew}
           className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] whitespace-nowrap"
         >
           <Plus className="w-3.5 h-3.5" />
           Thêm khách hàng
-        </button>
-      </div>
+        </button></>}
+      />
 
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -233,11 +228,11 @@ export function ClientsCrmView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm tên, số Zalo, trường học..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
           {(['all', 'new', 'vip', 'watchlist'] as const).map((key) => (
             <button
               key={key}
@@ -246,7 +241,7 @@ export function ClientsCrmView({
               className={`btn-press px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
                 tierFilter === key
                   ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-zinc-600 hover:text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {key === 'all'
@@ -258,12 +253,12 @@ export function ClientsCrmView({
       </div>
 
       {/* Table */}
-      <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filtered.length === 0 ? (
           <div className="py-14 text-center space-y-2">
             <User className="w-6 h-6 text-zinc-400 mx-auto" />
             <p className="text-sm font-medium text-slate-900">Chưa có khách hàng phù hợp</p>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-slate-500">
               Nhấn &quot;Thêm khách hàng&quot; để lưu hồ sơ Zalo và lịch sử đặt bài.
             </p>
           </div>
@@ -271,7 +266,7 @@ export function ClientsCrmView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600 whitespace-nowrap">
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 whitespace-nowrap">
                   <th className="py-3 px-4">Khách hàng</th>
                   <th className="py-3 px-4">Số Zalo / Liên hệ</th>
                   <th className="py-3 px-4">Trường / Ngành</th>
@@ -301,10 +296,10 @@ export function ClientsCrmView({
                       <td className="py-3 px-4 font-medium text-slate-900">
                         {c.displayName}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-zinc-700 tabular-nums">
+                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-zinc-700 tabular-nums">
                         {c.zaloNumber || c.socialLink || '—'}
                       </td>
-                      <td className="py-3 px-4 text-xs text-zinc-600">
+                      <td className="py-3 px-4 text-xs text-slate-600">
                         {(() => {
                           const parsed = splitSchoolAndMajor(c.schoolMajor);
                           if (!parsed.school && !parsed.major) return '—';
@@ -314,7 +309,7 @@ export function ClientsCrmView({
                                 {parsed.school || '—'}
                               </div>
                               {parsed.major && (
-                                <div className="text-[11px] text-zinc-500">
+                                <div className="text-[11px] text-slate-500">
                                   {parsed.major}
                                 </div>
                               )}
@@ -377,7 +372,7 @@ export function ClientsCrmView({
           <form
             onSubmit={handleSave}
             onClick={(e) => e.stopPropagation()}
-            className="modal-panel bg-white border border-zinc-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.2)]"
+            className="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.2)]"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900">
@@ -404,7 +399,7 @@ export function ClientsCrmView({
                   maxLength={FIELD_LIMITS.clientNameMax}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
 
@@ -418,7 +413,7 @@ export function ClientsCrmView({
                     maxLength={FIELD_LIMITS.zaloMax}
                     value={zaloNumber}
                     onChange={(e) => setZaloNumber(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                   />
                 </div>
                 <div>
@@ -428,7 +423,7 @@ export function ClientsCrmView({
                   <select
                     value={tier}
                     onChange={(e) => setTier(e.target.value as ClientTier)}
-                    className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                   >
                     {CLIENT_TIERS.map((t) => (
                       <option key={t.key} value={t.key}>
@@ -448,7 +443,7 @@ export function ClientsCrmView({
                   maxLength={FIELD_LIMITS.socialLinkMax}
                   value={socialLink}
                   onChange={(e) => setSocialLink(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
 
@@ -462,7 +457,7 @@ export function ClientsCrmView({
                   placeholder="VD: Đại học Ngoại thương (FTU)"
                   value={schoolName}
                   onChange={(e) => setSchoolName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
 
@@ -476,7 +471,7 @@ export function ClientsCrmView({
                   placeholder="VD: Kinh tế đối ngoại / International Business"
                   value={majorName}
                   onChange={(e) => setMajorName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
 
@@ -489,7 +484,7 @@ export function ClientsCrmView({
                   maxLength={FIELD_LIMITS.clientNotesMax}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                 />
               </div>
             </div>
@@ -498,7 +493,7 @@ export function ClientsCrmView({
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
-                className="btn-press px-4 py-2 text-xs font-medium text-zinc-600 hover:text-slate-900"
+                className="btn-press px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
               >
                 Hủy
               </button>
@@ -538,29 +533,29 @@ export function ClientsCrmView({
                   <h3 className="text-base font-bold text-slate-900">
                     Xác nhận xóa hồ sơ khách hàng
                   </h3>
-                  <p className="text-xs text-zinc-500 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Thao tác này sẽ xóa vĩnh viễn hồ sơ khách hàng khỏi danh sách CRM.
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-1.5 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Khách hàng:</span>
+                  <span className="text-slate-500">Khách hàng:</span>
                   <span className="font-bold text-slate-900">{clientToDelete.displayName}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500">Số đơn hàng liên kết:</span>
-                  <span className="font-mono font-bold text-slate-800">{linkedCount} đơn</span>
+                  <span className="text-slate-500">Số đơn hàng liên kết:</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-800">{linkedCount} đơn</span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   disabled={deletingClient}
                   onClick={() => setClientToDelete(null)}
-                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
+                  className="btn-press px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-zinc-200 rounded-xl disabled:opacity-50"
                 >
                   Hủy bỏ
                 </button>

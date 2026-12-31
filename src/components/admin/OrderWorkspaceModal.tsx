@@ -915,11 +915,11 @@ export function OrderWorkspaceModal({
       className="modal-backdrop fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
     >
       <div
-        className="modal-panel bg-white border border-zinc-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+        className="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-zinc-200/80 bg-zinc-50/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-4 border-b border-slate-200/80 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-base font-bold text-slate-900">
               {editingOrder ? `Đơn #${editingOrder.orderCode}` : 'Tạo đơn hàng mới'}
@@ -967,7 +967,7 @@ export function OrderWorkspaceModal({
               <button
                 type="button"
                 onClick={handleCopyOrderCode}
-                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-zinc-200 hover:bg-zinc-100 text-slate-800 rounded-lg whitespace-nowrap"
+                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 rounded-lg whitespace-nowrap"
               >
                 {copiedCode ? (
                   <>
@@ -986,7 +986,7 @@ export function OrderWorkspaceModal({
               type="button"
               onClick={handleCloseModal}
               aria-label="Đóng"
-              className="btn-press p-1.5 text-zinc-500 hover:text-slate-900 hover:bg-zinc-200/70 rounded-lg"
+              className="btn-press p-1.5 text-slate-500 hover:text-slate-900 hover:bg-zinc-200/70 rounded-lg"
             >
               <X className="w-4 h-4" />
             </button>
@@ -994,14 +994,14 @@ export function OrderWorkspaceModal({
         </div>
 
         {/* Workspace Tabs */}
-        <div className="px-6 border-b border-zinc-200/80 bg-white flex items-center gap-6 text-sm overflow-x-auto">
+        <div className="px-6 border-b border-slate-200/80 bg-white flex items-center gap-6 text-sm overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('details')}
             className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
               activeTab === 'details'
                 ? 'border-[#12489B] text-[#12489B]'
-                : 'border-transparent text-zinc-500 hover:text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
             Thông tin & Tiến độ / Công nợ
@@ -1012,7 +1012,7 @@ export function OrderWorkspaceModal({
             className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
               activeTab === 'files'
                 ? 'border-[#12489B] text-[#12489B]'
-                : 'border-transparent text-zinc-500 hover:text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
             Tài liệu & Khóa file ({attachments.length})
@@ -1024,7 +1024,7 @@ export function OrderWorkspaceModal({
               className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
                 activeTab === 'chat_revisions'
                   ? 'border-[#12489B] text-[#12489B]'
-                  : 'border-transparent text-zinc-500 hover:text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             >
               Chat 48h & Yêu cầu sửa ({openRevisionsCount})
@@ -1032,9 +1032,9 @@ export function OrderWorkspaceModal({
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto bg-[#F5F8FE] p-4 sm:p-5 space-y-4">
           {activeTab !== 'chat_revisions' && (
-            <form id="order-workspace-form" onSubmit={handleSave} className="space-y-6">
+            <form id="order-workspace-form" onSubmit={handleSave} className="space-y-4">
               {activeTab === 'details' && (
             <div className="space-y-4">
               {isStaffMode && (
@@ -1044,8 +1044,8 @@ export function OrderWorkspaceModal({
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left 7 cols: Streamlined service, specs & client */}
-              <div className="lg:col-span-7 space-y-4">
+              {/* Main workbench: Streamlined service, specs & client */}
+              <div className="lg:col-span-8 min-w-0 space-y-4">
                 {/* 1. Service Type Selector */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1074,10 +1074,10 @@ export function OrderWorkspaceModal({
                               }
                             }
                           }}
-                          className={`btn-press px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-all disabled:opacity-60 ${
+                          className={`btn-press px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors duration-150 disabled:opacity-60 ${
                             active
                               ? 'bg-[#12489B] text-white border-[#12489B] shadow-2xs'
-                              : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 hover:border-zinc-300'
+                              : 'bg-white text-zinc-700 border-slate-200 hover:bg-slate-50 hover:border-zinc-300'
                           }`}
                         >
                           {opt.label}
@@ -1088,7 +1088,7 @@ export function OrderWorkspaceModal({
                 </div>
 
                 {/* 2. Core Order Specs: Topic + WordCount outside, Subject, Deadline, Code */}
-                <div className="border border-zinc-200 rounded-xl p-4 space-y-3.5 bg-white">
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3.5 bg-white">
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                     <div className="sm:col-span-8">
                       <label className="block text-xs font-medium text-zinc-700 mb-1">
@@ -1117,7 +1117,7 @@ export function OrderWorkspaceModal({
                         value={wordCount}
                         onChange={(e) => setWordCount(Number(e.target.value))}
                         placeholder="0"
-                        className={`${inputCls} font-mono font-semibold tabular-nums text-[#12489B] disabled:opacity-70`}
+                        className={`${inputCls} font-mono tabular-nums font-semibold tabular-nums text-[#12489B] disabled:opacity-70`}
                       />
                     </div>
                   </div>
@@ -1153,7 +1153,7 @@ export function OrderWorkspaceModal({
                         disabled={isStaffMode}
                         value={deadlineLocal}
                         onChange={(e) => setDeadlineLocal(e.target.value)}
-                        className={`${inputCls} font-mono text-xs disabled:opacity-70`}
+                        className={`${inputCls} font-mono tabular-nums text-xs disabled:opacity-70`}
                       />
                     </div>
                     <div className="sm:col-span-3">
@@ -1167,7 +1167,7 @@ export function OrderWorkspaceModal({
                         disabled={Boolean(editingOrder) || isStaffMode}
                         value={orderCode}
                         onChange={(e) => setOrderCode(e.target.value.toUpperCase())}
-                        className={`${inputCls} font-mono text-xs uppercase disabled:opacity-70`}
+                        className={`${inputCls} font-mono tabular-nums text-xs uppercase disabled:opacity-70`}
                       />
                     </div>
                   </div>
@@ -1200,7 +1200,7 @@ export function OrderWorkspaceModal({
                     !activeStaffMembers.some((m) => m.uid === assignedStaffUid);
 
                   return (
-                    <div className="border border-zinc-200 rounded-xl p-3.5 bg-zinc-50/60 space-y-3">
+                    <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/60 space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1">
@@ -1220,7 +1220,7 @@ export function OrderWorkspaceModal({
                             <select
                               value={clientId}
                               onChange={(e) => setClientId(e.target.value)}
-                              className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                             >
                               <option value="">-- Chọn khách hàng --</option>
                               {clients.map((c) => (
@@ -1235,7 +1235,7 @@ export function OrderWorkspaceModal({
                               placeholder="Tên / Nickname khách *"
                               value={newClientName}
                               onChange={(e) => setNewClientName(e.target.value)}
-                              className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                             />
                           )}
                         </div>
@@ -1252,7 +1252,7 @@ export function OrderWorkspaceModal({
                               setAssignedStaffUid(uid);
                               setAssignedStaffName(matched ? matched.displayName : '');
                             }}
-                            className="w-full px-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                           >
                             <option value="">-- Admin tự xử lý --</option>
                             {assignedStaffMissingFromActive && (
@@ -1270,19 +1270,19 @@ export function OrderWorkspaceModal({
                       </div>
 
                       {showNewClientInline && (
-                        <div className="space-y-2.5 pt-1 border-t border-zinc-200/70">
+                        <div className="space-y-2.5 pt-1 border-t border-slate-200/70">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <input
                               type="text"
                               placeholder="Số Zalo (VD: 0912345678)"
                               value={newClientZalo}
                               onChange={(e) => setNewClientZalo(e.target.value)}
-                              className="w-full px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                             />
                             <button
                               type="button"
                               onClick={() => setShowMoreClientMeta((v) => !v)}
-                              className="inline-flex items-center justify-between px-3 py-1.5 text-xs text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50"
+                              className="inline-flex items-center justify-between px-3 py-1.5 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
                             >
                               <span>Trường / Ngành / Phân loại (tùy chọn)</span>
                               <ChevronDown
@@ -1300,19 +1300,19 @@ export function OrderWorkspaceModal({
                                 placeholder="Trường học (NEU, RMIT...)"
                                 value={newClientSchool}
                                 onChange={(e) => setNewClientSchool(e.target.value)}
-                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                               />
                               <input
                                 type="text"
                                 placeholder="Ngành học"
                                 value={newClientMajor}
                                 onChange={(e) => setNewClientMajor(e.target.value)}
-                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                               />
                               <select
                                 value={newClientTier}
                                 onChange={(e) => setNewClientTier(e.target.value as ClientTier)}
-                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                               >
                                 {CLIENT_TIERS.map((t) => (
                                   <option key={t.key} value={t.key}>
@@ -1327,8 +1327,8 @@ export function OrderWorkspaceModal({
                     </div>
                   );
                 })() : (
-                  <div className="border border-zinc-200 rounded-xl px-4 py-2.5 bg-zinc-50/60 flex items-center justify-between text-xs">
-                    <span className="font-medium text-zinc-600">Khách hàng:</span>
+                  <div className="border border-slate-200 rounded-xl px-4 py-2.5 bg-slate-50/60 flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-600">Khách hàng:</span>
                     <span className="font-semibold text-slate-900">
                       {editingOrder?.clientDisplayName || 'Khách hàng'}
                     </span>
@@ -1336,11 +1336,11 @@ export function OrderWorkspaceModal({
                 )}
 
                 {/* 4. Collapsible Secondary Notes (Rubric, Public Note, Internal Note) */}
-                <div className="border border-zinc-200 rounded-xl overflow-hidden bg-white">
+                <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                   <button
                     type="button"
                     onClick={() => setShowAdvancedFields((v) => !v)}
-                    className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+                    className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-zinc-700 hover:bg-slate-50 transition-colors"
                   >
                     <span>
                       Rubric &amp; Ghi chú thêm
@@ -1355,10 +1355,10 @@ export function OrderWorkspaceModal({
                     />
                   </button>
                   {(showAdvancedFields || isStaffMode) && (
-                    <div className="px-4 pb-4 pt-2 border-t border-zinc-100 space-y-3">
+                    <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
                       {!isStaffMode && (
                         <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             Yêu cầu đặc biệt / Rubric
                           </label>
                           <textarea
@@ -1373,7 +1373,7 @@ export function OrderWorkspaceModal({
                       )}
                       <div className={`grid grid-cols-1 ${!isStaffMode ? 'sm:grid-cols-2' : ''} gap-3`}>
                         <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
                             Ghi chú công khai (khách thấy)
                           </label>
                           <input
@@ -1387,7 +1387,7 @@ export function OrderWorkspaceModal({
                         </div>
                         {!isStaffMode && (
                           <div>
-                            <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
                               Ghi chú nội bộ (chỉ Admin)
                             </label>
                             <input
@@ -1406,9 +1406,9 @@ export function OrderWorkspaceModal({
                 </div>
               </div>
 
-              {/* Right 5 cols: Compact Pipeline + Finance */}
-              <div className="lg:col-span-5 space-y-4">
-                <div className="border border-zinc-200 rounded-xl p-4 space-y-3.5">
+              {/* Supporting details: Compact Pipeline + Finance */}
+              <div className="lg:col-span-4 min-w-0 space-y-4">
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900">
                       Tiến độ thực hiện
@@ -1416,7 +1416,7 @@ export function OrderWorkspaceModal({
                     <div
                       role="group"
                       aria-label="Trạng thái đơn hàng"
-                      className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 border border-zinc-200"
+                      className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200"
                     >
                       {(
                         [
@@ -1435,10 +1435,10 @@ export function OrderWorkspaceModal({
                               setProgressPercent(100);
                             }
                           }}
-                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all disabled:opacity-60 ${
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors duration-150 disabled:opacity-60 ${
                             orderStatus === opt.id
                               ? opt.activeCls
-                              : 'text-zinc-600 hover:text-slate-900'
+                              : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {opt.label}
@@ -1469,7 +1469,7 @@ export function OrderWorkspaceModal({
                         className={`btn-press text-left px-2.5 py-1.5 text-xs rounded-lg border flex items-center justify-between gap-1 ${
                           stage === st.key
                             ? 'bg-blue-50 border-[#12489B] text-[#12489B] font-semibold'
-                            : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                            : 'bg-white border-slate-200 text-zinc-700 hover:bg-slate-50'
                         }`}
                       >
                         <span className="truncate">
@@ -1480,12 +1480,12 @@ export function OrderWorkspaceModal({
                     ))}
                   </div>
 
-                  <div className="pt-2 border-t border-zinc-100 space-y-1.5">
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-zinc-700">
                         Tiến độ ({progressPercent}%)
                       </span>
-                      <span className="font-mono font-bold text-[#12489B] tabular-nums">
+                      <span className="font-mono tabular-nums font-bold text-[#12489B] tabular-nums">
                         {progressPercent}%
                       </span>
                     </div>
@@ -1618,7 +1618,7 @@ export function OrderWorkspaceModal({
         )}
 
         {/* Pinned Footer Bar */}
-        <div className="px-6 py-3.5 border-t border-zinc-200/80 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
           {editingOrder && !isStaffMode ? (
             <div className="flex items-center gap-2">
               {!confirmDelete ? (
@@ -1646,7 +1646,7 @@ export function OrderWorkspaceModal({
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     disabled={saving}
-                    className="btn-press px-3 py-2 text-xs font-medium text-zinc-600 hover:text-slate-900"
+                    className="btn-press px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
                   >
                     Hủy
                   </button>
@@ -1661,7 +1661,7 @@ export function OrderWorkspaceModal({
             <button
               type="button"
               onClick={handleCloseModal}
-              className="btn-press px-4 py-2 text-sm font-medium text-zinc-600 hover:text-slate-900"
+              className="btn-press px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
             >
               Đóng
             </button>

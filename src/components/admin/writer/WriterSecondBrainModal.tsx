@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -79,7 +80,7 @@ const CATEGORY_LABELS: Record<SecondBrainCategory, string> = {
 
 const CATEGORY_BADGE_STYLES: Record<SecondBrainCategory, string> = {
   moc: 'bg-slate-100 text-slate-700 border-slate-200',
-  playbook: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  playbook: 'bg-blue-50 text-blue-700 border-blue-200',
   framework: 'bg-blue-50 text-[#12489B] border-blue-200',
   method: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   university: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -462,8 +463,8 @@ export function WriterSecondBrainModal({
       ? { label: 'Đang dùng bản đồng bộ Cloud R2', cls: 'bg-blue-50 text-[#12489B] border-blue-200' }
       : { label: 'Đang dùng Starter Vault tích hợp', cls: 'bg-zinc-100 text-zinc-700 border-zinc-200' };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+  return createPortal(
+    <div className="modal-backdrop fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-2xl border border-zinc-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white flex items-center justify-between gap-3 shrink-0">
@@ -1113,6 +1114,7 @@ export function WriterSecondBrainModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

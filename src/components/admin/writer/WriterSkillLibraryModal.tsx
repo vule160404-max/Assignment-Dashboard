@@ -321,7 +321,7 @@ export function WriterSkillLibraryModal({
                 <div
                   key={skill.id}
                   onClick={() => setSelectedSkillId(skill.id)}
-                  className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-3 rounded-xl border cursor-pointer transition-colors duration-150 ${
                     isSelected
                       ? 'border-[#12489B] bg-blue-50/70 shadow-2xs'
                       : 'border-zinc-200 bg-white hover:border-zinc-300'

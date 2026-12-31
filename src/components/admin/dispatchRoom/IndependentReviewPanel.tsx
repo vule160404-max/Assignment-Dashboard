@@ -99,19 +99,19 @@ export function IndependentReviewPanel({
       : `Không còn phiếu mở · ${review.closedCount} đã đóng`;
 
   return (
-    <section className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-3 text-xs break-words">
+    <section className="rounded-2xl border border-blue-200 bg-blue-50/50 p-3.5 space-y-3 text-xs break-words">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5">
-          <div className="inline-flex items-center gap-1.5 font-bold text-indigo-950">
-            <ShieldCheck className="w-4 h-4 text-indigo-700" />
+          <div className="inline-flex items-center gap-1.5 font-bold text-blue-950">
+            <ShieldCheck className="w-4 h-4 text-blue-700" />
             <span>Phản biện độc lập</span>
             {review && (
-              <span className="rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+              <span className="rounded-full bg-white border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
                 {review.reviewer === 'ai_assisted' ? 'Máy + mô hình phản biện' : 'Kiểm tra máy'} · vòng {review.round}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-indigo-900/80">
+          <p className="text-[11px] text-blue-900/80">
             Tách biệt trạng thái vận hành, kiểm định kỹ thuật và phản biện học thuật. Không tự cho điểm hay kết luận đạt mức nào.
           </p>
         </div>
@@ -128,7 +128,7 @@ export function IndependentReviewPanel({
             type="button"
             disabled={busy || !review}
             onClick={() => onRunAutoRevision?.()}
-            className="btn-press rounded-lg bg-white border border-indigo-300 disabled:opacity-60 px-3 py-1.5 text-[11px] font-bold text-indigo-900"
+            className="btn-press rounded-lg bg-white border border-blue-300 disabled:opacity-60 px-3 py-1.5 text-[11px] font-bold text-blue-900"
           >
             Sửa &amp; kiểm tra lại
           </button>
@@ -136,16 +136,16 @@ export function IndependentReviewPanel({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-        <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2">
+        <div className="rounded-xl bg-white border border-blue-100 px-3 py-2">
           <div className="font-semibold text-zinc-500">Trạng thái vận hành</div>
           <div className="font-bold text-slate-900">{operational}</div>
         </div>
-        <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2">
+        <div className="rounded-xl bg-white border border-blue-100 px-3 py-2">
           <div className="font-semibold text-zinc-500">Kiểm định kỹ thuật</div>
           <div className="font-bold text-slate-900">{technicalState}</div>
           <div className="text-[10px] text-zinc-600">{technical.files}</div>
         </div>
-        <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2">
+        <div className="rounded-xl bg-white border border-blue-100 px-3 py-2">
           <div className="font-semibold text-zinc-500">Phản biện học thuật</div>
           <div className="font-bold text-slate-900">{academicState}</div>
         </div>
@@ -153,17 +153,17 @@ export function IndependentReviewPanel({
 
       {review && (
         <>
-          <p className="rounded-xl bg-white/80 border border-indigo-100 px-3 py-2 text-[11px] text-indigo-950">
+          <p className="rounded-xl bg-white/80 border border-blue-100 px-3 py-2 text-[11px] text-blue-950">
             {review.rubricNotice}
           </p>
           {review.bestVersionReason && (
-            <p className="text-[11px] text-indigo-900">
+            <p className="text-[11px] text-blue-900">
               <strong>Bản đang đối chiếu:</strong> {review.bestVersionReason}
             </p>
           )}
 
-          <details open className="rounded-xl bg-white border border-indigo-100 p-3 space-y-2">
-            <summary className="cursor-pointer font-bold text-indigo-950">
+          <details open className="rounded-xl bg-white border border-blue-100 p-3 space-y-2">
+            <summary className="cursor-pointer font-bold text-blue-950">
               Ma trận rubric ({matrix.length} tiêu chí)
             </summary>
             {matrix.length === 0 ? (
@@ -172,7 +172,7 @@ export function IndependentReviewPanel({
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-[11px] border-collapse">
                   <thead>
-                    <tr className="border-b border-indigo-100 text-zinc-500">
+                    <tr className="border-b border-blue-100 text-zinc-500">
                       <th className="py-1.5 pr-2 align-top">Mã</th>
                       <th className="py-1.5 pr-2 align-top">Mô tả nguyên văn</th>
                       <th className="py-1.5 pr-2 align-top">Trọng số</th>
@@ -189,7 +189,7 @@ export function IndependentReviewPanel({
                   </thead>
                   <tbody>
                     {matrix.map((row) => (
-                      <tr key={`${row.code ?? 'row'}-${row.criterion}`} className="border-b border-indigo-50 align-top">
+                      <tr key={`${row.code ?? 'row'}-${row.criterion}`} className="border-b border-blue-50 align-top">
                         <td className="py-1.5 pr-2 font-semibold">{row.code ?? '—'}</td>
                         <td className="py-1.5 pr-2 min-w-[220px]">{row.criterion}</td>
                         <td className="py-1.5 pr-2">{row.weight ?? '—'}</td>
@@ -218,8 +218,8 @@ export function IndependentReviewPanel({
             )}
           </details>
 
-          <details open={openCount > 0 || pending.length > 0} className="rounded-xl bg-white border border-indigo-100 p-3 space-y-2">
-            <summary className="cursor-pointer font-bold text-indigo-950">
+          <details open={openCount > 0 || pending.length > 0} className="rounded-xl bg-white border border-blue-100 p-3 space-y-2">
+            <summary className="cursor-pointer font-bold text-blue-950">
               Phiếu sửa ({findings.length}) · {openCount} đang mở
             </summary>
             {findings.length === 0 ? (
@@ -274,8 +274,8 @@ export function IndependentReviewPanel({
             )}
           </details>
 
-          <details open={pending.length > 0} className="rounded-xl bg-white border border-indigo-100 p-3 space-y-2">
-            <summary className="cursor-pointer font-bold text-indigo-950">
+          <details open={pending.length > 0} className="rounded-xl bg-white border border-blue-100 p-3 space-y-2">
+            <summary className="cursor-pointer font-bold text-blue-950">
               Duyệt thay đổi trọng yếu ({pending.length})
             </summary>
             {pending.length === 0 ? (
@@ -340,8 +340,8 @@ export function IndependentReviewPanel({
           </details>
 
           {!!review.notes.length && (
-            <details className="rounded-xl bg-white border border-indigo-100 p-3">
-              <summary className="cursor-pointer font-bold text-indigo-950">
+            <details className="rounded-xl bg-white border border-blue-100 p-3">
+              <summary className="cursor-pointer font-bold text-blue-950">
                 Ghi chú phản biện ({review.notes.length})
               </summary>
               <ul className="list-disc pl-4 mt-1.5 space-y-1">
@@ -356,8 +356,8 @@ export function IndependentReviewPanel({
 
       {(versions.length > 0 || rounds.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-          <details open={versions.length > 0} className="rounded-xl bg-white border border-indigo-100 p-3 space-y-1.5">
-            <summary className="cursor-pointer font-bold text-indigo-950">
+          <details open={versions.length > 0} className="rounded-xl bg-white border border-blue-100 p-3 space-y-1.5">
+            <summary className="cursor-pointer font-bold text-blue-950">
               <History className="inline w-3.5 h-3.5 mr-1" />
               Lịch sử phiên bản ({versions.length})
             </summary>
@@ -366,7 +366,7 @@ export function IndependentReviewPanel({
             ) : (
               <ul className="space-y-1.5">
                 {versions.map((version) => (
-                  <li key={version.id} className="border-t border-indigo-50 pt-1.5">
+                  <li key={version.id} className="border-t border-blue-50 pt-1.5">
                     <div className="font-semibold">
                       Bản {version.index} · {version.label}
                       {version.id === review?.bestVersionId ? ' · Bản tốt nhất' : ''}
@@ -379,8 +379,8 @@ export function IndependentReviewPanel({
               </ul>
             )}
           </details>
-          <details open={rounds.length > 0} className="rounded-xl bg-white border border-indigo-100 p-3 space-y-1.5">
-            <summary className="cursor-pointer font-bold text-indigo-950">
+          <details open={rounds.length > 0} className="rounded-xl bg-white border border-blue-100 p-3 space-y-1.5">
+            <summary className="cursor-pointer font-bold text-blue-950">
               <ClipboardList className="inline w-3.5 h-3.5 mr-1" />
               Lịch sử vòng phản biện ({rounds.length})
             </summary>
@@ -389,7 +389,7 @@ export function IndependentReviewPanel({
             ) : (
               <ul className="space-y-1.5">
                 {rounds.map((item) => (
-                  <li key={`${item.id}-${item.round}`} className="border-t border-indigo-50 pt-1.5">
+                  <li key={`${item.id}-${item.round}`} className="border-t border-blue-50 pt-1.5">
                     <div className="font-semibold">
                       Vòng {item.round} · {item.reviewer === 'ai_assisted' ? 'Máy + mô hình' : 'Kiểm tra máy'}
                       {item.versionId === review?.bestVersionId ? ' · Bản tốt nhất' : ''}
@@ -405,8 +405,8 @@ export function IndependentReviewPanel({
         </div>
       )}
 
-      <details className="rounded-xl bg-white border border-indigo-100 p-3">
-        <summary className="cursor-pointer font-bold text-indigo-950">
+      <details className="rounded-xl bg-white border border-blue-100 p-3">
+        <summary className="cursor-pointer font-bold text-blue-950">
           <GitCompare className="inline w-3.5 h-3.5 mr-1" />
           So sánh trước/sau theo phiên bản
         </summary>
@@ -418,7 +418,7 @@ export function IndependentReviewPanel({
               const previous = versions[index];
               const diff = diffManuscriptVersions(previous, version);
               return (
-                <div key={version.id} className="border-t border-indigo-50 pt-1.5 space-y-1">
+                <div key={version.id} className="border-t border-blue-50 pt-1.5 space-y-1">
                   <div className="font-semibold">
                     Bản {previous.index} → Bản {version.index} · {version.label}
                     {diff.significant ? ' · Có thay đổi trọng yếu' : ''}
@@ -430,7 +430,7 @@ export function IndependentReviewPanel({
                       {diff.entries.map((entry) => (
                         <li
                           key={`${entry.sectionId}-${entry.paragraphIndex}-${entry.change}`}
-                          className="rounded-lg bg-indigo-50/40 border border-indigo-100 p-2 space-y-1"
+                          className="rounded-lg bg-blue-50/40 border border-blue-100 p-2 space-y-1"
                         >
                           <div className="text-[11px] font-semibold">
                             {entry.sectionTitle} · đoạn {entry.paragraphIndex} ·{' '}

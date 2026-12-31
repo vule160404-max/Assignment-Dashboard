@@ -286,7 +286,7 @@ export function WriterWorkspaceTabs({
           return (
             <div
               key={sess.id}
-              className={`group shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+              className={`group shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] transition-colors duration-150 cursor-pointer ${
                 isActive
                   ? 'bg-white border border-zinc-200 shadow-sm text-slate-900 font-bold'
                   : 'text-zinc-500 hover:text-slate-700 hover:bg-zinc-50'
