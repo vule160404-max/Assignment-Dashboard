@@ -1,3 +1,4 @@
+import { EmptyState, WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -1444,21 +1445,11 @@ ${origSnippet}`;
   }, [activeText, allIssues.length, filteredIssues, appliedChanges, appliedRanges]);
 
   return (
-    <div className="space-y-4">
-      {/* Top Toolbar */}
-      <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-[#0B2559] flex items-center gap-2">
-              <ClipboardCheck className="w-5 h-5 text-[#12489B]" />
-              <span>Chấm điểm và sửa bài</span>
-            </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Cơ chế vá cục bộ (Surgical Patch): chỉ thay đúng từ/câu được chọn, giữ nguyên 100% các đoạn còn lại và bảo toàn định dạng Word gốc (.docx).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="min-w-0 space-y-5 tabular-nums">
+      <WorkspaceHeader
+        title="Chấm và sửa bài"
+        actions={
+          <>
             <input
               ref={fileInputRef}
               type="file"
@@ -1475,7 +1466,7 @@ ${origSnippet}`;
               className="btn-press px-3 py-1.5 text-xs font-semibold rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-slate-700 inline-flex items-center gap-1.5"
             >
               <Upload className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>Tải bài (.docx / .pdf)</span>
+              <span>Tải bài lên</span>
             </button>
 
             <button
@@ -1484,7 +1475,7 @@ ${origSnippet}`;
               className="btn-press px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-slate-700 inline-flex items-center gap-1.5"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>{isEditingSource ? 'Xem bản tô lỗi' : 'Sửa / Dán bài gốc'}</span>
+              <span>{isEditingSource ? 'Xem lỗi' : 'Dán hoặc sửa bài'}</span>
             </button>
 
             <button
@@ -1496,24 +1487,26 @@ ${origSnippet}`;
               {grading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : auditMode === 'targeted_revision' ? (
-                <Crosshair className="w-3.5 h-3.5 text-amber-300" />
+                <Crosshair className="w-3.5 h-3.5 text-white" />
               ) : (
-                <Highlighter className="w-3.5 h-3.5 text-amber-300" />
+                <Highlighter className="w-3.5 h-3.5 text-white" />
               )}
               <span>
                 {grading
                   ? gradingProgressLabel || 'Đang xử lý...'
                   : auditMode === 'targeted_revision'
-                  ? 'Khoanh vùng đúng chỗ cần sửa'
-                  : 'Hội đồng Chấm & Tô lỗi'}
+                  ? 'Tìm chỗ cần sửa'
+                  : 'Chấm bài'}
               </span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+      />
 
+      <section className="workspace-surface space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5">
         {/* Mode Switcher: Full 3-Tier Audit vs Scope-Locked Surgical Revision */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
-          <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => setAuditMode('full_panel')}
@@ -1524,19 +1517,19 @@ ${origSnippet}`;
               }`}
             >
               <Highlighter className="w-3.5 h-3.5 text-[#12489B]" />
-              <span>Chấm &amp; Soi toàn bài (3 cấp)</span>
+              <span>Chấm toàn bài</span>
             </button>
             <button
               type="button"
               onClick={() => setAuditMode('targeted_revision')}
               className={`btn-press px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
                 auditMode === 'targeted_revision'
-                  ? 'bg-[#0B2559] text-white shadow-xs'
+                  ? 'bg-white text-[#0B2559] shadow-xs border border-zinc-200/80'
                   : 'text-zinc-600 hover:text-slate-900'
               }`}
             >
-              <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Chế độ Sửa cục bộ (Chỉ sửa đúng yêu cầu)</span>
+              <Crosshair className="w-3.5 h-3.5 text-current" />
+              <span>Sửa theo yêu cầu</span>
             </button>
           </div>
 
@@ -1544,7 +1537,7 @@ ${origSnippet}`;
             {parsedDocx && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Giữ nguyên định dạng Word gốc (.docx XML)</span>
+                <span>Giữ định dạng Word</span>
               </span>
             )}
             {revisedCount > 0 && (
@@ -1553,7 +1546,7 @@ ${origSnippet}`;
                 <span>
                   Chỉ sửa {preservationStats.patchCount} vị trí · Giữ nguyên{' '}
                   {preservationStats.untouchedPercent}% văn bản gốc (
-                  {preservationStats.untouchedParagraphs}/{preservationStats.totalParagraphs} đoạn không bị đụng tới)
+                  {preservationStats.untouchedParagraphs}/{preservationStats.totalParagraphs} đoạn không đổi)
                 </span>
               </span>
             )}
@@ -1562,30 +1555,31 @@ ${origSnippet}`;
 
         {/* Focused Scope Box for Targeted Revision Mode */}
         {auditMode === 'targeted_revision' && (
-          <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200/80 space-y-2">
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-[#0B2559] flex items-center gap-1.5">
                 <Crosshair className="w-3.5 h-3.5 text-[#12489B]" />
-                <span>Yêu cầu sửa cụ thể (AI CHỈ khoanh vùng &amp; sửa đúng nội dung dưới đây, bỏ qua mọi phần khác)</span>
+                <span>Phạm vi cần sửa</span>
               </label>
               <span className="text-[11px] text-zinc-500">
-                Hoặc bôi đen trực tiếp bất kỳ câu nào trên bài để sửa ngay lập tức
+                Bạn cũng có thể chọn một đoạn trong bài.
               </span>
             </div>
             <textarea
               value={revisionScopeNotes}
               onChange={(e) => setRevisionScopeNotes(e.target.value)}
               rows={2}
-              placeholder="Ví dụ: Chỉ sửa các lỗi trích dẫn APA ở phần Literature Review, chỉnh lại câu kết luận bớt khẳng định tuyệt đối, tuyệt đối giữ nguyên phần Methodology và số liệu bảng..."
+              placeholder="Ví dụ, chỉ sửa trích dẫn APA trong phần tổng quan tài liệu."
               className="w-full px-3 py-2 text-xs leading-relaxed bg-white border border-blue-200 rounded-lg focus:outline-none focus:border-[#12489B]"
             />
           </div>
         )}
 
         {/* Settings Strip */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-zinc-100 items-start">
-          <div className="md:col-span-6 space-y-1.5">
-            <div className="flex items-center gap-1.5">
+        <div className="grid grid-cols-2 items-start gap-4 lg:grid-cols-12">
+          <div className="col-span-2 min-w-0 space-y-1.5 lg:col-span-6">
+            <label className="block text-xs font-medium text-slate-600" htmlFor="grader-rubric">Tiêu chí chấm (rubric)</label>
+            <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
               <input
                 ref={rubricInputRef}
                 type="file"
@@ -1599,19 +1593,20 @@ ${origSnippet}`;
               />
               <textarea
                 rows={2}
+                id="grader-rubric"
                 value={rubricText}
                 onChange={(e) => setRubricText(e.target.value)}
-                placeholder="Dán Rubric / Đề bài hoặc bấm 'Nạp Rubric' (Ảnh, Word, PDF)..."
+                placeholder="Dán đề bài hoặc tiêu chí chấm…"
                 className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] resize-y"
               />
               <button
                 type="button"
                 onClick={() => rubricInputRef.current?.click()}
-                title="Tải Rubric từ Ảnh (.png/.jpg), Word (.docx) hoặc PDF (.pdf)"
+                title="Chọn ảnh, tệp Word, PDF, TXT hoặc Markdown"
                 className="btn-press px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-[#12489B] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
-                <span>Nạp Rubric (Ảnh/Word/PDF)</span>
+                <span>Tải tiêu chí</span>
               </button>
             </div>
 
@@ -1673,35 +1668,37 @@ ${origSnippet}`;
             )}
           </div>
 
-          <div className="md:col-span-3 flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-zinc-500 whitespace-nowrap">
-              Trích dẫn:
+          <div className="min-w-0 space-y-1.5 lg:col-span-3">
+            <span className="block text-xs font-medium text-slate-600">
+              Chuẩn trích dẫn
             </span>
             <select
+              aria-label="Chuẩn trích dẫn"
               value={citationStyle}
               onChange={(e) => setCitationStyle(e.target.value as CitationStyle)}
               className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg bg-white"
             >
-              <option value="APA">APA 7th</option>
+              <option value="APA">APA 7</option>
               <option value="Harvard">Harvard</option>
               <option value="IEEE">IEEE</option>
-              <option value="MLA">MLA 9th</option>
+              <option value="MLA">MLA 9</option>
               <option value="Chicago">Chicago</option>
-              <option value="Other">Other (Theo đề bài)</option>
+              <option value="Other">Theo đề bài</option>
             </select>
           </div>
-          <div className="md:col-span-3 flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-zinc-500 whitespace-nowrap">
-              Ngôn ngữ:
+          <div className="min-w-0 space-y-1.5 lg:col-span-3">
+            <span className="block text-xs font-medium text-slate-600">
+              Ngôn ngữ
             </span>
             <select
+              aria-label="Ngôn ngữ"
               value={writingLanguage}
               onChange={(e) =>
                 setWritingLanguage(e.target.value as 'English' | 'Vietnamese')
               }
               className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg bg-white"
             >
-              <option value="English">English</option>
+              <option value="English">Tiếng Anh</option>
               <option value="Vietnamese">Tiếng Việt</option>
             </select>
           </div>
@@ -1713,14 +1710,14 @@ ${origSnippet}`;
             <span>{errorMsg}</span>
           </div>
         )}
-      </div>
+      </section>
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left/Center: Document Canvas or Comparison View */}
-        <div className="lg:col-span-8 bg-white border border-[#DCE5FA] rounded-xl overflow-hidden">
-          <div className="px-4 py-2.5 bg-zinc-50/80 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+        <div className="workspace-surface min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white lg:col-span-7 xl:col-span-8">
+          <div className="px-4 py-3 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setActiveViewTab('highlight')}
@@ -1731,7 +1728,7 @@ ${origSnippet}`;
                 }`}
               >
                 <Highlighter className="w-3.5 h-3.5" />
-                <span>Bài viết &amp; Phần tô lỗi</span>
+                <span>Bài nộp</span>
               </button>
 
               <button
@@ -1745,11 +1742,11 @@ ${origSnippet}`;
                 }`}
               >
                 <GitCompare className="w-3.5 h-3.5" />
-                <span>So sánh Bản cũ &amp; Bản mới ({revisedCount})</span>
+                <span>So sánh ({revisedCount})</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-zinc-500">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500">
               {fileName && <span className="font-mono truncate max-w-[160px]">{fileName}</span>}
               <span className="font-mono">{totalWords.toLocaleString('vi-VN')} từ</span>
               {revisedCount > 0 && (
@@ -1758,25 +1755,25 @@ ${origSnippet}`;
                     type="button"
                     onClick={() => {
                       void navigator.clipboard.writeText(activeText);
-                      onToast('Đã copy toàn bộ bản mới!');
+                      onToast('Đã sao chép bản mới.');
                     }}
                     className="btn-press px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 bg-white hover:bg-zinc-100 text-slate-700 inline-flex items-center gap-1"
                   >
                     <Copy className="w-3 h-3" />
-                    <span>Copy bản mới</span>
+                    <span>Sao chép bản mới</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDownloadRevisedDocx()}
                     title={
                       parsedDocx
-                        ? 'Xuất .docx bằng cơ chế vá XML trực tiếp — giữ nguyên 100% bảng, hình, font, header/footer gốc'
-                        : 'Xuất file .docx từ văn bản đã sửa'
+                        ? 'Tải bản đã sửa theo định dạng Word gốc'
+                        : 'Tải tệp .docx từ văn bản đã sửa'
                     }
-                    className="btn-press px-2 py-1 text-[11px] font-bold rounded bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1"
+                    className="btn-press px-2 py-1 text-[11px] font-bold rounded bg-[#12489B] hover:bg-[#0B2559] text-white inline-flex items-center gap-1"
                   >
                     <Download className="w-3 h-3" />
-                    <span>{parsedDocx ? 'Tải .DOCX (Giữ định dạng)' : 'Tải .DOCX'}</span>
+                    <span>{parsedDocx ? 'Tải .docx giữ định dạng' : 'Tải .docx'}</span>
                   </button>
                 </>
               )}
@@ -1788,7 +1785,7 @@ ${origSnippet}`;
               <div className="p-4 space-y-2">
                 {parsedDocx && (
                   <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                    Lưu ý: Nếu bạn chỉnh trực tiếp trong ô văn bản thô bên dưới, liên kết bảo toàn XML của file Word gốc (.docx) sẽ được đặt lại. Để giữ 100% định dạng Word gốc, hãy chuyển sang tab <strong>Xem bản tô lỗi</strong> và bôi đen chọn đoạn cần sửa.
+                    Sửa trực tiếp sẽ mất định dạng Word gốc. Để giữ định dạng, bấm <strong>Xem lỗi</strong> rồi chọn đoạn cần sửa.
                   </div>
                 )}
                 <textarea
@@ -1807,13 +1804,14 @@ ${origSnippet}`;
                       setManualSelection(null);
                     }
                   }}
-                  rows={22}
-                  placeholder="Dán toàn bộ nội dung bài viết có sẵn vào đây hoặc bấm 'Tải bài (.docx / .pdf)' ở trên..."
-                  className="w-full p-4 text-sm leading-relaxed text-slate-800 border border-zinc-200 rounded-xl focus:outline-none focus:border-[#12489B] font-serif"
+                  aria-label="Nội dung bài nộp"
+                  rows={16}
+                  placeholder="Dán bài viết vào đây hoặc tải tệp .docx, .pdf, .txt, .md lên. Cần ít nhất 60 ký tự để chấm."
+                  className="block min-h-64 w-full resize-y rounded-lg px-2 py-3 text-[15px] leading-7 text-slate-800 focus-visible:outline-[#12489B] sm:px-5"
                 />
               </div>
             ) : (
-              <div className="p-6 sm:p-8 max-h-[820px] overflow-y-auto space-y-3">
+              <div className="p-4 sm:p-8 max-h-[75dvh] overflow-y-auto space-y-3">
                 {/* Interactive Mouse-Selection Surgical Edit Bar */}
                 {manualSelection ? (
                   <div className="sticky top-0 z-10 p-3 rounded-xl bg-[#0B2559] text-white shadow-md space-y-2">
@@ -1863,7 +1861,7 @@ ${origSnippet}`;
                         ) : (
                           <Wand2 className="w-3.5 h-3.5" />
                         )}
-                        <span>{revisingSelection ? 'Đang vá...' : 'Sửa đúng đoạn này'}</span>
+                        <span>{revisingSelection ? 'Đang sửa…' : 'Sửa đúng đoạn này'}</span>
                       </button>
                     </div>
                   </div>
@@ -1896,7 +1894,7 @@ ${origSnippet}`;
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-500" />
-                        Đã vá cục bộ ({revisedCount})
+                        Đã sửa ({revisedCount})
                       </span>
                     </div>
 
@@ -1966,7 +1964,7 @@ ${origSnippet}`;
                         onClick={() => setSelectedIssueId(iss.id)}
                         title={
                           isDone
-                            ? 'Đã vá cục bộ (click xem chi tiết hoặc hoàn tác)'
+                            ? 'Đã sửa (click xem chi tiết hoặc hoàn tác)'
                             : `[${CATEGORY_LABELS[iss.category]}] ${iss.reason}`
                         }
                         className={`cursor-pointer px-0.5 rounded-xs transition-colors ${colorCls} ${
@@ -2005,7 +2003,7 @@ ${origSnippet}`;
                         : 'text-zinc-600 hover:bg-zinc-100'
                     }`}
                   >
-                    So sánh toàn văn (Inline Diff)
+                    So sánh toàn văn
                   </button>
                 </div>
 
@@ -2074,13 +2072,13 @@ ${origSnippet}`;
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
                             <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200/80">
                               <div className="text-[10px] font-bold uppercase text-rose-700 mb-1">
-                                Bản cũ (Nguyên văn trước khi sửa)
+                                Bản cũ
                               </div>
                               <p className="text-rose-950 font-serif">{chg.before}</p>
                             </div>
                             <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80">
                               <div className="text-[10px] font-bold uppercase text-emerald-700 mb-1">
-                                Bản mới (Đã vá cục bộ)
+                                Bản mới
                               </div>
                               {isEditingThis ? (
                                 <div className="space-y-2">
@@ -2093,7 +2091,7 @@ ${origSnippet}`;
                                   <button
                                     type="button"
                                     onClick={() => handleSaveManualEdit(chg.issueId)}
-                                    className="btn-press px-2.5 py-1 text-[11px] font-bold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1"
+                                    className="btn-press px-2.5 py-1 text-[11px] font-bold rounded-md bg-[#12489B] hover:bg-[#0B2559] text-white inline-flex items-center gap-1"
                                   >
                                     <Check className="w-3 h-3" />
                                     <span>Lưu bản chỉnh tay</span>
@@ -2107,7 +2105,7 @@ ${origSnippet}`;
 
                           <div className="p-2.5 rounded-lg bg-white border border-zinc-200 text-xs leading-relaxed font-serif">
                             <span className="text-[10px] font-sans font-bold uppercase text-zinc-400 mr-2">
-                              Diff từng từ:
+                              Thay đổi theo từng từ
                             </span>
                             {diffParts.map((part, pIdx) => {
                               if (part.type === 'removed') {
@@ -2169,20 +2167,20 @@ ${origSnippet}`;
         </div>
 
         {/* Right Sidebar: 3-Tier Panel Score Card & Surgical Issues List */}
-        <div className="lg:col-span-4 space-y-3">
+        <div className="min-w-0 space-y-4 [overflow-wrap:anywhere] lg:col-span-5 xl:col-span-4">
           {report && (() => {
             const reportMode = (report as GradeReport & { auditMode?: AuditMode }).auditMode ?? auditMode;
             return (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div className="workspace-surface space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
                     {reportMode === 'targeted_revision'
-                      ? 'Phạm vi Sửa cục bộ'
-                      : 'Điểm Hội đồng Thẩm định'}
+                      ? 'Phạm vi sửa'
+                      : 'Điểm tổng kết'}
                   </div>
                   {reportMode === 'full_panel' ? (
-                    <div className="text-2xl font-extrabold text-[#0B2559] mt-0.5">
+                    <div className="text-3xl font-semibold text-slate-900 mt-0.5">
                       {report.overallScore}
                       <span className="text-sm font-normal text-zinc-400">/100</span>
                     </div>
@@ -2200,37 +2198,38 @@ ${origSnippet}`;
               <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>
 
               {reportMode === 'full_panel' && (
-                <div className="space-y-2 pt-2 border-t border-zinc-100">
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                <details className="space-y-2 border-t border-slate-100 pt-3">
+                  <summary className="cursor-pointer text-xs font-medium text-slate-700">Nhận xét của hội đồng</summary>
+                  <div className="space-y-1 py-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
                       <BookOpen className="w-3.5 h-3.5 text-[#12489B]" />
-                      <span>Giảng viên Đại học (Độ bám đề &amp; Trình bày)</span>
+                      <span>Độ bám đề và trình bày</span>
                     </div>
-                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                    <p className="text-xs leading-5 text-slate-600">
                       {report.panelVerdict.lecturerView}
                     </p>
                   </div>
 
-                  <div className="p-2.5 rounded-xl bg-blue-50/40 border border-blue-200/70 space-y-1">
+                  <div className="space-y-1 py-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0B2559]">
                       <GraduationCap className="w-3.5 h-3.5 text-[#12489B]" />
-                      <span>Hội đồng Thạc sĩ (Khung lý thuyết &amp; Phản biện)</span>
+                      <span>Khung lý thuyết và phản biện</span>
                     </div>
-                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                    <p className="text-xs leading-5 text-slate-600">
                       {report.panelVerdict.mastersView}
                     </p>
                   </div>
 
-                  <div className="p-2.5 rounded-xl bg-amber-50/40 border border-amber-200/70 space-y-1">
+                  <div className="space-y-1 py-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-950">
                       <Microscope className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Phản biện Tiến sĩ (Phương pháp luận &amp; Logic)</span>
+                      <span>Phương pháp và lập luận</span>
                     </div>
-                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                    <p className="text-xs leading-5 text-slate-600">
                       {report.panelVerdict.phdReviewerView}
                     </p>
                   </div>
-                </div>
+                </details>
               )}
 
               {report.criteria.length > 0 && (
@@ -2258,11 +2257,11 @@ ${origSnippet}`;
 
           {allIssues.length > 0 ? (
             /* Issues List + Selective Batch Fix Button */
-            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div className="workspace-surface space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold text-[#0B2559] uppercase tracking-wide">
-                    Vị trí cần sửa ({filteredIssues.length}/{allIssues.length})
+                    Góp ý ({filteredIssues.length}/{allIssues.length})
                   </h3>
                   <div className="flex items-center gap-2 mt-0.5 text-[10.5px]">
                     <button
@@ -2300,11 +2299,11 @@ ${origSnippet}`;
                   {revisingAll ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
-                    <Sparkles className="w-3 h-3 text-amber-300" />
+                    <Sparkles className="w-3 h-3 text-white" />
                   )}
                   <span>
                     {revisingAll
-                      ? 'Đang vá...'
+                      ? 'Đang sửa…'
                       : selectedPendingIssues.length === 0 && revisedCount > 0
                       ? 'Xem so sánh'
                       : `Sửa các lỗi đã chọn (${selectedPendingIssues.length})`}
@@ -2358,7 +2357,7 @@ ${origSnippet}`;
                         {isDone ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
                             <CheckCircle2 className="w-3 h-3" />
-                            Đã vá
+                            Đã sửa
                           </span>
                         ) : (
                           <span
@@ -2429,7 +2428,7 @@ ${origSnippet}`;
                           ) : (
                             <Wand2 className="w-3 h-3" />
                           )}
-                          <span>{isBusy ? 'AI đang vá cục bộ...' : 'Sửa đúng chỗ này bằng AI'}</span>
+                          <span>{isBusy ? 'Đang sửa…' : 'Áp dụng gợi ý'}</span>
                         </button>
                       )}
                     </div>
@@ -2438,20 +2437,16 @@ ${origSnippet}`;
               </div>
             </div>
           ) : (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-6 text-center space-y-2.5 text-zinc-500">
-              <ShieldCheck className="w-8 h-8 mx-auto text-[#12489B]/70" />
-              <div className="text-sm font-semibold text-slate-800">
-                {auditMode === 'targeted_revision'
-                  ? 'Chế độ Sửa cục bộ (Giữ nguyên 100% phần khác)'
-                  : 'Hội đồng Thẩm định 3 cấp sẵn sàng chấm & sửa cục bộ'}
-              </div>
-              <p className="text-xs leading-relaxed">
-                Tải file Word (.docx) hoặc dán bài viết vào bên trái. Bạn có thể{' '}
-                <strong>bôi đen trực tiếp từng câu cần sửa</strong>, nhập yêu cầu ở{' '}
-                <strong>Chế độ Sửa cục bộ</strong>, hoặc bấm{' '}
-                <strong>Hội đồng Chấm &amp; Tô lỗi</strong> rồi tích chọn đúng lỗi muốn sửa. Mọi phần còn lại và định dạng Word gốc đều được bảo toàn nguyên vẹn.
-              </p>
-            </div>
+            <EmptyState
+              icon={ClipboardCheck}
+              className="workspace-surface rounded-2xl border border-slate-200/80 bg-white"
+              title={auditMode === 'targeted_revision' ? 'Góp ý theo yêu cầu' : 'Điểm và góp ý'}
+              description={
+                auditMode === 'targeted_revision'
+                  ? 'Nhập yêu cầu hoặc chọn một đoạn trong bài để xem gợi ý sửa.'
+                  : 'Sau khi chấm, bạn có thể xem điểm theo từng tiêu chí và chọn chỗ cần sửa.'
+              }
+            />
           )}
         </div>
       </div>

@@ -19,13 +19,13 @@ export function WorkspaceHeader({ eyebrow, title, description, actions, classNam
   className?: string;
 }) {
   return (
-    <div className={`flex flex-wrap items-start justify-between gap-4 ${className}`}>
+    <div className={`flex min-w-0 flex-wrap items-center justify-between gap-3 ${className}`}>
       <div className="min-w-0 space-y-1.5">
-        {eyebrow && <p className="text-xs font-semibold tracking-wide text-[#12489B]">{eyebrow}</p>}
-        <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
+        {eyebrow && <p className="text-xs font-medium text-slate-500">{eyebrow}</p>}
+        <h1 className="font-sans text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
         {description && <p className="max-w-2xl text-sm leading-relaxed text-slate-500">{description}</p>}
       </div>
-      {actions && <div className="workspace-actions flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="workspace-actions flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -39,13 +39,13 @@ export function MetricTile({ label, value, hint, icon: Icon, tone = 'neutral', c
   className?: string;
 }) {
   return (
-    <div className={`workspace-surface workspace-metric flex min-w-0 items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 ${className}`}>
+    <div className={`workspace-surface workspace-metric flex min-w-0 items-start justify-between gap-3 rounded-xl border border-slate-200/80 bg-white p-4 ${className}`}>
       <div className="min-w-0">
         <p className="text-xs font-medium leading-relaxed text-slate-500">{label}</p>
-        <p className="mt-2 break-words font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{value}</p>
+        <p className="mt-2 break-words text-xl font-semibold sm:text-2xl tracking-tight text-slate-900 tabular-nums">{value}</p>
         {hint && <p className="mt-1 text-xs leading-relaxed text-slate-500">{hint}</p>}
       </div>
-      {Icon && <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${toneStyles[tone]}`}><Icon className="size-4" aria-hidden="true" /></span>}
+      {Icon && <span className={`hidden size-8 shrink-0 sm:flex items-center justify-center rounded-xl ${toneStyles[tone]}`}><Icon className="size-4" aria-hidden="true" /></span>}
     </div>
   );
 }
@@ -59,13 +59,13 @@ export function SectionCard({ title, description, actions, children, className =
   contentClassName?: string;
 }) {
   return (
-    <section className={`workspace-surface min-w-0 rounded-2xl border border-slate-200 bg-white ${className}`}>
+    <section className={`workspace-surface min-w-0 rounded-xl border border-slate-200/80 bg-white ${className}`}>
       {(title || description || actions) && <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
         <div className="min-w-0 space-y-1">
-          {title && <h2 className="text-sm font-bold text-slate-900">{title}</h2>}
+          {title && <h2 className="font-sans text-sm font-semibold text-slate-900">{title}</h2>}
           {description && <p className="text-xs leading-relaxed text-slate-500">{description}</p>}
         </div>
-        {actions && <div className="workspace-actions flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="workspace-actions flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
       </div>}
       <div className={contentClassName}>{children}</div>
     </section>
@@ -105,4 +105,31 @@ export function WorkspaceColumns({ children, aside, className = '', asideClassNa
     <div className="min-w-0 space-y-5">{children}</div>
     <aside className={`min-w-0 space-y-5 ${asideClassName}`}>{aside}</aside>
   </div>;
+}
+
+export const workspaceDialogPanel = 'modal-panel flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-xl';
+
+export function WorkspaceToolbar({ children, label }: { children: ReactNode; label: string }) {
+  return <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center justify-between gap-3">{children}</div>;
+}
+
+export function WorkspaceTable({ children, label, className = '' }: {
+  children: ReactNode;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="region" aria-label={label} tabIndex={0} className="min-w-0 overflow-x-auto focus-visible:outline-offset-[-2px]">
+      <table aria-label={label} className={`w-full border-collapse text-left text-sm tabular-nums ${className}`}>{children}</table>
+    </div>
+  );
+}
+
+export function WorkspaceLoading({ label = 'Đang tải dữ liệu' }: { label?: string }) {
+  return (
+    <div role="status" className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600">
+      <span aria-hidden="true" className="size-4 rounded-full border-2 border-slate-200 border-t-[#12489B] motion-safe:animate-spin" />
+      {label}…
+    </div>
+  );
 }

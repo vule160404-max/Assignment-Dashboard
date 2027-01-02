@@ -1837,3 +1837,98 @@
     transform: none;
   }
 }
+
+/* Workspace defaults stay inside the admin shell, including the shared checker. */
+.admin-workspace {
+  font-variant-numeric: tabular-nums;
+  accent-color: #12489b;
+}
+.admin-workspace :where(button, input, select, textarea, table) {
+  font-variant-numeric: tabular-nums;
+}
+.admin-workspace :where(button, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid #12489b;
+  outline-offset: 2px;
+}
+.admin-workspace :where(input, textarea)::placeholder { color: #64748b; }
+.admin-workspace .checker-sheet { border-radius: 12px; box-shadow: none; }
+.admin-workspace .checker-sheet > .grid > div { min-width: 0; }
+.admin-workspace .checker-filename { white-space: normal; overflow-wrap: anywhere; }
+.admin-workspace .checker-results > :first-child { background: #f8fafc; padding-block: 1.25rem; }
+.admin-workspace .order-metrics {
+  gap: 1px;
+  background: #e2e8f0;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.admin-workspace .order-metrics .workspace-metric {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: clamp(.75rem, 1.5vw, 1.25rem);
+}
+.admin-workspace .order-metrics .workspace-metric > span {
+  background: transparent;
+  color: #64748b;
+}
+.admin-workspace .orders-table th { font-weight: 500; white-space: nowrap; }
+.admin-workspace .orders-table td { vertical-align: middle; }
+.admin-workspace .orders-table td:nth-child(2) { min-width: 12rem; }
+.admin-workspace .orders-table button { min-height: 2rem; }
+.admin-workspace .orders-table td:last-child button { min-width: 2rem; }
+
+/* The same cells and actions reflow when the sidebar leaves too little room. */
+.admin-workspace .order-list { container-type: inline-size; }
+@container (max-width: 899px) {
+  .admin-workspace .orders-table,
+  .admin-workspace .orders-table tbody { display: block; }
+  .admin-workspace .orders-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .admin-workspace .orders-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 1rem;
+    gap: .75rem;
+  }
+  .admin-workspace .orders-table tbody tr td {
+    padding: 0;
+    min-width: 0;
+    max-width: none;
+    grid-column: 1 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .admin-workspace .orders-table tr td:first-child { grid-area: 1 / 1; }
+  .admin-workspace .orders-table tr td:last-child { grid-area: 1 / 2; }
+  .admin-workspace .orders-table td:nth-child(3)::before {
+    content: "Hạn giao";
+    font-size: .75rem;
+    color: #475569;
+    margin-right: .75rem;
+  }
+  .admin-workspace .orders-table td:nth-child(5):not(:last-child) {
+    border-top: 1px solid #f1f5f9;
+    padding-top: .75rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25rem;
+    text-align: left;
+  }
+}
+@media (max-width: 639px) {
+  .admin-workspace > div > header { gap: .5rem; }
+  .admin-workspace > div > header > button { flex-shrink: 0; }
+  .admin-workspace .order-metrics .workspace-metric p:nth-child(2) {
+    font-size: clamp(.9375rem, 4.5vw, 1.25rem);
+  }
+  .admin-workspace .orders-table button { min-height: 2.5rem; }
+  .admin-workspace .checker-results > div { padding-inline: .875rem; }
+}

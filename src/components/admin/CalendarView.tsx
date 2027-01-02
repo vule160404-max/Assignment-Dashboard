@@ -1,4 +1,4 @@
-import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
+import { EmptyState, SectionCard, WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { evaluateDeadline } from '../../lib/utils';
@@ -9,6 +9,14 @@ interface CalendarViewProps {
   nowMs: number;
   onSelectOrder: (order: OrderRecord) => void;
 }
+
+const DEADLINE_STYLES = {
+  overdue: { color: 'bg-rose-600', label: 'Quá hạn' },
+  urgent: { color: 'bg-orange-500', label: 'Dưới 24 giờ' },
+  due_soon: { color: 'bg-amber-400', label: '24–72 giờ' },
+  on_track: { color: 'bg-slate-400', label: 'Trên 72 giờ' },
+  completed: { color: 'bg-emerald-500', label: 'Hoàn thành' },
+};
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
@@ -67,14 +75,15 @@ export function CalendarView({
   const today = new Date();
 
   return (
-    <div className="space-y-5">
-      <WorkspaceHeader title={<> Lịch công việc · {monthTitle} </>}
-        description={<>Theo dõi mật độ bài theo ngày để tránh nhận chồng chéo dẫn đến quá tải.</>}
-        actions={<><div className="flex items-center gap-2">
+    <div className="min-w-0 space-y-5 tabular-nums">
+      <WorkspaceHeader
+        title={`Lịch giao bài · ${monthTitle}`}
+        description="Chọn một đơn để xem chi tiết hoặc cập nhật thời hạn."
+        actions={<div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCursor(new Date(year, month - 1, 1))}
-            className="btn-press p-2 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            className="btn-press p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
             aria-label="Tháng trước"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -82,24 +91,35 @@ export function CalendarView({
           <button
             type="button"
             onClick={() => setCursor(new Date(today.getFullYear(), today.getMonth(), 1))}
-            className="btn-press px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            className="btn-press px-3.5 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
           >
             Hôm nay
           </button>
           <button
             type="button"
             onClick={() => setCursor(new Date(year, month + 1, 1))}
-            className="btn-press p-2 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            className="btn-press p-2.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
             aria-label="Tháng sau"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
-        </div></>}
+        </div>}
       />
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-        <div className="min-w-[680px]">
-          <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
+      <SectionCard className="overflow-hidden" contentClassName="">
+        <div className="flex flex-wrap gap-x-5 gap-y-2 border-b border-slate-100 px-4 py-3 text-xs text-slate-600">
+          {Object.values(DEADLINE_STYLES).map(({ color, label }) => (
+            <span key={label} className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
+              {label}
+            </span>
+          ))}
+        </div>
+        {calendarCells.every((cell) => !cell.dayOrders.length) && (
+          <EmptyState className="md:hidden" title="Tháng này chưa có đơn đến hạn" />
+        )}
+        <div>
+          <div className="hidden grid-cols-7 border-b border-slate-100 bg-slate-50/60 md:grid">
             {WEEKDAYS.map((w) => (
               <div
                 key={w}
@@ -110,7 +130,7 @@ export function CalendarView({
             ))}
           </div>
 
-          <div className="grid grid-cols-7 divide-x divide-y divide-zinc-100">
+          <div className="grid grid-cols-1 gap-px bg-slate-100 md:grid-cols-7">
             {calendarCells.map((cell) => {
               const isToday =
                 cell.day !== null &&
@@ -122,33 +142,26 @@ export function CalendarView({
               ).length;
               const overloaded = activeDayCount >= 2;
 
-              let cellBgClass = 'bg-white';
-              if (cell.day === null) {
-                cellBgClass = 'bg-slate-50/60';
-              } else if (overloaded) {
-                cellBgClass = 'bg-amber-50/40';
-              }
-
               return (
                 <div
                   key={cell.dateKey}
-                  className={`min-h-[115px] p-2 flex flex-col gap-1.5 ${cellBgClass}`}
+                  className={`min-w-0 flex-col gap-1.5 p-3 md:flex md:min-h-28 md:p-2 ${cell.dayOrders.length ? 'flex' : 'hidden'} ${cell.day === null ? 'bg-slate-50' : 'bg-white'}`}
                 >
                   {cell.day !== null && (
                     <>
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className={`text-xs font-mono tabular-nums px-1.5 py-0.5 rounded ${
+                          className={`text-xs font-medium tabular-nums px-2 py-1 rounded-full ${
                             isToday
                               ? 'bg-[#12489B] text-white font-semibold'
                               : 'text-slate-600'
                           }`}
                         >
-                          {cell.day}
+                          <span className="md:hidden">Ngày </span>{cell.day}
                         </span>
                         {overloaded && (
-                          <span className="text-[10px] font-medium text-[#D97706]">
-                            Dày bài ({activeDayCount})
+                          <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800" title="Có từ hai đơn đang thực hiện">
+                            {activeDayCount} đơn
                           </span>
                         )}
                       </div>
@@ -160,17 +173,29 @@ export function CalendarView({
                             nowMs,
                             ord.orderStatus
                           );
+                          const style = DEADLINE_STYLES[badge.level];
+                          const time = new Date(ord.deadlineAt).toLocaleTimeString('vi-VN', {
+                            hour: '2-digit', minute: '2-digit',
+                          });
+                          const label = `${time} · ${ord.orderCode} · ${ord.subject} · ${style.label}`;
                           return (
                             <button
                               key={ord.id}
                               type="button"
                               onClick={() => onSelectOrder(ord)}
-                              className={`btn-press w-full text-left px-2 py-1 text-[11px] border rounded-md truncate hover:opacity-90 ${badge.surfaceClass}`}
+                              aria-label={label}
+                              title={label}
+                              className="btn-press flex w-full min-w-0 items-start gap-2 rounded-md p-2 text-left text-xs hover:bg-slate-50 focus-visible:outline-[#12489B] md:gap-1.5 md:p-1"
                             >
-                              <span className="font-mono tabular-nums font-semibold">
-                                {ord.orderCode}
-                              </span>{' '}
-                              <span className="opacity-85">· {ord.subject}</span>
+                              <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${style.color}`} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex flex-wrap items-center gap-x-1.5 font-medium text-slate-800">
+                                  <span>{time}</span>
+                                  <span className="truncate text-slate-600">{ord.orderCode}</span>
+                                </span>
+                                <span className="block truncate text-slate-500">{ord.subject}</span>
+                              </span>
+                              <span className="text-slate-500 md:hidden">{style.label}</span>
                             </button>
                           );
                         })}
@@ -182,7 +207,7 @@ export function CalendarView({
             })}
           </div>
         </div>
-      </div>
+      </SectionCard>
     </div>
   );
 }

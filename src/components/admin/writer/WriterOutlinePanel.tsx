@@ -75,7 +75,7 @@ export function WriterOutlinePanel({
       {(!fullAutoRunning || runningAllSections || generatingOutline) && (
         <div className="px-4 py-3 bg-white border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2">
           {generatingOutline || runningAllSections ? (
-            <div className="w-full flex items-center justify-between gap-2 text-[11.5px] font-semibold text-[#12489B]">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-semibold text-[#12489B]">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-[#12489B] animate-pulse shrink-0" />
                 <span className="truncate">
@@ -99,7 +99,7 @@ export function WriterOutlinePanel({
                 className="btn-press px-3 py-2 text-[11.5px] font-bold bg-white border border-blue-200 text-[#12489B] hover:bg-blue-50 rounded-xl inline-flex items-center gap-1.5 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>AI Lập Dàn Ý</span>
+                <span>Lập dàn ý</span>
               </button>
 
               <div className="flex items-center gap-1.5">
@@ -116,10 +116,10 @@ export function WriterOutlinePanel({
                     type="button"
                     onClick={onRunFullAuto}
                     title="Full Auto"
-                    className="btn-press px-2.5 py-2 text-[11.5px] font-bold bg-[#0B2559] text-amber-300 hover:bg-[#12489B] rounded-xl inline-flex items-center gap-1 shadow-sm"
+                    className="btn-press px-2.5 py-2 text-[11.5px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl inline-flex items-center gap-1 shadow-sm"
                   >
                     <Sparkles className="w-3 h-3" />
-                    <span>Auto</span>
+                    <span>Tự động</span>
                   </button>
                 )}
               </div>
@@ -130,7 +130,7 @@ export function WriterOutlinePanel({
 
       {/* ───── Progress bar + Citation Style ───── */}
       <div className="px-3 py-2 bg-[#FAFBFC] border-b border-zinc-100 space-y-1.5">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
           <span>
             <strong className="font-mono text-slate-800 tabular-nums">
               {totalDraftedWords.toLocaleString('vi-VN')}
@@ -210,8 +210,8 @@ export function WriterOutlinePanel({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
                     {isRefSection
-                      ? `${actualWords}w`
-                      : `${actualWords}/${sec.targetWords}w`}
+                      ? `${actualWords} từ`
+                      : `${actualWords}/${sec.targetWords} từ`}
                   </span>
 
                   <button
@@ -251,17 +251,17 @@ export function WriterOutlinePanel({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex flex-wrap items-center gap-2">
                       <select
                         aria-label="Level"
                         value={sec.headingLevel}
                         onChange={(e) => onUpdateSection(sec.id, { headingLevel: e.target.value as SectionHeadingLevel })}
                         className="px-2 py-1 text-[11px] font-mono font-semibold bg-white border border-zinc-200 rounded-lg text-zinc-700"
                       >
-                        <option value="h1">H1 (Chương/Mục lớn)</option>
-                        <option value="h2">H2 (Tiểu mục)</option>
-                        <option value="h3">H3 (Mục con)</option>
+                        <option value="h1">H1 · Chương</option>
+                        <option value="h2">H2 · Tiểu mục</option>
+                        <option value="h3">H3 · Mục con</option>
                       </select>
 
                       {isRefSection ? (
@@ -296,7 +296,7 @@ export function WriterOutlinePanel({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                       <label className="block text-[10px] font-bold uppercase tracking-wide text-zinc-500">
                         Hướng dẫn &amp; Luận điểm mục này
                       </label>
@@ -315,7 +315,7 @@ export function WriterOutlinePanel({
                           className="text-[10px] font-bold text-[#12489B] hover:text-[#0B2559] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md transition-colors"
                           title="Bắt buộc AI sinh bảng Markdown thực tế cho mục này"
                         >
-                          + Bắt buộc lập Bảng
+                          + Yêu cầu bảng
                         </button>
                       )}
                     </div>

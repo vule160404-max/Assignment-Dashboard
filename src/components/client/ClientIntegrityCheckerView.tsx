@@ -1,3 +1,4 @@
+import { WorkspaceHeader, StatusBadge } from '../admin/shared/AdminWorkspacePrimitives';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
@@ -853,7 +854,13 @@ export function ClientIntegrityCheckerView({
 
   return (
     <div className="ts-studio space-y-4">
-      {/* Turnitin-Exact v4.0 Technical Notice */}
+      {isAdminTab ? (
+        <WorkspaceHeader
+          title="Kiểm tra AI và độ tương đồng"
+          description="Dán tối đa 250 từ để xem nhanh hoặc tải tệp để kiểm tra toàn bài và xuất hai báo cáo PDF."
+          actions={<StatusBadge>{isInternalFree ? 'Miễn phí nội bộ' : '20.000 ₫/lượt qua ví'}</StatusBadge>}
+        />
+      ) : (
       <div
         role="note"
         className="flex items-center gap-2.5 rounded-xl border border-[#D5E2F6] bg-[#F4F8FE] px-4 py-2.5 text-[13px] leading-snug text-[#0A162E]"
@@ -866,14 +873,16 @@ export function ClientIntegrityCheckerView({
         </p>
       </div>
 
+      )}
+
       {canCustomizeAuthorName && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-4 py-2.5 text-xs">
+        <div className={isAdminTab ? 'flex flex-wrap items-center justify-between gap-3 text-sm text-slate-700' : 'flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-4 py-2.5 text-xs'}>
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
             <label
               htmlFor="admin-checker-author-input"
               className="font-bold text-[#0B2559] whitespace-nowrap"
             >
-              Tên người check trên PDF:
+              {isAdminTab ? 'Người kiểm tra trên PDF' : 'Tên người check trên PDF:'}
             </label>
             <input
               id="admin-checker-author-input"
@@ -914,7 +923,7 @@ export function ClientIntegrityCheckerView({
       )}
 
       {/* Main Split Studio */}
-      <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_28px_-14px_rgba(16,24,40,0.08)]">
+      <div className="checker-sheet overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_28px_-14px_rgba(16,24,40,0.08)]">
         {checking ? (
           <div className="ts-scan-track" aria-hidden="true">
             <div className="ts-scan-bar" />
@@ -1377,7 +1386,7 @@ export function ClientIntegrityCheckerView({
                         <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111827]">
                           <FileText className="h-5 w-5" />
                         </div>
-                        <p className="mt-3 max-w-full truncate text-sm font-semibold text-[#111827]">
+                        <p title={isAdminTab ? pickedFileInfo.file.name : undefined} className="checker-filename mt-3 max-w-full truncate text-sm font-semibold text-[#111827]">
                           {pickedFileInfo.file.name}
                         </p>
                         <p className="mt-1 text-xs text-[#6B7280] tabular-nums">
@@ -1664,8 +1673,9 @@ export function ClientIntegrityCheckerView({
                 )}
               </div>
             ) : (
-              <div className="ts-reveal flex flex-1 flex-col divide-y divide-[#E5E7EB]">
+              <div className="checker-results ts-reveal flex flex-1 flex-col divide-y divide-[#E5E7EB]">
                 <div className="px-5 py-6 text-center">
+                  {isAdminTab && <h2 className="mb-3 font-sans text-sm font-semibold text-slate-800">Kết quả kiểm tra</h2>}
                   <ZeroGptGauge
                     value={primaryGaugeValue}
                     label={primaryGaugeLabel}

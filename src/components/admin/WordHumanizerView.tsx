@@ -232,44 +232,32 @@ export function WordHumanizerView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto min-w-0 space-y-5">
       {!cleanPresentationMode && (
-        <WorkspaceHeader eyebrow="AI & Công cụ" title="Biên tập tài liệu Word" description="Tải tài liệu, chọn engine xử lý và đối chiếu từng câu trong một không gian làm việc." />
-      )}
-      {!cleanPresentationMode && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-          <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => handleSwitchEngine('neural')}
-              className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                engine === 'neural'
-                  ? 'bg-[#0B2559] text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Neural GPU (Oracle v3 + AuthorMist)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchEngine('hix')}
-              className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                engine === 'hix'
-                  ? 'bg-[#12489B] text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>HIX Bypass (Extension)</span>
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-500">
-            {engine === 'neural'
-              ? 'Chay qua Local RTX 3060 ($0) hoac Cloud Modal L4 24/7'
-              : 'Chay song song tren trinh duyet qua Chrome Extension'}
-          </p>
-        </div>
+        <WorkspaceHeader
+          title="Biên tập tài liệu Word"
+          actions={
+            <div role="group" aria-label="Công cụ biên tập" className="inline-flex max-w-full gap-0.5 rounded-lg bg-slate-200/65 p-1">
+              {([
+                ['neural', 'Neural GPU', Cpu],
+                ['hix', 'HIX Bypass', Layers],
+              ] as const).map(([key, label, Icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={engine === key}
+                  onClick={() => handleSwitchEngine(key)}
+                  className={`btn-press inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold sm:px-3 ${engine === key
+                    ? 'bg-white text-[#0B2559] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  <Icon className="size-4" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
       )}
 
       {engine === 'neural' ? (
@@ -355,7 +343,7 @@ export function WordHumanizerView({
           <FolderUp className="w-8 h-8 text-zinc-400 mx-auto" />
           <div className="space-y-2">
             <p className="text-sm font-semibold text-slate-900">
-              Kéo thả hoặc chọn nhiều file Word (.docx) để trình chiếu & chạy song song
+              Kéo thả hoặc chọn một hay nhiều tệp Word (.docx)
             </p>
             <p className="text-xs text-zinc-500 max-w-lg mx-auto leading-relaxed">
               Có thể nạp nhiều bài Word cùng lúc. Mỗi bài sẽ tự động gắn với 1 tab{' '}
@@ -444,7 +432,7 @@ export function WordHumanizerView({
             activeSession.playbackStatus === 'review_glitch' ||
             cleanPresentationMode) && (
             <div className="sticky top-16 z-30 flex justify-end pointer-events-none">
-              <div className="pointer-events-auto inline-flex items-center gap-1.5 bg-white/95 backdrop-blur border border-zinc-200 rounded-xl p-1.5 shadow-[0_10px_28px_rgb(15,23,42,0.12)]">
+              <div className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur border border-zinc-200 rounded-xl p-1.5 shadow-[0_10px_28px_rgb(15,23,42,0.12)]">
                 {isRunning || activeSession.playbackStatus === 'review_glitch' ? (
                   <button
                     type="button"
@@ -528,7 +516,7 @@ export function WordHumanizerView({
                 <p className="text-sm font-bold text-slate-900">{statusHeadline}</p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setCleanPresentationMode((v) => !v)}

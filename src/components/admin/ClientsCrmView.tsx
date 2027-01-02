@@ -1,12 +1,12 @@
-import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
-import { useEffect, useMemo, useState } from 'react';
+import { EmptyState, SectionCard, StatusBadge, WorkspaceHeader, WorkspaceTable, WorkspaceToolbar } from './shared/AdminWorkspacePrimitives';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, Trash2, User, X } from 'lucide-react';
 import {
   deleteClient,
   saveClient,
   syncClientDisplayNameOnOrders,
 } from '../../services/firestoreService';
-import { formatVnd } from '../../lib/utils';
+import { formatDateTime, formatVnd } from '../../lib/utils';
 import {
   CLIENT_TIERS,
   ClientRecord,
@@ -46,6 +46,7 @@ export function ClientsCrmView({
 }: ClientsCrmViewProps) {
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState<'all' | ClientTier>('all');
+  const [historyId, setHistoryId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ClientRecord | null>(null);
   const [showForm, setShowForm] = useState(false);
 
@@ -206,9 +207,9 @@ export function ClientsCrmView({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5 tabular-nums">
       <WorkspaceHeader title="Khách hàng"
-        description={<>Hồ sơ liên hệ, phân hạng và công nợ trong cùng một không gian.</>}
+        description="Tra cứu liên hệ, lịch sử đơn hàng và công nợ của từng khách."
         actions={<><button
           type="button"
           onClick={openNew}
@@ -219,12 +220,12 @@ export function ClientsCrmView({
         </button></>}
       />
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <WorkspaceToolbar label="Tìm kiếm và lọc khách hàng">
         <div className="relative w-full sm:w-72">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
+            aria-label="Tìm khách hàng"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm tên, số Zalo, trường học..."
@@ -232,13 +233,14 @@ export function ClientsCrmView({
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+        <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
           {(['all', 'new', 'vip', 'watchlist'] as const).map((key) => (
             <button
               key={key}
               type="button"
+              aria-pressed={tierFilter === key}
               onClick={() => setTierFilter(key)}
-              className={`btn-press px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
+              className={`btn-press px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap ${
                 tierFilter === key
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -250,120 +252,119 @@ export function ClientsCrmView({
             </button>
           ))}
         </div>
-      </div>
+      </WorkspaceToolbar>
 
-      {/* Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <SectionCard className="overflow-hidden" contentClassName="">
         {filtered.length === 0 ? (
-          <div className="py-14 text-center space-y-2">
-            <User className="w-6 h-6 text-zinc-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-900">Chưa có khách hàng phù hợp</p>
-            <p className="text-xs text-slate-500">
-              Nhấn &quot;Thêm khách hàng&quot; để lưu hồ sơ Zalo và lịch sử đặt bài.
-            </p>
-          </div>
+          <EmptyState
+            icon={User}
+            title={clients.length ? 'Không tìm thấy khách hàng' : 'Chưa có khách hàng'}
+            description={clients.length ? 'Thử đổi từ khóa hoặc chọn tất cả nhóm khách.' : 'Chọn “Thêm khách hàng” để lưu hồ sơ đầu tiên.'}
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 whitespace-nowrap">
-                  <th className="py-3 px-4">Khách hàng</th>
-                  <th className="py-3 px-4">Số Zalo / Liên hệ</th>
-                  <th className="py-3 px-4">Trường / Ngành</th>
-                  <th className="py-3 px-4">Phân loại</th>
-                  <th className="py-3 px-4 text-right">Số bài</th>
-                  <th className="py-3 px-4 text-right">Đã thu</th>
-                  <th className="py-3 px-4 text-right">Công nợ</th>
-                  <th className="py-3 px-4 text-right">Thao tác</th>
+          <WorkspaceTable label="Danh sách khách hàng" className="block lg:table">
+              <thead className="hidden lg:table-header-group">
+                <tr className="whitespace-nowrap border-b border-slate-100 bg-slate-50/70 text-xs text-slate-600 [&>th]:px-4 [&>th]:py-3 [&>th]:font-medium">
+                  <th>Khách hàng</th>
+                  <th>Trường và ngành</th>
+                  <th>Phân loại</th>
+                  <th className="text-right">Lịch sử đơn</th>
+                  <th className="text-right">Đã thu</th>
+                  <th className="text-right">Công nợ</th>
+                  <th className="text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="block divide-y divide-slate-100 lg:table-row-group">
                 {filtered.map((c) => {
-                  const st = clientStats.get(c.id) || {
-                    count: 0,
-                    totalSpent: 0,
-                    debt: 0,
-                  };
-                  const tierLabel =
-                    CLIENT_TIERS.find((t) => t.key === c.tier)?.label || c.tier;
-                  const tierColorMap: Record<ClientTier, string> = {
-                    vip: 'text-[#16A34A]',
-                    watchlist: 'text-[#DC2626]',
-                    new: 'text-zinc-700',
-                  };
+                  const st = clientStats.get(c.id) || { count: 0, totalSpent: 0, debt: 0 };
+                  const { school, major } = splitSchoolAndMajor(c.schoolMajor);
+                  const tierLabel = CLIENT_TIERS.find((t) => t.key === c.tier)?.label || c.tier;
+                  const expanded = historyId === c.id;
                   return (
-                    <tr key={c.id} className="hover-row">
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        {c.displayName}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-zinc-700 tabular-nums">
-                        {c.zaloNumber || c.socialLink || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600">
-                        {(() => {
-                          const parsed = splitSchoolAndMajor(c.schoolMajor);
-                          if (!parsed.school && !parsed.major) return '—';
-                          return (
-                            <div className="space-y-0.5">
-                              <div className="font-medium text-slate-800">
-                                {parsed.school || '—'}
-                              </div>
-                              {parsed.major && (
-                                <div className="text-[11px] text-slate-500">
-                                  {parsed.major}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td className="py-3 px-4 text-xs">
-                        <span className={`font-medium ${tierColorMap[c.tier]}`}>
-                          {tierLabel}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums">
-                        {st.count}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                        {formatVnd(st.totalSpent)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#DC2626]">
-                        {formatVnd(st.debt)}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-2">
+                    <Fragment key={c.id}>
+                      <tr className="grid grid-cols-2 items-center gap-x-3 gap-y-2 p-4 hover:bg-slate-50/50 lg:table-row lg:[&>td]:px-4 lg:[&>td]:py-3">
+                        <td className="col-span-2 min-w-0 lg:max-w-56">
+                          <div className="font-medium text-slate-900 [overflow-wrap:anywhere]">{c.displayName}</div>
+                          <div className="mt-0.5 text-xs text-slate-600 [overflow-wrap:anywhere]">
+                            {c.zaloNumber || c.socialLink || 'Chưa có liên hệ'}
+                          </div>
+                        </td>
+                        <td className="col-span-2 text-xs text-slate-600 [overflow-wrap:anywhere]">
+                          <div className="font-medium text-slate-800">{school || '—'}</div>
+                          {major && <div className="mt-0.5">{major}</div>}
+                        </td>
+                        <td>
+                          <StatusBadge tone={c.tier === 'vip' ? 'success' : c.tier === 'watchlist' ? 'warning' : 'neutral'}>
+                            {tierLabel}
+                          </StatusBadge>
+                        </td>
+                        <td className="text-right">
                           <button
                             type="button"
-                            onClick={() => openEdit(c)}
-                            className="btn-press text-xs font-medium text-[#12489B] hover:underline"
+                            disabled={!st.count}
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? 'Ẩn' : 'Xem'} lịch sử đơn của ${c.displayName}`}
+                            onClick={() => setHistoryId(expanded ? null : c.id)}
+                            className="min-h-9 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-[#12489B] hover:bg-slate-100 disabled:text-slate-500"
                           >
-                            Sửa
+                            {expanded ? 'Ẩn lịch sử' : `${st.count} đơn`}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDeleteClient(c)}
-                            aria-label="Xóa khách hàng"
-                            className="btn-press p-1 text-zinc-400 hover:text-[#DC2626]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                        <td className="text-sm text-slate-800 [overflow-wrap:anywhere] lg:whitespace-nowrap lg:text-right">
+                          <span className="block text-xs text-slate-500 lg:hidden">Đã thu</span>
+                          {formatVnd(st.totalSpent)}
+                        </td>
+                        <td className={`text-right text-sm [overflow-wrap:anywhere] lg:whitespace-nowrap ${st.debt > 0 ? 'text-rose-700' : 'text-slate-600'}`}>
+                          <span className="block text-xs text-slate-500 lg:hidden">Công nợ</span>
+                          {formatVnd(st.debt)}
+                        </td>
+                        <td className="col-span-2 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button type="button" onClick={() => openEdit(c)} aria-label={`Sửa hồ sơ ${c.displayName}`}
+                              className="btn-press min-h-10 rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                              Sửa
+                            </button>
+                            <button type="button" onClick={() => requestDeleteClient(c)} aria-label={`Xóa hồ sơ ${c.displayName}`}
+                              className="btn-press inline-flex size-10 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700">
+                              <Trash2 className="size-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr className="block bg-slate-50/70 lg:table-row">
+                          <td colSpan={7} className="block px-4 py-3 lg:table-cell">
+                            <h3 className="text-xs font-semibold text-slate-700">Lịch sử đơn theo hạn giao</h3>
+                            <ul className="mt-2 max-h-56 divide-y divide-slate-200/70 overflow-y-auto">
+                              {orders
+                                .filter((o) => o.clientId === c.id && o.orderStatus !== 'cancelled')
+                                .sort((a, b) => b.deadlineAt - a.deadlineAt)
+                                .map((o) => (
+                                  <li key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-xs">
+                                    <span className="font-medium text-slate-800">#{o.orderCode}</span>
+                                    <span className="min-w-0 flex-auto break-words text-slate-700">{o.subject}</span>
+                                    <span className="text-slate-500">{formatDateTime(o.deadlineAt)}</span>
+                                    <span className="font-medium text-slate-800">{formatVnd(o.totalAmount)}</span>
+                                  </li>
+                                ))}
+                            </ul>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+          </WorkspaceTable>
         )}
-      </div>
+      </SectionCard>
 
       {/* Modal Form */}
       {showForm && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="crm-editor-title"
           onClick={() => {
             if (!saving) setShowForm(false);
           }}
@@ -372,17 +373,17 @@ export function ClientsCrmView({
           <form
             onSubmit={handleSave}
             onClick={(e) => e.stopPropagation()}
-            className="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.2)]"
+            className="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.2)]"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-900">
+              <h3 id="crm-editor-title" className="text-base font-bold text-slate-900">
                 {editing ? 'Chỉnh sửa khách hàng' : 'Thêm khách hàng mới'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
                 aria-label="Đóng"
-                className="btn-press p-1 text-zinc-400 hover:text-slate-900 rounded-md"
+                className="btn-press p-2.5 text-slate-600 hover:text-slate-900 rounded-md"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -522,7 +523,7 @@ export function ClientsCrmView({
             }}
           >
             <div
-              className="modal-panel bg-white border border-red-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+              className="modal-panel bg-white border border-red-200 rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-3">

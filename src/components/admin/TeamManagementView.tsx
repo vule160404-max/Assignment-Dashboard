@@ -1,4 +1,4 @@
-import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
+import { EmptyState, SectionCard, StatusBadge, WorkspaceHeader, WorkspaceTable } from './shared/AdminWorkspacePrimitives';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -37,15 +37,15 @@ interface TeamManagementViewProps {
 
 const ROLE_LABELS: Record<UserRole, string> = {
   owner: 'Chủ hệ thống',
-  admin: 'Admin quản lý',
-  staff: 'Nhân sự / Writer',
+  admin: 'Quản trị viên',
+  staff: 'Nhân sự',
   client: 'Khách hàng',
 };
 
 function getRoleBadgeStyle(role: UserRole): string {
   if (role === 'owner') return 'bg-blue-50 text-[#12489B] border-blue-200';
-  if (role === 'admin') return 'bg-emerald-50 text-[#16A34A] border-emerald-200';
-  if (role === 'staff') return 'bg-amber-50 text-[#D97706] border-amber-200';
+  if (role === 'admin') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (role === 'staff') return 'bg-amber-50 text-amber-800 border-amber-200';
   return 'bg-zinc-100 text-zinc-600 border-zinc-200';
 }
 
@@ -283,185 +283,172 @@ export function TeamManagementView({
   };
 
   const inputCls =
-    'w-full px-3 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]';
+    'w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]';
 
   return (
-    <div className="space-y-4">
-      <WorkspaceHeader title="Đội ngũ & quyền truy cập" description="Quản lý cộng tác viên, lời mời và tài khoản trong hệ thống." />
+    <div className="min-w-0 space-y-5 tabular-nums">
+      <WorkspaceHeader title="Nhân sự và phân quyền" description="Quản lý thành viên, quyền truy cập và mã mời." />
       {/* Summary Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200/80">
-        <div className="p-4 sm:px-5">
-          <p className="text-xs text-slate-500">Nhân sự & Quản lý đang hoạt động</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+      <div className="grid grid-cols-3 divide-x divide-slate-100 rounded-xl border border-slate-200/80 bg-white">
+        <div className="p-3 sm:px-5">
+          <p className="text-xs text-slate-600">Đang hoạt động</p>
+          <p className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
             {activeTeamCount}
           </p>
         </div>
-        <div className="p-4 sm:px-5">
-          <p className="text-xs text-slate-500">Lời mời đang chờ kích hoạt</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#12489B] mt-1">
+        <div className="p-3 sm:px-5">
+          <p className="text-xs text-slate-600">Lời mời chờ xác nhận</p>
+          <p className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
             {pendingInvites.length}
           </p>
         </div>
-        <div className="p-4 sm:px-5">
-          <p className="text-xs text-slate-500">Tài khoản Khách hàng đã đăng ký</p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#16A34A] mt-1">
+        <div className="p-3 sm:px-5">
+          <p className="text-xs text-slate-600">Tài khoản khách</p>
+          <p className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
             {clientAccounts.length}
           </p>
         </div>
       </div>
 
       {/* Create Invite Card */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-[#12489B]" />
-              Mời người làm cùng / Nhân sự mới
-            </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-[65ch]">
-              Tạo mã mời gắn với đúng email của cộng tác viên. Người được mời chỉ cần vào tab
-              {' '}<span className="font-semibold text-slate-700">Đăng ký Nhân sự</span>{' '}
-              và nhập mã này để vào làm việc ngay.
-            </p>
-          </div>
-        </div>
+      <details className="rounded-xl border border-slate-200/80 bg-white">
+        <summary className="cursor-pointer px-4 py-4 text-sm font-semibold text-[#12489B] sm:px-5">
+          Mời thành viên mới
+        </summary>
+        <div className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
 
-        <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Tên nhân sự *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={FIELD_LIMITS.displayNameMax}
-              value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
-              placeholder="VD: Minh Anh (Writer)"
-              className={inputCls}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Email được mời *
-            </label>
-            <input
-              type="email"
-              required
-              maxLength={FIELD_LIMITS.emailMax}
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="writer@gmail.com"
-              className={inputCls}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Số điện thoại
-            </label>
-            <input
-              type="tel"
-              maxLength={FIELD_LIMITS.phoneMax}
-              value={invitePhone}
-              onChange={(e) => setInvitePhone(e.target.value)}
-              placeholder="0912 345 678"
-              className={inputCls}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Vai trò phân quyền
-            </label>
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as 'staff' | 'admin')}
-              className={inputCls}
-            >
-              <option value="staff">Nhân sự / Writer (Chỉ xem đơn được giao)</option>
-              <option value="admin">Admin quản lý (Toàn quyền vận hành)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Chuyên môn phụ trách
-            </label>
-            <input
-              type="text"
-              maxLength={FIELD_LIMITS.specialtyMax}
-              value={inviteSpecialty}
-              onChange={(e) => setInviteSpecialty(e.target.value)}
-              placeholder="VD: Finance, SPSS, Law..."
-              className={inputCls}
-            />
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] text-slate-500">
-              Chỉ khi nhân sự nhập đúng <span className="font-semibold text-slate-700">Email được mời</span> và <span className="font-semibold text-slate-700">Mã mời (TEAM-XXXXXX)</span> thì việc đăng ký mới thành công.
-            </p>
-            <button
-              type="submit"
-              disabled={creating}
-              className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 shrink-0"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              {creating ? 'Đang tạo mã...' : 'Tạo mã mời nhân sự'}
-            </button>
-          </div>
-        </form>
-
-        {latestCreatedCode && (
-          <div className="surface-enter bg-blue-50/70 border border-blue-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-[#12489B]">
-                Mã mời nhân sự mới đã sẵn sàng — Gửi mã này cho cộng tác viên:
-              </p>
-              <p className="font-mono tabular-nums text-base font-bold text-slate-900">
-                {latestCreatedCode}
-              </p>
+          <form onSubmit={handleCreateInvite} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Tên nhân sự *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.displayNameMax}
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                placeholder="Minh Anh"
+                className={inputCls}
+              />
             </div>
-            <button
-              type="button"
-              onClick={() => handleCopyInvite(latestCreatedCode)}
-              className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-blue-200 text-[#12489B] rounded-lg hover:bg-blue-50"
-            >
-              {copiedCode === latestCreatedCode ? (
-                <>
-                  <Check key="check" className="icon-morph w-3.5 h-3.5 text-[#16A34A]" />
-                  <span>Đã sao chép</span>
-                </>
-              ) : (
-                <>
-                  <Copy key="copy" className="icon-morph w-3.5 h-3.5" />
-                  <span>Chép mã mời</span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
-      </section>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Email được mời *
+              </label>
+              <input
+                type="email"
+                required
+                maxLength={FIELD_LIMITS.emailMax}
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="writer@gmail.com"
+                className={inputCls}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Số điện thoại
+              </label>
+              <input
+                type="tel"
+                maxLength={FIELD_LIMITS.phoneMax}
+                value={invitePhone}
+                onChange={(e) => setInvitePhone(e.target.value)}
+                placeholder="0912 345 678"
+                className={inputCls}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Vai trò
+              </label>
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'staff' | 'admin')}
+                className={inputCls}
+              >
+                <option value="staff">Nhân sự</option>
+                <option value="admin">Quản trị viên</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Chuyên môn phụ trách
+              </label>
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.specialtyMax}
+                value={inviteSpecialty}
+                onChange={(e) => setInviteSpecialty(e.target.value)}
+                placeholder="Tài chính, SPSS, luật…"
+                className={inputCls}
+              />
+            </div>
+
+            <div className="col-span-full flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-xs text-slate-500">
+                {inviteRole === 'admin' ? 'Quản trị viên có toàn quyền vận hành.' : 'Nhân sự chỉ xem đơn được giao.'} Người nhận cần dùng đúng email và mã mời để đăng ký.
+              </p>
+              <button
+                type="submit"
+                disabled={creating}
+                className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559] disabled:opacity-45 shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                {creating ? 'Đang tạo mã…' : 'Tạo mã mời'}
+              </button>
+            </div>
+          </form>
+
+          {latestCreatedCode && (
+            <div className="surface-enter bg-blue-50/70 border border-blue-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#12489B]">
+                  Gửi mã này cho người được mời
+                </p>
+                <p className="font-mono tabular-nums text-base font-bold text-slate-900">
+                  {latestCreatedCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyInvite(latestCreatedCode)}
+                className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-blue-200 text-[#12489B] rounded-lg hover:bg-blue-50"
+              >
+                {copiedCode === latestCreatedCode ? (
+                  <>
+                    <Check key="check" className="icon-morph w-3.5 h-3.5 text-emerald-700" />
+                    <span>Đã sao chép</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy key="copy" className="icon-morph w-3.5 h-3.5" />
+                    <span>Chép mã mời</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      </details>
 
       {/* Active Team Table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#12489B]" />
-            Đội ngũ Quản trị & Nhân sự ({teamMembers.length})
-          </h3>
-        </div>
+      <SectionCard
+        title={<span className="flex items-center gap-2"><ShieldCheck className="size-4 text-slate-500" />Thành viên ({teamMembers.length})</span>}
+        className="overflow-hidden"
+        contentClassName=""
+      >
 
-        <div className="overflow-x-auto">
-          {teamMembers.length === 0 ? (
-            <p className="p-8 text-center text-xs text-slate-500">
-              Chưa có thành viên nội bộ nào. Tạo mã mời phía trên để thêm cộng tác viên.
-            </p>
-          ) : (
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
+        {teamMembers.length === 0 ? (
+          <EmptyState title="Chưa có thành viên" description="Chọn “Mời thành viên mới” để tạo mã mời." />
+        ) : (
+          <WorkspaceTable label="Thành viên và quyền truy cập" className="block xl:table">
+            <thead className="hidden xl:table-header-group">
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 whitespace-nowrap">
                 <th className="py-3 px-4">Thành viên</th>
                 <th className="py-3 px-4">Số điện thoại</th>
@@ -472,7 +459,7 @@ export function TeamManagementView({
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="block divide-y divide-slate-100 xl:table-row-group">
               {teamMembers.map((member) => {
                 const isOwnerRow = member.role === 'owner';
                 const isSelf = member.uid === currentUserUid;
@@ -481,32 +468,32 @@ export function TeamManagementView({
                 const isBusy = updatingUid === member.uid;
 
                 return (
-                  <tr key={member.uid} className="hover-row">
-                    <td className="py-3 px-4">
+                  <tr key={member.uid} className="grid grid-cols-2 items-center gap-x-2 gap-y-3 p-4 hover:bg-slate-50/60 xl:table-row xl:[&>td]:px-4 xl:[&>td]:py-3">
+                    <td className="col-span-2 min-w-0 [overflow-wrap:anywhere]">
                       <p className="font-medium text-slate-900">
                         {member.displayName}
                         {isSelf && (
-                          <span className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
+                          <span className="ml-1.5 text-xs font-mono tabular-nums text-slate-500">
                             (Bạn)
                           </span>
                         )}
                       </p>
-                      <p className="text-xs font-mono tabular-nums text-slate-500">{member.email}</p>
+                      <p className="text-xs text-slate-600">{member.email}</p>
                     </td>
 
-                    <td className="py-3 px-4 font-mono tabular-nums text-xs tabular-nums text-slate-600">
+                    <td className="text-xs text-slate-600 [overflow-wrap:anywhere]">
                       {member.phoneNumber || '—'}
                     </td>
 
-                    <td className="py-3 px-4 text-xs text-slate-600">
+                    <td className="text-right text-xs text-slate-600 [overflow-wrap:anywhere] xl:text-left">
                       {member.specialty || '—'}
                     </td>
 
-                    <td className="py-3 px-4 font-mono tabular-nums text-xs tabular-nums text-slate-800">
-                      {activeAssigned} đơn
+                    <td className="col-span-2 text-xs text-slate-800">
+                      <span className="xl:hidden">Đang nhận </span>{activeAssigned} đơn
                     </td>
 
-                    <td className="py-3 px-4">
+                    <td className="min-w-0">
                       {isSelf || lockedOwnerForNonOwner ? (
                         <span
                           className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-md border ${getRoleBadgeStyle(
@@ -517,40 +504,35 @@ export function TeamManagementView({
                         </span>
                       ) : (
                         <select
+                          aria-label={`Vai trò của ${member.displayName}`}
                           value={member.role}
                           disabled={isBusy || isSelf || lockedOwnerForNonOwner}
                           onChange={(e) =>
                             requestRoleChange(member, e.target.value as UserRole)
                           }
-                          className="text-xs font-medium px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
+                          className="min-h-9 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 disabled:opacity-60"
                         >
                           {isCurrentUserOwner && (
                             <option value="owner">Chủ hệ thống</option>
                           )}
-                          <option value="staff">Nhân sự / Writer</option>
-                          <option value="admin">Admin quản lý</option>
-                          <option value="client">Hạ xuống Khách hàng</option>
+                          <option value="staff">Nhân sự</option>
+                          <option value="admin">Quản trị viên</option>
+                          <option value="client">Chuyển thành khách hàng</option>
                         </select>
                       )}
                     </td>
 
-                    <td className="py-3 px-4">
-                      {member.status === 'active' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-md border bg-emerald-50 text-[#16A34A] border-emerald-200">
-                          Hoạt động
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-md border bg-red-50 text-[#DC2626] border-red-200">
-                          Đã khóa
-                        </span>
-                      )}
+                    <td className="text-right xl:text-left">
+                      <StatusBadge tone={member.status === 'active' ? 'success' : 'danger'} className="whitespace-nowrap">
+                        {member.status === 'active' ? 'Hoạt động' : 'Đã khóa'}
+                      </StatusBadge>
                     </td>
 
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <td className="col-span-2 whitespace-nowrap text-right">
                       {(() => {
                         if (isSelf || lockedOwnerForNonOwner) {
                           return (
-                            <span className="text-xs text-zinc-400">
+                            <span className="text-xs text-slate-500">
                               {isOwnerRow ? 'Chủ hệ thống' : 'Mặc định'}
                             </span>
                           );
@@ -562,7 +544,7 @@ export function TeamManagementView({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleToggleStatus(member)}
-                                className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border rounded-lg disabled:opacity-45 text-[#D97706] bg-white border-amber-200 hover:bg-amber-50"
+                                className="btn-press inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 text-xs font-medium border rounded-lg disabled:opacity-45 text-amber-800 bg-white border-amber-200 hover:bg-amber-50"
                               >
                                 <UserX className="w-3.5 h-3.5" />
                                 Khóa quyền
@@ -572,7 +554,7 @@ export function TeamManagementView({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleToggleStatus(member)}
-                                className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border rounded-lg disabled:opacity-45 text-[#16A34A] bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                                className="btn-press inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 text-xs font-medium border rounded-lg disabled:opacity-45 text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
                               >
                                 <UserCheck className="w-3.5 h-3.5" />
                                 Mở lại
@@ -584,7 +566,7 @@ export function TeamManagementView({
                               onClick={() => setMemberToDelete(member)}
                               title="Xóa tài khoản khỏi hệ thống"
                               aria-label="Xóa tài khoản"
-                              className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#DC2626] bg-red-50/70 hover:bg-red-100 border border-red-200 rounded-lg disabled:opacity-45"
+                              className="btn-press inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-white hover:bg-rose-50 border border-transparent rounded-lg disabled:opacity-45"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>Xóa</span>
@@ -597,18 +579,15 @@ export function TeamManagementView({
                 );
               })}
             </tbody>
-          </table>
-          )}
-        </div>
-      </section>
+          </WorkspaceTable>
+        )}
+      </SectionCard>
 
       {/* Invites History */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200/80">
-          <h3 className="text-sm font-bold text-slate-900">
-            Danh sách Mã mời đã phát hành ({invites.length})
-          </h3>
-        </div>
+      <details className="overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+        <summary className="cursor-pointer px-5 py-4 text-sm font-semibold text-slate-900">
+          Mã mời đã phát hành ({invites.length})
+        </summary>
 
         {invites.length === 0 ? (
           <p className="p-8 text-center text-xs text-slate-500">
@@ -618,24 +597,11 @@ export function TeamManagementView({
           <div className="divide-y divide-zinc-100">
             {invites.map((inv) => {
               const isCopied = copiedCode === inv.inviteCode;
-              let statusBadge = (
-                <span className="px-2 py-0.5 text-xs font-medium rounded-md border bg-slate-100 text-slate-500 border-slate-200">
-                  Đã thu hồi
-                </span>
-              );
-              if (inv.status === 'pending') {
-                statusBadge = (
-                  <span className="px-2 py-0.5 text-xs font-medium rounded-md border bg-blue-50 text-[#12489B] border-blue-200">
-                    Đang chờ kích hoạt
-                  </span>
-                );
-              } else if (inv.status === 'accepted') {
-                statusBadge = (
-                  <span className="px-2 py-0.5 text-xs font-medium rounded-md border bg-emerald-50 text-[#16A34A] border-emerald-200">
-                    Đã kích hoạt
-                  </span>
-                );
-              }
+              const statusBadge = inv.status === 'pending'
+                ? <StatusBadge tone="blue">Chờ kích hoạt</StatusBadge>
+                : inv.status === 'accepted'
+                  ? <StatusBadge tone="success">Đã kích hoạt</StatusBadge>
+                  : <StatusBadge>Đã thu hồi</StatusBadge>;
 
               return (
                 <div
@@ -652,12 +618,12 @@ export function TeamManagementView({
                       </span>
                       {statusBadge}
                     </div>
-                    <p className="text-xs text-slate-500 font-mono tabular-nums">
-                      {inv.email}
-                      {inv.phoneNumber ? ` · ${inv.phoneNumber}` : ''}
-                      {` · Vai trò: ${inv.role === 'admin' ? 'Admin' : 'Nhân sự'}`}
-                      {inv.specialty ? ` · ${inv.specialty}` : ''}
-                    </p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 [overflow-wrap:anywhere]">
+                      <span>{inv.email}</span>
+                      {inv.phoneNumber && <span>{inv.phoneNumber}</span>}
+                      <span>{ROLE_LABELS[inv.role]}</span>
+                      {inv.specialty && <span>{inv.specialty}</span>}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -666,11 +632,11 @@ export function TeamManagementView({
                         <button
                           type="button"
                           onClick={() => handleCopyInvite(inv.inviteCode)}
-                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg"
+                          className="btn-press inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 text-xs font-medium bg-slate-100 hover:bg-zinc-200/80 text-slate-900 rounded-lg"
                         >
                           {isCopied ? (
                             <>
-                              <Check key="check" className="icon-morph w-3.5 h-3.5 text-[#16A34A]" />
+                              <Check key="check" className="icon-morph w-3.5 h-3.5 text-emerald-700" />
                               <span>Đã chép</span>
                             </>
                           ) : (
@@ -684,7 +650,7 @@ export function TeamManagementView({
                           type="button"
                           disabled={revokingCode === inv.inviteCode}
                           onClick={() => handleRevokeInvite(inv.inviteCode)}
-                          className="btn-press inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#DC2626] bg-white border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                          className="btn-press inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 text-xs font-medium text-[#DC2626] bg-white border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
                         >
                           <Ban className="w-3.5 h-3.5" />
                           {revokingCode === inv.inviteCode ? 'Đang hủy...' : 'Thu hồi'}
@@ -697,19 +663,15 @@ export function TeamManagementView({
             })}
           </div>
         )}
-      </section>
+      </details>
 
       {/* Registered Clients Promotion List (optional utility if someone registered as client first) */}
       {clientAccounts.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200/80">
-            <h3 className="text-sm font-bold text-slate-900">
-              Tài khoản Khách hàng đã đăng ký ({clientAccounts.length})
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Nếu nhân sự đã lỡ đăng ký ở cổng Khách hàng trước đó, bạn có thể nâng cấp trực tiếp thành Nhân sự tại đây.
-            </p>
-          </div>
+        <details className="overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+          <summary className="cursor-pointer px-5 py-4 text-sm font-semibold text-slate-900">
+            Tài khoản khách hàng ({clientAccounts.length})
+          </summary>
+          <p className="px-5 pb-3 text-xs text-slate-600">Có thể chuyển tài khoản khách hàng thành nhân sự khi cần.</p>
           <div className="divide-y divide-zinc-100">
             {clientAccounts.map((cli) => (
               <div
@@ -718,7 +680,7 @@ export function TeamManagementView({
               >
                 <div>
                   <p className="text-sm font-medium text-slate-900">{cli.displayName}</p>
-                  <p className="text-xs font-mono tabular-nums text-slate-500">{cli.email}</p>
+                  <p className="text-xs text-slate-600 [overflow-wrap:anywhere]">{cli.email}</p>
                 </div>
                 <button
                   type="button"
@@ -726,12 +688,12 @@ export function TeamManagementView({
                   onClick={() => requestRoleChange(cli, 'staff')}
                   className="btn-press px-3 py-1.5 text-xs font-medium bg-blue-50 text-[#12489B] hover:bg-blue-100 rounded-lg disabled:opacity-50"
                 >
-                  Chuyển thành Nhân sự (Staff)
+                  Chuyển thành nhân sự
                 </button>
               </div>
             ))}
           </div>
-        </section>
+        </details>
       )}
       {/* Confirm Role Change Modal */}
       {pendingRoleChange && (() => {

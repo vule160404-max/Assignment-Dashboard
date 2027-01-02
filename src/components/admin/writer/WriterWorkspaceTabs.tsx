@@ -151,39 +151,28 @@ export function WriterWorkspaceTabs({
 
   /* ---- Active session file name label ---- */
   const activeLabel = activeSession.linkedOrderCode
-    ? `${activeSession.linkedOrderCode} · ${(activeSession.topic || activeSession.title || 'Untitled').slice(0, 48)}`
-    : (activeSession.topic || activeSession.title || 'Untitled').slice(0, 56);
+    ? `${activeSession.linkedOrderCode} · ${(activeSession.topic || activeSession.title || 'Chưa đặt tên').slice(0, 48)}`
+    : (activeSession.topic || activeSession.title || 'Chưa đặt tên').slice(0, 56);
   const activeFilename = `${activeLabel}.docx`;
 
   return (
-    <section className="bg-white rounded-2xl shadow-sm border border-zinc-200/80 overflow-hidden">
+    <section className="workspace-surface min-w-0 overflow-hidden rounded-xl border border-slate-200/80 bg-white">
       {/* ───── TOP BAR: macOS-style title + main nav tabs ───── */}
-      <div className="bg-[#FAFBFC] border-b border-zinc-200/80 px-4 py-2.5 flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
         {/* Left: file name pill */}
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="w-[11px] h-[11px] rounded-full bg-[#FF5F57]" />
-            <span className="w-[11px] h-[11px] rounded-full bg-[#FEBC2E]" />
-            <span className="w-[11px] h-[11px] rounded-full bg-[#28C840]" />
-          </div>
+          <BookOpen className="size-4 shrink-0 text-slate-500" />
           <span className="text-[12.5px] font-semibold text-slate-700 truncate">
             {activeFilename}
           </span>
         </div>
 
-        {/* Center: main navigation tab group – Obsidian Second Brain replaces separate Skills tab prominence */}
-        <div className="hidden sm:flex items-center bg-white rounded-lg border border-zinc-200/90 p-0.5 shadow-2xs">
-          <button
-            type="button"
-            className="px-3.5 py-1.5 text-[11.5px] font-bold rounded-md bg-[#12489B] text-white"
-          >
-            Soạn thảo & Trích dẫn
-          </button>
+        <div className="ml-auto hidden items-center sm:flex">
           {onOpenSecondBrain && (
             <button
               type="button"
               onClick={onOpenSecondBrain}
-              title="Kết nối & quản lý Bộ não thứ 2 (Obsidian Vault)"
+              title="Quản lý kho Obsidian"
               className="px-3.5 py-1.5 text-[11.5px] font-semibold rounded-md text-zinc-600 hover:text-[#12489B] hover:bg-zinc-50 inline-flex items-center gap-1.5"
             >
               <Brain className="w-3.5 h-3.5 text-[#12489B]" />
@@ -199,7 +188,7 @@ export function WriterWorkspaceTabs({
             <button
               type="button"
               onClick={onOpenSecondBrain}
-              title="Bộ não Obsidian"
+              title="Kho Obsidian"
               className="sm:hidden btn-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-zinc-200 text-slate-700 hover:bg-zinc-50"
             >
               <Brain className="w-3.5 h-3.5 text-[#12489B]" />
@@ -210,11 +199,11 @@ export function WriterWorkspaceTabs({
           <span
             title={
               cloudSyncState === 'synced'
-                ? 'Đã đồng bộ Cloud Firestore'
+                ? 'Đã đồng bộ'
                 : cloudSyncState === 'error'
-                ? 'Lỗi đồng bộ Cloud — đang lưu cục bộ'
+                ? 'Lỗi đồng bộ, đang lưu trên máy'
                 : cloudSyncState === 'permission_denied'
-                ? 'Offline (Chỉ lưu cục bộ)'
+                ? 'Ngoại tuyến, chỉ lưu trên máy'
                 : 'Đang đồng bộ...'
             }
             className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500"
@@ -237,8 +226,8 @@ export function WriterWorkspaceTabs({
             onClick={onOpenApiSettings}
             title={
               hasApiKey
-                ? `Model: ${activeModelName} (Bấm để cài đặt API)`
-                : 'Chưa cấu hình API Key'
+                ? `Mô hình: ${activeModelName} (Bấm để cài đặt API)`
+                : 'Chưa có khóa API'
             }
             className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
               hasApiKey
@@ -363,7 +352,7 @@ export function WriterWorkspaceTabs({
           type="button"
           onClick={onOpenCohortCloner}
           title="Nhân bản cùng lớp"
-          className="btn-press shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg bg-blue-50 text-[#0B2559] hover:bg-[#0B2559] hover:text-white border border-blue-200/90 hover:border-[#0B2559] transition-colors"
+          className="btn-press shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg bg-white text-slate-600 hover:bg-slate-50 border border-slate-200 transition-colors"
         >
           <Users className="w-3 h-3" />
           <span className="hidden xl:inline">Nhân bản</span>
@@ -372,11 +361,11 @@ export function WriterWorkspaceTabs({
         <button
           type="button"
           onClick={onOpenCohortSimilarity}
-          title="Soi Similarity"
-          className="btn-press shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-lg"
+          title="Kiểm tra độ tương đồng"
+          className="btn-press shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-lg"
         >
           <GitCompareArrows className="w-3 h-3" />
-          <span className="hidden xl:inline">Similarity</span>
+          <span className="hidden xl:inline">Độ tương đồng</span>
         </button>
 
         {/* Parallel runner */}
@@ -520,26 +509,26 @@ export function WriterWorkspaceTabs({
       )}
 
       {/* ───── BOTTOM BAR: Order link + Publishing Actions ───── */}
-      <div className="px-4 py-2 bg-[#FAFBFC] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 py-2 bg-white flex flex-wrap items-center justify-between gap-2">
         {/* Left: Linked order */}
-        <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-1">
           <select
             aria-label="Nạp đề bài từ đơn"
             value={activeSession.linkedOrderCode}
             onChange={(e) => onLoadFromOrder(e.target.value)}
-            className="px-2.5 py-1.5 text-[11.5px] font-medium bg-white border border-zinc-200 rounded-lg text-slate-700 focus:outline-none focus:border-[#12489B] max-w-[340px] truncate"
+            className="px-2.5 py-1.5 text-[11.5px] font-medium bg-white border border-zinc-200 rounded-lg text-slate-700 focus:outline-none focus:border-[#12489B] w-full min-w-0 max-w-[340px] truncate"
           >
             <option value="">— Bài viết độc lập —</option>
             {orders.map((o) => (
               <option key={o.id} value={o.orderCode}>
-                #{o.orderCode} · {o.subject} ({o.wordCount}w)
+                #{o.orderCode} · {o.subject} ({o.wordCount} từ)
               </option>
             ))}
           </select>
         </div>
 
         {/* Right: Publish actions */}
-        <div className="flex items-center gap-1.5 ml-auto">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:ml-auto">
           {linkedOrder && onAttachToLinkedOrder && (
             <button
               type="button"
@@ -559,7 +548,7 @@ export function WriterWorkspaceTabs({
               onClick={onPushToHumanizer}
               className="btn-press px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 inline-flex items-center gap-1.5"
             >
-              <Sparkles className="w-3 h-3 text-amber-600" />
+              <Sparkles className="w-3 h-3 text-slate-500" />
               <span>Tinh chỉnh văn phong</span>
             </button>
           )}
@@ -579,7 +568,7 @@ export function WriterWorkspaceTabs({
               type="button"
               disabled={exportingPdf || totalDraftedWords === 0}
               onClick={onExportPdf}
-              className="btn-press px-3 py-1.5 text-[11px] font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 inline-flex items-center gap-1.5"
+              className="btn-press px-3 py-1.5 text-[11px] font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1.5"
             >
               <Download className="w-3 h-3" />
               <span>{exportingPdf ? 'Đang xuất...' : '.PDF'}</span>
@@ -591,13 +580,13 @@ export function WriterWorkspaceTabs({
               type="button"
               disabled={totalDraftedWords === 0}
               onClick={onOpenDeliverModal}
-              className="btn-press px-3.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 inline-flex items-center gap-1.5 shadow-sm"
+              className="btn-press px-3.5 py-1.5 text-[11px] font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1.5 shadow-sm"
             >
               <Send className="w-3 h-3" />
               <span>
                 {linkedOrder
-                  ? `Đẩy bài (#${linkedOrder.orderCode})`
-                  : 'Đẩy bài'}
+                  ? `Giao bài (#${linkedOrder.orderCode})`
+                  : 'Giao bài'}
               </span>
             </button>
           )}

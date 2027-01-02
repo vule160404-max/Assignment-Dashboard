@@ -899,7 +899,7 @@ export function DispatchRoomView({
   ];
 
   return (
-    <div className="dispatch-room space-y-4">
+    <div className="dispatch-room min-w-0 space-y-4 tabular-nums">
       <DispatchHeroHeader
         missions={missions}
         keysLoaded={keysLoaded}
@@ -943,12 +943,12 @@ export function DispatchRoomView({
         <section
           className={`${
             showHistoryRail ? 'xl:col-span-4' : 'xl:col-span-5'
-          } flex min-w-0 flex-col overflow-hidden rounded-3xl border border-[#D5E2F6] bg-white shadow-[0_18px_40px_-30px_rgba(10,22,46,0.45)]`}
+          } flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-[#E7EEF9] bg-gradient-to-r from-[#F8FBFF] to-white px-4 py-3.5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="relative shrink-0">
-                <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0B2559] to-[#12489B] text-xs font-bold text-white shadow-sm">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700">
                   MQ
                 </div>
                 <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
@@ -972,7 +972,7 @@ export function DispatchRoomView({
                 <button
                   type="button"
                   onClick={handleNewMission}
-                  className="btn-press inline-flex items-center gap-1 rounded-xl border border-[#D5E2F6] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#12489B] hover:bg-[#F1F6FD]"
+                  className="btn-press inline-flex items-center gap-1 rounded-xl border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#12489B] hover:bg-[#F1F6FD]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>Việc mới</span>
@@ -983,7 +983,7 @@ export function DispatchRoomView({
 
           <div
             ref={feedRef}
-            className="dispatch-scroll max-h-[560px] min-h-[260px] space-y-4 overflow-y-auto bg-[linear-gradient(180deg,#F8FBFF_0%,#FFFFFF_100%)] p-4"
+            className="dispatch-scroll max-h-[560px] min-h-[260px] space-y-4 overflow-y-auto bg-white p-4"
           >
             {!activeMission ? (
               <div className="space-y-4 rounded-2xl border border-dashed border-[#B6CCEC] bg-white/85 p-5 text-center sm:p-6">
@@ -1073,7 +1073,7 @@ export function DispatchRoomView({
                     {showCard ? (
                       <div className="w-full max-w-[96%] space-y-2.5 text-xs leading-relaxed text-slate-800">
                         {!isDeliveryCard && msg.text.trim() && (
-                          <div className="rounded-2xl rounded-tl-md border border-[#D5E2F6] bg-white px-3.5 py-2.5 whitespace-pre-wrap text-slate-800 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]">
+                          <div className="whitespace-pre-wrap text-sm leading-6 text-slate-800 [overflow-wrap:anywhere]">
                             {msg.text}
                           </div>
                         )}
@@ -1140,17 +1140,17 @@ export function DispatchRoomView({
                         )}
 
                         {!hasDedicatedCard && msg.text.trim() && (
-                          <div className="rounded-2xl rounded-tl-md border border-[#D5E2F6] bg-white px-3.5 py-2.5 whitespace-pre-wrap text-slate-800 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]">
+                          <div className="whitespace-pre-wrap text-sm leading-6 text-slate-800 [overflow-wrap:anywhere]">
                             {msg.text}
                           </div>
                         )}
                       </div>
                     ) : (
                       <div
-                        className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)] ${
+                        className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                           isUser
                             ? 'rounded-br-md bg-gradient-to-br from-[#0B2559] to-[#12489B] text-white'
-                            : 'rounded-tl-md border border-[#D5E2F6] bg-white text-slate-800'
+                            : 'rounded-tl-md border border-slate-200/80 bg-white text-slate-800'
                         }`}
                       >
                         {msg.text}
@@ -1173,7 +1173,7 @@ export function DispatchRoomView({
           {/* Briefing Input Composer */}
           <div className="space-y-2.5 border-t border-[#E7EEF9] bg-[#F8FBFF] p-3.5 sm:p-4">
             {orders.length > 0 && (
-              <label className="flex items-center gap-2 rounded-xl border border-[#D5E2F6] bg-white px-3 py-1.5 focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
                 <ClipboardList className="h-3.5 w-3.5 shrink-0 text-[#12489B]" />
                 <span className="sr-only">Liên kết đơn hàng</span>
                 <select
@@ -1219,7 +1219,7 @@ export function DispatchRoomView({
               </div>
             )}
 
-            <div className="rounded-2xl border border-[#D5E2F6] bg-white shadow-[inset_0_1px_2px_rgba(10,22,46,0.03)] transition-shadow focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
+            <div className="rounded-2xl border border-slate-200/80 bg-white shadow-[inset_0_1px_2px_rgba(10,22,46,0.03)] transition-shadow focus-within:border-[#12489B] focus-within:ring-2 focus-within:ring-[#12489B]/10">
               <textarea
                 ref={promptInputRef}
                 rows={3}
@@ -1253,7 +1253,7 @@ export function DispatchRoomView({
                     type="button"
                     disabled={uploadingFile || analyzingBrief}
                     onClick={() => fileInputRef.current?.click()}
-                    className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[#D5E2F6] bg-[#F8FBFF] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#EEF4FF] disabled:opacity-60"
+                    className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FBFF] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#EEF4FF] disabled:opacity-60"
                   >
                     <Paperclip className="h-3.5 w-3.5" />
                     <span>
@@ -1272,7 +1272,7 @@ export function DispatchRoomView({
                     type="button"
                     disabled={analyzingBrief || uploadingFile}
                     onClick={() => void handleCreateBrief()}
-                    className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B2559] to-[#12489B] px-4 py-2 text-xs font-bold text-white shadow-[0_6px_14px_-8px_rgba(18,72,155,0.8)] hover:opacity-95 disabled:opacity-60"
+                    className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-[#12489B] px-4 py-2 text-xs font-bold text-white hover:opacity-95 disabled:opacity-60"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>
@@ -1333,7 +1333,7 @@ export function DispatchRoomView({
               role="tabpanel"
               id="dispatch-tabpanel-data"
               aria-labelledby="dispatch-tab-data"
-              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4"
             >
               {!activeMission?.blackboard.dataBundle ? (
                 <div className="flex flex-col items-center gap-2.5 py-10 text-center">
@@ -1541,7 +1541,7 @@ export function DispatchRoomView({
               role="tabpanel"
               id="dispatch-tabpanel-sources"
               aria-labelledby="dispatch-tab-sources"
-              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
                 <div className="flex items-start gap-2.5">
@@ -1578,7 +1578,7 @@ export function DispatchRoomView({
                 </div>
                 {!activeMission ||
                 activeMission.blackboard.matchedNotes.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-[#D5E2F6] bg-[#F8FBFF] px-3 py-4 text-xs text-slate-500">
+                  <p className="rounded-xl border border-dashed border-slate-200/80 bg-[#F8FBFF] px-3 py-4 text-xs text-slate-500">
                     Chưa có ghi chú chuyên ngành nào được nạp cho nhiệm vụ này.
                   </p>
                 ) : (
@@ -1626,7 +1626,7 @@ export function DispatchRoomView({
               role="tabpanel"
               id="dispatch-tabpanel-draft"
               aria-labelledby="dispatch-tab-draft"
-              className="dispatch-tab-enter space-y-3 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+              className="dispatch-tab-enter space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
                 <div className="flex items-start gap-2.5">
@@ -1818,7 +1818,7 @@ export function DispatchRoomView({
                             className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
                               pct >= 80
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                : 'border-[#D5E2F6] bg-[#F8FBFF] text-slate-600'
+                                : 'border-slate-200/80 bg-[#F8FBFF] text-slate-600'
                             }`}
                           >
                             {words} / {sec.targetWords}w
@@ -1837,7 +1837,7 @@ export function DispatchRoomView({
                             {sec.content}
                           </div>
                         ) : (
-                          <div className="rounded-xl border border-dashed border-[#D5E2F6] bg-[#F8FBFF] px-3 py-2.5 text-[11px] text-slate-400 italic">
+                          <div className="rounded-xl border border-dashed border-slate-200/80 bg-[#F8FBFF] px-3 py-2.5 text-[11px] text-slate-400 italic">
                             {sec.guidanceNotes || 'Chờ chấp bút...'}
                           </div>
                         )}
@@ -1854,7 +1854,7 @@ export function DispatchRoomView({
               role="tabpanel"
               id="dispatch-tabpanel-exports"
               aria-labelledby="dispatch-tab-exports"
-              className="dispatch-tab-enter space-y-4 rounded-2xl border border-[#D5E2F6] bg-white p-4 shadow-[0_10px_30px_-24px_rgba(10,22,46,0.35)]"
+              className="dispatch-tab-enter space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E7EEF9] pb-3">
                 <div className="flex items-start gap-2.5">

@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -524,9 +525,9 @@ export function AiWriterStudioView({
   const [showActivityPanel, setShowActivityPanel] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('assigntrack_ai_writer_activity_open_v1');
-      return saved === null ? true : saved === '1';
+      return saved === '1';
     } catch {
-      return true;
+      return false;
     }
   });
   const ACTIVITY_LOGS_STORAGE_KEY =
@@ -4564,9 +4565,26 @@ export function AiWriterStudioView({
     activeSession.outline.some((sec) => sec.status === 'generating');
 
   return (
-    <div className="space-y-3">
-      {/* Unified Multi-Paper Studio Header & Action Bar */}
-      <p className="px-3 py-2 text-xs text-slate-600" role="status">{sources[activeSessionId] || "Trợ lý tự chọn kiến thức cho từng mục khi viết"}</p>
+    <div className="min-w-0 space-y-3 tabular-nums">
+      <WorkspaceHeader
+        title="AI Writer Studio"
+        actions={
+          <button
+            type="button"
+            aria-pressed={focusPaperMode}
+            onClick={() => setFocusPaperMode((value) => !value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {focusPaperMode ? 'Hiện đề bài và dàn ý' : 'Tập trung viết'}
+          </button>
+        }
+      />
+      {sources[activeSessionId] && (
+        <details className="text-xs leading-5 text-slate-600">
+          <summary className="cursor-pointer">Nguồn kiến thức đang dùng</summary>
+          <p className="mt-1 [overflow-wrap:anywhere]">{sources[activeSessionId]}</p>
+        </details>
+      )}
       <WriterWorkspaceTabs
         sessions={sessions}
         activeSession={activeSession}
@@ -4659,7 +4677,7 @@ export function AiWriterStudioView({
       )}
 
       {/* Streamlined Word Ribbon (sticky wrapper measured dynamically so sidebars never overlap) */}
-      <div ref={ribbonWrapperRef} className="sticky top-15 z-30">
+      <div ref={ribbonWrapperRef} className="relative z-30 md:sticky md:top-15">
         <WriterWordRibbon
           format={activeSession.format}
           canUndo={activeSession.historyIndex > 0}
@@ -4688,12 +4706,12 @@ export function AiWriterStudioView({
 
       {/* Full-Width 2-Column Setup Workspace (when expanded via ⤢ Toàn cảnh) */}
       {!focusPaperMode && fullSetupView && (
-        <div className="bg-white border border-blue-200/90 rounded-xl overflow-hidden">
-          <div className="px-4 py-2.5 bg-gradient-to-r from-[#0B2559] to-[#12489B] text-white flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-slate-100 bg-white text-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-amber-300" />
+              <Layers className="w-4 h-4 text-slate-500" />
               <span className="text-xs font-bold tracking-wide">
-                KHÔNG GIAN THIẾT LẬP ĐỀ BÀI &amp; DÀN Ý TOÀN CẢNH (2 CỘT RỘNG &amp; TỰ DO CHIỀU DỌC)
+                Thiết lập đề bài và dàn ý
               </span>
             </div>
             <button
@@ -4701,7 +4719,7 @@ export function AiWriterStudioView({
               onClick={() => setFullSetupView(false)}
               className="btn-press px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-[#0B2559] hover:bg-blue-50 shadow-2xs"
             >
-              ✓ Thu về khung viết A4
+              Quay lại trang viết
             </button>
           </div>
 
@@ -4709,7 +4727,7 @@ export function AiWriterStudioView({
             <div className="lg:col-span-6 bg-white">
               <div className="px-4 py-2.5 bg-zinc-50 border-b border-zinc-200/80 flex items-center gap-1.5 text-xs font-bold text-[#12489B]">
                 <FileText className="w-3.5 h-3.5" />
-                <span>1. Đề bài, Cấu hình &amp; Rubric</span>
+                <span>1. Đề bài và tiêu chí chấm</span>
               </div>
               <WriterBriefPanel
                 session={activeSession}
@@ -4906,7 +4924,7 @@ export function AiWriterStudioView({
             className={`w-full ${
               wideLeftPanel
                 ? 'lg:w-[490px] xl:w-[540px]'
-                : 'lg:w-[360px] xl:w-[395px] 2xl:w-[425px]'
+                : 'lg:w-[330px] xl:w-[350px] 2xl:w-[370px]'
             } shrink-0 ${
               pinScrollLeftPanel
                 ? 'lg:sticky lg:z-20 lg:flex lg:flex-col'
@@ -4999,7 +5017,7 @@ export function AiWriterStudioView({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
                       <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse motion-reduce:animate-none" />
-                      <span>CHẾ ĐỘ HOÀN TOÀN TỰ ĐỘNG</span>
+                      <span>Đang viết tự động</span>
                     </span>
                     <span className="text-[10px] font-mono text-sky-200/80">
                       {fullAutoPhase === 'outlining'
@@ -5037,7 +5055,7 @@ export function AiWriterStudioView({
                           : 'bg-white/10 text-slate-300'
                       }`}
                     >
-                      3. Humanizing
+                      3. Tinh chỉnh
                     </div>
                   </div>
                 </div>

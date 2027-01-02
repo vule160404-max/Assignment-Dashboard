@@ -87,7 +87,7 @@ export function WordUploadToolbar({
           >
             <Upload className="w-3.5 h-3.5" />
             <span>
-              {activeSession ? 'Tải thêm / Mở nhiều file .docx' : 'Tải file Word (.docx) lên'}
+              {activeSession ? 'Thêm tệp .docx' : 'Tải tệp Word (.docx)'}
             </span>
           </button>
 
@@ -304,12 +304,7 @@ export function WordUploadToolbar({
       )}
 
       <p className="text-xs text-zinc-500 leading-relaxed">
-        Quy tắc tách câu an toàn: Hệ thống chỉ copy những câu hoàn chỉnh kết thúc bằng dấu chấm{' '}
-        <span className="font-mono font-semibold text-slate-800">(.)</span> và ghép mỗi lượt{' '}
-        <span className="font-mono font-semibold text-slate-800">
-          tối thiểu {MIN_HIX_CHUNK_WORDS} từ
-        </span>{' '}
-        đúng yêu cầu của HIX Bypass (có thể chọn nhiều file .docx cùng lúc để mở nhiều tab bài chạy song song).
+        Mỗi lượt cần ít nhất {MIN_HIX_CHUNK_WORDS} từ. Hệ thống chỉ chọn câu hoàn chỉnh kết thúc bằng dấu chấm.
       </p>
 
       {showPasteCreator && (

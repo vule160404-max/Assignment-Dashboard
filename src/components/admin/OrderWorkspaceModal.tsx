@@ -1,3 +1,4 @@
+import { workspaceDialogPanel } from './shared/AdminWorkspacePrimitives';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -911,17 +912,18 @@ export function OrderWorkspaceModal({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="order-workspace-title"
       onClick={() => void handleCloseModal()}
-      className="modal-backdrop fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      className="modal-backdrop fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-1.5 sm:p-5"
     >
       <div
-        className="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_24px_60px_rgb(15,23,42,0.22)]"
+        className={`${workspaceDialogPanel} max-h-[96dvh] max-w-6xl tabular-nums sm:max-h-[92dvh]`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200/80 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-base font-bold text-slate-900">
+        <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 pb-2 pt-3 pr-14 sm:px-6 sm:pr-16 sm:pt-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 id="order-workspace-title" className="break-all text-lg font-semibold tracking-tight text-slate-900">
               {editingOrder ? `Đơn #${editingOrder.orderCode}` : 'Tạo đơn hàng mới'}
             </h2>
             {editingOrder && (
@@ -934,7 +936,7 @@ export function OrderWorkspaceModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {editingOrder && onOpenAiWriter && (
               <button
                 type="button"
@@ -943,10 +945,10 @@ export function OrderWorkspaceModal({
                   void handleCloseModal();
                   onOpenAiWriter(code);
                 }}
-                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg whitespace-nowrap shadow-2xs"
+                className="btn-press inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                <span>Mở AI Writer Studio</span>
+                <span>AI Writer</span>
               </button>
             )}
             {editingOrder && onOpenWordHumanizer && (
@@ -957,17 +959,17 @@ export function OrderWorkspaceModal({
                   void handleCloseModal();
                   onOpenWordHumanizer(code);
                 }}
-                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 border border-blue-200 hover:bg-blue-100 text-[#12489B] rounded-lg whitespace-nowrap"
+                className="btn-press inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Humanize bài Word</span>
+                <span>Humanize</span>
               </button>
             )}
             {editingOrder && (
               <button
                 type="button"
                 onClick={handleCopyOrderCode}
-                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 rounded-lg whitespace-nowrap"
+                className="btn-press inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 {copiedCode ? (
                   <>
@@ -977,7 +979,7 @@ export function OrderWorkspaceModal({
                 ) : (
                   <>
                     <Copy key="copy" className="icon-morph w-3.5 h-3.5" />
-                    <span>Chép mã đơn</span>
+                    <span>Chép mã</span>
                   </>
                 )}
               </button>
@@ -986,7 +988,7 @@ export function OrderWorkspaceModal({
               type="button"
               onClick={handleCloseModal}
               aria-label="Đóng"
-              className="btn-press p-1.5 text-slate-500 hover:text-slate-900 hover:bg-zinc-200/70 rounded-lg"
+              className="btn-press absolute right-2 top-2 rounded-lg p-3 text-slate-500 hover:bg-slate-100 hover:text-slate-900 sm:right-4 sm:top-3"
             >
               <X className="w-4 h-4" />
             </button>
@@ -994,65 +996,65 @@ export function OrderWorkspaceModal({
         </div>
 
         {/* Workspace Tabs */}
-        <div className="px-6 border-b border-slate-200/80 bg-white flex items-center gap-6 text-sm overflow-x-auto">
+        <div className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-slate-200/80 px-4 text-sm sm:gap-6 sm:px-6">
           <button
             type="button"
-            onClick={() => setActiveTab('details')}
+            aria-pressed={activeTab === 'details'} onClick={() => setActiveTab('details')}
             className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
               activeTab === 'details'
                 ? 'border-[#12489B] text-[#12489B]'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            Thông tin & Tiến độ / Công nợ
+            Thông tin đơn
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('files')}
+            aria-pressed={activeTab === 'files'} onClick={() => setActiveTab('files')}
             className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
               activeTab === 'files'
                 ? 'border-[#12489B] text-[#12489B]'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            Tài liệu & Khóa file ({attachments.length})
+            Tài liệu ({attachments.length})
           </button>
           {editingOrder && (
             <button
               type="button"
-              onClick={() => setActiveTab('chat_revisions')}
+              aria-pressed={activeTab === 'chat_revisions'} onClick={() => setActiveTab('chat_revisions')}
               className={`py-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
                 activeTab === 'chat_revisions'
                   ? 'border-[#12489B] text-[#12489B]'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             >
-              Chat 48h & Yêu cầu sửa ({openRevisionsCount})
+              Trao đổi và sửa bài ({openRevisionsCount})
             </button>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-[#F5F8FE] p-4 sm:p-5 space-y-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-slate-50 p-3 sm:p-6">
           {activeTab !== 'chat_revisions' && (
             <form id="order-workspace-form" onSubmit={handleSave} className="space-y-4">
               {activeTab === 'details' && (
             <div className="space-y-4">
               {isStaffMode && (
                 <div className="bg-blue-50/70 border border-blue-200 rounded-xl px-4 py-2.5 text-xs text-[#12489B]">
-                  <span className="font-semibold">Chế độ Nhân sự:</span> Bạn có thể cập nhật giai đoạn, tiến độ (%), ghi chú, tải tệp đính kèm, chat 48h và phản hồi yêu cầu sửa. Thông tin đề bài, giá tiền và khách hàng do Admin quản lý.
+                  <span className="font-semibold">Quyền nhân sự.</span> Bạn có thể cập nhật tiến độ, thêm ghi chú, tải tệp và phản hồi khách. Quản trị viên phụ trách đề bài, giá và thông tin khách hàng.
                 </div>
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Main workbench: Streamlined service, specs & client */}
-              <div className="lg:col-span-8 min-w-0 space-y-4">
+              <div className="min-w-0 space-y-5 rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5 lg:col-span-8">
                 {/* 1. Service Type Selector */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-900">
                       Loại dịch vụ
                     </span>
-                    <span className="text-[11px] text-zinc-400">
+                    <span className="text-[11px] text-slate-500">
                       Dùng để thống kê doanh thu
                     </span>
                   </div>
@@ -1107,7 +1109,7 @@ export function OrderWorkspaceModal({
                     </div>
                     <div className="sm:col-span-4">
                       <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Số từ (Words)
+                        Số từ
                       </label>
                       <input
                         type="number"
@@ -1145,7 +1147,7 @@ export function OrderWorkspaceModal({
                     </div>
                     <div className="sm:col-span-4">
                       <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Deadline
+                        Hạn giao
                       </label>
                       <input
                         type="datetime-local"
@@ -1174,7 +1176,7 @@ export function OrderWorkspaceModal({
 
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Đề bài / Brief &amp; Quy cách (trích dẫn theo đề bài)
+                      Đề bài và yêu cầu trình bày
                     </label>
                     <textarea
                       rows={2}
@@ -1182,7 +1184,7 @@ export function OrderWorkspaceModal({
                       maxLength={FIELD_LIMITS.outlineMax}
                       value={outlineAndInstructions}
                       onChange={(e) => setOutlineAndInstructions(e.target.value)}
-                      placeholder="Ghi ngắn gọn đề bài, chuẩn trích dẫn theo brief (nếu có) hoặc yêu cầu cụ thể..."
+                      placeholder="Nhập yêu cầu, chuẩn trích dẫn và quy cách trình bày…"
                       className={`${inputCls} disabled:opacity-70`}
                     />
                   </div>
@@ -1232,7 +1234,7 @@ export function OrderWorkspaceModal({
                           ) : (
                             <input
                               type="text"
-                              placeholder="Tên / Nickname khách *"
+                              placeholder="Tên hoặc biệt danh của khách *"
                               value={newClientName}
                               onChange={(e) => setNewClientName(e.target.value)}
                               className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
@@ -1242,7 +1244,7 @@ export function OrderWorkspaceModal({
 
                         <div>
                           <label className="block text-xs font-semibold text-slate-900 mb-1">
-                            Phụ trách (CTV / Admin)
+                            Người phụ trách
                           </label>
                           <select
                             value={assignedStaffUid}
@@ -1343,13 +1345,13 @@ export function OrderWorkspaceModal({
                     className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-zinc-700 hover:bg-slate-50 transition-colors"
                   >
                     <span>
-                      Rubric &amp; Ghi chú thêm
+                      Tiêu chí chấm và ghi chú
                       {(rubricNotes || publicStatusNote || internalNotes) && (
                         <span className="ml-1.5 text-[#12489B] font-semibold">• Đã nhập</span>
                       )}
                     </span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                      className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
                         showAdvancedFields || isStaffMode ? 'rotate-180' : ''
                       }`}
                     />
@@ -1359,7 +1361,7 @@ export function OrderWorkspaceModal({
                       {!isStaffMode && (
                         <div>
                           <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                            Yêu cầu đặc biệt / Rubric
+                            Yêu cầu và tiêu chí chấm
                           </label>
                           <textarea
                             rows={2}
@@ -1388,7 +1390,7 @@ export function OrderWorkspaceModal({
                         {!isStaffMode && (
                           <div>
                             <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                              Ghi chú nội bộ (chỉ Admin)
+                              Ghi chú nội bộ (chỉ quản trị viên)
                             </label>
                             <input
                               type="text"
@@ -1408,7 +1410,7 @@ export function OrderWorkspaceModal({
 
               {/* Supporting details: Compact Pipeline + Finance */}
               <div className="lg:col-span-4 min-w-0 space-y-4">
-                <div className="border border-slate-200 rounded-xl p-4 space-y-3.5">
+                <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900">
                       Tiến độ thực hiện
@@ -1421,8 +1423,8 @@ export function OrderWorkspaceModal({
                       {(
                         [
                           { id: 'active', label: 'Đang làm', activeCls: 'bg-white text-[#12489B] shadow-xs' },
-                          { id: 'completed', label: 'Hoàn thành', activeCls: 'bg-emerald-600 text-white shadow-xs' },
-                          { id: 'cancelled', label: 'Đã hủy', activeCls: 'bg-rose-600 text-white shadow-xs' },
+                          { id: 'completed', label: 'Hoàn thành', activeCls: 'bg-white text-emerald-700 shadow-xs' },
+                          { id: 'cancelled', label: 'Đã hủy', activeCls: 'bg-white text-rose-700 shadow-xs' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -1618,7 +1620,7 @@ export function OrderWorkspaceModal({
         )}
 
         {/* Pinned Footer Bar */}
-        <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 bg-white px-3 py-3 sm:px-6">
           {editingOrder && !isStaffMode ? (
             <div className="flex items-center gap-2">
               {!confirmDelete ? (
@@ -1657,11 +1659,11 @@ export function OrderWorkspaceModal({
             <div />
           )}
 
-          <div className="flex items-center gap-2.5">
+          <div className="ml-auto flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={handleCloseModal}
-              className="btn-press px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+              className="btn-press hidden px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 sm:block"
             >
               Đóng
             </button>

@@ -88,7 +88,7 @@ import {
 import { DeadlineBadge } from '../shared/DeadlineBadge';
 import { BrandLogo } from '../shared/BrandLogo';
 import { AdminAuthGate } from './AdminAuthGate';
-import { MetricTile, WorkspaceHeader } from './shared/AdminWorkspacePrimitives';
+import { EmptyState, MetricTile, WorkspaceHeader, WorkspaceLoading, WorkspaceTable, WorkspaceToolbar } from './shared/AdminWorkspacePrimitives';
 import { BankSettingsView } from './BankSettingsView';
 import { CalendarView } from './CalendarView';
 import type { DataLabAiWriterPayload } from './DataLabView';
@@ -1118,17 +1118,17 @@ export function AdminPortalView({
       badge: ordersTabBadge > 0 ? ordersTabBadge : undefined,
       group: 'Vận hành',
     },
-    { key: 'calendar', label: 'Lịch Deadline', icon: Calendar, group: 'Vận hành' },
+    { key: 'calendar', label: 'Lịch hạn giao', icon: Calendar, group: 'Vận hành' },
     { key: 'dispatch_room', label: 'Trợ lý tri thức', icon: Bot, group: 'AI & Công cụ' },
     { key: 'ai_writer', label: 'AI Writer Studio', icon: Wand2, group: 'AI & Công cụ' },
-    { key: 'grader', label: 'Chấm & Sửa bài (AI)', icon: ClipboardCheck, group: 'AI & Công cụ' },
+    { key: 'grader', label: 'Chấm và sửa bài AI', icon: ClipboardCheck, group: 'AI & Công cụ' },
     { key: 'data_lab', label: 'Prompt khảo sát', icon: BarChart3, group: 'AI & Công cụ' },
     { key: 'humanizer', label: 'Humanize Word', icon: FileText, group: 'AI & Công cụ' },
-    { key: 'checker', label: 'Check AI & Turnitin', icon: FileCheck2, group: 'AI & Công cụ' },
+    { key: 'checker', label: 'Kiểm tra AI & Turnitin', icon: FileCheck2, group: 'AI & Công cụ' },
     { key: 'clients', label: 'Khách hàng (CRM)', icon: Users, adminOnly: true, group: 'Quản trị' },
-    { key: 'revenue', label: 'Doanh thu & Công CTV', icon: TrendingUp, adminOnly: true, group: 'Quản trị' },
-    { key: 'team', label: 'Nhân sự & Phân quyền', icon: ShieldCheck, adminOnly: true, group: 'Quản trị' },
-    { key: 'settings', label: 'Thanh toán & Cảnh báo', icon: CreditCard, adminOnly: true, group: 'Quản trị' },
+    { key: 'revenue', label: 'Doanh thu & tiền công', icon: TrendingUp, adminOnly: true, group: 'Quản trị' },
+    { key: 'team', label: 'Nhân sự & phân quyền', icon: ShieldCheck, adminOnly: true, group: 'Quản trị' },
+    { key: 'settings', label: 'Thanh toán & cảnh báo', icon: CreditCard, adminOnly: true, group: 'Quản trị' },
   ];
 
   const navItems = allNavItems.filter((item) => !item.adminOnly || isAdmin);
@@ -1141,7 +1141,7 @@ export function AdminPortalView({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <div className="admin-workspace min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Collapsible Sidebar (248px expanded / 68px icon rail) */}
       <aside
         className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200 transition-[width] duration-200 ease-out motion-reduce:transition-none z-30 ${
@@ -1202,13 +1202,13 @@ export function AdminPortalView({
                   title={sidebarCollapsed ? item.label : undefined}
                   aria-label={item.label}
                   aria-current={active ? 'page' : undefined}
-                  className={`btn-press relative w-full min-h-10 flex items-center text-[13px] font-semibold rounded-lg whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B] focus-visible:ring-offset-2 ${
+                  className={`btn-press relative w-full min-h-10 flex items-center text-[13px] font-medium rounded-lg whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B] focus-visible:ring-offset-2 ${
                     sidebarCollapsed
                       ? 'justify-center p-2.5'
                       : 'justify-between gap-2 px-3 py-2'
                   } ${
                     active
-                      ? 'bg-[#EBF2FE] text-[#0B2559] shadow-[inset_3px_0_0_0_#12489B]'
+                      ? 'bg-[#EBF2FE] text-[#0B2559] font-semibold'
                       : 'text-[#36415C] hover:bg-[#F5F8FE] hover:text-[#0B2559]'
                   }`}
                 >
@@ -1461,7 +1461,7 @@ export function AdminPortalView({
             </button>
             <div className="flex items-center gap-2 min-w-0">
               <span className="hidden sm:inline text-xs font-medium text-slate-400">
-                AssignMart Điều hành /
+                AssignMart /
               </span>
               <span className="text-sm font-bold text-[#0A162E] truncate">
                 {navItems.find((n) => n.key === activeTab)?.label}
@@ -1482,7 +1482,7 @@ export function AdminPortalView({
         </header>
 
         <main
-          className={`p-4 sm:p-6 w-full mx-auto space-y-6 am-page-enter ${
+          className={`min-w-0 p-4 sm:p-6 xl:p-8 w-full mx-auto space-y-5 am-page-enter ${
             activeTab === 'ai_writer' || activeTab === 'dispatch_room'
               ? 'max-w-[1720px]'
               : activeTab === 'grader' ||
@@ -1496,15 +1496,13 @@ export function AdminPortalView({
           {activeTab === 'orders' && (
             <>
               <WorkspaceHeader
-                eyebrow="Vận hành"
                 title={isStaff ? 'Đơn hàng được giao' : 'Tổng quan đơn hàng'}
-                description={isStaff ? 'Theo dõi tiến độ, deadline và yêu cầu sửa của các đơn bạn phụ trách.' : 'Nắm tiến độ công việc, xử lý yêu cầu sửa và theo dõi công nợ trong cùng một nơi.'}
               />
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="order-metrics grid grid-cols-2 lg:grid-cols-4">
                 <MetricTile label="Đơn đang thực hiện" value={metrics.activeCount} icon={LayoutList} tone="blue" />
-                <MetricTile label="Deadline cần chú ý" value={metrics.urgentCount} icon={Calendar} tone="danger" />
+                <MetricTile label="Hạn giao cần chú ý" value={metrics.urgentCount} icon={Calendar} tone="danger" />
                 {isAdmin ? <>
-                  <MetricTile label="Yêu cầu sửa chưa xong" value={metrics.openRevisionsCount} icon={MessageSquare} tone="blue" />
+                  <MetricTile label="Đang chờ sửa" value={metrics.openRevisionsCount} icon={MessageSquare} tone="blue" />
                   <MetricTile label="Công nợ cần thu" value={formatVnd(metrics.receivable)} icon={CreditCard} tone="warning" />
                 </> : <>
                   <MetricTile label="Đơn đã hoàn thành" value={metrics.completedCount} icon={Check} tone="success" />
@@ -1533,8 +1531,8 @@ export function AdminPortalView({
 
               {/* Open Revision Alerts (Admin & Assigned Staff) */}
               {openRevisions.length > 0 && (
-                <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#D97706]">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>
                       Có {openRevisions.length} yêu cầu chỉnh sửa từ khách hàng cần xử lý
@@ -1563,37 +1561,39 @@ export function AdminPortalView({
               )}
 
               {/* Search & Segmented Filters */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative w-full sm:w-80">
+              <WorkspaceToolbar label="Tìm và lọc đơn hàng">
+                <div className="relative w-full sm:min-w-60 sm:flex-1">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm mã đơn, môn học, chủ đề, người làm..."
+                    aria-label="Tìm đơn hàng"
+                    placeholder="Tìm mã đơn, môn học, người làm…"
                     className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#12489B]/20 focus:border-[#12489B]"
                   />
                 </div>
 
-                <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-lg overflow-x-auto">
+                <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-slate-200/60 p-1 [&>button]:grow">
                   {(
                     [
                       ['active', 'Đang làm', metrics.activeCount],
-                      ['urgent', 'Gấp <24h', metrics.urgentCount],
+                      ['urgent', 'Gấp < 24 giờ', metrics.urgentCount],
                       ...(isAdmin
                         ? ([
-                            ['unpaid_balance', 'Còn công nợ', metrics.unpaidBalanceCount],
+                            ['unpaid_balance', 'Công nợ', metrics.unpaidBalanceCount],
                           ] as const)
                         : []),
-                      ['completed', 'Đã hoàn thành', metrics.completedCount],
+                      ['completed', 'Hoàn thành', metrics.completedCount],
                       ['all', 'Tất cả', orders.length],
                     ] as const
                   ).map(([key, label, count]) => (
                     <button
                       key={key}
                       type="button"
+                      aria-pressed={filter === key}
                       onClick={() => setFilter(key)}
-                      className={`btn-press inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                      className={`btn-press inline-flex items-center gap-1.5 px-2 py-2 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
                         filter === key
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-zinc-600 hover:text-slate-900'
@@ -1601,7 +1601,7 @@ export function AdminPortalView({
                     >
                       <span>{label}</span>
                       <span
-                        className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${
+                        className={`text-[11px] tabular-nums px-1.5 py-0.5 rounded-full ${
                           filter === key
                             ? key === 'completed'
                               ? 'bg-emerald-50 text-emerald-700'
@@ -1614,7 +1614,7 @@ export function AdminPortalView({
                     </button>
                   ))}
                 </div>
-              </div>
+              </WorkspaceToolbar>
 
               {hiddenCompletedMatches > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900">
@@ -1633,47 +1633,29 @@ export function AdminPortalView({
               )}
 
               {/* Orders Data Grid */}
-              <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              <div className="order-list bg-white border border-slate-200/80 rounded-xl overflow-hidden">
                 {dataLoading ? (
-                  <div className="p-6 space-y-3">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-12 bg-zinc-100 rounded-lg animate-pulse" />
-                    ))}
-                  </div>
+                  <WorkspaceLoading label="Đang tải đơn hàng" />
                 ) : filteredOrders.length === 0 ? (
-                  <div className="py-16 px-4 text-center space-y-3">
-                    <FileSpreadsheet className="w-7 h-7 text-zinc-400 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">
-                      {isStaff
-                        ? 'Bạn chưa được phân công đơn hàng nào'
-                        : 'Chưa có đơn hàng nào phù hợp'}
-                    </p>
-                    <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
-                      {isStaff
-                        ? 'Khi Admin giao đơn hàng mới cho bạn, đơn sẽ tự động xuất hiện tại đây.'
-                        : 'Tạo ticket đơn hàng đầu tiên để theo dõi deadline, tạo mã tra cứu cho khách và quản lý công nợ.'}
-                    </p>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={openNewOrder}
-                        className="btn-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#12489B] text-white rounded-lg hover:bg-[#0B2559]"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Tạo đơn hàng đầu tiên
+                  <EmptyState
+                    icon={FileSpreadsheet}
+                    title={orders.length ? 'Không có đơn phù hợp' : isStaff ? 'Bạn chưa được giao đơn hàng' : 'Chưa có đơn hàng'}
+                    description={orders.length ? 'Thử từ khóa khác hoặc đổi bộ lọc.' : isStaff ? 'Đơn hàng sẽ xuất hiện tại đây khi bạn được phân công.' : 'Tạo đơn để theo dõi tiến độ, hạn giao và thanh toán.'}
+                    action={isAdmin && (
+                      <button type="button" onClick={openNewOrder} className="btn-press rounded-lg bg-[#12489B] px-4 py-2 text-sm font-medium text-white hover:bg-[#0B2559]">
+                        Tạo đơn hàng
                       </button>
                     )}
-                  </div>
+                  />
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-sm">
+                  <WorkspaceTable label="Danh sách đơn hàng" className="orders-table">
                       <thead>
                         <tr className="border-b border-zinc-200 bg-zinc-50/80 text-xs font-semibold text-zinc-600">
                           <th className="py-3 px-4">Mã đơn</th>
-                          <th className="py-3 px-4">Bài làm & Khách hàng</th>
-                          <th className="py-3 px-4">Deadline</th>
+                          <th className="py-3 px-4">Bài làm và khách hàng</th>
+                          <th className="py-3 px-4">Hạn giao</th>
                           <th className="py-3 px-4">Tiến độ</th>
-                          {isAdmin && <th className="py-3 px-4 text-right">Công nợ (VNĐ)</th>}
+                          {isAdmin && <th className="py-3 px-4 text-right">Thanh toán (₫)</th>}
                           <th className="py-3 px-4 text-right">Thao tác</th>
                         </tr>
                       </thead>
@@ -1731,7 +1713,7 @@ export function AdminPortalView({
                                   >
                                     {serviceMeta.shortLabel}
                                   </span>
-                                  <p className="font-medium text-slate-900 truncate">
+                                  <p title={ord.topic} className="font-medium text-slate-900 line-clamp-2 [overflow-wrap:anywhere]">
                                     {ord.topic}
                                   </p>
                                 </div>
@@ -1741,7 +1723,7 @@ export function AdminPortalView({
                                     <>
                                       {' · '}
                                       <span className="font-mono tabular-nums">
-                                        {ord.wordCount.toLocaleString('vi-VN')}w
+                                        {ord.wordCount.toLocaleString('vi-VN')} từ
                                       </span>
                                     </>
                                   )}
@@ -1791,7 +1773,7 @@ export function AdminPortalView({
                                       rem > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'
                                     }
                                   >
-                                    {rem > 0 ? `Thiếu ${formatVnd(rem)}` : 'Đã đủ'}
+                                    {rem > 0 ? `Còn ${formatVnd(rem)}` : 'Đã đủ'}
                                   </div>
                                 </td>
                               )}
@@ -1818,7 +1800,7 @@ export function AdminPortalView({
                                       e.stopPropagation();
                                       openEditOrder(ord);
                                     }}
-                                    className="btn-press px-2.5 py-1 text-xs font-medium text-[#12489B] bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap"
+                                    className="btn-press px-3 py-2 text-xs font-medium text-[#12489B] bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap"
                                   >
                                     Chi tiết
                                   </button>
@@ -1828,8 +1810,7 @@ export function AdminPortalView({
                           );
                         })}
                       </tbody>
-                    </table>
-                  </div>
+                  </WorkspaceTable>
                 )}
               </div>
             </>
@@ -1850,9 +1831,7 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 <AiWriterStudioView
@@ -1905,13 +1884,19 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 {effectiveRole === 'owner' && <Assistant key={user?.uid} />}
-              <details className="mt-5" onToggle={e=>{if(e.currentTarget.open)setShowLegacy(true)}}><summary className="cursor-pointer">Công cụ nghiệp vụ và lịch sử điều phối</summary>{showLegacy && (isAdmin ? <Office clients={clients} orders={orders} go={setActiveTab}>
+                <details
+                  open={effectiveRole !== 'owner' || undefined}
+                  className="mt-5 min-w-0"
+                  onToggle={(event) => { if (event.currentTarget.open) setShowLegacy(true); }}
+                >
+                  <summary className="mb-4 cursor-pointer border-t border-slate-200 py-3 text-sm font-medium text-slate-700">
+                    Công cụ và lịch sử điều phối
+                  </summary>
+                  {showLegacy && (isAdmin ? <Office clients={clients} orders={orders} go={setActiveTab}>
                   <DispatchRoomView
                   orders={orders}
                   onOpenDataLab={() => setActiveTab('data_lab')}
@@ -1923,7 +1908,8 @@ export function AdminPortalView({
                   onOpenDataLab={() => setActiveTab('data_lab')}
                   onOpenAiWriter={() => setActiveTab('ai_writer')}
                   onToast={onToast}
-                />))}</details>
+                />))}
+                </details>
               </Suspense>
             </div>
           )}
@@ -1935,9 +1921,7 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 <PaperGraderReviserView onToast={onToast} />
@@ -1952,9 +1936,7 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 <DataLabView />
@@ -1969,9 +1951,7 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 <WordHumanizerView
@@ -1995,9 +1975,7 @@ export function AdminPortalView({
             >
               <Suspense
                 fallback={
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                    <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-                  </div>
+                  <WorkspaceLoading />
                 }
               >
                 <ClientIntegrityCheckerView
@@ -2012,9 +1990,7 @@ export function AdminPortalView({
 
           <Suspense
             fallback={
-              <div className="bg-white border border-zinc-200 rounded-2xl p-12 flex items-center justify-center">
-                <div className="w-6 h-6 rounded-full border-2 border-zinc-200 border-t-[#12489B] animate-spin" />
-              </div>
+              <WorkspaceLoading />
             }
           >
           {activeTab === 'clients' && isAdmin && (

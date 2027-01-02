@@ -14,11 +14,16 @@ import {
   RefreshCw,
   RotateCcw,
   Settings2,
-  ShieldCheck,
+  Info,
   Square,
   Upload,
 } from 'lucide-react';
 import {
+  DEFAULT_CLOUD_WORKER_URL,
+  DEFAULT_LOCAL_WORKER_URL,
+  isLegacyNeuralEndpoint,
+  neuralDisplayMessage,
+  NeuralAuthError,
   NeuralJobOptions,
   NeuralJobStatus,
   NeuralWorkerConfig,
@@ -32,7 +37,7 @@ import {
   saveNeuralWorkerConfig,
   submitNeuralDocxJob,
 } from '../../../lib/localNeuralClient';
-import { SectionCard } from '../shared/AdminWorkspacePrimitives';
+import { SectionCard, StatusBadge } from '../shared/AdminWorkspacePrimitives';
 import { OrderRecord } from '../../../types/domain';
 
 interface LocalNeuralHumanizerPanelProps {
@@ -52,6 +57,16 @@ const STAGE_STEPS = [
   { key: 'build', label: 'Xuất .docx' },
 ];
 
+const field = 'w-full min-w-0 h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-[#12489B] focus:ring-2 focus:ring-[#12489B]/10 disabled:bg-slate-50 disabled:text-slate-400';
+const button = 'btn-press inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 disabled:opacity-50';
+const primary = button + ' bg-[#12489B] px-4 text-white hover:bg-[#0B2559]';
+const secondary = button + ' border border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
+const quiet = button + ' text-slate-600 hover:bg-slate-100';
+const profiles = [
+  { key: 'local', label: 'Local RTX 3060', icon: Cpu },
+  { key: 'cloud', label: 'Cloud Modal 24/7', icon: Cloud },
+] as const;
+
 export function LocalNeuralHumanizerPanel({
   orders,
   initialOrderCode = '',
@@ -63,6 +78,11 @@ export function LocalNeuralHumanizerPanel({
   const [config, setConfig] = useState<NeuralWorkerConfig>(() => loadNeuralWorkerConfig());
   const [showSettings, setShowSettings] = useState(false);
   const [health, setHealth] = useState<NeuralWorkerHealth | null>(null);
+  const [draft, setDraft] = useState(config.profiles[config.activeProfile]);
+  const [authError, setAuthError] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const checkId = useRef(0);
+  const initialConfig = useRef(config);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
 
@@ -99,43 +119,62 @@ export function LocalNeuralHumanizerPanel({
     onToast(`Đã nạp "${pendingFile.file.name}" vào Neural GPU Humanizer.`);
   }, [pendingFile, onConsumePendingFile, onToast]);
 
-  const updateConfig = useCallback((next: NeuralWorkerConfig) => {
-    setConfig(next);
-    saveNeuralWorkerConfig(next);
+  const refreshHealth = useCallback(async (target: NeuralWorkerConfig) => {
+    const id = ++checkId.current;
+    const endpoint = target.profiles[target.activeProfile];
+    setCheckingHealth(true);
+    setHealth(null);
+    setAuthError(false);
+    setHealthError(null);
+    try {
+      const result = await checkNeuralWorkerHealth(endpoint, target.activeProfile);
+      if (id !== checkId.current) return;
+      setHealth(result);
+      if (result.ok && result.auth_ok && endpoint.token) {
+        setShowSettings(false);
+      } else if (result.ok) {
+        setAuthError(true);
+        setShowSettings(true);
+      } else {
+        setHealthError('Máy chủ chưa sẵn sàng. Hãy kiểm tra kết nối.');
+      }
+    } catch (err) {
+      if (id !== checkId.current) return;
+      setAuthError(err instanceof NeuralAuthError);
+      setHealthError(err instanceof Error ? err.message : String(err));
+      if (err instanceof NeuralAuthError) setShowSettings(true);
+    } finally {
+      if (id === checkId.current) setCheckingHealth(false);
+    }
   }, []);
 
-  const refreshHealth = useCallback(
-    async (overrideCfg?: NeuralWorkerConfig, silent = false) => {
-      const targetCfg = overrideCfg || config;
-      const endpoint = targetCfg.profiles[targetCfg.activeProfile];
-      setCheckingHealth(true);
-      setHealthError(null);
-      try {
-        const res = await checkNeuralWorkerHealth(endpoint, targetCfg.activeProfile);
-        setHealth(res);
-        if (!silent) {
-          onToast(
-            res.auth_ok
-              ? `Đã kết nối ${res.gpu_name || res.engine}.`
-              : 'Worker đang hoạt động nhưng Token chưa đúng hoặc chưa nhập.'
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setHealth(null);
-        setHealthError(msg);
-        if (!silent) onToast(msg);
-      } finally {
-        setCheckingHealth(false);
-      }
-    },
-    [config, onToast]
-  );
-
   useEffect(() => {
-    void refreshHealth(config, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.activeProfile]);
+    void refreshHealth(initialConfig.current);
+    return () => { checkId.current += 1; };
+  }, [refreshHealth]);
+
+  const applyConfig = (next: NeuralWorkerConfig) => {
+    setConfig(next);
+    setDraft(next.profiles[next.activeProfile]);
+    saveNeuralWorkerConfig(next);
+    void refreshHealth(next);
+  };
+
+  const saveConnection = () => {
+    const endpoint = { url: draft.url.trim(), token: draft.token.trim() };
+    if (!endpoint.url) {
+      onToast('Hãy nhập địa chỉ kết nối.');
+      return;
+    }
+    applyConfig({ ...config, profiles: { ...config.profiles, [config.activeProfile]: endpoint } });
+  };
+
+  const editConnection = (changes: Partial<typeof draft>) => {
+    // A health check for the saved credentials must not close an edited form.
+    checkId.current += 1;
+    setCheckingHealth(false);
+    setDraft((previous) => ({ ...previous, ...changes }));
+  };
 
   useEffect(() => {
     return () => {
@@ -168,7 +207,7 @@ export function LocalNeuralHumanizerPanel({
             if (next.status === 'completed') {
               onToast(`Hoàn tất xử lý "${next.output_filename}".`);
             } else if (next.status === 'failed') {
-              onToast(`Tác vụ thất bại: ${next.error || 'Không rõ nguyên nhân'}`);
+              onToast(`Tác vụ thất bại: ${neuralDisplayMessage(next.error || 'Không rõ nguyên nhân')}`);
             }
           }
         } catch (err) {
@@ -181,17 +220,15 @@ export function LocalNeuralHumanizerPanel({
   };
 
   const handleProfileSwitch = (profile: NeuralWorkerProfile) => {
-    const next: NeuralWorkerConfig = { ...config, activeProfile: profile };
-    updateConfig(next);
-    if (profile === 'cloud' && !next.profiles.cloud.url.trim()) {
-      setShowSettings(true);
-    }
+    if (profile === config.activeProfile) return;
+    setShowSettings(!config.profiles[profile].token);
+    applyConfig({ ...config, activeProfile: profile });
   };
 
   const handlePickFile = (file: File | null) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.docx')) {
-      onToast('Chỉ hỗ trợ file Word định dạng .docx.');
+      onToast('Chỉ hỗ trợ tệp Word định dạng .docx.');
       return;
     }
     setSelectedFile(file);
@@ -200,12 +237,12 @@ export function LocalNeuralHumanizerPanel({
 
   const handleSubmit = async () => {
     if (!selectedFile) {
-      onToast('Hãy chọn 1 file .docx trước khi chạy.');
+      onToast('Hãy chọn tệp .docx trước khi chạy.');
       return;
     }
     if (!activeEndpoint.token.trim()) {
       setShowSettings(true);
-      onToast('Hãy dán Worker Token trong phần Cài đặt kết nối.');
+      onToast('Hãy nhập Token trong phần cài đặt kết nối.');
       return;
     }
     const parsedCap = wordCapInput.trim() ? Number(wordCapInput.trim()) : null;
@@ -229,9 +266,10 @@ export function LocalNeuralHumanizerPanel({
         opts
       );
       setJob(created);
+      setShowDiff(true);
       setShowLogs(false);
       startPolling(created.job_id, activeEndpoint, config.activeProfile);
-      onToast('Đã gửi file .docx vào hàng đợi xử lý.');
+      onToast('Đã gửi tệp .docx vào hàng đợi xử lý.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onToast(msg);
@@ -247,7 +285,7 @@ export function LocalNeuralHumanizerPanel({
     try {
       await cancelNeuralJob(activeEndpoint, config.activeProfile, job.job_id);
       setJob(null);
-      onToast('Đã hủy tác vụ và dọn file tạm.');
+      onToast('Đã hủy tác vụ và dọn tệp tạm.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
     }
@@ -307,567 +345,324 @@ export function LocalNeuralHumanizerPanel({
   const activeStageIdx = STAGE_STEPS.findIndex((s) => s.key === job?.stage);
   const summary = job?.summary || null;
 
+  const cloud = config.activeProfile === 'cloud';
+  const needsToken = authError || !activeEndpoint.token;
+  const online = health?.ok && health.auth_ok && !needsToken;
+  const dirty = draft.token !== activeEndpoint.token || draft.url !== activeEndpoint.url;
+  const legacyAddress = isLegacyNeuralEndpoint(activeEndpoint.url) && draft.url === activeEndpoint.url;
+  const progress = Math.max(0, Math.min(100, job?.progress_pct || 0));
+  const metrics = summary && [
+    ['Oracle v3 (ước lượng)', summary.oracle_v3_before_mean != null && summary.oracle_v3_after_mean != null
+      ? `${summary.oracle_v3_before_mean.toFixed(3)} → ${summary.oracle_v3_after_mean.toFixed(3)}` : '—'],
+    ['Chỉ số đối chiếu ước tính', summary.kiem_turnitin_delta
+      ? `${summary.kiem_turnitin_delta.before_weighted} → ${summary.kiem_turnitin_delta.after_weighted}` : '—'],
+    ['Câu đã sửa / cần xem', `${summary.sentences_rewritten} / ${summary.sentences_flagged}`],
+    ['Ký tự ẩn / lỗi khóa nghĩa', `${summary.forbidden_chars_count} / ${summary.khoa_nghia_losses}`],
+  ];
+
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-      {/* Header & Worker Status */}
-      <SectionCard className="min-w-0 xl:col-start-2 xl:row-start-1 xl:row-span-6" contentClassName="space-y-4">
-        <div className="flex flex-col items-stretch gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-[#0B2559]">
-                Neural Humanizer (AuthorMist-3B + Oracle v3)
-              </h2>
-              {health?.ok && health.auth_ok ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Online
-                </span>
-              ) : health?.ok && !health.auth_ok ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  Cần nhập Token
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  Offline
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-              {health?.ok ? (
-                <>
-                  <span>{health.gpu_name || health.engine}</span>
-                  {health.vram_total_mb ? (
-                    <span className="font-mono tabular-nums text-[11px] text-slate-500">
-                      VRAM {Math.round((health.vram_free_mb || 0) / 1024)}/
-                      {Math.round(health.vram_total_mb / 1024)} GB
-                    </span>
-                  ) : null}
-                  <span>·</span>
-                  <span className={health.oracle_v3_ready ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
-                    Oracle v3: {health.oracle_v3_ready ? 'Sẵn sàng' : 'Thiếu model'}
-                  </span>
-                  {health.c_free_gb !== null ? (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono tabular-nums text-[11px] text-slate-500">
-                        C: {health.c_free_gb} GB | D: {health.d_free_gb} GB
-                      </span>
-                    </>
-                  ) : null}
-                </>
-              ) : (
-                <span className="text-rose-700">
-                  {healthError ||
-                    (config.activeProfile === 'local'
-                      ? 'Chạy D:\\ml_oracle\\start_worker.bat trên máy PC để bật RTX 3060 ($0/tháng).'
-                      : 'Chưa kết nối được Cloud Worker 24/7 (RunPod GPU / Modal / VPS).')}
-                </span>
-              )}
-            </div>
+    <div className="@container min-w-0 space-y-4 tabular-nums">
+      <SectionCard contentClassName="p-3 sm:px-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div role="group" aria-label="Chọn máy xử lý" className="grid w-full grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 @[41rem]:w-auto">
+            {profiles.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={config.activeProfile === key}
+                disabled={submitting || isRunning || job?.status === 'completed'}
+                onClick={() => handleProfileSwitch(key)}
+                className={`inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-1 text-xs font-medium transition-colors sm:px-3 ${config.activeProfile === key ? 'bg-white text-[#0B2559] shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                <Icon className="hidden size-4 @[22rem]:block" />
+                {label}
+              </button>
+            ))}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5">
-              <button
-                type="button"
-                onClick={() => handleProfileSwitch('local')}
-                className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                  config.activeProfile === 'local'
-                    ? 'bg-[#0B2559] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5" />
-                <span>Local RTX 3060</span>
+          <div role="status" className="flex min-w-fit flex-1 items-center gap-3 whitespace-nowrap">
+            <StatusBadge tone={online ? 'success' : checkingHealth ? 'neutral' : needsToken ? 'warning' : 'neutral'}>
+              {checkingHealth ? <Loader2 className="size-3 animate-spin" /> : <span className="size-1.5 rounded-full bg-current" />}
+              {checkingHealth ? 'Đang kiểm tra' : online ? 'Online' : needsToken ? 'Cần nhập Token' : 'Offline'}
+            </StatusBadge>
+            {online && (
+              <span className="hidden items-center gap-3 text-xs text-slate-500 @[54rem]:inline-flex">
+                {health.vram_total_mb != null && health.vram_free_mb != null && (
+                  <span>VRAM {Math.round(health.vram_free_mb / 1024)}/{Math.round(health.vram_total_mb / 1024)} GB</span>
+                )}
+                <span>Oracle v3 {health.oracle_v3_ready ? 'sẵn sàng' : 'chưa sẵn sàng'}</span>
+              </span>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            {!showSettings && (
+              <button type="button" disabled={checkingHealth} onClick={() => void refreshHealth(config)}
+                className={quiet} title="Kiểm tra kết nối" aria-label="Kiểm tra kết nối">
+                <RefreshCw className={`size-4 ${checkingHealth ? 'animate-spin' : ''}`} />
               </button>
-              <button
-                type="button"
-                onClick={() => handleProfileSwitch('cloud')}
-                className={`btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                  config.activeProfile === 'cloud'
-                    ? 'bg-[#12489B] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                <span>Cloud GPU 24/7</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void refreshHealth(config, false)}
-              disabled={checkingHealth}
-              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 text-slate-800 rounded-lg transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
-              <span>Kiểm tra</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSettings((v) => !v)}
-              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 hover:bg-blue-100 text-[#12489B] rounded-lg transition-colors"
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              <span>Cài đặt</span>
+            )}
+            <button type="button" aria-expanded={showSettings} aria-label="Cài đặt kết nối"
+              className={quiet} onClick={() => { setDraft(activeEndpoint); setShowSettings(!showSettings); }}>
+              <Settings2 className="size-4" />
+              <span className="hidden @[25rem]:inline">Cài đặt</span>
             </button>
           </div>
         </div>
 
         {showSettings && (
-          <div className="pt-3 border-t border-zinc-200 space-y-3">
-            <div className="grid grid-cols-1 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-700">
-                  URL Worker ({config.activeProfile === 'local' ? 'Local PC' : 'RunPod / Modal / VPS HTTPS'})
-                </label>
-                <input
-                  type="url"
-                  value={activeEndpoint.url}
-                  onChange={(e) => {
-                    const next: NeuralWorkerConfig = {
-                      ...config,
-                      profiles: {
-                        ...config.profiles,
-                        [config.activeProfile]: {
-                          ...activeEndpoint,
-                          url: e.target.value,
-                        },
-                      },
-                    };
-                    updateConfig(next);
-                  }}
-                  placeholder={
-                    config.activeProfile === 'local'
-                      ? 'http://127.0.0.1:8787'
-                      : 'https://api.runpod.ai/v2/<ENDPOINT_ID>'
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono border border-zinc-300 rounded-lg focus:outline-none focus:border-[#12489B]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-700">
-                  {config.activeProfile === 'local'
-                    ? 'Worker Token (chỉ lưu trong trình duyệt này)'
-                    : 'RunPod API Key (rpa_...) hoặc Worker Token'}
-                </label>
-                <input
-                  type="password"
-                  value={activeEndpoint.token}
-                  onChange={(e) => {
-                    const next: NeuralWorkerConfig = {
-                      ...config,
-                      profiles: {
-                        ...config.profiles,
-                        [config.activeProfile]: {
-                          ...activeEndpoint,
-                          token: e.target.value,
-                        },
-                      },
-                    };
-                    updateConfig(next);
-                  }}
-                  placeholder={
-                    config.activeProfile === 'local'
-                      ? 'Dán mã từ D:\\ml_oracle\\.worker_token'
-                      : 'Dán RunPod API Key (rpa_...) hoặc Worker Token'
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono border border-zinc-300 rounded-lg focus:outline-none focus:border-[#12489B]"
-                />
-              </div>
+          <form className="mt-3 space-y-3 border-t border-slate-100 pt-4"
+            autoComplete="off" onSubmit={(event) => { event.preventDefault(); saveConnection(); }}>
+            <div className="grid min-w-0 items-end gap-3 @[42rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]">
+              <label className="min-w-0 space-y-1.5 text-xs font-medium text-slate-700">
+                <span className="block">{cloud ? 'Cloud Modal 24/7 (Serverless GPU)' : 'Địa chỉ máy cục bộ'}</span>
+                <input className={field} type="text" inputMode="url" autoComplete="off" spellCheck={false}
+                  name={`neural-${config.activeProfile}-endpoint`}
+                  value={legacyAddress ? '' : draft.url}
+                  placeholder={legacyAddress ? 'Đang dùng địa chỉ đã lưu' : cloud ? DEFAULT_CLOUD_WORKER_URL : DEFAULT_LOCAL_WORKER_URL}
+                  onChange={(event) => editConnection({ url: event.target.value })} />
+              </label>
+              <label className="min-w-0 space-y-1.5 text-xs font-medium text-slate-700">
+                <span className="block">Token kết nối</span>
+                <input key={config.activeProfile} type="password" autoComplete="new-password"
+                  name={`neural-${config.activeProfile}-worker-token`} spellCheck={false}
+                  className={field} value={draft.token}
+                  placeholder={cloud ? 'Dán Token Cloud Modal 24/7' : 'Dán Token máy cục bộ'}
+                  onChange={(event) => editConnection({ token: event.target.value })} />
+              </label>
+              <button className={primary} type="submit" disabled={checkingHealth || submitting}>
+                {checkingHealth ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                Lưu &amp; Kiểm tra
+              </button>
             </div>
-            <p className="text-[11px] text-slate-500">
-              {config.activeProfile === 'local' ? (
-                <>
-                  Khởi động RTX 3060 tại nhà: mở file{' '}
-                  <span className="font-mono tabular-nums text-slate-700">D:\ml_oracle\start_worker.bat</span>{' '}
-                  (RAM nghỉ ~25 MB, 0 MB VRAM).
-                </>
-              ) : (
-                <>
-                  Hỗ trợ tự động <strong>RunPod Serverless GPU</strong> (
-                  <span className="font-mono text-slate-700">https://api.runpod.ai/v2/&lt;ENDPOINT_ID&gt;</span>),
-                  Modal và VPS — xem <span className="font-mono text-slate-700">D:\ml_oracle\runpod_worker\README.md</span>.
-                </>
-              )}
+            <p className="text-xs leading-5 text-slate-500">
+              Token chỉ được lưu trong trình duyệt này.
+              {!cloud && ' Khởi động dịch vụ bằng D:\\ml_oracle\\start_worker.bat.'}
             </p>
-          </div>
+            {!dirty && (healthError || (authError && activeEndpoint.token)) && (
+              <p role="alert" className="break-words text-xs text-rose-700">
+                {healthError || 'Token chưa đúng. Hãy kiểm tra và nhập lại.'}
+              </p>
+            )}
+            {online && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 [&>span]:whitespace-nowrap">
+                {health.gpu_name && <span className="max-w-full truncate">{neuralDisplayMessage(health.gpu_name)}</span>}
+                {health.vram_total_mb != null && health.vram_free_mb != null && (
+                  <span className="@[54rem]:hidden">VRAM {Math.round(health.vram_free_mb / 1024)}/{Math.round(health.vram_total_mb / 1024)} GB</span>
+                )}
+                <span className="@[54rem]:hidden">Oracle v3 {health.oracle_v3_ready ? 'sẵn sàng' : 'chưa sẵn sàng'}</span>
+                {health.c_free_gb != null && <span>Ổ C còn {health.c_free_gb} GB</span>}
+                {health.d_free_gb != null && <span>Ổ D còn {health.d_free_gb} GB</span>}
+              </div>
+            )}
+          </form>
         )}
       </SectionCard>
 
-      {/* Disclaimer */}
-      <div className="xl:col-start-1 flex items-start gap-2.5 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-        <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
-        <p>
-          <strong>Lưu ý tham khảo:</strong> Điểm <strong>Oracle v3</strong> là chỉ số ước lượng
-          thống kê cục bộ (LOVO AUC 0.8008), <strong>không tương đương</strong> phần trăm AI độc
-          quyền của Turnitin. Mỗi bản xuất ra đều được khóa cứng bảng biểu, trích dẫn, số liệu và
-          tài liệu tham khảo.
-        </p>
-      </div>
-
-      {/* Upload & Options */}
-      {!job && (
-        <section className="min-w-0 xl:col-start-1 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              handlePickFile(e.dataTransfer.files?.[0] || null);
+      {(!job || job.status === 'cancelled') && (
+        <SectionCard contentClassName="space-y-5 p-4 sm:p-6">
+          <input ref={fileInputRef} type="file" accept=".docx" hidden
+            onChange={(event) => {
+              handlePickFile(event.target.files?.[0] || null);
+              event.target.value = '';
+            }} />
+          <button type="button"
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              handlePickFile(event.dataTransfer.files?.[0] || null);
             }}
             onClick={() => fileInputRef.current?.click()}
-            className={`border border-dashed rounded-xl py-10 px-6 text-center cursor-pointer transition-colors ${
-              selectedFile
-                ? 'border-[#12489B] bg-blue-50/50'
-                : 'border-zinc-300 hover:border-[#12489B] hover:bg-zinc-50'
-            }`}
+            className={`flex w-full flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-9 text-center transition-colors hover:border-[#12489B] hover:bg-slate-50 sm:py-12 [&>*]:pointer-events-none ${dragging || selectedFile ? 'border-[#12489B]/60 bg-blue-50/40' : 'border-slate-300 bg-slate-50/50'}`}
           >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".docx"
-              className="hidden"
-              onChange={(e) => {
-                handlePickFile(e.target.files?.[0] || null);
-                e.target.value = '';
-              }}
-            />
-            {selectedFile ? (
-              <div className="space-y-1.5">
-                <FileText className="w-7 h-7 text-[#12489B] mx-auto" />
-                <p className="text-sm font-semibold text-[#0B2559]">{selectedFile.name}</p>
-                <p className="text-xs text-slate-500">
-                  {(selectedFile.size / 1024).toFixed(1)} KB · Bam de doi file .docx khac
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <FolderUp className="w-8 h-8 text-zinc-400 mx-auto" />
-                <p className="text-sm font-semibold text-slate-900">
-                  Kéo thả hoặc bấm chọn file Word (.docx)
-                </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Tự động khóa bảng biểu, tiêu đề, References, trích dẫn &amp; số liệu. Chỉ chỉnh sửa
-                  đúng các câu bị gắn cờ AI.
-                </p>
-              </div>
-            )}
+            {selectedFile ? <FileText className="mb-1 size-7 text-[#12489B]" /> : <FolderUp className="mb-1 size-7 text-slate-500" />}
+            <span className="max-w-full text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">
+              {selectedFile ? selectedFile.name : dragging ? 'Thả tệp vào đây' : 'Kéo thả hoặc chọn tệp Word (.docx)'}
+            </span>
+            <span className="text-xs leading-5 text-slate-500">
+              {selectedFile ? `${(selectedFile.size / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} KB · Chọn tệp khác`
+                : 'Giữ nguyên bảng biểu, tiêu đề, trích dẫn, số liệu và tài liệu tham khảo.'}
+            </span>
+          </button>
+          <div className="grid grid-cols-1 gap-4 text-xs font-medium text-slate-700 sm:grid-cols-2 @[48rem]:grid-cols-4 [&>label]:min-w-0 [&>label]:space-y-2 [&_span]:block">
+            <label>
+              <span>Chế độ xử lý</span>
+              <select className={field} value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
+                <option value="neural">Neural GPU</option>
+                <option value="fast-cpu">CPU nhanh</option>
+              </select>
+            </label>
+            <label>
+              <span>Chuẩn chính tả</span>
+              <select className={field} value={spelling} onChange={(event) => setSpelling(event.target.value as typeof spelling)}>
+                <option value="auto">Theo bài gốc</option>
+                <option value="uk">Anh – Anh</option>
+                <option value="us">Anh – Mỹ</option>
+              </select>
+            </label>
+            <label>
+              <span>Số biến thể/câu</span>
+              <select className={field} value={nCands} disabled={mode === 'fast-cpu'} onChange={(event) => setNCands(Number(event.target.value))}>
+                <option value={4}>4 biến thể (Nhanh)</option>
+                <option value={6}>6 biến thể (Sâu hơn)</option>
+              </select>
+            </label>
+            <label>
+              <span>Trần số từ (tùy chọn)</span>
+              <input className={field} type="number" min={100} value={wordCapInput}
+                placeholder="Ví dụ: 4280" onChange={(event) => setWordCapInput(event.target.value)} />
+            </label>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-700">Chế độ xử lý</label>
-              <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value as 'neural' | 'fast-cpu')}
-                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-[#12489B]"
-              >
-                <option value="neural">GPU Neural (AuthorMist + Oracle v3)</option>
-                <option value="fast-cpu">CPU Nhanh (Khóa nghĩa + Chính tả)</option>
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-700">Chuẩn chính tả</label>
-              <select
-                value={spelling}
-                onChange={(e) => setSpelling(e.target.value as 'auto' | 'uk' | 'us')}
-                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-[#12489B]"
-              >
-                <option value="auto">Giữ theo bài gốc (Auto)</option>
-                <option value="uk">Anh-Anh (UK)</option>
-                <option value="us">Anh-Mỹ (US)</option>
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-700">Số biến thể / câu</label>
-              <select
-                value={nCands}
-                onChange={(e) => setNCands(Number(e.target.value))}
-                disabled={mode === 'fast-cpu'}
-                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white disabled:opacity-50 focus:outline-none focus:border-[#12489B]"
-              >
-                <option value={4}>4 bien the (Nhanh)</option>
-                <option value={6}>6 bien the (Sau hon)</option>
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-700">
-                Trần số từ (tuy chon)
-              </label>
-              <input
-                type="number"
-                min={100}
-                value={wordCapInput}
-                onChange={(e) => setWordCapInput(e.target.value)}
-                placeholder="Ví dụ: 4280"
-                className="w-full px-3 py-2 text-xs font-mono border border-zinc-300 rounded-lg focus:outline-none focus:border-[#12489B]"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
-            <div className="flex items-center gap-2 min-w-[220px]">
-              <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <select
-                value={selectedOrderCode}
-                onChange={(e) => setSelectedOrderCode(e.target.value)}
-                className="text-xs border border-zinc-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:border-[#12489B]"
-              >
+          <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <label className="flex min-w-0 items-center gap-2 sm:max-w-sm">
+              <Paperclip className="size-4 shrink-0 text-slate-400" />
+              <select aria-label="Đơn hàng gắn kèm" className={field} value={selectedOrderCode}
+                onChange={(event) => setSelectedOrderCode(event.target.value)}>
                 <option value="">Không gắn đơn hàng</option>
-                {orders.slice(0, 60).map((o) => (
-                  <option key={o.id} value={o.orderCode}>
-                    {o.orderCode} - {o.subject || o.topic}
-                  </option>
+                {orders.slice(0, 60).map((order) => (
+                  <option key={order.id} value={order.orderCode}>{order.orderCode} – {order.subject || order.topic}</option>
                 ))}
               </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleSubmit()}
-              disabled={!selectedFile || submitting}
-              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg disabled:opacity-45 transition-colors"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Upload className="w-4 h-4" />
-              )}
-              <span>{submitting ? 'Đang gửi...' : 'Bắt đầu Humanize (.docx)'}</span>
+            </label>
+            <button type="button" className={primary} disabled={!selectedFile || submitting || dirty} onClick={() => void handleSubmit()}>
+              {submitting ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+              {submitting ? 'Đang gửi…' : 'Bắt đầu Humanize (.docx)'}
             </button>
           </div>
-        </section>
+        </SectionCard>
       )}
 
-      {/* Active Progress */}
       {job && isRunning && (
-        <section className="min-w-0 xl:col-start-1 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <SectionCard contentClassName="space-y-5 p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="text-sm font-bold text-[#0B2559] flex items-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-[#12489B]" />
-                <span>Đang xử lý: {job.filename}</span>
-              </p>
-              <p className="text-xs text-slate-500">
-                Pha hiện tại: <strong className="text-slate-700">{job.stage}</strong> ·{' '}
-                <span className="font-mono">{job.elapsed_sec.toFixed(0)}s</span> ·{' '}
-                <span className="font-mono">{job.progress_pct}%</span>
-              </p>
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{job.filename}</h3>
+              <div role="status" className="flex flex-wrap gap-x-3 text-xs text-slate-600">
+                <span>{STAGE_STEPS[activeStageIdx]?.label || (job.status === 'queued' ? 'Đang chờ xử lý' : 'Đang xử lý')}</span>
+                <span>{job.elapsed_sec.toFixed(0)} giây</span>
+                <span>{progress}%</span>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCancel()}
-              className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg transition-colors"
-            >
-              <Square className="w-3.5 h-3.5" />
-              <span>Hủy tác vụ</span>
+            <button type="button" className={quiet} onClick={() => void handleCancel()}>
+              <Square className="size-3.5" /> Hủy tác vụ
             </button>
           </div>
-
-          <div className="w-full h-2 bg-zinc-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[#12489B] origin-left transition-transform duration-200 motion-reduce:transition-none"
-              style={{ transform: `scaleX(${Math.max(0.05, job.progress_pct / 100)})` }}
-            />
+          <div role="progressbar" aria-label="Tiến độ xử lý" aria-valuenow={progress}
+            className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full origin-left rounded-full bg-[#12489B] transition-transform duration-500 motion-reduce:transition-none"
+              style={{ transform: `scaleX(${progress / 100})` }} />
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {STAGE_STEPS.map((st, idx) => {
-              const done = activeStageIdx > idx;
-              const active = activeStageIdx === idx;
-              return (
-                <div
-                  key={st.key}
-                  className={`px-2.5 py-2 rounded-lg text-[11px] font-medium border text-center ${
-                    done
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : active
-                      ? 'bg-blue-50 border-blue-300 text-[#12489B]'
-                      : 'bg-zinc-50 border-zinc-200 text-zinc-400'
-                  }`}
-                >
-                  {idx + 1}. {st.label}
-                </div>
-              );
-            })}
-          </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={() => setShowLogs((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-            >
-              {showLogs ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              <span>Xem log kỹ thuật ({job.logs.length} dòng)</span>
-            </button>
-            {showLogs && (
-              <pre className="mt-2 p-3 rounded-lg bg-[#071636] text-blue-100 text-[11px] font-mono max-h-48 overflow-auto whitespace-pre-wrap">
-                {job.logs.join('\n')}
-              </pre>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Failed State */}
-      {job && job.status === 'failed' && (
-        <section className="bg-rose-50 border border-rose-200 rounded-xl p-5 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-rose-900">Xử lý thất bại</p>
-              <p className="text-xs text-rose-800">{job.error}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setJob(null)}
-            className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-rose-300 text-rose-800 rounded-lg hover:bg-rose-100 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Thử lại</span>
+          <ol className="grid gap-3 sm:grid-cols-5">
+            {STAGE_STEPS.map((step, index) => (
+              <li key={step.key} aria-current={index === activeStageIdx ? 'step' : undefined}
+                className={`flex items-center gap-2 text-xs sm:flex-col sm:text-center ${index === activeStageIdx ? 'font-semibold text-[#12489B]' : 'text-slate-500'}`}>
+                {index < activeStageIdx ? <CheckCircle2 className="size-5 text-emerald-600" />
+                  : index === activeStageIdx ? <Loader2 className="size-5 animate-spin" />
+                  : <span className="grid size-5 place-items-center rounded-full bg-slate-100">{index + 1}</span>}
+                {step.label}
+              </li>
+            ))}
+          </ol>
+          <button type="button" className="inline-flex items-center gap-1 text-xs text-slate-600"
+            aria-expanded={showLogs} onClick={() => setShowLogs(!showLogs)}>
+            {showLogs ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+            Nhật ký kỹ thuật ({job.logs.length} dòng)
           </button>
-        </section>
+          {showLogs && (
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs text-slate-700 [overflow-wrap:anywhere]">
+              {neuralDisplayMessage(job.logs.join('\n'))}
+            </pre>
+          )}
+        </SectionCard>
       )}
 
-      {/* Completed Result */}
-      {job && job.status === 'completed' && summary && (
-        <section className="min-w-0 xl:col-start-1 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-          <div className="flex flex-col items-stretch gap-4">
+      {job?.status === 'failed' && (
+        <SectionCard contentClassName="flex flex-wrap items-center justify-between gap-3 p-5">
+          <div role="alert" className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="size-5 shrink-0 text-rose-600" />
             <div className="space-y-1">
-              <p className="text-sm font-bold text-emerald-700 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Hoàn tất trong {job.elapsed_sec.toFixed(1)}s</span>
-              </p>
-              <p className="text-xs text-slate-600 font-mono">{job.output_filename}</p>
+              <h3 className="text-sm font-semibold text-slate-900">Xử lý thất bại</h3>
+              <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">{neuralDisplayMessage(job.error || 'Không rõ nguyên nhân.')}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleDownload()}
-                disabled={downloading}
-                className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg disabled:opacity-50 transition-colors"
-              >
-                {downloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span>Tải .docx về máy</span>
-              </button>
+          </div>
+          <button type="button" className={secondary} onClick={() => setJob(null)}>
+            <RotateCcw className="size-4" /> Thử lại
+          </button>
+        </SectionCard>
+      )}
 
+      {job?.status === 'completed' && (
+        <SectionCard contentClassName="space-y-5 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <p className="flex items-center gap-2 text-xs font-medium text-emerald-700">
+                <CheckCircle2 className="size-4" /> Hoàn tất trong {job.elapsed_sec.toFixed(1)} giây
+              </p>
+              <h3 className="text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{job.output_filename}</h3>
+            </div>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+              <button type="button" className={primary} disabled={downloading} onClick={() => void handleDownload()}>
+                {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                Tải .docx về máy
+              </button>
               {activeOrder && onAttachDocxToOrder && (
-                <button
-                  type="button"
-                  onClick={() => void handleAttach()}
-                  disabled={attaching}
-                  className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 transition-colors"
-                >
-                  {attaching ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Paperclip className="w-3.5 h-3.5" />
-                  )}
-                  <span>Đính kèm vào {activeOrder.orderCode}</span>
+                <button type="button" className={secondary} disabled={attaching} onClick={() => void handleAttach()}>
+                  {attaching ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
+                  Đính kèm vào đơn {activeOrder.orderCode}
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setJob(null);
-                  setSelectedFile(null);
-                }}
-                className="btn-press min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12489B]/30 focus-visible:ring-offset-2 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-zinc-100 hover:bg-zinc-200 text-slate-800 rounded-lg transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Chạy bài khác</span>
+              <button type="button" className={quiet} onClick={() => { setJob(null); setSelectedFile(null); }}>
+                <RotateCcw className="size-4" /> Chạy bài khác
               </button>
             </div>
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-1">
-              <p className="text-[11px] text-slate-600 font-medium">Oracle v3 (ước lượng cục bộ)</p>
-              <p className="text-base font-bold font-mono tabular-nums text-[#0B2559]">
-                {summary.oracle_v3_before_mean !== null && summary.oracle_v3_after_mean !== null
-                  ? `${summary.oracle_v3_before_mean.toFixed(3)} -> ${summary.oracle_v3_after_mean.toFixed(3)}`
-                  : 'CPU mode'}
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
-              <p className="text-[11px] text-slate-600 font-medium">Turnitin Axis 1 (heuristic)</p>
-              <p className="text-base font-bold font-mono tabular-nums text-slate-900">
-                {summary.kiem_turnitin_delta
-                  ? `${summary.kiem_turnitin_delta.before_weighted} -> ${summary.kiem_turnitin_delta.after_weighted}`
-                  : '-'}
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
-              <p className="text-[11px] text-slate-600 font-medium">Câu đã chỉnh sửa</p>
-              <p className="text-base font-bold font-mono tabular-nums text-slate-900">
-                {summary.sentences_rewritten} / {summary.sentences_flagged}
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1">
-              <p className="text-[11px] text-emerald-800 font-medium flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Ký tự ẩn / Lỗi khóa nghĩa</span>
-              </p>
-              <p className="text-base font-bold font-mono tabular-nums text-emerald-700">
-                {summary.forbidden_chars_count} / {summary.khoa_nghia_losses}
-              </p>
-            </div>
-          </div>
-
-          {summary.changes && summary.changes.length > 0 && (
-            <div className="space-y-2.5 pt-2 border-t border-zinc-200">
-              <button
-                type="button"
-                onClick={() => setShowDiff((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B2559]"
-              >
-                {showDiff ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                <span>So sánh từng câu đã sửa ({summary.changes.length} câu)</span>
+          {metrics && (
+            <dl className="grid grid-cols-2 gap-4 border-y border-slate-100 py-5 @[48rem]:grid-cols-4">
+              {metrics.map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs leading-5 text-slate-500">{label}</dt>
+                  <dd className="mt-1 text-base font-semibold text-slate-900">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!!summary?.changes?.length && (
+            <div>
+              <button type="button" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900"
+                aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>
+                {showDiff ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+                So sánh {summary.changes.length} câu đã sửa
               </button>
               {showDiff && (
-                <div className="space-y-2 max-h-[420px] overflow-auto pr-1">
-                  {summary.changes.map((ch, idx) => (
-                    <div
-                      key={`${ch.pid}-${ch.sid}-${idx}`}
-                      className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/60 space-y-1.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                        <span>
-                          Đoạn [[{ch.pid}]] · Câu s{ch.sid}
-                        </span>
-                        {ch.delta !== null && (
-                          <span className="text-emerald-700 font-semibold">
-                            Delta {ch.delta.toFixed(4)}
-                          </span>
-                        )}
+                <ol className="mt-2 max-h-[60vh] divide-y divide-slate-100 overflow-auto pr-2">
+                  {summary.changes.map((change, index) => (
+                    <li key={`${change.pid}-${change.sid}-${index}`} className="space-y-3 py-5">
+                      <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-500">
+                        <span>Đoạn {change.pid}, câu {change.sid}</span>
+                        {change.delta != null && <span>Chênh lệch {change.delta.toFixed(4)}</span>}
                       </div>
-                      <p className="text-rose-800 bg-rose-50 px-2.5 py-1.5 rounded border border-rose-100">
-                        <strong>Cũ:</strong> {ch.orig_text}
-                      </p>
-                      <p className="text-emerald-900 bg-emerald-50 px-2.5 py-1.5 rounded border border-emerald-100">
-                        <strong>Mới:</strong> {ch.new_text}
-                      </p>
-                    </div>
+                      <div className="grid gap-4 text-sm leading-6 [overflow-wrap:anywhere] md:grid-cols-2 md:gap-8">
+                        <p className="text-slate-600">
+                          <strong className="mb-1 block text-xs font-semibold">Cũ</strong>
+                          {change.orig_text}
+                        </p>
+                        <p className="border-l-2 border-emerald-200 pl-3 text-slate-900">
+                          <strong className="mb-1 block text-xs font-semibold text-emerald-700">Mới</strong>
+                          {change.new_text}
+                        </p>
+                      </div>
+                    </li>
                   ))}
-                </div>
+                </ol>
               )}
             </div>
           )}
-        </section>
+        </SectionCard>
       )}
+      <p className="flex items-start gap-2 px-1 text-xs leading-5 text-slate-500">
+        <Info className="mt-0.5 size-4 shrink-0" />
+        Điểm Oracle v3 chỉ mang tính tham khảo, không tương đương tỷ lệ AI của Turnitin.
+      </p>
     </div>
   );
 }

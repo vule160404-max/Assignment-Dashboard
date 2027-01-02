@@ -203,7 +203,7 @@ export function WriterBriefPanel({
   };
 
   const inputCls = 'w-full px-2.5 py-1.5 text-[11.5px] bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#12489B] focus:ring-1 focus:ring-blue-500/10 transition-colors';
-  const labelCls = 'block text-[10.5px] font-semibold text-zinc-500 uppercase tracking-wide mb-1';
+  const labelCls = 'mb-1.5 block text-xs font-medium text-slate-600';
 
   const handleUnifiedUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -312,7 +312,7 @@ export function WriterBriefPanel({
             />
           </div>
           <div className="col-span-4">
-            <label className={labelCls}>Số từ (Trần)</label>
+            <label className={labelCls}>Trần số từ</label>
             <input
               type="number"
               min={200} max={30000} step={100}
@@ -331,7 +331,7 @@ export function WriterBriefPanel({
               onChange={(e) => onUpdateSession((s) => ({ ...s, writingLanguage: e.target.value as WriterSession['writingLanguage'] }))}
               className={inputCls}
             >
-              <option value="English">Academic English</option>
+              <option value="English">Tiếng Anh học thuật</option>
               <option value="Vietnamese">Tiếng Việt</option>
               <option value="Bilingual">Song ngữ</option>
             </select>
@@ -345,7 +345,7 @@ export function WriterBriefPanel({
             >
               {CITATION_STYLES.map((c) => (
                 <option key={c} value={c}>
-                  {c === 'APA' ? 'APA 7th' : c === 'Other' ? 'Other (Theo đề bài)' : c}
+                  {c === 'APA' ? 'APA 7' : c === 'Other' ? 'Theo đề bài' : c}
                 </option>
               ))}
             </select>
@@ -364,7 +364,7 @@ export function WriterBriefPanel({
         </div>
 
         <div>
-          <label className={labelCls}>Chủ đề / Research question</label>
+          <label className={labelCls}>Chủ đề hoặc câu hỏi nghiên cứu</label>
           <textarea
             rows={2}
             value={session.topic}
@@ -383,23 +383,23 @@ export function WriterBriefPanel({
         </div>
 
         <div>
-          <label className={labelCls}>Yêu cầu chi tiết (Instructions)</label>
+          <label className={labelCls}>Yêu cầu chi tiết</label>
           <textarea
             rows={3}
             value={session.instructions}
             onChange={(e) => onUpdateSession((s) => ({ ...s, instructions: e.target.value }))}
-            placeholder="Yêu cầu chi tiết từ giảng viên, cấu trúc bắt buộc, chuẩn trích dẫn riêng (nếu chọn Other), yêu cầu lập bảng SWOT/PESTEL/SMART..."
+            placeholder="Ví dụ, cấu trúc bắt buộc, chuẩn trích dẫn riêng hoặc bảng SWOT…"
             className={`${inputCls} resize-y min-h-[74px] leading-snug`}
           />
         </div>
 
         <div>
-          <label className={labelCls}>Rubric (Thang điểm)</label>
+          <label className={labelCls}>Tiêu chí chấm (rubric)</label>
           <textarea
             rows={2}
             value={session.rubricNotes}
             onChange={(e) => onUpdateSession((s) => ({ ...s, rubricNotes: e.target.value }))}
-            placeholder="Critical Analysis 40%, Literature 30%, Structure & Citation 30%..."
+            placeholder="Phân tích 40%, tài liệu 30%, bố cục và trích dẫn 30%…"
             className={`${inputCls} resize-y min-h-[54px] leading-snug`}
           />
         </div>
@@ -407,7 +407,7 @@ export function WriterBriefPanel({
 
       {/* ── Unified Attachments, Rubric & Cache section ── */}
       <div
-        className="rounded-xl border border-zinc-200 bg-[#FAFBFC] p-3 space-y-2.5"
+        className="space-y-2.5 border-t border-slate-100 pt-3"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -417,10 +417,10 @@ export function WriterBriefPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="text-[11px] font-bold text-slate-700 block">
-              Tài liệu hướng dẫn, Rubric &amp; Ảnh (Cùng 1 chỗ)
+              Tài liệu và hình ảnh
             </span>
             <span className="text-[10px] text-zinc-500">
-              Tự lưu cache đề/tài liệu để tiết kiệm token cho bài sau (không lưu bài làm)
+              Tự lưu đề và tài liệu để dùng lại. Bài làm không được lưu ở đây.
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -472,7 +472,7 @@ export function WriterBriefPanel({
               >
                 <FileText className="w-3 h-3 text-[#12489B]" />
                 <span className="truncate max-w-[120px]">{cf.name}</span>
-                <span className="text-zinc-400 font-mono text-[10px]">({cf.wordCount}w)</span>
+                <span className="text-zinc-400 font-mono text-[10px]">({cf.wordCount} từ)</span>
                 <button
                   type="button"
                   onClick={() => onUpdateSession((s) => ({ ...s, contextFiles: s.contextFiles.filter((item) => item.id !== cf.id) }))}
@@ -566,7 +566,7 @@ export function WriterBriefPanel({
 
       {/* ── Obsidian Second Brain live topic match strip ── */}
       {secondBrainIndex && (
-        <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-2.5 space-y-1.5">
+        <div className="space-y-1.5 border-y border-slate-100 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <Brain className="w-3.5 h-3.5 text-[#12489B] shrink-0" />
@@ -706,33 +706,33 @@ export function WriterBriefPanel({
       {(onRunFullAuto || onSwitchToOutlineWithAi) && (
         <div className="space-y-2">
           {onRunFullAuto && (
-            <div className="rounded-xl bg-gradient-to-br from-[#0B2559] to-[#12489B] p-3.5 space-y-2">
+            <div className="space-y-2">
               <button
                 type="button"
                 disabled={fullAutoRunning}
                 onClick={onRunFullAuto}
-                className="btn-press w-full py-3 px-4 text-[12.5px] font-bold bg-white/10 hover:bg-white/15 text-white rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50 transition-colors border border-white/20"
+                className="btn-press w-full py-3 px-4 text-[12.5px] font-semibold bg-[#12489B] hover:bg-[#0B2559] text-white rounded-lg inline-flex items-center justify-center gap-2 disabled:opacity-50 transition-colors border border-white/20"
               >
                 {fullAutoRunning ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  <Sparkles className="w-4 h-4 text-white" />
                 )}
                 <span>
                   {fullAutoRunning
                     ? 'Đang chạy tự động...'
-                    : 'Full Auto (Dàn ý → Viết → Hoàn thiện)'}
+                    : 'Viết bài tự động'}
                 </span>
               </button>
-              <p className="text-[10.5px] text-white/60 text-center leading-snug">
-                1 chạm: AI tự lập dàn ý → viết tuần tự → hoàn thiện bài
+              <p className="text-xs text-slate-500 text-center leading-snug">
+                AI lập dàn ý, viết từng mục và hoàn thiện bài.
               </p>
               {onRewriteNewPerspective && (
                 <button
                   type="button"
                   disabled={fullAutoRunning}
                   onClick={onRewriteNewPerspective}
-                  className="btn-press w-full py-2 px-3 text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-amber-200 rounded-xl inline-flex items-center justify-center gap-1.5 disabled:opacity-50 border border-white/10"
+                  className="btn-press w-full py-2 px-3 text-[11px] font-semibold bg-white hover:bg-slate-50 text-slate-700 rounded-lg inline-flex items-center justify-center gap-1.5 disabled:opacity-50 border border-slate-200"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Viết lại bài mới</span>

@@ -142,36 +142,33 @@ export function OrderInquiriesInbox({
 
   return (
     <>
-      <section className="bg-white border border-blue-200/90 rounded-2xl overflow-hidden shadow-[0_6px_22px_rgba(18,72,155,0.05)]">
+      <section className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
         {/* Header Bar */}
-        <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#F4F7FB] to-white border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-[#0B2559] text-white flex items-center justify-center shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-slate-50 text-slate-500 flex items-center justify-center shrink-0">
               <Inbox className="w-4 h-4" />
             </span>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  Đơn đăng ký mới từ Khách hàng
+                <h2 className="font-sans text-sm font-semibold text-slate-900">
+                  Yêu cầu đặt bài
                 </h2>
                 {newCount > 0 ? (
-                  <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10.5px] font-bold font-mono animate-pulse">
+                  <span className="whitespace-nowrap px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 text-xs font-medium">
                     {newCount} mới
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 text-[10.5px] font-semibold">
+                  <span className="whitespace-nowrap text-slate-500 text-xs">
                     0 mới
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-zinc-500">
-                Bấm vào phiếu bất kỳ để xem chi tiết, lưu file đề bài xuống máy hoặc tạo đơn hàng trực tiếp.
-              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex bg-zinc-100 p-0.5 rounded-lg text-[11px] font-semibold">
+            {expanded && <div className="inline-flex bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setViewMode('new')}
@@ -194,12 +191,14 @@ export function OrderInquiriesInbox({
               >
                 Tất cả ({inquiries.length})
               </button>
-            </div>
+            </div>}
 
             <button
               type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? 'Thu gọn yêu cầu đặt bài' : 'Mở yêu cầu đặt bài'}
               onClick={() => setExpanded((v) => !v)}
-              className="btn-press p-1.5 rounded-lg text-zinc-500 hover:text-slate-900 hover:bg-zinc-100"
+              className="btn-press p-2.5 rounded-lg text-zinc-500 hover:text-slate-900 hover:bg-zinc-100"
               title={expanded ? 'Thu gọn' : 'Mở rộng'}
             >
               {expanded ? (

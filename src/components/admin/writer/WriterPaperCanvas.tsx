@@ -897,31 +897,31 @@ export function WriterPaperCanvas({
       className={`${
         containerClassName ||
         (focusPaperMode ? 'lg:col-span-12' : 'lg:col-span-8')
-      } bg-[#F0F2F5] border border-zinc-200/80 rounded-2xl p-4 sm:p-6 overflow-x-auto`}
+      } bg-slate-100/80 rounded-xl p-2 sm:p-4 xl:p-5 overflow-x-auto`}
     >
         {/* ───── Paper Top Info Strip ───── */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onToggleFocusPaperMode}
-            className="btn-press px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-zinc-200 rounded-xl text-slate-700 hover:bg-zinc-50 inline-flex items-center gap-1.5 shadow-sm"
-            title={focusPaperMode ? 'Hiện lại cột trái' : 'Tập trung A4'}
+            className="btn-press px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-zinc-200 rounded-lg text-slate-700 hover:bg-zinc-50 inline-flex items-center gap-1.5"
+            title={focusPaperMode ? 'Hiện đề bài và dàn ý' : 'Tập trung viết'}
           >
             {focusPaperMode ? (
               <>
                 <Minimize2 className="w-3.5 h-3.5 text-[#12489B]" />
-                <span>Hiện cột trái</span>
+                <span>Đề bài và dàn ý</span>
               </>
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5 text-[#12489B]" />
-                <span>Focus A4</span>
+                <span>Tập trung viết</span>
               </>
             )}
           </button>
 
-          <span className="hidden sm:inline-block px-2.5 py-1 rounded-xl bg-white border border-zinc-200 font-mono text-[10.5px] text-zinc-500 shadow-sm">
+          <span className="hidden sm:inline-block px-2.5 py-1 rounded-lg bg-white border border-zinc-200 font-mono text-[10.5px] text-zinc-500">
             {format.fontFamily} · {format.fontSizePt}pt · {format.lineSpacing}× · {format.marginInch}"
           </span>
 
@@ -943,7 +943,7 @@ export function WriterPaperCanvas({
                   secEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 });
               }}
-              className="btn-press px-2.5 py-1.5 text-[11px] font-semibold bg-blue-50 border border-blue-200/80 rounded-xl text-[#12489B] hover:bg-blue-100 inline-flex items-center gap-1.5 shadow-sm"
+              className="btn-press px-2.5 py-1.5 text-[11px] font-semibold bg-blue-50 border border-slate-200/80 rounded-lg text-[#12489B] hover:bg-blue-100 inline-flex items-center gap-1.5"
               title="Chèn ảnh vào mục đang chọn"
             >
               <ImagePlus className="w-3.5 h-3.5" />
@@ -966,7 +966,7 @@ export function WriterPaperCanvas({
               }
               aria-label="Hiệu ứng chạy chữ khi AI viết bài"
               title="Chọn nhịp chạy chữ như người đánh máy khi AI viết từng mục"
-              className="px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-blue-200 rounded-xl text-[#0B2559] shadow-sm focus:outline-none focus:border-[#12489B]"
+              className="px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg text-[#0B2559] focus:outline-none focus:border-[#12489B]"
             >
               {TYPING_SPEED_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -976,7 +976,7 @@ export function WriterPaperCanvas({
             </select>
           )}
 
-          <div className="inline-flex rounded-xl bg-white border border-zinc-200 p-0.5 shadow-sm">
+          <div className="inline-flex rounded-lg bg-white border border-zinc-200 p-0.5">
           <button
             type="button"
             onClick={() => onUpdateViewMode('sections')}
@@ -986,7 +986,7 @@ export function WriterPaperCanvas({
                 : 'text-zinc-500 hover:text-slate-900'
             }`}
           >
-            Sections
+            Từng mục
           </button>
           <button
             type="button"
@@ -997,7 +997,7 @@ export function WriterPaperCanvas({
                 : 'text-zinc-500 hover:text-slate-900'
             }`}
           >
-            Full A4
+            Toàn bài
           </button>
         </div>
         </div>
@@ -1132,7 +1132,7 @@ export function WriterPaperCanvas({
 
             <div
               data-writer-sheet="cover"
-              className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm flex flex-col justify-center"
+              className="bg-white shadow-[0_2px_12px_rgba(15,23,42,0.045)] border border-slate-200/80 rounded-sm flex flex-col justify-center"
               style={{
                 width: `${paperWidthPx}px`,
                 minHeight: `${paperMinHeightPx}px`,
@@ -1173,7 +1173,7 @@ export function WriterPaperCanvas({
 
             <div
               data-writer-sheet="toc"
-              className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm flex flex-col justify-between select-none"
+              className="bg-white shadow-[0_2px_12px_rgba(15,23,42,0.045)] border border-slate-200/80 rounded-sm flex flex-col justify-between select-none"
               style={{
                 width: `${paperWidthPx}px`,
                 minHeight: `${paperMinHeightPx}px`,
@@ -1329,7 +1329,7 @@ export function WriterPaperCanvas({
 
           <div
             data-writer-sheet="body"
-            className="bg-white shadow-[0_4px_24px_rgba(15,23,42,0.08)] border border-zinc-200/90 rounded-sm"
+            className="bg-white shadow-[0_2px_12px_rgba(15,23,42,0.045)] border border-slate-200/80 rounded-sm"
             style={{
               width: `${paperWidthPx}px`,
               minHeight: `${paperMinHeightPx}px`,

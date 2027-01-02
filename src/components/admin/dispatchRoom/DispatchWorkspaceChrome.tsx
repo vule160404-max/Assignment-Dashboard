@@ -160,15 +160,13 @@ export function DispatchHeroHeader({
       value: summary.total,
       hint: 'Trong thư viện nhiệm vụ',
       icon: FolderOpen,
-      iconClass: 'bg-white/10 text-sky-100',
     },
     {
       id: 'running',
-      label: 'Đang vận hành',
+      label: 'Đang xử lý',
       value: summary.running,
       hint: 'Các phòng ban đang chạy',
       icon: Activity,
-      iconClass: 'bg-sky-400/15 text-sky-100',
     },
     {
       id: 'attention',
@@ -176,7 +174,6 @@ export function DispatchHeroHeader({
       value: summary.needsAttention,
       hint: 'Chờ duyệt hoặc còn lỗi',
       icon: AlertTriangle,
-      iconClass: 'bg-amber-400/15 text-amber-100',
     },
     {
       id: 'technical',
@@ -184,148 +181,106 @@ export function DispatchHeroHeader({
       value: summary.technicalPass,
       hint: 'Không phải điểm học thuật',
       icon: ShieldCheck,
-      iconClass: 'bg-emerald-400/15 text-emerald-100',
     },
   ];
 
   return (
-    <section className="dispatch-hero relative overflow-hidden rounded-3xl border border-[#12376f] text-white shadow-[0_24px_50px_-32px_rgba(7,22,54,0.75)]">
-      <div className="relative z-10 space-y-5 p-4 sm:p-6">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-          <div className="min-w-0 space-y-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10.5px] font-bold tracking-wide text-sky-100 backdrop-blur-sm">
-              <Box className="h-3.5 w-3.5" />
-              <span>Phòng Điều Phối Học Thuật Đa Tác Tử</span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              Trung tâm Điều phối Trợ lý &amp; 10 Phòng ban Chuyên trách
-            </h1>
-            <p className="max-w-3xl text-xs leading-relaxed text-sky-100/80 sm:text-[12.5px]">
-              Một Trưởng phòng phân tích đề, hỏi lại chỗ còn thiếu và điều động
-              đội ngũ chuyên trách từ nguồn học thuật, dữ liệu, dàn ý — bản thảo
-              đến kiểm định kỹ thuật, phản biện độc lập và bàn giao.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 xl:max-w-[430px] xl:justify-end">
+    <section className="workspace-surface overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
+      <div className="space-y-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="inline-flex items-center gap-2 text-base font-semibold text-slate-900">
+            <Box className="size-4 text-slate-500" />
+            Điều phối công việc
+          </h2>
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
 
 
             <button
               type="button"
               onClick={onOpenRoleMatrix}
-              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur-sm transition-colors hover:bg-white/15"
+              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              <Cpu className="h-3.5 w-3.5 text-sky-200" />
-              <span>API theo Chức vụ</span>
+              <Cpu className="h-3.5 w-3.5 text-slate-500" />
+              <span>API theo vai trò</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleHistory}
               aria-pressed={historyOpen}
-              className={`btn-press inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-bold backdrop-blur-sm transition-colors ${
+              className={`btn-press inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                 historyOpen
-                  ? 'border-sky-300/50 bg-sky-400/20 text-white'
-                  : 'border-white/15 bg-white/10 text-white hover:bg-white/15'
+                  ? 'border-blue-100 bg-blue-50 text-[#12489B]'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <History className="h-3.5 w-3.5 text-sky-200" />
+              <History className="h-3.5 w-3.5 text-slate-500" />
               <span>Lịch sử ({missions.length})</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenVault}
-              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-300/25 bg-blue-400/15 px-3 py-1.5 text-[11px] font-bold text-blue-50 backdrop-blur-sm transition-colors hover:bg-blue-400/25"
+              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              <Brain className="h-3.5 w-3.5 text-blue-200" />
+              <Brain className="h-3.5 w-3.5 text-slate-500" />
               <span>Obsidian ({vaultNoteCount} ghi chú)</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenApi}
-              className={`btn-press inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-bold backdrop-blur-sm transition-colors ${
+              className={`btn-press inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeProviderReady
-                  ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-50 hover:bg-emerald-400/25'
-                  : 'border-amber-300/40 bg-amber-400/15 text-amber-50 hover:bg-amber-400/25'
+                  ? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'border-amber-100 bg-amber-50 text-amber-800 hover:bg-amber-100'
               }`}
             >
               <KeyRound className="h-3.5 w-3.5" />
               <span>
                 {!keysLoaded
-                  ? 'Đang kiểm tra API Key...'
+                  ? 'Đang kiểm tra khóa API…'
                   : activeProviderReady
-                    ? `API Ready: ${activeProvider.toUpperCase()}`
-                    : `Thiếu API Key (${activeProvider.toUpperCase()})`}
+                    ? `Đã kết nối ${activeProvider.toUpperCase()}`
+                    : `Thiếu khóa API (${activeProvider.toUpperCase()})`}
               </span>
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {stats.map((stat) => {
-            const Icon = stat.icon;
-            return (
-              <div
-                key={stat.id}
-                role="group"
-                aria-label={`${stat.label}: ${stat.value}`}
-                className="rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-3 backdrop-blur-sm"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-100/65">
-                      {stat.label}
-                    </div>
-                    <div className="mt-0.5 text-2xl font-bold leading-none tabular-nums text-white">
-                      {stat.value}
-                    </div>
-                  </div>
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${stat.iconClass}`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-1.5 text-[10.5px] text-sky-100/60">
-                  {stat.hint}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <dl className="grid grid-cols-2 gap-4 border-y border-slate-100 py-3 lg:grid-cols-4">
+          {stats.map(({ id, label, hint, value, icon: Icon }) => (
+            <div key={id} title={hint} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <dt className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                <Icon className="size-3.5 shrink-0" /> {label}
+              </dt>
+              <dd className="text-sm font-semibold text-slate-900 tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
 
         {keysLoaded && !activeProviderReady && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/95 px-3.5 py-2.5 text-[11.5px] text-amber-950 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs leading-5 text-slate-600">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                Nhà cung cấp AI đang chọn (
-                <strong>{activeProvider.toUpperCase()}</strong>) chưa có API
-                Key trên máy chủ. Các tác vụ <strong>Format Word</strong> và{' '}
-                <strong>SPSS + Cắt ảnh bảng Data Lab</strong> vẫn chạy bình
-                thường, nhưng để chạy{' '}
-                <strong>
-                  Săn nguồn / Viết bài / Google Form AI / Slide
-                </strong>{' '}
-                hãy nạp thêm API Key (Perplexity, Gemini, OpenAI hoặc Claude).
+                Chưa có khóa API cho {activeProvider.toUpperCase()}. Bạn vẫn có thể định dạng Word và xử lý bảng SPSS.
               </span>
             </div>
             <button
               type="button"
               onClick={onOpenApi}
-              className="btn-press rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+              className="btn-press rounded-lg px-2 py-1.5 text-xs font-semibold text-[#12489B] hover:bg-blue-50"
             >
-              Nạp API Key ngay
+              Thêm khóa API
             </button>
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-sky-100/70">
-            <Sparkles className="h-3.5 w-3.5 text-sky-200" />
-            <span>Mẫu giao việc nhanh:</span>
+          <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+            <Sparkles className="h-3.5 w-3.5 text-slate-500" />
+            <span>Mẫu giao việc</span>
           </span>
           {quickScenarios.map((scenario) => (
             <button
@@ -333,7 +288,7 @@ export function DispatchHeroHeader({
               type="button"
               title={scenario.prompt}
               onClick={() => onPickScenario(scenario.prompt)}
-              className="rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-1 text-[10.5px] font-semibold text-sky-50 transition-colors hover:border-sky-300/50 hover:bg-white/15"
+              className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               {scenario.label}
             </button>
